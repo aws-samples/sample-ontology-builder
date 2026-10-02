@@ -22,8 +22,8 @@ PAY = table(
 GAME_A = SET.model_copy(update={"columns": ["dw.pay.country_cd"]})
 GAME_B = GAME_A.model_copy(
     update={
-        "id": "meta.code_bas#grp_id=G1,svc=GAME_B",
-        "key": [("grp_id", "G1"), ("svc", "GAME_B")],
+        "id": "meta.code_bas#set_id=G1,scope=GAME_B",
+        "key": [("set_id", "G1"), ("scope", "GAME_B")],
     }
 )
 KNOWN = snapshot([PAY, CODES], code_sets=[GAME_A, GAME_B])

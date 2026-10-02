@@ -232,25 +232,27 @@ def test_a_value_most_rows_hold_is_among_the_frequent_whatever_the_hash_sample_k
     four, from before, reads none). Run on Athena: profile's live check."""
     from knoria_core.analysis.profile import FREQUENT_PER_COLUMN, _parse
 
-    sql = profile_sql(SALES, "", ["guid"], sample_rows=1000, per_column=3)
+    sql = profile_sql(SALES, "", ["account_ref"], sample_rows=1000, per_column=3)
     tree = sqlglot.parse_one(sql, dialect="trino")
     assert sum(1 for f in tree.find_all(sqlglot.exp.Filter)) == 2
     assert f"rf <= {FREQUENT_PER_COLUMN}" in sql
     sample = "u7\x021\x01u3\x021\x01u9\x021"
-    frequent = "_\x0260\x01u1\x021\x01u2\x021\x01u3\x021\x01u4\x021"
-    profile = _parse(["guid", "41", "100", sample, frequent], {"guid": "string"}, 3)
+    frequent = "~\x0260\x01u1\x021\x01u2\x021\x01u3\x021\x01u4\x021"
+    profile = _parse(["account_ref", "41", "100", sample, frequent], {"account_ref": "string"}, 3)
     assert len(profile.values) == 3 and not profile.values_complete
-    assert [(v.value, v.count) for v in profile.frequent][:2] == [("_", 60), ("u1", 1)]
-    assert _parse(["guid", "41", "100", sample], {"guid": "string"}, 3).frequent == []
+    assert [(v.value, v.count) for v in profile.frequent][:2] == [("~", 60), ("u1", 1)]
+    assert _parse(["account_ref", "41", "100", sample], {"account_ref": "string"}, 3).frequent == []
 
 
-def test_a_placeholder_out_of_the_sample_is_found_among_the_frequent_values():
+@pytest.mark.parametrize("marker", ["-", "~", "#"])
+def test_a_placeholder_out_of_the_sample_is_found_among_the_frequent_values(marker):
+    """By what it is made of (no letter or digit), whatever symbol it is."""
     from knoria_core.analysis.profile import ColumnProfile, ValueCount, no_value_marker
 
-    ids = [ValueCount(value=f"2002{i:07}", count=1) for i in range(250)]
+    ids = [ValueCount(value=f"a{i:07}", count=1) for i in range(250)]
     column = ColumnProfile(
-        name="guid", type="string", non_null=5000, distinct=3053, values_complete=False,
-        values=ids, frequent=[ValueCount(value="_", count=1019), ids[0]],
+        name="account_ref", type="string", non_null=5000, distinct=3053, values_complete=False,
+        values=ids, frequent=[ValueCount(value=marker, count=1019), ids[0]],
     )  # fmt: skip
     assert no_value_marker(column.model_copy(update={"frequent": []})) is None
-    assert no_value_marker(column) == ValueCount(value="_", count=1019)
+    assert no_value_marker(column) == ValueCount(value=marker, count=1019)

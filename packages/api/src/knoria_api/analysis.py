@@ -527,7 +527,7 @@ class Pipeline:
         )
         # A family member reads the code sets keyed by its own scope value (code_sets.py).
         fresh = by_scope(fresh)
-        # Who a row is where its identifier holds its no-value marker by group (a game keyed
+        # Who a row is where its identifier holds its no-value marker by group (a group keyed
         # by another identifier), from what the scope values left (row_identity.py).
         left -= sum(s.scanned_bytes or 0 for s in scopes)
         fresh, identities = measure_row_identities(

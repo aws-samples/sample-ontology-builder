@@ -17,7 +17,18 @@ from knoria_core.knowledge.model import (
 )
 
 DAY = date(2026, 7, 29)
-COLUMNS = ["grp_id", "grp_nm", "cd", "cd_nm", "svc", "valid_from_dt", "end_dt", "reg_dt", "updated_dt", "dt"]
+COLUMNS = [
+    "set_id",
+    "set_nm",
+    "cd",
+    "cd_nm",
+    "scope",
+    "valid_from",
+    "valid_to",
+    "made_on",
+    "changed_on",
+    "dt",
+]
 COUNTRIES = ["KR", "JP", "US", "TW", "TH", "VN", "PH", "ID", "MY", "SG", "DE", "FR"]
 
 
@@ -39,8 +50,8 @@ def _row(group, name, code, service, start="0001-01-01", end="9999-12-31"):
 ROWS = [
     *[_row("G1", "상위 지역", c, "GAME_A") for c in COUNTRIES],
     *[_row("G1", "상위 지역", c, "GAME_B") for c in COUNTRIES[:4]],
-    *[_row("G2", "구간", str(n), "_") for n in range(1, 9)],  # short numbers: no set
-    _row("G3", "하나뿐", "X1", "_"),  # one code: no set
+    *[_row("G2", "구간", str(n), "-") for n in range(1, 9)],  # short numbers: no set
+    _row("G3", "하나뿐", "X1", "-"),  # one code: no set
 ]
 
 
@@ -83,11 +94,11 @@ def user_table(name: str, countries: list[str]) -> TableProfile:
 
 
 DOMAIN = CodeDomain(
-    id="meta.code_bas:grp_id=G1,svc=GAME_A",
+    id="meta.code_bas:set_id=G1,scope=GAME_A",
     table="meta.code_bas",
     code_column="cd",
     label_column="cd_nm",
-    conditions=[("grp_id", "G1"), ("svc", "GAME_A")],
+    conditions=[("set_id", "G1"), ("scope", "GAME_A")],
 )
 
 
@@ -100,15 +111,15 @@ def measured(**tables: list[str]):
 def test_a_dictionary_lists_named_sets_under_its_domains_key_each_valid_between_its_days():
     found = {s.id: s for s in measured()}
     assert sorted(found) == [
-        "meta.code_bas#grp_id=G1,svc=GAME_A",
-        "meta.code_bas#grp_id=G1,svc=GAME_B",
+        "meta.code_bas#set_id=G1,scope=GAME_A",
+        "meta.code_bas#set_id=G1,scope=GAME_B",
     ]
-    game_a = found["meta.code_bas#grp_id=G1,svc=GAME_A"]
+    game_a = found["meta.code_bas#set_id=G1,scope=GAME_A"]
     assert (game_a.name, game_a.codes, game_a.code_column) == ("상위 지역", sorted(COUNTRIES), "cd")
-    assert game_a.key == [("grp_id", "G1"), ("svc", "GAME_A")]
-    # Written and changed (reg_dt, updated_dt) is not when a code belongs; the partition key
+    assert game_a.key == [("set_id", "G1"), ("scope", "GAME_A")]
+    # Written and changed (made_on, changed_on) is not when a code belongs; the partition key
     # holds the load's day on every row, and says nothing of it either.
-    assert game_a.valid == ("valid_from_dt", "end_dt")
+    assert game_a.valid == ("valid_from", "valid_to")
 
 
 @pytest.mark.parametrize(
@@ -167,13 +178,13 @@ def test_a_family_member_reads_the_set_keyed_by_its_own_scope_value_and_others_r
         for s in by_scope(_knowing(sets, a_users="GAME_A", b_users="GAME_B")).code_sets
     }
     assert narrowed == {
-        "meta.code_bas#grp_id=G1,svc=GAME_A": ["dw.a_users.country_cd", "dw.all_pay.country_cd"],
-        "meta.code_bas#grp_id=G1,svc=GAME_B": ["dw.all_pay.country_cd", "dw.b_users.country_cd"],
+        "meta.code_bas#set_id=G1,scope=GAME_A": ["dw.a_users.country_cd", "dw.all_pay.country_cd"],
+        "meta.code_bas#set_id=G1,scope=GAME_B": ["dw.all_pay.country_cd", "dw.b_users.country_cd"],
     }
 
 
 def test_a_persons_detach_and_attach_outlive_a_reanalysis_measuring_otherwise():
-    game_a = "meta.code_bas#grp_id=G1,svc=GAME_A"
+    game_a = "meta.code_bas#set_id=G1,scope=GAME_A"
     knowing = _knowing(measured(a_users=COUNTRIES, b_users=COUNTRIES[:2]))
     edited = recorded(
         knowing,

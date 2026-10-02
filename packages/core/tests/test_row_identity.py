@@ -37,14 +37,14 @@ def column(name, marker=None, partition=False):
 SALES = TableKnowledge(
     id="dw.sales", source_id="s", database="dw", name="sales", role="event",
     columns=[
-        column("base_dt", partition=True), column("game"), column("user_id", marker="_"),
-        column("member_no"), column("amount"),
+        column("base_dt", partition=True), column("segment"), column("account_ref", marker="-"),
+        column("alt_ref"), column("amount"),
     ],
     temporal_partition_keys=["base_dt"], latest_partition={"base_dt": "2026-07-29"},
 )  # fmt: skip
 
 
-def profile(games=GAMES):
+def profile(segments=GAMES):
     def of(name, values):
         return ColumnProfile(
             name=name, type="string", non_null=100, distinct=len(values), values_complete=True,
@@ -54,7 +54,7 @@ def profile(games=GAMES):
     many = [f"m{i}" for i in range(40)]
     return TableProfile(
         database="dw", table="sales", status="profiled",
-        columns=[of("game", games), of("user_id", ["_", *many]), of("member_no", many)],
+        columns=[of("segment", segments), of("account_ref", ["-", *many]), of("alt_ref", many)],
     )  # fmt: skip
 
 
@@ -63,39 +63,45 @@ def knowing(*tables):
     from test_query_semantics import snapshot
 
     person = Concept(
-        name="user", label="유저", identifiers=["dw.sales.user_id", "dw.sales.member_no"]
+        name="account", label="계정", identifiers=["dw.sales.account_ref", "dw.sales.alt_ref"]
     )
     return snapshot(list(tables or [SALES])).model_copy(update={"concepts": [person]})
 
 
 def answer(rows):
-    """The query's answer: grouping, group, rows, marker rows, those with member_no."""
-    columns = ["grouping", "grp", "rows", "m:user_id", "f:user_id:member_no"]
+    """The query's answer: grouping, group, rows, marker rows, those with alt_ref."""
+    columns = ["grouping", "grp", "rows", "m:account_ref", "f:account_ref:alt_ref"]
     return QueryResult(columns, [[g, v, *map(str, n)] for g, v, *n in rows], 0)
 
 
 def test_one_query_counts_the_marker_by_every_few_valued_column_and_the_other_id_with_it():
     sql = row_identity_query(knowing(), SALES, profile())
     assert sql is not None and sql.count("UNION ALL") == 0  # one grouping column: game
-    assert 'count_if("user_id" = \'_\' AND "member_no" IS NOT NULL)' in sql
+    assert 'count_if("account_ref" = \'-\' AND "alt_ref" IS NOT NULL)' in sql
     assert "\"base_dt\" = '2026-07-29'" in sql
     # A column of few values is a group, never who a row is.
-    assert row_identity_query(knowing(), SALES, profile(games=[])) is None
+    assert row_identity_query(knowing(), SALES, profile(segments=[])) is None
 
 
 def test_the_marker_holding_a_group_with_the_other_id_filled_is_who_its_rows_are():
     groups, found = read_row_identities(
-        answer([("game", "A", 500, 0, 0), ("game", "B", 400, 400, 400), ("game", "C", 300, 1, 1)])
+        answer(
+            [
+                ("segment", "A", 500, 0, 0),
+                ("segment", "B", 400, 400, 400),
+                ("segment", "C", 300, 1, 1),
+            ]
+        )
     )
-    assert groups == {"user_id": {"game": ["B"]}}
+    assert groups == {"account_ref": {"segment": ["B"]}}
     assert found == [
-        RowIdentity(column="user_id", marker="", instead="member_no", groups={"game": ["B"]})
+        RowIdentity(column="account_ref", marker="", instead="alt_ref", groups={"segment": ["B"]})
     ]
     # The other id empty there too: the rows say no one, nothing is read instead.
-    _, none = read_row_identities(answer([("game", "B", 400, 400, 10)]))
+    _, none = read_row_identities(answer([("segment", "B", 400, 400, 10)]))
     assert none == []
     # A marker on a few rows of a group holds none.
-    held, _ = read_row_identities(answer([("game", "B", 400, 300, 300)]))
+    held, _ = read_row_identities(answer([("segment", "B", 400, 300, 300)]))
     assert held == {}
 
 
@@ -104,16 +110,18 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
 
     def within(cap):
         def query(sql):
-            return answer([("game", "A", 500, 0, 0), ("game", "B", 400, 400, 400)])
+            return answer([("segment", "A", 500, 0, 0), ("segment", "B", 400, 400, 400)])
 
         return query
 
     measured, reads = measure_row_identities(known, {SALES.id: profile()}, within, 10**9)
     [table] = measured.tables
-    assert row_identity_of(table, "user_id") == RowIdentity(
-        column="user_id", marker="_", instead="member_no", groups={"game": ["B"]}
+    assert row_identity_of(table, "account_ref") == RowIdentity(
+        column="account_ref", marker="-", instead="alt_ref", groups={"segment": ["B"]}
     )
-    assert next(c for c in table.columns if c.name == "user_id").no_value_groups == {"game": ["B"]}
+    assert next(c for c in table.columns if c.name == "account_ref").no_value_groups == {
+        "segment": ["B"]
+    }
     assert [r.outcome for r in reads] == ["measured"]
 
     def stopped(cap):
@@ -130,41 +138,42 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
 
 
 def test_a_person_adds_or_removes_who_a_row_is_and_a_reanalysis_keeps_it():
-    said = RowIdentityAdd(table="dw.sales", column="user_id", marker="0", instead="member_no")
+    said = RowIdentityAdd(table="dw.sales", column="account_ref", marker="0", instead="alt_ref")
     edited = recorded(knowing(), [said])
     fresh = knowing()  # measured nothing (a digit marker is not found)
     merged, skipped = replay(fresh.model_copy(update={"edits": edited.edits}))
     assert skipped == []
-    assert row_identity_of(merged.table("dw.sales"), "user_id") == RowIdentity(
-        column="user_id", marker="0", instead="member_no"
+    assert row_identity_of(merged.table("dw.sales"), "account_ref") == RowIdentity(
+        column="account_ref", marker="0", instead="alt_ref"
     )
-    removed = recorded(merged, [RowIdentityRemove(table="dw.sales", column="user_id")])
-    assert row_identity_of(removed.table("dw.sales"), "user_id") is None
+    removed = recorded(merged, [RowIdentityRemove(table="dw.sales", column="account_ref")])
+    assert row_identity_of(removed.table("dw.sales"), "account_ref") is None
     with pytest.raises(EditError):
-        recorded(knowing(), [said.model_copy(update={"instead": "user_id"})])
+        recorded(knowing(), [said.model_copy(update={"instead": "account_ref"})])
 
 
 def _sales_rows():
-    """Games A and B know a payer by user id; game C leaves it '_' and says the member."""
+    """Segments A and B know a subject by its account reference; segment C leaves that
+    '-' and says the other reference."""
     return {
         "dw.sales": [
             ("2026-07-29", "A", "u1", "m9", "10"), ("2026-07-29", "A", "u2", "m8", "10"),
             ("2026-07-29", "B", "u1", "m7", "10"),
-            ("2026-07-29", "C", "_", "m1", "10"), ("2026-07-29", "C", "_", "m2", "10"),
-            ("2026-07-29", "C", "_", "m2", "10"), ("2026-07-29", "C", "_", "u1", "10"),
+            ("2026-07-29", "C", "-", "m1", "10"), ("2026-07-29", "C", "-", "m2", "10"),
+            ("2026-07-29", "C", "-", "m2", "10"), ("2026-07-29", "C", "-", "u1", "10"),
         ]
     }  # fmt: skip
 
 
 def _known_with_identity():
     measured = RowIdentity(
-        column="user_id", marker="_", instead="member_no", groups={"game": ["C"]}
+        column="account_ref", marker="-", instead="alt_ref", groups={"segment": ["C"]}
     )
     return knowing(SALES.model_copy(update={"row_identities": [measured]}))
 
 
-@pytest.mark.parametrize("by_game", [False, True])
-def test_phase_one_counts_who_each_row_is_never_the_placeholder_as_one(by_game):
+@pytest.mark.parametrize("by_group", [False, True])
+def test_phase_one_counts_who_each_row_is_never_the_placeholder_as_one(by_group):
     from test_query_semantics import _ran, loaded
 
     from knoria_core.query.compiler import compile_spec
@@ -174,30 +183,35 @@ def test_phase_one_counts_who_each_row_is_never_the_placeholder_as_one(by_game):
         answerable=True,
         measures=[
             Measure(
-                table="dw.sales", column="user_id", aggregation="count_distinct", label="payers"
+                table="dw.sales",
+                column="account_ref",
+                aggregation="count_distinct",
+                label="subjects",
             )
         ],
-        dimensions=[Dimension(table="dw.sales", column="game", label="game")] if by_game else [],
+        dimensions=(
+            [Dimension(table="dw.sales", column="segment", label="segment")] if by_group else []
+        ),
     )  # fmt: skip
     known = _known_with_identity()
     rows = {tuple(r) for r in _ran(loaded(known, _sales_rows()), compile_spec(known, spec).sql)}
-    # A: u1, u2; B: u1; C: m1, m2, and member u1 (another key space than user u1).
-    assert rows == ({("A", 2), ("B", 1), ("C", 3)} if by_game else {(5,)})
+    # A: u1, u2; B: u1; C: m1, m2, and other u1 (another key space than user u1).
+    assert rows == ({("A", 2), ("B", 1), ("C", 3)} if by_group else {(5,)})
     plain = knowing()
     rows = {tuple(r) for r in _ran(loaded(plain, _sales_rows()), compile_spec(plain, spec).sql)}
-    assert rows == ({("A", 2), ("B", 1), ("C", 1)} if by_game else {(3,)})  # '_' as one
+    assert rows == ({("A", 2), ("B", 1), ("C", 1)} if by_group else {(3,)})  # '-' as one
 
 
 def test_a_published_metric_s_sql_counts_who_each_row_is():
     from knoria_core.knowledge.model import MetricKnowledge
     from knoria_core.knowledge.sql import metric_sql
 
-    payers = MetricKnowledge(
-        id="dw.sales.payers", name="payers", label="결제 유저 수", table="dw.sales",
-        aggregation="count_distinct", target_column="user_id", time_column=None,
+    subjects = MetricKnowledge(
+        id="dw.sales.subjects", name="subjects", label="대상 수", table="dw.sales",
+        aggregation="count_distinct", target_column="account_ref", time_column=None,
     )  # fmt: skip
-    sql = metric_sql(_known_with_identity(), payers)
-    assert "CASE WHEN user_id = '_' THEN 'member_no|'" in sql.replace('"', "")
+    sql = metric_sql(_known_with_identity(), subjects)
+    assert "CASE WHEN account_ref = '-' THEN 'alt_ref|'" in sql.replace('"', "")
 
 
 def _phase_one(spec, known):
@@ -214,27 +228,27 @@ def test_phase_one_breaks_down_and_counts_over_who_each_row_is():
     by_user = QuerySpec(
         answerable=True,
         measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="rows")],
-        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
     )
     assert _phase_one(by_user, _known_with_identity()) == {
-        ("u1", "user_id", 2), ("u2", "user_id", 1), ("m1", "member_no", 1),
-        ("m2", "member_no", 2), ("u1", "member_no", 1),
+        ("u1", "account_ref", 2), ("u2", "account_ref", 1), ("m1", "alt_ref", 1),
+        ("m2", "alt_ref", 2), ("u1", "alt_ref", 1),
     }  # fmt: skip
-    # A question over each payer's own figure: the payers are five, not three.
-    payers = QuerySpec(
+    # A question over each subject's own figure: the subjects are five, not three.
+    subjects = QuerySpec(
         answerable=True,
         over=InnerQuery(
             measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="n")],
-            dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+            dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
         ),
-        measures=[Measure(table="over", aggregation="count", label="payers")],
+        measures=[Measure(table="over", aggregation="count", label="subjects")],
     )
-    assert _phase_one(payers, _known_with_identity()) == {(5,)}
-    assert _phase_one(payers, knowing()) == {(3,)}
+    assert _phase_one(subjects, _known_with_identity()) == {(5,)}
+    assert _phase_one(subjects, knowing()) == {(3,)}
 
 
 def test_phase_one_ties_a_subject_s_rows_elsewhere_by_who_it_is():
-    """Payments by the payers who refunded: the member who refunded, not every row of the
+    """Rows by the subjects who returned: the other who returned, not every row of the
     placeholder."""
     from test_query_semantics import _ran, loaded
 
@@ -242,28 +256,28 @@ def test_phase_one_ties_a_subject_s_rows_elsewhere_by_who_it_is():
     from knoria_core.query.compiler import compile_spec
     from knoria_core.query.spec import Measure, QuerySpec, RowsIn
 
-    measured = RowIdentity(column="user_id", marker="_", instead="member_no")
-    refunds = SALES.model_copy(
-        update={"id": "dw.refunds", "name": "refunds", "row_identities": [measured]}
+    measured = RowIdentity(column="account_ref", marker="-", instead="alt_ref")
+    returns = SALES.model_copy(
+        update={"id": "dw.returns", "name": "returns", "row_identities": [measured]}
     )
     shared = SharedAxis(
-        id="s", table="dw.sales", column="user_id", other_table="dw.refunds",
-        other_column="user_id", shared=3, overlap=1.0,
+        id="s", table="dw.sales", column="account_ref", other_table="dw.returns",
+        other_column="account_ref", shared=3, overlap=1.0,
     )  # fmt: skip
-    rows = {**_sales_rows(), "dw.refunds": [("2026-07-29", "C", "_", "m2", "5")]}
+    rows = {**_sales_rows(), "dw.returns": [("2026-07-29", "C", "-", "m2", "5")]}
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="rows")],
-        rows_in=[RowsIn(table="dw.refunds")],
+        rows_in=[RowsIn(table="dw.returns")],
     )
 
-    def asked(sales, refund):
-        known = knowing(sales, refund).model_copy(update={"shared_domains": [shared]})
+    def asked(sales, other):
+        known = knowing(sales, other).model_copy(update={"shared_domains": [shared]})
         return {tuple(r) for r in _ran(loaded(known, rows), compile_spec(known, spec).sql)}
 
     with_identity = _known_with_identity().table("dw.sales")
-    assert asked(with_identity, refunds) == {(2,)}  # member m2's two payments
-    plain = refunds.model_copy(update={"row_identities": []})
+    assert asked(with_identity, returns) == {(2,)}  # other m2's two rows
+    plain = returns.model_copy(update={"row_identities": []})
     assert asked(SALES, plain) == {(4,)}  # every placeholder row, one "subject"
 
 
@@ -283,64 +297,65 @@ def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
     from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
 
     known = _known_with_identity()
-    count = Measure(table="dw.sales", column="user_id", aggregation="count_distinct", label="p")
-    by_game = QuerySpec(
+    count = Measure(table="dw.sales", column="account_ref", aggregation="count_distinct", label="p")
+    by_group = QuerySpec(
         answerable=True, measures=[count],
-        dimensions=[Dimension(table="dw.sales", column="game", label="game")],
+        dimensions=[Dimension(table="dw.sales", column="segment", label="segment")],
     )  # fmt: skip
-    assert _planned(by_game, known) == {("A", 2), ("B", 1), ("C", 3)}
-    assert _planned(by_game, knowing()) == {("A", 2), ("B", 1), ("C", 1)}
+    assert _planned(by_group, known) == {("A", 2), ("B", 1), ("C", 3)}
+    assert _planned(by_group, knowing()) == {("A", 2), ("B", 1), ("C", 1)}
     rows = Measure(table="dw.sales", column="amount", aggregation="count", label="rows")
     by_user = QuerySpec(
         answerable=True, measures=[rows],
-        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
     )  # fmt: skip
     assert _planned(by_user, known) == {
-        ("u1", "user_id", 2), ("u2", "user_id", 1), ("m1", "member_no", 1),
-        ("m2", "member_no", 2), ("u1", "member_no", 1),
+        ("u1", "account_ref", 2), ("u2", "account_ref", 1), ("m1", "alt_ref", 1),
+        ("m2", "alt_ref", 2), ("u1", "alt_ref", 1),
     }  # fmt: skip
-    payers = QuerySpec(
+    subjects = QuerySpec(
         answerable=True,
         over=InnerQuery(
-            measures=[rows], dimensions=[Dimension(table="dw.sales", column="user_id", label="w")]
+            measures=[rows],
+            dimensions=[Dimension(table="dw.sales", column="account_ref", label="w")],
         ),
-        measures=[Measure(table="over", aggregation="count", label="payers")],
+        measures=[Measure(table="over", aggregation="count", label="subjects")],
     )  # fmt: skip
-    assert _planned(payers, known) == {(5,)}
+    assert _planned(subjects, known) == {(5,)}
 
 
 def test_the_direct_catalog_says_who_a_column_s_rows_are_and_how_to_count_them():
     from knoria_core.query.direct import SYSTEM, catalog
 
     [table] = [t for t in catalog(_known_with_identity())["tables"] if t["table"] == "dw.sales"]
-    [user] = [c for c in table["columns"] if c["name"] == "user_id"]
-    assert user["who"] == "user_id, or member_no where user_id = '_'"
+    [user] = [c for c in table["columns"] if c["name"] == "account_ref"]
+    assert user["who"] == "account_ref, or alt_ref where account_ref = '-'"
     assert "never the column alone" in SYSTEM
 
 
 def _people():
-    """Payments and refunds, each N:1 to a user master keyed by the user id, each knowing
-    the member number where the user id is the placeholder."""
+    """Rows and returns, each N:1 to a user master keyed by the account reference, each knowing
+    the other reference where the account reference is the placeholder."""
     from test_query_semantics import join, table
 
     from knoria_core.knowledge.model import ColumnKnowledge as Col
 
     users = table(
-        "dw.users", [Col(name="user_id", type="string", role="identifier")],
-        role="dimension", key_columns=["user_id"], key_verified=True,
+        "dw.users", [Col(name="account_ref", type="string", role="identifier")],
+        role="dimension", key_columns=["account_ref"], key_verified=True,
     )  # fmt: skip
-    measured = RowIdentity(column="user_id", marker="_", instead="member_no")
+    measured = RowIdentity(column="account_ref", marker="-", instead="alt_ref")
     sales = SALES.model_copy(update={"row_identities": [measured]})
-    refunds = sales.model_copy(update={"id": "dw.refunds", "name": "refunds"})
+    returns = sales.model_copy(update={"id": "dw.returns", "name": "returns"})
     joins = [
-        join("dw.sales", "dw.users", ("user_id", "user_id")),
-        join("dw.refunds", "dw.users", ("user_id", "user_id")),
+        join("dw.sales", "dw.users", ("account_ref", "account_ref")),
+        join("dw.returns", "dw.users", ("account_ref", "account_ref")),
     ]
-    return knowing(sales, refunds, users).model_copy(update={"joins": joins})
+    return knowing(sales, returns, users).model_copy(update={"joins": joins})
 
 
 @pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_payments_of_the_payers_who_refunded_tie_by_who_each_row_is(compiler):
+def test_rows_of_the_subjects_who_returned_tie_by_who_each_row_is(compiler):
     from test_query_semantics import _ran, loaded
 
     from knoria_core.query.compiler import compile_spec
@@ -348,21 +363,21 @@ def test_payments_of_the_payers_who_refunded_tie_by_who_each_row_is(compiler):
 
     rows = {
         **_sales_rows(),
-        "dw.refunds": [("2026-07-29", "C", "_", "m2", "5")],
-        "dw.users": [("u1",), ("u2",), ("_",)],
+        "dw.returns": [("2026-07-29", "C", "-", "m2", "5")],
+        "dw.users": [("u1",), ("u2",), ("-",)],
     }
     spec = QuerySpec(
         answerable=True,
         measures=[
             Measure(
                 table="dw.sales", aggregation="count", label="rows",
-                rows_in=[RowsIn(table="dw.refunds", within="ever")],
+                rows_in=[RowsIn(table="dw.returns", within="ever")],
             )
         ],
     )  # fmt: skip
     known = _people()
     if compiler == "plan":
-        assert _planned(spec, known, rows) == {(2,)}  # member m2's two payments
+        assert _planned(spec, known, rows) == {(2,)}  # other m2's two rows
     else:
         assert {tuple(r) for r in _ran(loaded(known, rows), compile_spec(known, spec).sql)} == {
             (2,)
@@ -371,7 +386,8 @@ def test_payments_of_the_payers_who_refunded_tie_by_who_each_row_is(compiler):
 
 @pytest.mark.parametrize("compiler", ["phase1", "plan"])
 def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed(compiler):
-    """I14: a user id of numbers whose marker a person said (-1), the member number text:
+    """I14: an account reference of numbers whose marker a person said (-1), the other
+    reference text:
     the shown value is text, the marker compared as a number, on DuckDB's types."""
     from test_query_semantics import _ran, loaded
 
@@ -383,10 +399,10 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
     numbered = SALES.model_copy(
         update={
             "columns": [
-                Col(name=c.name, type="bigint", role=c.role) if c.name == "user_id" else c
+                Col(name=c.name, type="bigint", role=c.role) if c.name == "account_ref" else c
                 for c in SALES.columns
             ],
-            "row_identities": [RowIdentity(column="user_id", marker="-1", instead="member_no")],
+            "row_identities": [RowIdentity(column="account_ref", marker="-1", instead="alt_ref")],
         }
     )
     known = knowing(numbered)
@@ -394,24 +410,24 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
         ("2026-07-29", "A", 7, "m9", "10"), ("2026-07-29", "C", -1, "m1", "10"),
         ("2026-07-29", "C", -1, "m1", "10"), ("2026-07-29", "C", -1, "7", "10"),
     ]}  # fmt: skip
-    count = Measure(table="dw.sales", column="user_id", aggregation="count_distinct", label="p")
+    count = Measure(table="dw.sales", column="account_ref", aggregation="count_distinct", label="p")
     rows_ = Measure(table="dw.sales", aggregation="count", label="rows")
     by_user = QuerySpec(
         answerable=True, measures=[rows_],
-        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
     )  # fmt: skip
     total = QuerySpec(answerable=True, measures=[count])
     if compiler == "plan":
         assert _planned(total, known, rows) == {(3,)}
         assert _planned(by_user, known, rows) == {
-            ("7", "user_id", 1),
-            ("m1", "member_no", 2),
-            ("7", "member_no", 1),
+            ("7", "account_ref", 1),
+            ("m1", "alt_ref", 2),
+            ("7", "alt_ref", 1),
         }
         return
     for spec, expected in (
         (total, {(3,)}),
-        (by_user, {("7", "user_id", 1), ("m1", "member_no", 2), ("7", "member_no", 1)}),
+        (by_user, {("7", "account_ref", 1), ("m1", "alt_ref", 2), ("7", "alt_ref", 1)}),
     ):
         compiled = compile_spec(known, spec)
         own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
@@ -421,27 +437,27 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
 
 @pytest.mark.parametrize("compiler", ["phase1", "plan"])
 def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_for(compiler):
-    """Met on the value alone, the payments' member m2 met the refunds' user m2 (another
+    """Met on the value alone, the rows' other m2 met the returns' user m2 (another
     person): the question is refused, on either compiler, never met so (79's review)."""
     from knoria_core.knowledge.model import SharedAxis
     from knoria_core.query.compiler import CompileError, compile_spec
     from knoria_core.query.plan import PlanRefusal
     from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
-    refunds = SALES.model_copy(update={"id": "dw.refunds", "name": "refunds"})
+    returns = SALES.model_copy(update={"id": "dw.returns", "name": "returns"})
     axis = SharedAxis(
-        id="a", table="dw.sales", column="user_id", other_table="dw.refunds",
-        other_column="user_id", shared=2, overlap=1.0,
+        id="a", table="dw.sales", column="account_ref", other_table="dw.returns",
+        other_column="account_ref", shared=2, overlap=1.0,
     )  # fmt: skip
     sales = _known_with_identity().table("dw.sales")
-    known = knowing(sales, refunds).model_copy(update={"shared_axes": [axis]})
+    known = knowing(sales, returns).model_copy(update={"shared_axes": [axis]})
     spec = QuerySpec(
         answerable=True,
         measures=[
             Measure(table="dw.sales", aggregation="count", label="paid"),
-            Measure(table="dw.refunds", aggregation="count", label="refunded"),
+            Measure(table="dw.returns", aggregation="count", label="returned"),
         ],
-        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
     )
     if compiler == "phase1":
         with pytest.raises(CompileError, match=r"meet\.row_identity"):
@@ -452,21 +468,21 @@ def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_
 
 
 def _named_people():
-    """A user master keyed by the user id with its name, which says the member number on
-    the rows of the games keyed so (its user id their placeholder)."""
+    """A user master keyed by the account reference with its name, which says the other reference on
+    the rows of the segments keyed so (its account reference their placeholder)."""
     from test_query_semantics import table
 
     from knoria_core.knowledge.model import ColumnKnowledge as Col
 
     people = table(
         "dw.people",
-        [Col(name=c, type="string", role="identifier") for c in ("user_id", "member_no", "nick")],
-        role="dimension", key_columns=["user_id", "member_no"], key_verified=True,
-        names={"user_id": "nick"},
-        row_identities=[RowIdentity(column="user_id", marker="_", instead="member_no")],
+        [Col(name=c, type="string", role="identifier") for c in ("account_ref", "alt_ref", "nick")],
+        role="dimension", key_columns=["account_ref", "alt_ref"], key_verified=True,
+        names={"account_ref": "nick"},
+        row_identities=[RowIdentity(column="account_ref", marker="-", instead="alt_ref")],
     )  # fmt: skip
     rows = {
-        "dw.people": [("u1", "x", "one"), ("u2", "y", "two"), ("_", "m1", "?"), ("_", "m2", "?")]
+        "dw.people": [("u1", "x", "one"), ("u2", "y", "two"), ("-", "m1", "?"), ("-", "m2", "?")]
     }
     return knowing(people), rows
 
@@ -486,7 +502,7 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler)
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="dw.people", aggregation="count", label="n")],
-        dimensions=[Dimension(table="dw.people", column="user_id", label="who")],
+        dimensions=[Dimension(table="dw.people", column="account_ref", label="who")],
     )
     if compiler == "plan":
         from datetime import date
@@ -498,10 +514,10 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler)
         compiled = compile_spec(known, spec)
         own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
         notes = [n.code for n in compiled.notes]
-    assert compiled.kind_columns == {"d0": "member_no"}
+    assert compiled.kind_columns == {"d0": "alt_ref"}
     assert {tuple(r) for r in own} == {
-        ("u1", "user_id", "one", 1), ("u2", "user_id", "two", 1),
-        ("m1", "member_no", None, 1), ("m2", "member_no", None, 1),
+        ("u1", "account_ref", "one", 1), ("u2", "account_ref", "two", 1),
+        ("m1", "alt_ref", None, 1), ("m2", "alt_ref", None, 1),
     }  # fmt: skip
     assert "groups.other_identifier" in notes
     assert _name_label("who") == "who 이름"
@@ -509,23 +525,24 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler)
 
 @pytest.mark.parametrize("compiler", ["phase1", "plan"])
 def test_the_first_of_each_group_is_ranked_within_who_the_group_is(compiler):
-    """A member number equal to a user id is another group: ranked apart (79's review)."""
+    """The other reference equal to an account reference is another group: ranked apart
+    (79's review)."""
     from knoria_core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
 
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="dw.sales", aggregation="count", label="rows")],
         dimensions=[
-            Dimension(table="dw.sales", column="user_id", label="who"),
-            Dimension(table="dw.sales", column="game", label="game"),
+            Dimension(table="dw.sales", column="account_ref", label="who"),
+            Dimension(table="dw.sales", column="segment", label="segment"),
         ],
         top_per_group=TopPerGroup(dimension=0, measure=0, n=1),
     )
     known = _known_with_identity()
     expected = {
-        ("u1", "user_id", "A", 1), ("u2", "user_id", "A", 1), ("m1", "member_no", "C", 1),
-        ("m2", "member_no", "C", 2), ("u1", "member_no", "C", 1),
+        ("u1", "account_ref", "A", 1), ("u2", "account_ref", "A", 1), ("m1", "alt_ref", "C", 1),
+        ("m2", "alt_ref", "C", 2), ("u1", "alt_ref", "C", 1),
     }  # fmt: skip
     got = _planned(spec, known) if compiler == "plan" else _phase_one(spec, known)
-    # u1 as a user id is one group (A or B, one kept), u1 as a member number another.
+    # u1 as an account reference is one group (A or B, one kept), u1 as another reference another.
     assert len(got) == 5 and {r[:2] for r in got} == {r[:2] for r in expected}
