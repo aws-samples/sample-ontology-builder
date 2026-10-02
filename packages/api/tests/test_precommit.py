@@ -55,6 +55,13 @@ def test_a_report_of_an_older_commit_or_of_another_request_does_not(tmp_path):
     assert "prompt changed (direct)" in said
 
 
+def test_a_partial_report_a_ceiling_stopped_does_not_silence_it(tmp_path):
+    tmp_path.mkdir(exist_ok=True)
+    stopped = {"head": "h1", "digests": {"direct": "d1"}, "partial": True}
+    (tmp_path / "stopped.json").write_text(json.dumps(stopped), encoding="utf-8")
+    assert "prompt changed (direct)" in precommit.warning_for({"direct": "d1"}, tmp_path, {"h1"})
+
+
 def test_no_changed_request_says_nothing(tmp_path):
     assert precommit.warning_for({}, tmp_path, set()) == ""
 
@@ -252,3 +259,80 @@ def test_a_commit_message_with_no_credit_line_passes_the_credit_check(tmp_path):
         encoding="utf-8",
     )
     assert precommit.attribution_problems(message) == []
+
+
+def _scratch_repo(tmp_path):
+    """A throwaway repository (never the shared one): two commits, the second made past
+    the hooks with a credit trailer and a listed name in a file."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("config", "core.hooksPath", "/dev/null")
+    (repo / "a.txt").write_text("one\n")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "first")
+    (repo / "a.txt").write_text("one\nacmeco here\n")
+    git("add", "a.txt")
+    git(
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "second\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    )
+    listed = tmp_path / "identifiers.txt"
+    listed.write_text("acmeco\n")
+    return repo, listed
+
+
+def test_a_range_finds_a_commit_made_past_the_hooks(tmp_path):
+    repo, listed = _scratch_repo(tmp_path)
+    found, read = precommit.range_problems("HEAD~1..HEAD", listed, root=repo)
+    assert read == 1
+    assert any("credits an authoring tool" in f for f in found)
+    assert any("a.txt:2: names a listed identifier" in f for f in found)
+    # The first commit alone is clean; with no list, only the credit is checked.
+    assert precommit.range_problems("HEAD~1", listed, root=repo) == ([], 1)
+    found, _ = precommit.range_problems("HEAD~1..HEAD", tmp_path / "none.txt", root=repo)
+    assert len(found) == 1 and "credits" in found[0]
+
+
+def test_a_merge_s_message_is_read_and_a_range_not_in_the_clone_is_an_error(tmp_path):
+    repo, listed = _scratch_repo(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("checkout", "-q", "-b", "side", "HEAD~1")
+    (repo / "b.txt").write_text("b\n")
+    git("add", "b.txt")
+    git("commit", "-q", "-m", "side")
+    git("checkout", "-q", "-")
+    git(
+        "merge",
+        "-q",
+        "--no-ff",
+        "side",
+        "-m",
+        "Merge side\n\nCo-Authored-By: Claude <x@anthropic.com>",
+    )
+    found, read = precommit.range_problems("HEAD~1..HEAD", listed, root=repo)
+    assert read == 2 and any("credits an authoring tool" in f for f in found)
+    with pytest.raises(precommit.RangeUnresolved):
+        precommit.range_problems("0" * 40 + "..HEAD", listed, root=repo)
+
+
+def test_a_change_to_what_the_api_types_are_made_from_has_them_checked():
+    """No test module imports the models the schema reads: a QuerySpec field reached main
+    with stale web types (2026-10-03)."""
+    assert precommit.api_types_due(["packages/core/src/knoria_core/query/spec.py"])
+    assert precommit.api_types_due(["packages/api/src/knoria_api/app.py"])
+    assert precommit.api_types_due(["packages/web/src/lib/api/schema.gen.ts"])
+    assert precommit.api_types_due(["scripts/api_types.py"])
+    assert not precommit.api_types_due(["packages/web/src/pages/Home.tsx", "docs/BRIEF.md"])

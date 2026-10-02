@@ -27,6 +27,9 @@ ci=$(gh run list --branch main --workflow ci --status completed --limit 1 \
   --json conclusion,headSha --jq '.[0].conclusion + " " + .[0].headSha')
 [ "${ci%% *}" = success ] || fail "main's last completed CI run is ${ci}: fix it forward first"
 
+# The branch's commits pass the hooks, whatever made them: refused before the merge.
+uv run python scripts/precommit.py --range "HEAD..$sha" || fail "a commit of $ref fails the hooks"
+
 before=$(git rev-parse HEAD)
 abort() { [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && git merge --abort; }
 trap 'abort' ERR
