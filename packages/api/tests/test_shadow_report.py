@@ -63,3 +63,27 @@ def test_a_shape_is_switched_after_enough_of_its_specs_and_no_crash_of_any_shape
     both = line(spec_hash="b", shapes=["over", "single"])
     _, ok = shadow_gate(shadow_entries([*planned[:2], both]), "single", 3)
     assert not ok
+
+
+def test_the_report_reads_lines_since_a_given_time(monkeypatch, capsys):
+    import knoria_ops
+
+    calls = {}
+
+    class Logs:
+        def get_paginator(self, _):
+            class Pages:
+                def paginate(self, **query):
+                    calls.update(query)
+                    return [{"events": [{"message": line()}]}]
+
+            return Pages()
+
+    monkeypatch.setattr(knoria_ops.boto3, "client", lambda name, **_: Logs())
+    monkeypatch.setattr(knoria_ops, "deployed_log_group", lambda _: "group")
+    monkeypatch.setattr(
+        sys, "argv", ["knoria_ops", "shadow-report", "--since", "2026-10-02T17:59:29+00:00"]
+    )
+    knoria_ops.main()
+    assert calls["startTime"] == 1790963969000
+    assert "single: 1 same SQL" in capsys.readouterr().out

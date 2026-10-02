@@ -4465,6 +4465,17 @@ export interface components {
             rows?: number | null;
             /** Partition Bytes */
             partition_bytes?: number | null;
+            /** Storage Format */
+            storage_format?: string | null;
+            /**
+             * Column Bytes
+             * @default {}
+             */
+            column_bytes: {
+                [key: string]: number;
+            };
+            /** Scan Floor */
+            scan_floor?: number | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */

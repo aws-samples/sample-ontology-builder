@@ -11037,6 +11037,36 @@
       ],
       "title": "Partition Bytes"
      },
+     "storage_format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Format"
+     },
+     "column_bytes": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Column Bytes",
+      "default": {}
+     },
+     "scan_floor": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scan Floor"
+     },
      "newest_date": {
       "anyOf": [
        {
