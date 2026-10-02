@@ -11,6 +11,7 @@ from datetime import date
 
 from sqlglot import exp
 
+from knoria_core.knowledge.row_identity import is_text, marker_literal, row_identity_of
 from knoria_core.knowledge.row_identity import who as row_who
 from knoria_core.query.plan.bound import BoundColumn, BoundJoin, BoundPredicate, OwnRule, ParentRule
 from knoria_core.query.plan.errors import PlanBug, Unsupported
@@ -449,6 +450,36 @@ def _presence(q: _Query, s: SemiJoin) -> exp.Expr:
     return exp.paren(kept)
 
 
+def who_shown(q: _Query, column: BoundColumn, part: str, output_type: str) -> exp.Expr:
+    """정의 표 id.per_group, shown: who the row is as the identifier's own value ("value")
+    and which identifier it is ("kind"), the two together a key (never one string)."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    assert found is not None
+    mine = q.ref(column)
+    other = q.ref(replace(column, name=found.instead))
+    text = is_text(column.table.knowledge, column.name)
+    marked = exp.EQ(this=mine.copy(), expression=marker_literal(found, text))
+    if part == "kind":
+        kind = exp.Case(
+            ifs=[exp.If(this=marked, true=string(found.instead))], default=string(column.name)
+        )
+        return cast(kind, output_type)
+    # Each side cast to the key's type (text where the two differ), the whole too (I14).
+    shown = exp.Case(
+        ifs=[exp.If(this=marked, true=cast(other, output_type))], default=cast(mine, output_type)
+    )
+    return cast(shown, output_type)
+
+
+def _unless(q: _Query, column: BoundColumn, value: exp.Expr) -> exp.Expr:
+    """A name of `column`'s identifier, empty on the rows another identifier says who."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    assert found is not None
+    text = is_text(column.table.knowledge, column.name)
+    marked = exp.EQ(this=q.ref(column), expression=marker_literal(found, text))
+    return exp.Case(ifs=[exp.If(this=marked, true=exp.Null())], default=value)
+
+
 def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
     if k.presence is not None:
         # Two groups: those whose subject has rows there and those without.
@@ -456,7 +487,11 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
             ifs=[exp.If(this=_found(q, k.presence), true=string("있음"))], default=string("없음")
         )
         return cast(split, output_type)
-    ref = q.ref(k.column) if k.bins or k.grain else who(q, k.column)
+    if k.who is not None:
+        return who_shown(q, k.column, k.who, output_type)
+    ref = q.ref(k.column)
+    if k.unless is not None:
+        return cast(_unless(q, k.unless, ref), output_type)
     if k.bins:
         return cast(_bins(ref, k.bins), output_type)
     value = bucket(k.grain, as_day(k.column, ref)) if k.grain else ref

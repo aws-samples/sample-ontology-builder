@@ -217,7 +217,8 @@ def test_phase_one_breaks_down_and_counts_over_who_each_row_is():
         dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
     )
     assert _phase_one(by_user, _known_with_identity()) == {
-        ("u1", 2), ("u2", 1), ("member_no|m1", 1), ("member_no|m2", 2), ("member_no|u1", 1),
+        ("u1", "user_id", 2), ("u2", "user_id", 1), ("m1", "member_no", 1),
+        ("m2", "member_no", 2), ("u1", "member_no", 1),
     }  # fmt: skip
     # A question over each payer's own figure: the payers are five, not three.
     payers = QuerySpec(
@@ -295,7 +296,8 @@ def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
         dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
     )  # fmt: skip
     assert _planned(by_user, known) == {
-        ("u1", 2), ("u2", 1), ("member_no|m1", 1), ("member_no|m2", 2), ("member_no|u1", 1),
+        ("u1", "user_id", 2), ("u2", "user_id", 1), ("m1", "member_no", 1),
+        ("m2", "member_no", 2), ("u1", "member_no", 1),
     }  # fmt: skip
     payers = QuerySpec(
         answerable=True,
@@ -314,3 +316,136 @@ def test_the_direct_catalog_says_who_a_column_s_rows_are_and_how_to_count_them()
     [user] = [c for c in table["columns"] if c["name"] == "user_id"]
     assert user["who"] == "user_id, or member_no where user_id = '_'"
     assert "never the column alone" in SYSTEM
+
+
+def _people():
+    """Payments and refunds, each N:1 to a user master keyed by the user id, each knowing
+    the member number where the user id is the placeholder."""
+    from test_query_semantics import join, table
+
+    from knoria_core.knowledge.model import ColumnKnowledge as Col
+
+    users = table(
+        "dw.users", [Col(name="user_id", type="string", role="identifier")],
+        role="dimension", key_columns=["user_id"], key_verified=True,
+    )  # fmt: skip
+    measured = RowIdentity(column="user_id", marker="_", instead="member_no")
+    sales = SALES.model_copy(update={"row_identities": [measured]})
+    refunds = sales.model_copy(update={"id": "dw.refunds", "name": "refunds"})
+    joins = [
+        join("dw.sales", "dw.users", ("user_id", "user_id")),
+        join("dw.refunds", "dw.users", ("user_id", "user_id")),
+    ]
+    return knowing(sales, refunds, users).model_copy(update={"joins": joins})
+
+
+@pytest.mark.parametrize("compiler", ["phase1", "plan"])
+def test_payments_of_the_payers_who_refunded_tie_by_who_each_row_is(compiler):
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+
+    rows = {
+        **_sales_rows(),
+        "dw.refunds": [("2026-07-29", "C", "_", "m2", "5")],
+        "dw.users": [("u1",), ("u2",), ("_",)],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.sales", aggregation="count", label="rows",
+                rows_in=[RowsIn(table="dw.refunds", within="ever")],
+            )
+        ],
+    )  # fmt: skip
+    known = _people()
+    if compiler == "plan":
+        assert _planned(spec, known, rows) == {(2,)}  # member m2's two payments
+    else:
+        assert {tuple(r) for r in _ran(loaded(known, rows), compile_spec(known, spec).sql)} == {
+            (2,)
+        }
+
+
+@pytest.mark.parametrize("compiler", ["phase1", "plan"])
+def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed(compiler):
+    """I14: a user id of numbers whose marker a person said (-1), the member number text:
+    the shown value is text, the marker compared as a number, on DuckDB's types."""
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.knowledge.model import ColumnKnowledge as Col
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.compiler.result import answer_rows
+    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+
+    numbered = SALES.model_copy(
+        update={
+            "columns": [
+                Col(name=c.name, type="bigint", role=c.role) if c.name == "user_id" else c
+                for c in SALES.columns
+            ],
+            "row_identities": [RowIdentity(column="user_id", marker="-1", instead="member_no")],
+        }
+    )
+    known = knowing(numbered)
+    rows = {"dw.sales": [
+        ("2026-07-29", "A", 7, "m9", "10"), ("2026-07-29", "C", -1, "m1", "10"),
+        ("2026-07-29", "C", -1, "m1", "10"), ("2026-07-29", "C", -1, "7", "10"),
+    ]}  # fmt: skip
+    count = Measure(table="dw.sales", column="user_id", aggregation="count_distinct", label="p")
+    rows_ = Measure(table="dw.sales", aggregation="count", label="rows")
+    by_user = QuerySpec(
+        answerable=True, measures=[rows_],
+        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+    )  # fmt: skip
+    total = QuerySpec(answerable=True, measures=[count])
+    if compiler == "plan":
+        assert _planned(total, known, rows) == {(3,)}
+        assert _planned(by_user, known, rows) == {
+            ("7", "user_id", 1),
+            ("m1", "member_no", 2),
+            ("7", "member_no", 1),
+        }
+        return
+    for spec, expected in (
+        (total, {(3,)}),
+        (by_user, {("7", "user_id", 1), ("m1", "member_no", 2), ("7", "member_no", 1)}),
+    ):
+        compiled = compile_spec(known, spec)
+        own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
+        said = {tuple(str(v) for v in r) for r in own}
+        assert said == {tuple(str(v) for v in r) for r in expected}
+
+
+@pytest.mark.parametrize("compiler", ["phase1", "plan"])
+def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_for(compiler):
+    """Met on the value alone, the payments' member m2 met the refunds' user m2 (another
+    person): the question is refused, on either compiler, never met so (79's review)."""
+    from knoria_core.knowledge.model import SharedAxis
+    from knoria_core.query.compiler import CompileError, compile_spec
+    from knoria_core.query.plan import PlanRefusal
+    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+
+    refunds = SALES.model_copy(update={"id": "dw.refunds", "name": "refunds"})
+    axis = SharedAxis(
+        id="a", table="dw.sales", column="user_id", other_table="dw.refunds",
+        other_column="user_id", shared=2, overlap=1.0,
+    )  # fmt: skip
+    sales = _known_with_identity().table("dw.sales")
+    known = knowing(sales, refunds).model_copy(update={"shared_axes": [axis]})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.sales", aggregation="count", label="paid"),
+            Measure(table="dw.refunds", aggregation="count", label="refunded"),
+        ],
+        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+    )
+    if compiler == "phase1":
+        with pytest.raises(CompileError, match=r"meet\.row_identity"):
+            compile_spec(known, spec)
+        return
+    with pytest.raises(PlanRefusal):
+        _planned(spec, known)

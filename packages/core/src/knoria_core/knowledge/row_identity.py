@@ -206,6 +206,12 @@ def row_identity_of(table: TableKnowledge, column: str) -> RowIdentity | None:
     return next((i for i in table.row_identities if i.column == column), None)
 
 
+def marker_literal(identity: RowIdentity, text: bool) -> exp.Expr:
+    """The marker as the column compares it: text, or a number in a numeric column (a
+    marker of digits a person said, '-1')."""
+    return exp.Literal.string(identity.marker) if text else exp.Literal.number(identity.marker)
+
+
 def person_key(
     identity: RowIdentity, column: exp.Expr, instead: exp.Expr, *, text: bool = True
 ) -> exp.Expr:
@@ -218,7 +224,7 @@ def person_key(
     return exp.Case(
         ifs=[
             exp.If(
-                this=exp.EQ(this=column.copy(), expression=exp.Literal.string(identity.marker)),
+                this=exp.EQ(this=column.copy(), expression=marker_literal(identity, text)),
                 true=exp.DPipe(
                     this=exp.Literal.string(f"{identity.instead}|"),
                     expression=exp.cast(instead.copy(), "VARCHAR"),
@@ -237,6 +243,22 @@ def who(table: TableKnowledge, column: str, ref_of: Callable[[str], exp.Expr]) -
     found = row_identity_of(table, column)
     if found is None:
         return ref
+    return person_key(found, ref, ref_of(found.instead), text=is_text(table, column))
+
+
+def is_text(table: TableKnowledge, column: str) -> bool:
     kind = next((c.type for c in table.columns if c.name == column), "string").lower()
-    text = kind.startswith(("string", "varchar", "char"))
-    return person_key(found, ref, ref_of(found.instead), text=text)
+    return kind.startswith(("string", "varchar", "char"))
+
+
+def met_on_who(snapshot: KnowledgeSnapshot, dimensions: list) -> str | None:
+    """The first breakdown (a spec's Dimension) by an identifier its table knows another
+    for, as figures apart would be met on it: None when there is none. Met on its value
+    alone, a member number of one part would meet a user id of another (정의 표
+    id.per_group): such a question is refused, never met so."""
+    for d in dimensions:
+        if d.column and not d.time_grain and not d.bins and d.rows_in is None:
+            table = next((t for t in snapshot.tables if t.id == d.table), None)
+            if table is not None and row_identity_of(table, d.column) is not None:
+                return f"{d.table}.{d.column}"
+    return None
