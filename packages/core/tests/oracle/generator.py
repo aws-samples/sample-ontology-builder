@@ -19,6 +19,7 @@ from typing import Any, TypeVar
 
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import (
+    CodeSet,
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -1002,6 +1003,82 @@ def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
         dimensions=[Dimension(table="over", column="m0", label="첫 플랫폼")],
     )
     return Example(w, spec, feats)
+
+
+CODES = "o.codes"
+# The column a set is of, the table counted, and the codes its values are.
+CODE_SET_ON = [
+    (PAY, "platform", PAY, ["aos", "ios"]),
+    (DAILY, "grade", DAILY, ["VIP", "STD"]),
+    (PLAYERS, "country", PAY, ["KR", "JP"]),
+]
+
+
+def code_set_example(c: Chooser, w: World | None = None) -> Example:
+    """A question kept to the rows whose code is (is not) in a set a dictionary lists, on
+    the row's own day (정의 표 cond.code_set): a member for part of the period, another
+    from mid-period, a dictionary row its rule leaves out, an older partition saying
+    otherwise. Drawn apart, so the numbered examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"cond.code_set"}
+    table, column, counted, codes = c.pick(CODE_SET_ON)
+    newest, older = "2026-07-31", "2026-07-30"
+    rule = c.chance(0.5)
+    rows = []
+    for code in codes:
+        start, end = c.pick(
+            [
+                ("0001-01-01", "9999-12-31"),
+                ("0001-01-01", "2026-07-05"),
+                ("2026-07-06", "9999-12-31"),
+                ("2026-07-15", "2026-07-31"),
+            ]
+        )
+        use = c.pick(["Y", "Y", "N"]) if rule else "Y"
+        rows.append(("G1", code, use, start, end, newest))
+        rows.append(("G1", code, "Y", "0001-01-01", "9999-12-31", older))
+    rows.append(("G2", codes[0], "Y", "0001-01-01", "9999-12-31", newest))
+    dictionary = _table(
+        CODES,
+        [
+            _col("grp", "string", "code"),
+            _col("cd", "string", "code"),
+            _col("use_yn", "string", "code", excludes_rows_when="N" if rule else None),
+            _col("valid_from_dt", "string", "time"),
+            _col("end_dt", "string", "time"),
+            _col("dt", "string", "time", partition_key=True),
+        ],
+        role="dimension",
+        temporal_partition_keys=["dt"],
+        latest_partition={"dt": newest},
+    )
+    code_set = CodeSet(
+        id=f"{CODES}#grp=G1",
+        name="묶음",
+        table=CODES,
+        code_column="cd",
+        key=[("grp", "G1")],
+        valid=("valid_from_dt", "end_dt"),
+        codes=sorted(codes),
+        columns=[f"{table}.{column}"],
+    )
+    snapshot = w.snapshot.model_copy(
+        update={"tables": [*w.snapshot.tables, dictionary], "code_sets": [code_set]}
+    )
+    world_ = World(**{**w.__dict__, "snapshot": snapshot, "rows": {**w.rows, CODES: rows}})
+    condition = Condition(
+        table=table, column=column, op=c.pick(["in", "not in"]), code_set=code_set.id
+    )
+    if counted == DAILY:
+        measure = Measure(table=DAILY, aggregation="count", label="행")
+    else:
+        measure = _measure(c, world_, counted, feats, allow_rows_in=False)
+    spec: dict[str, Any] = {"measures": [measure], "filters": [condition]}
+    if c.chance(0.5):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.4):
+        spec["dimensions"] = [Dimension(table=table, column=column, label="코드")]
+    return Example(world_, QuerySpec(answerable=True, **spec), feats)
 
 
 SHAPES = ("bins", "first_last", "between", "window", "shift")

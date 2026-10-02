@@ -76,6 +76,16 @@ _KO = {
     "filter.empty_list": "조건 {column} {op}에 값이 없습니다(빈 목록). 값을 하나 이상 주세요.",
     "filter.one_value": "조건 {column} {op}에는 값을 하나만 씁니다.",
     "filter.no_value": "조건 {column} {op}에 값이 없습니다.",
+    "filter.code_set_unknown": "없는 코드 묶음 {code_set}입니다.",
+    "filter.code_set_op": (
+        "코드 묶음 조건 {column}에는 in(묶음에 드는 것)이나 not in(들지 않는 것)만 쓰고 "
+        "값은 비웁니다: {op}."
+    ),
+    "filter.code_set_column": "코드 묶음 {code_set}은(는) {column}의 코드 묶음이 아닙니다.",
+    "filter.code_set_day": (
+        "코드 묶음 {code_set}에 드는지는 날마다 다른데, {table}의 행에는 그 날이 없고 "
+        "사전의 최신 날짜도 알 수 없습니다."
+    ),
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
     "filter.value_type": "조건 값 {value!r}이(가) {column}의 타입({type})에 맞지 않습니다.",
     "filter.value_unchecked": VALUE_UNCHECKED,

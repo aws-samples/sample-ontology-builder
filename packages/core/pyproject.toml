@@ -38,6 +38,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_plan_adapter.py",
     "tests/test_plan_cardinality.py",
     "tests/test_plan_check.py",
+    "tests/test_plan_code_set.py",
     "tests/test_plan_compile.py",
     "tests/test_plan_cost.py",
     "tests/test_plan_derived.py",

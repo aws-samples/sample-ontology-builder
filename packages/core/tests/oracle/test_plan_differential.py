@@ -22,6 +22,7 @@ from oracle.engine import differ
 from oracle.generator import (
     SHAPES,
     RandomChooser,
+    code_set_example,
     first_value_over_example,
     over_example,
     ranged_example,
@@ -97,6 +98,22 @@ def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
             wrong.append((i, out.kind, out.detail[:200]))
     print("rows_in ranges:", dict(kinds))
     assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def test_a_condition_on_a_code_set_answers_as_the_interpreter_counts():
+    """정의 표 cond.code_set, on the plan compiler alone (phase 1 refuses it: plan_only)."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 5)
+    for i in range(n):
+        ex = code_set_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("code sets:", dict(kinds))
+    assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]
 
 

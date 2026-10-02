@@ -42,6 +42,7 @@ from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
     BoundBetween,
+    BoundCodeSet,
     BoundColumn,
     BoundCompare,
     BoundDerived,
@@ -398,7 +399,55 @@ def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPred
 
 
 def _condition(snapshot: KnowledgeSnapshot, counted: str, c: Condition) -> BoundPredicate:
-    return predicate(_reached(snapshot, counted, c.table, c.column), c.op, c.value)
+    column = _reached(snapshot, counted, c.table, c.column)
+    if c.code_set is not None:
+        return _in_code_set(snapshot, counted, column, c)
+    return predicate(column, c.op, c.value)
+
+
+def _in_code_set(
+    snapshot: KnowledgeSnapshot, counted: str, column: BoundColumn, c: Condition
+) -> BoundPredicate:
+    """The column's code in the code set (not in it), a member on the counted row's own
+    day (정의 표 cond.code_set): its dated partition's (a snapshot's day), else its one
+    time column's (an event's), else the dictionary's newest."""
+    found = next((s for s in snapshot.code_sets if s.id == c.code_set), None)
+    if found is None:
+        raise ResolveError("filter.code_set_unknown", code_set=c.code_set)
+    if c.op not in ("in", "not in") or c.value not in ("", []):
+        raise ResolveError("filter.code_set_op", column=column.name, op=c.op)
+    if f"{c.table}.{c.column}" not in found.columns:
+        raise ResolveError(
+            "filter.code_set_column", code_set=found.name, column=f"{c.table}.{c.column}"
+        )
+    dictionary = _table(snapshot, found.table)
+    read = bound_table(dictionary)
+
+    def of(name: str) -> BoundColumn:
+        return bound_column(dictionary, name)
+
+    counted_table = _table(snapshot, counted)
+    times = [c.name for c in counted_table.columns if c.role == "time"]
+    day = next(iter(counted_table.temporal_partition_keys), None) or (
+        times[0] if len(times) == 1 else None
+    )
+    if found.valid is not None and day is None and read.newest is None:
+        raise ResolveError("filter.code_set_day", code_set=found.name, table=counted)
+    return BoundPredicate(
+        column,
+        c.op,
+        (),
+        BoundCodeSet(
+            id=found.id,
+            dictionary=read,
+            code=of(found.code_column),
+            key=tuple((of(k), v) for k, v in found.key),
+            newest=tuple((of(k), v) for k, v in read.latest),
+            rules=table_rules(snapshot, dictionary),
+            valid=(of(found.valid[0]), of(found.valid[1])) if found.valid else None,
+            day=bound_column(counted_table, day) if day else None,
+        ),
+    )
 
 
 # ======================================================================================

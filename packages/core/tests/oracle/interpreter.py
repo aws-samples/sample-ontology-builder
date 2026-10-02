@@ -178,6 +178,12 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
 # own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
 # or key is NULL is neither with nor without (D8).
+# D21 (정의 표 cond.code_set) A condition on a code set: the row's code is in the set when
+# the set's dictionary, at its newest partition, has a row under the set's key, kept by
+# its rules, of that code, whose valid days hold the counted row's own day: its dated
+# partition's, else its one time column's, else the dictionary's newest day. Not in the
+# set: no such row, a row of no code included (D2). Only `in` and `not in`, of no value,
+# on a column the set is of.
 # D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
 # these definitions (its rules, conditions and period: over.period, else the question's;
 # two different periods are refused), its rows a table of columns d0… (its dimensions)
@@ -606,6 +612,8 @@ def holds(
 
 
 def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
+    if cond.code_set is not None:
+        return in_code_set(data, table_id, row, cond)
     col = data.column(cond.table, cond.column)
     if cond.op in ("is null", "is not null"):
         literal: Any = None
@@ -617,6 +625,43 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bo
             raise Undefined("filter.value", "empty")
     value = data.value(table_id, row, cond.table, cond.column)
     return holds(cond.op, col, value, literal, data.readings)
+
+
+def in_code_set(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
+    """D21."""
+    found = next((s for s in data.snapshot.code_sets if s.id == cond.code_set), None)
+    if found is None:
+        raise Undefined("filter.code_set_unknown", str(cond.code_set))
+    if cond.op not in ("in", "not in") or cond.value not in ("", []):
+        raise Undefined("filter.code_set_op", cond.op)
+    if f"{cond.table}.{cond.column}" not in found.columns:
+        raise Undefined("filter.code_set_column", f"{cond.table}.{cond.column}")
+    code = data.value(table_id, row, cond.table, cond.column)
+    dictionary = data.table(found.table)
+    counted = data.table(table_id)
+    times = [c.name for c in counted.columns if c.role == "time"]
+    own = next(iter(counted.temporal_partition_keys), None) or (
+        times[0] if len(times) == 1 else None
+    )
+    newest = day(next(iter(dictionary.latest_partition.values()), None))
+    if found.valid is not None and own is None and newest is None:
+        raise Undefined("filter.code_set_day", found.id)
+    on = day(row[own]) if own else newest
+    member = False
+    for entry in data.rows[found.table]:
+        if any(str(entry[k]) != v for k, v in dictionary.latest_partition.items()):
+            continue
+        if any(entry[k] != v for k, v in found.key) or entry[found.code_column] != code:
+            continue
+        if code is None or not kept_by_rules(data, found.table, entry):
+            continue
+        if found.valid is not None:
+            first, last = (day(entry[c]) for c in found.valid)
+            if on is None or first is None or last is None or not first <= on <= last:
+                continue
+        member = True
+        break
+    return member if cond.op == "in" else not member
 
 
 # ======================================================================================
