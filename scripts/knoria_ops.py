@@ -68,7 +68,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -835,7 +835,6 @@ def main() -> None:
 
     if args.command == "ask":
         import uuid
-        from datetime import UTC, datetime
 
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.question_store import DynamoQuestionRepository, Question
@@ -1067,7 +1066,6 @@ def main() -> None:
     if args.command == "document":
         # Upload and analyze a document through the deployed state machine, as the API does.
         import uuid
-        from datetime import UTC, datetime
         from pathlib import Path
 
         from knoria_api.document_pipeline import StepFunctionsDocumentStarter
