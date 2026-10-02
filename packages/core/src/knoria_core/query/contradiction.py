@@ -17,6 +17,7 @@ import sqlglot
 from sqlglot import exp
 
 from knoria_core.knowledge.days import day_of
+from knoria_core.query.spec import Condition
 from knoria_core.sqltree import DIALECT
 
 
@@ -75,4 +76,47 @@ def contradiction(sql: str) -> str | None:
             for column, values in _equalities(condition).items():
                 if column in kept and not values <= kept[column] and len(kept[column]) == 1:
                     return column
+    return None
+
+
+SPEC_CODE = "spec.contradiction"
+
+
+def _asked_equal(conditions) -> dict[tuple[str, str], set[str]]:
+    """(table, column) -> the values `=` (or `in` of one value) requires it to equal."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for c in conditions:
+        listed = isinstance(c.value, list)
+        if c.op in ("=", "in") and (not listed or len(c.value) == 1):
+            if c.op == "in" and not listed:
+                continue
+            value = c.value[0] if listed else c.value
+            said = day_of(str(value))
+            found.setdefault((c.table, c.column), set()).add(
+                said.isoformat() if said else str(value)
+            )
+    return found
+
+
+def in_spec(snapshot, spec) -> str | None:
+    """The column a question requires to equal two values: by two of its conditions, or by
+    one of them and a figure's own (its conditions, or its metric's). No row meets it;
+    refused before either compiler writes SQL (the plan's I17 then holds of what it
+    writes itself)."""
+    asked = _asked_equal(spec.filters)
+    for (table, column), values in asked.items():
+        if len(values) > 1:
+            return f"{table}.{column}"
+    metrics = {m.id: m for m in snapshot.metrics}
+    for m in spec.measures:
+        own = list(m.filters)
+        metric = metrics.get(m.metric or "")
+        if metric is not None:
+            own += [
+                Condition(table=metric.table, column=f.column, op=f.op, value=f.value)
+                for f in metric.filters
+            ]
+        for key, values in _asked_equal(own).items():
+            if key in asked and not values <= asked[key]:
+                return f"{key[0]}.{key[1]}"
     return None

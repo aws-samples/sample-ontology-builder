@@ -33,10 +33,10 @@ from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
-from knoria_core.query.contradiction import contradiction
+from knoria_core.query.contradiction import contradiction, in_spec
+from knoria_core.query.key_days import KeyConditionRefused, as_period
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan_only import plan_only
-from knoria_core.query.snapshot_days import DayConditionRefused, as_period
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
 
@@ -50,10 +50,16 @@ def compile_spec(
     code with when they say it (code_values.py); none, only the knowledge does. A
     construct only the plan answers (plan_only.py) is refused, never read past."""
     try:
-        # A dated snapshot's day written as a condition is its period (snapshot_days).
+        # A dated partition key's day written as a condition is its period (key_days).
         spec = as_period(snapshot, spec)
-    except DayConditionRefused as error:
+    except KeyConditionRefused as error:
         raise CompileError(str(error)) from error
+    asked = in_spec(snapshot, spec)
+    if asked is not None:
+        raise CompileError(
+            f"[spec.contradiction] {asked}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다."
+            " 조건 하나로 적으세요."
+        )
     key = plan_only(spec)
     if key is not None:
         raise CompileError(
