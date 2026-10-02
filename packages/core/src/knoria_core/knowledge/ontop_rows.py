@@ -27,8 +27,8 @@ place of its relation before the SQL runs.
 import hashlib
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 
 import sqlglot
 from sqlglot import exp
@@ -39,6 +39,7 @@ from knoria_core.knowledge.sql import (
     PartitionRead,
     aligned_days,
     column_type,
+    coverage,
     day_format,
     exclusions,
     inherited_exclusion_conditions,
@@ -356,6 +357,8 @@ class Pin:
     ranges: tuple[tuple[str, str | None, str | None], ...] = ()
     note: str | None = None
     params: tuple[tuple[str, str], ...] = ()
+    # How far the data holds the days asked (knowledge/sql.py coverage), when not all.
+    covered: tuple[str, tuple[tuple[str, str], ...]] | None = None
 
 
 def _partition_value(table: TableKnowledge, key: str, day: date) -> str | None:
@@ -416,6 +419,10 @@ def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
     column = next((c for c, _, _ in asked.bounds if c == key), asked.bounds[0][0])
     low: date | None = None
     high: date | None = None
+    # The days asked, each bound read exactly (< 2026-08-01 asks up to 07-31): what the
+    # answer says of the data's coverage; the pin itself may be wider.
+    first: date | None = None
+    last: date | None = None
     for c, op, value in asked.bounds:
         if c != column:
             continue
@@ -424,14 +431,27 @@ def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
             return None
         if op in (">", ">=", "="):
             low = day if low is None else max(low, day)
+            exact = day + timedelta(days=1) if op == ">" else day
+            first = exact if first is None else max(first, exact)
         if op in ("<", "<=", "="):
             high = day if high is None else min(high, day)
+            exact = day - timedelta(days=1) if op == "<" else day
+            last = exact if last is None else min(last, exact)
     # An open end is the table's own end, as measured; not known, not pinned.
     low = low or _day(table.earliest_partition.get(key, ""))
     high = high or _day(table.latest_partition.get(key, ""))
     if low is None or high is None:
         return None
-    return _read_pin(table, key, partition_pin(table, key, [column], (low, high)))
+    pin = _read_pin(table, key, partition_pin(table, key, [column], (low, high)))
+    covered = (
+        coverage(first, last, _day(table.latest_partition.get(key, "")))
+        if first is not None and last is not None
+        else None
+    )
+    if covered is None:
+        return pin
+    code, values = covered
+    return replace(pin, covered=(code, tuple(values.items())))
 
 
 def _pinned(table: TableKnowledge, pin: Pin, alias: str) -> list[exp.Expression]:
@@ -536,6 +556,8 @@ def expand(
         view = rows_view(snapshot, table, read, names, newest=newest, pin=pin)
         if pin is not None and pin.note:
             said[(pin.note, pin.params)] = None
+        if pin is not None and pin.covered:
+            said[pin.covered] = None
         named = exp.TableAlias(this=exp.to_identifier(alias))
         relation.replace(exp.Subquery(this=view, alias=named))
         read_tables[table.id] = table
