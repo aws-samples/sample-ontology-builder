@@ -254,6 +254,20 @@ def table_cover(table: TableKnowledge) -> tuple[date | None, date | None]:
     return first, last
 
 
+def coverage(start: date, end: date, until: date | None) -> tuple[str, dict[str, str]] | None:
+    """What an answer over the days [start, end] says of the data's newest day `until`:
+    that it holds none of them yet (period.no_data), or only up to it
+    (period.covered_until); None when it holds every one, or its newest is not known.
+    The one rule the compiler's period and the Ontop path's pin both say it by."""
+    if until is None:
+        return None
+    if until < start:
+        return "period.no_data", {"newest": str(until), "start": str(start), "end": str(end)}
+    if until < end:
+        return "period.covered_until", {"start": str(start), "newest": str(until)}
+    return None
+
+
 def spine_range(tables: list[TableKnowledge], period: tuple[date, date] | None) -> SpineRange:
     """The one place a time-bucketed answer's calendar is bounded, for both compilers:
     the period on the date it is bucketed by, as asked; without one, what the tables'
