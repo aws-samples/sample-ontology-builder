@@ -27,6 +27,7 @@
     uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
     uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
+        [--since <iso>] [--gate <shape> --at-least 300]   # exit 1 when the gate is not met
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
 
@@ -65,7 +66,9 @@ import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -220,6 +223,34 @@ def shadow_summary(entries: list[dict[str, Any]]) -> list[str]:
     for key, n in sorted(missed.items(), key=lambda x: -x[1]):
         lines.append(f"  {key}: {n}")
     return lines
+
+
+def shadow_gate(entries: list[dict[str, Any]], shape: str, at_least: int) -> tuple[list[str], bool]:
+    """Whether the shadow says a shape may be switched (e5's precondition): at least
+    `at_least` specs the plan planned as the shape alone, and no spec of any shape the plan
+    crashed on (a PlanBug or another exception: its shape is not known, so none may stand).
+    Its refusal codes are listed, for the flip request to say."""
+    latest = {e["spec_hash"]: e for e in entries}
+    planned = sum(
+        1 for e in latest.values() if not e.get("plan_code") and e.get("shapes") == [shape]
+    )
+    crashed = Counter(
+        e.get("plan_error") or "?" for e in latest.values() if e.get("plan_code") == "plan.crash"
+    )
+    refused = Counter(
+        e["plan_code"]
+        for e in latest.values()
+        if e.get("plan_code") and e.get("plan_code") != "plan.crash"
+    )
+    ok = planned >= at_least and not crashed
+    lines = [
+        f"{shape}: {planned} specs planned as it alone (at least {at_least})",
+        f"crashed (PlanBug or other, any shape): {sum(crashed.values())}"
+        + "".join(f"; {k} {n}" for k, n in sorted(crashed.items())),
+        "refused: " + (", ".join(f"{k} {n}" for k, n in sorted(refused.items())) or "-"),
+        f"gate {shape}: " + ("met" if ok else "not met"),
+    ]
+    return lines, ok
 
 
 def replay_lines(report: dict[str, Any]) -> str:
@@ -474,6 +505,9 @@ def main() -> None:
     differ.add_argument("after", type=int)
     shadow = commands.add_parser("shadow-report")
     shadow.add_argument("--hours", type=float, default=24)
+    shadow.add_argument("--since", help="ISO time to read from (a release's deploy), not --hours")
+    shadow.add_argument("--gate", metavar="SHAPE", help="say whether SHAPE may be switched")
+    shadow.add_argument("--at-least", type=int, default=300, help="specs the gate needs")
     cost = commands.add_parser("cost")
     cost.add_argument("--days", type=int, default=7)
     index = commands.add_parser("index-pending")
@@ -537,13 +571,21 @@ def main() -> None:
         # The plan compiler beside phase 1 (KNORIA_PLAN_SHADOW): read only, digests and codes.
         logs = boto3.client("logs")
         group = deployed_log_group("AnalysisWorkerLogs")
-        since = int((time.time() - args.hours * 3600) * 1000)
+        if args.since:
+            since = int(datetime.fromisoformat(args.since).timestamp() * 1000)
+        else:
+            since = int((time.time() - args.hours * 3600) * 1000)
         raw: list[str] = []
         for page in logs.get_paginator("filter_log_events").paginate(
             logGroupName=group, startTime=since, filterPattern='"plan.shadow"'
         ):
             raw += [e["message"] for e in page["events"]]
-        print("\n".join(shadow_summary(shadow_entries(raw))))
+        entries = shadow_entries(raw)
+        print("\n".join(shadow_summary(entries)))
+        if args.gate:
+            gate_lines, ok = shadow_gate(entries, args.gate, args.at_least)
+            print("\n".join(gate_lines))
+            sys.exit(0 if ok else 1)
         return
 
     if args.command == "cost":
