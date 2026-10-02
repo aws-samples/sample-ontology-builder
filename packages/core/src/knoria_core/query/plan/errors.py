@@ -173,6 +173,8 @@ _KO = {
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
+    # A relative period not yet found on the calendar (query/relative_days.resolved).
+    "period.relative_unresolved": "상대 기간의 날짜를 아직 찾지 않았습니다.",
     # A dated partition key fixed by a condition no period can say (query/key_days).
     "period.key_condition": "{said}",
     # A question requiring one column to equal two values (query/contradiction.in_spec).
