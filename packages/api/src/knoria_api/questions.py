@@ -994,11 +994,16 @@ class QuestionRunner:
         return None
 
     def later(
-        self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None
+        self,
+        project_id: str,
+        scope: DataScope,
+        history: list[dict[str, str]] | None = None,
+        today: date | None = None,
     ) -> list[Path]:
         """The paths after the QuerySpec, each over the person's scope: Ontop where it is
-        deployed, then SQL the model writes."""
-        today = datetime.now(LOCAL_ZONE).date()
+        deployed, then SQL the model writes. `today`: the day relative dates count from
+        (an evaluation's run day); None: today where the users are."""
+        today = today or datetime.now(LOCAL_ZONE).date()
         run_sql = self.later_runner(project_id, scope)
 
         def shown(
@@ -1225,6 +1230,11 @@ _measurements_lock = threading.Lock()
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def today_here() -> date:
+    """Today where the users are, by the clock every question reads (`_now`)."""
+    return _now().astimezone(LOCAL_ZONE).date()
 
 
 def _due(entry: dict[str, Any] | None, version: int) -> bool:
