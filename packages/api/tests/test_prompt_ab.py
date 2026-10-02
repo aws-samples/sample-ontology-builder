@@ -569,3 +569,88 @@ def test_a_sparql_answer_sent_back_for_its_values_or_said_answerable_with_none_i
     )
     assert empty["empty"] == 1 and not empty.get("unparsed")
     assert "empty" in prompt_ab.BAD["sparql"] and "mismatched" in prompt_ab.BAD["sparql"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "expanding"),
+    [
+        # A window summing from the partition's first row: ordered (its default frame), or
+        # framed from UNBOUNDED PRECEDING.
+        ("SELECT m, SUM(s) OVER (ORDER BY m) FROM t", True),
+        ("SELECT m, SUM(s) OVER (ORDER BY m ROWS UNBOUNDED PRECEDING) FROM t", True),
+        (
+            "SELECT m, COUNT(*) OVER (ORDER BY m ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT"
+            " ROW) FROM t",
+            True,
+        ),
+        # Each row's total over the rows up to it: a correlated subquery, a self-join.
+        (
+            "SELECT a.m, SUM(a.s), (SELECT SUM(b.s) FROM t b WHERE b.m <= a.m) FROM t a"
+            " GROUP BY a.m",
+            True,
+        ),
+        ("SELECT a.m, SUM(b.s) FROM t a JOIN t b ON b.m <= a.m GROUP BY a.m", True),
+        # Per bucket alone, a window over the whole partition, a range of literals.
+        ("SELECT m, SUM(s) FROM t GROUP BY m", False),
+        ("SELECT m, SUM(s) OVER (PARTITION BY g) FROM t", False),
+        (
+            "SELECT m, SUM(s) OVER (ORDER BY m ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED"
+            " FOLLOWING) FROM t",
+            False,
+        ),
+        ("SELECT SUM(s) FROM t WHERE d <= DATE '2026-07-31'", False),
+    ],
+)
+def test_a_total_to_date_is_an_aggregate_over_an_expanding_range(sql, expanding):
+    assert prompt_ab.expanding_sql(sql) is expanding
+
+
+MONTH = "<urn:x:column/shop__orders/order_day>"
+AMOUNT = "<urn:x:column/shop__orders/amount>"
+PER_MONTH = (
+    f"SELECT ?m (SUM(?a) AS ?s) WHERE {{ ?r {MONTH} ?d . ?r {AMOUNT} ?a ."
+    " BIND(SUBSTR(STR(?d), 1, 7) AS ?m) } GROUP BY ?m"
+)
+TO_DATE = (
+    f"SELECT ?m (SUM(?c) AS ?cum) WHERE {{ {{ SELECT DISTINCT ?m WHERE {{ ?r {MONTH} ?d ."
+    f" BIND(SUBSTR(STR(?d), 1, 7) AS ?m) }} }} {{ SELECT ?m2 (SUM(?a) AS ?c) WHERE {{"
+    f" ?r2 {MONTH} ?d2 . ?r2 {AMOUNT} ?a . BIND(SUBSTR(STR(?d2), 1, 7) AS ?m2) }}"
+    " GROUP BY ?m2 } FILTER(?m2 <= ?m) } GROUP BY ?m"
+)
+
+
+def test_a_sparql_total_to_date_is_a_sum_joined_on_an_ordered_comparison():
+    assert prompt_ab.expanding_sparql(TO_DATE)
+    assert not prompt_ab.expanding_sparql(PER_MONTH)
+    assert not prompt_ab.expanding_sparql("SELECT nothing")
+
+
+def test_a_question_asking_a_total_to_date_answered_without_one_is_bad():
+    """A running total the query leaves out, a figure placeholder in its place, is a worse
+    answer the other counts do not see (rev_running, 2026-10-03: 3 to 13 of 30 first
+    answers summed each month alone)."""
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    running = next(c for c in inputs.questions if c["id"] == "running_month")
+    other = next(c for c in inputs.questions if c["id"] == "by_month")
+    monthly = "SELECT m, SUM(amount) FROM shop.orders GROUP BY m"
+    windowed = "SELECT m, SUM(SUM(amount)) OVER (ORDER BY m) FROM shop.orders GROUP BY m"
+
+    def direct(case, sql):
+        answer = _tool({"answerable": True, "sql": sql})
+        return prompt_ab.read_answer("direct", case, answer, inputs, "m")["cumulative_dropped"]
+
+    def sparql(case, query):
+        answer = _tool({"answerable": True, "sparql": query})
+        return prompt_ab.read_answer("sparql", case, answer, inputs, "m")["cumulative_dropped"]
+
+    assert (direct(running, monthly), direct(running, windowed), direct(other, monthly)) == (
+        1,
+        0,
+        0,
+    )
+    assert (sparql(running, PER_MONTH), sparql(running, TO_DATE), sparql(other, PER_MONTH)) == (
+        1,
+        0,
+        0,
+    )
+    assert all("cumulative_dropped" in prompt_ab.BAD[p] for p in ("direct", "sparql"))
