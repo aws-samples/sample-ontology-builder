@@ -509,3 +509,40 @@ def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():
         "intent", case, _tool({"answerable": False, "reason": "없음"}), inputs, "m"
     )
     assert (one["split"], one["refused"]) == (0, 1)
+
+
+def test_prompt_ab_asks_the_sparql_path_byte_for_byte_as_an_answer_asks_it():
+    """What prompt-ab measures is the request a question's Ontop path sends: the same
+    bytes for the same question and knowledge, so a measurement is never of another."""
+    import contextlib
+
+    from knoria_api.paths import sparql_path
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    for case in inputs.cases("sparql")[:3]:
+        measured = prompt_ab.request("sparql", case, inputs)
+        recorder = prompt_ab.Recorder()
+        run = sparql_path(
+            project_id="p",
+            client=recorder,
+            model_id="prompt-ab",
+            today=inputs.today,
+            translate=lambda *_: {"error": "not run"},
+            run_sql=lambda _: None,
+        )
+        with contextlib.suppress(Exception):
+            run(case["question"], inputs.snapshot)
+        assert recorder.calls, case["id"]
+        assert json.dumps(recorder.calls[0], sort_keys=True, ensure_ascii=False) == json.dumps(
+            measured, sort_keys=True, ensure_ascii=False
+        )
+
+
+def test_a_sparql_answer_sent_back_for_its_values_or_said_answerable_with_none_is_bad():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.cases("sparql")[0]
+    empty = prompt_ab.read_answer(
+        "sparql", case, _tool({"answerable": True, "sparql": ""}), inputs, "m"
+    )
+    assert empty["empty"] == 1 and not empty.get("unparsed")
+    assert "empty" in prompt_ab.BAD["sparql"] and "mismatched" in prompt_ab.BAD["sparql"]
