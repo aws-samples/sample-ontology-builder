@@ -48,6 +48,14 @@
   {
    "id": "explicit_period",
    "question": "6월 1일부터 7월 15일까지 결제 통화별 판매 수량"
+  },
+  {
+   "id": "running_month",
+   "question": "월별 매출과 누적 매출"
+  },
+  {
+   "id": "running_day",
+   "question": "7월 일별 주문 건수와 7월 1일부터의 누적 주문 건수"
   }
  ],
  "reviews": [

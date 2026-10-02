@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 
 from pydantic import BaseModel
 
-from knoria_api.questions import Pins, QuestionRunner, tables_read
+from knoria_api.questions import Pins, QuestionRunner, tables_read, today_here
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import goes_on
@@ -54,6 +54,8 @@ class EvalPart(BaseModel):
     key_alternatives: list[list[str]] = []
     gold_result: StoredResult | None = None
     gold_result_for: str = ""
+    # What the reviewer said of it (a part bound to another part's answer).
+    note: str = ""
 
 
 class EvalAlternative(BaseModel):
@@ -122,6 +124,22 @@ class EngineResult(BaseModel):
 Engine = Callable[[str, KnowledgeSnapshot], PathAnswer]
 
 
+class PartResult(BaseModel):
+    """One part a question was split in, as it was answered: what a part that missed
+    is read from."""
+
+    question: str
+    status: str
+    sql: str = ""
+    message: str = ""
+    answer_rows: int = 0
+    answer_digest: str = ""
+    answer_sample: list[list[str | None]] = []
+    # The gold part (its index in the case's parts) this answer was, by the comparison
+    # by type; None: none.
+    matched_part: int | None = None
+
+
 class CaseResult(BaseModel):
     id: str
     question: str
@@ -157,6 +175,11 @@ class CaseResult(BaseModel):
     # part's answer (each part once).
     parts_asked: list[str] = []
     parts_matched: int | None = None
+    # Each part as it was answered, in the order asked.
+    parts: list[PartResult] = []
+    # Split, its gold one question: wrong, and counted apart (the split path's false
+    # splits on real questions), not as a miss.
+    false_split: bool = False
     answer_rows: int = 0
     gold_sample: list[list[str | None]] = []
     answer_sample: list[list[str | None]] = []
@@ -191,6 +214,9 @@ class EvaluationReport(BaseModel):
     project_id: str
     knowledge_version: int
     started_at: datetime
+    # The day the run's cases were asked on (each case's own as_of before it); None: a
+    # report kept before the day was said.
+    today: date | None = None
     cases: list[CaseResult]
     # The paths it ran ("queryspec", then "ontop", "direct" as given): what its cascade is
     # the cascade of. Empty: kept before this was.
@@ -216,6 +242,11 @@ class EvaluationReport(BaseModel):
     def split(self) -> int:
         """The cases whose question was split in parts: no fall-through, no refusal."""
         return sum(c.status == "split" for c in self.cases)
+
+    @property
+    def false_splits(self) -> int:
+        """The cases split whose gold is one question."""
+        return sum(c.false_split for c in self.cases)
 
     @property
     def matched(self) -> int:
@@ -328,14 +359,22 @@ def evaluate(
     workers: int = 4,
     ontop: Engine | None = None,
     direct: Engine | None = None,
+    today: date | None = None,
 ) -> EvaluationReport:
     """Each path scored on its own, and the cascade from them: the QuerySpec's answer,
-    or when it passed the question on, the first later path that answered."""
+    or when it passed the question on, the first later path that answered.
+
+    `today`: the day every case is asked on unless it names its own (as_of); None: the
+    run's first day, where the users are. One day for the whole run, and said in the
+    report, so two runs compare only when they were asked on the same day."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
+    day = today or today_here()
     later = [p for p in (("ontop", ontop), ("direct", direct)) if p[1] is not None]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(lambda c: _case(runner, project_id, snapshot, c, later), cases))
+        results = list(
+            pool.map(lambda c: _case(runner, project_id, snapshot, c, later, day), cases)
+        )
     return EvaluationReport(
         project_id=project_id,
         knowledge_version=snapshot.version,
@@ -343,6 +382,7 @@ def evaluate(
         cases=results,
         paths=["queryspec", *(name for name, _ in later)],
         split_questions=runner.split_questions,
+        today=day,
     )
 
 
@@ -414,6 +454,7 @@ def _case(
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
     later: list[tuple[str, Engine]],
+    today: date | None = None,
 ) -> CaseResult:
     result = CaseResult(
         id=case.id,
@@ -424,7 +465,7 @@ def _case(
         match=False,
     )
     if case.parts:
-        return _compound(runner, project_id, snapshot, case, result)
+        return _compound(runner, project_id, snapshot, case, result, today)
     if not case.gold_sql.strip():
         return result.model_copy(update={"status": "no_gold"})
     result.gold_sql = case.gold_sql
@@ -459,7 +500,7 @@ def _case(
     rerun = rerun or any(r for *_, r in others)
     try:
         # Measured once, then read: what the report keeps is what the answer read.
-        pins = runner.pin(project_id, snapshot, case.as_of)
+        pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(project_id, case.question, snapshot, pins=pins)
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
@@ -530,6 +571,8 @@ def _case(
             "clarify_tables": asked,
             "clarify_correct": clarified(case, asked),
             "matched_alternative": which,
+            "parts_asked": answer.parts if answer.status == "split" else [],
+            "false_split": answer.status == "split",
         }
     )
 
@@ -574,6 +617,7 @@ def _compound(
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
     result: CaseResult,
+    today: date | None = None,
 ) -> CaseResult:
     """A compound case: its question asked; split, each part asked as the question it is
     (the same pins, not split again) and each gold read against the parts' answers, each
@@ -596,7 +640,7 @@ def _compound(
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
-        pins = runner.pin(project_id, snapshot, case.as_of)
+        pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(
             project_id, case.question, snapshot, pins=pins, split=runner.split_questions
         )
@@ -608,19 +652,33 @@ def _compound(
         ]
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
-    got = [
-        QueryResult(a.columns, a.rows, 0, types=tuple(a.column_types))
-        for a in asked
+    got = {
+        i: QueryResult(a.columns, a.rows, 0, types=tuple(a.column_types))
+        for i, a in enumerate(asked)
         if a.status == "answered"
-    ]
-    left, matched_v1, matched_v2 = list(range(len(got))), 0, 0
-    for part, gold in zip(case.parts, golds, strict=True):
+    }
+    left, matched_v1, which = list(got), 0, {}
+    for n, (part, gold) in enumerate(zip(case.parts, golds, strict=True)):
         judge = _judge(runner, project_id, snapshot, part.gold_sql, gold, part.key_alternatives)
         at = next((i for i in left if judge(got[i]).match), None)
         if at is not None:
             left.remove(at)
-            matched_v2 += 1
-        matched_v1 += any(same_result(gold, g) for g in got)
+            which[at] = n
+        matched_v1 += any(same_result(gold, g) for g in got.values())
+    matched_v2 = len(which)
+    parts = [
+        PartResult(
+            question=text,
+            status=a.status,
+            sql=a.sql,
+            message=a.message,
+            answer_rows=len(a.rows) if a.status == "answered" else 0,
+            answer_digest=result_digest(a.rows) if a.status == "answered" else "",
+            answer_sample=a.rows[:SAMPLE_ROWS] if a.status == "answered" else [],
+            matched_part=which.get(i),
+        )
+        for i, (text, a) in enumerate(zip(answer.parts, asked, strict=True))
+    ]
     whole = len(answer.parts) == len(case.parts)
     return result.model_copy(
         update={
@@ -630,6 +688,7 @@ def _compound(
             "match_v2": whole and matched_v2 == len(case.parts),
             "parts_asked": answer.parts,
             "parts_matched": matched_v2,
+            "parts": parts,
             "message": answer.message,
         }
     )
