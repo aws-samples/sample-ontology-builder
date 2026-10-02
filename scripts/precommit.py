@@ -287,7 +287,8 @@ def warning_for(changed: dict[str, str], reports: Path, commits: set[str]) -> st
             read = json.loads(report.read_text(encoding="utf-8"))
         except ValueError:
             continue
-        if isinstance(read, dict) and read.get("head") in commits:
+        # A run its cost ceiling stopped measured nothing (prompt_ab.partial).
+        if isinstance(read, dict) and read.get("head") in commits and not read.get("partial"):
             measured.update((read.get("digests") or {}).items())
     missing = [p for p, d in changed.items() if (p, d) not in measured]
     if not missing:
