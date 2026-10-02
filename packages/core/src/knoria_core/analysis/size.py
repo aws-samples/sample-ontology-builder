@@ -133,8 +133,8 @@ def _kind(error: Exception) -> str:
 
 
 # A columnar table's columns are measured on its newest SAMPLED partitions, each from the
-# footers of at most FILES of its files (the largest): the share of each column in those
-# files' bytes, times the partition's bytes (all its files', as `listed` counts them).
+# footers of at most FILES of its files (the largest): each column's share of the chunk
+# bytes read, times the table's partition_bytes.
 SAMPLED = 3
 FILES = 4
 # A footer past this is not read (a file of very many row groups or columns): the table is
@@ -174,20 +174,25 @@ def _footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
     return column_bytes(tail(length + TAIL)[:length])
 
 
-def _partition_columns(s3: Any, locations: list[str]) -> dict[str, int] | None:
-    """One partition's columns' compressed bytes, from the footers of its largest files
-    scaled to all of its files' bytes; None when it has no file."""
+def _partition_chunks(s3: Any, locations: list[str]) -> dict[str, int]:
+    """The compressed bytes of each column's chunks in a partition's largest files."""
     files = [f for location in locations for f in _files(s3, location)]
-    if not files:
-        return None
-    whole = sum(size for *_, size in files)
-    read = sorted(files, key=lambda f: -f[2])[:FILES]
     found: dict[str, int] = {}
-    for bucket, key, size in read:
+    for bucket, key, size in sorted(files, key=lambda f: -f[2])[:FILES]:
         for column, n in _footer(s3, bucket, key, size).items():
             found[column.lower()] = found.get(column.lower(), 0) + n
-    seen = sum(size for *_, size in read)
-    return {c: round(n * whole / seen) for c, n in found.items()}
+    return found
+
+
+def _apportioned(chunks: dict[str, int], whole: int) -> dict[str, int]:
+    """`whole` split by each column's share of `chunks`, in whole bytes summing to it: each
+    its share rounded down, the bytes left to the largest remainders."""
+    total = sum(chunks.values())
+    exact = {c: whole * n / total for c, n in sorted(chunks.items())}
+    split = {c: int(v) for c, v in exact.items()}
+    for c in sorted(exact, key=lambda c: split[c] - exact[c])[: whole - sum(split.values())]:
+        split[c] += 1
+    return split
 
 
 def column_bytes(
@@ -195,15 +200,29 @@ def column_bytes(
     table: Table,
     partitions: list[dict[str, Any]],
     pin: PartitionPin | None,
+    whole: int | None,
 ) -> tuple[dict[str, int], str]:
-    """Each column's compressed bytes in one partition of a Parquet table (as partition_bytes
-    counts one), the average over SAMPLED of its newest partitions, the newest itself left
-    out (it may be loading still); and when they are not measured, why, coded (another
-    format, a footer over the cap, the customer's role refusing the read: AccessDenied).
-    Unmeasured, the bytes of the whole partition are an upper bound. A footer's bytes are
-    neither kept, logged nor said: its statistics hold the data's values."""
+    """Each column's compressed bytes in one partition of a Parquet table: its share of the
+    chunk bytes in the footers of its SAMPLED newest partitions' largest files, times
+    `whole` (the table's partition_bytes). They sum to `whole`, to the byte. The share does
+    not depend on a partition being whole (a partition still loading has the same columns'
+    mix), so no partition is left out; any bias of recency is partition_bytes' alone, and
+    the one floor validated over answers covers both. Known biases: a file's overhead (its
+    footer, the pages' headers) is spread over the columns by their shares, overstating
+    each a little, the conservative way, where every file was read; where the largest
+    FILES were, the others may mix their columns otherwise, and a column's figure is off
+    its own chunks' by no more than those files' bytes, either way. partition_bytes,
+    averaged over the newest partitions with a newest one possibly partial, is biased low
+    (fewer refusals, the scan cap behind them), measured by that floor.
+
+    Not measured, why, coded: another format, no partition_bytes, no files, a footer over
+    the cap, the customer's role refusing the read (AccessDenied); then the whole
+    partition is the upper bound. A footer's bytes are neither kept, logged nor said: its
+    statistics hold the data's values."""
     if table.storage_format != "parquet":
         return {}, "column_bytes.not_columnar"
+    if whole is None:
+        return {}, "column_bytes.no_partition_bytes"
     try:
         s3 = session.client("s3")
         if pin is None or not pin.recent:
@@ -212,23 +231,21 @@ def column_bytes(
                 locations = [[table.location]]
         else:
             at = [k.name for k in table.partition_keys].index(pin.temporal_keys[0])
-            days = (pin.recent[:-1] if len(pin.recent) > 1 else pin.recent)[-SAMPLED:]
             locations = [
                 [
                     p.get("StorageDescriptor", {}).get("Location", "")
                     for p in partitions
                     if p["Values"][at] == day
                 ]
-                for day in days
+                for day in pin.recent[-SAMPLED:]
             ]
-        measured = [m for m in (_partition_columns(s3, ls) for ls in locations) if m is not None]
-        if not measured:
+        chunks: dict[str, int] = {}
+        for ls in locations:
+            for column, n in _partition_chunks(s3, ls).items():
+                chunks[column] = chunks.get(column, 0) + n
+        if not sum(chunks.values()):
             return {}, "column_bytes.no_files"
-        names = {c for m in measured for c in m}
-        found = {
-            c: round(sum(m.get(c, 0) for m in measured) / len(measured)) for c in sorted(names)
-        }
-        return found, ""
+        return _apportioned(chunks, whole), ""
     except Exception as error:
         # Coded, never the error's text: a footer's bytes may be in it.
         code = f"column_bytes.{_kind(error)}".replace(" ", "_")

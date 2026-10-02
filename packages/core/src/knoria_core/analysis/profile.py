@@ -90,11 +90,13 @@ class TableProfile(BaseModel):
     # The bytes of one partition, from metadata (analysis/size.py); None: not measured.
     partition_bytes: int | None = None
     # How its files are written, and each column's compressed bytes in one partition of a
-    # columnar one, read from sampled footers (analysis/size.column_bytes).
+    # columnar one: its share of sampled footers' chunks times partition_bytes, summing
+    # to them (analysis/size.column_bytes).
     storage_format: str | None = None
     column_bytes: dict[str, int] = {}
     # Why they are not measured, coded ("" when measured): column_bytes.not_columnar,
-    # column_bytes.AccessDenied (the customer's role refused the read), ...
+    # column_bytes.no_partition_bytes, column_bytes.AccessDenied (the customer's role
+    # refused the read), ...
     column_bytes_unmeasured: str = ""
     sample_percent: float = 100.0
     sample_rows: int = 0
@@ -401,7 +403,7 @@ def profile_table(
     result.partition_bytes = partition_bytes(session, table, partitions, result.partition)
     result.storage_format = table.storage_format or None
     result.column_bytes, result.column_bytes_unmeasured = column_bytes(
-        session, table, partitions, result.partition
+        session, table, partitions, result.partition, result.partition_bytes
     )
     where = partition_filter(table, result.partition)
     try:
