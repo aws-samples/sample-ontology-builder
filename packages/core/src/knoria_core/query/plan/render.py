@@ -494,7 +494,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     ),
                 )
         elif isinstance(n, Aggregate):
-            several = isinstance(days.get(table.id), Within | Each)
+            selected = days.get(table.id)
+            # Several of the snapshot's days added up: one day adds nothing up.
+            several = isinstance(selected, Each) or (
+                isinstance(selected, Within) and period is not None and period.start < period.end
+            )
             summed = any(m.measure.agg not in ("count", "count_distinct") for m in n.measures)
             if table.day_key and several and summed:
                 said.add(n, note("period.snapshot"))

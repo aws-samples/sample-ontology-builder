@@ -30,6 +30,7 @@ from oracle.generator import (
     over_example,
     ranged_example,
     shaped_example,
+    snapshot_day_example,
     targeted_example,
     two_subjects_example,
     typed_example,
@@ -403,6 +404,7 @@ DRAWS: list[tuple[str, Callable[[Chooser], Example]]] = [
     *(("typed", typed_example) for _ in range(20)),
     ("two_subjects", two_subjects_example),
     ("two_subjects", two_subjects_example),
+    ("snapshot_day", snapshot_day_example),
 ]
 
 

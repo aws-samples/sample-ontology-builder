@@ -929,7 +929,8 @@ class OneTable:
                 not in {"count", "count_distinct"}
                 for m in spec.measures
             )
-            if self._snapshot_key() and summed:
+            if self._snapshot_key() and summed and start < end:
+                # Added over several of the snapshot's days: one day adds nothing up.
                 self.notes.append(note("period.snapshot"))
             newest, earliest = newest_day(base), earliest_day(base)
             if newest and start > newest:
