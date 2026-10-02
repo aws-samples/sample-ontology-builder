@@ -16,12 +16,14 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
+from knoria_core.query.alike_tables import family_choice, family_gate
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
+from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
@@ -307,6 +309,19 @@ def _by_spec(
             said = plain(spec.reason)
             refused = result.model_copy(update={"status": "not_answerable", "message": said})
             return refused, _fell(kind, said, shape=spec.unsupported)
+        # A table one of a family (one per game) the question did not pick: the member it
+        # names, else the family's default, else asked back; never one picked silently.
+        spec, chosen = family_choice(snapshot, spec, question)
+        result.spec = spec
+        if chosen is not None:
+            asked = grounded_options(chosen, snapshot)
+            return result.model_copy(
+                update={
+                    "status": "needs_clarification",
+                    "clarification": asked,
+                    "message": asked.question,
+                }
+            ), None
         compiled, refused, shadow = _compiled(
             snapshot, spec, question, today, plan, sense_read=reading.read
         )
@@ -609,7 +624,55 @@ def _all_empty(rows: list[list[str | None]], measures: int) -> bool:
     return bool(measures) and all(all(v is None for v in row[-measures:]) for row in rows)
 
 
-def answer(
+def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer:
+    """The cascade's answer (_cascade, its options), held to the one gate every path's
+    answer passes: an answer read from one table of a family (one per game) that the
+    question did not pick, and that is not the family's default, is asked back instead,
+    whichever path gave it, the path's answer kept as a fall-through; one read from the
+    default says so. The QuerySpec path decided it before compiling (family_choice): for
+    its answers this is the backstop."""
+    given = _cascade(question, snapshot, **options)
+    if given.status != "answered" or not given.sql:
+        return given
+    if given.read is not None:
+        tables = {t.id for t in given.read.tables}
+    else:
+        try:
+            tables = read_only_tables(given.sql)
+        except NotReadOnly:
+            tables = set()
+    used = given.spec.used_terms if given.spec else []
+    asked, said = family_gate(snapshot, question, tables, used)
+    if asked is not None:
+        asked = grounded_options(asked, snapshot)
+        unpicked = Fallthrough(
+            engine=given.engine,
+            kind="family.unpicked",
+            reason=f"질문이 고르지 않은 {asked.term}을(를) 읽었습니다.",
+            sql=given.sql,
+        )
+        return given.model_copy(
+            update={
+                "status": "needs_clarification",
+                "clarification": asked,
+                "message": asked.question,
+                "sql": "",
+                "sql_pretty": "",
+                "source": "",
+                "columns": [],
+                "column_types": [],
+                "rows": [],
+                "notes": [],
+                "read": None,
+                "fallthrough": [*given.fallthrough, unpicked],
+            }
+        )
+    if said is not None and said not in given.notes:
+        return given.model_copy(update={"notes": [*given.notes, said]})
+    return given
+
+
+def _cascade(
     question: str,
     snapshot: KnowledgeSnapshot,
     *,

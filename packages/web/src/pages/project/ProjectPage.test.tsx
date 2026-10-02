@@ -168,15 +168,18 @@ test('a read that fails or never answers does not hold the page: it comes in aft
   renderPage([source]);
   const said = () =>
     screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중');
-  // The project read, its other reads in: only the failing and the hanging hold it.
-  await waitUntil(() =>
-    expect(screen.getByRole('button', { name: '소스 보기' })).toBeInTheDocument(),
-  );
+  // The project read (its name on the question box), its other reads in: only the
+  // failing and the hanging hold it, and the wait's limit is running.
+  await waitUntil(() => expect(screen.getByText(project.name)).toBeInTheDocument());
   expect(said()).toHaveLength(1);
-  await act(async () => {
-    vi.advanceTimersByTime(4_100);
+  // Past the limit on the test's clock, not the machine's: each look moves it on, so a
+  // busy machine only takes longer to get there, never past the look.
+  await waitUntil(() => {
+    act(() => {
+      vi.advanceTimersByTime(4_100);
+    });
+    expect(said()).toHaveLength(0);
   });
-  await waitUntil(() => expect(said()).toHaveLength(0));
   expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).toBeNull();
 });
 

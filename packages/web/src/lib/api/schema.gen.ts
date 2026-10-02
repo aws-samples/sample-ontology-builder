@@ -4618,6 +4618,11 @@ export interface components {
              * @default []
              */
             synonyms: string[];
+            /**
+             * Default Scope
+             * @default false
+             */
+            default_scope: boolean;
             /** Source */
             source: string;
             /** Added By */
@@ -4672,6 +4677,8 @@ export interface components {
             refers?: components["schemas"]["TermRef"][] | null;
             /** Synonyms */
             synonyms?: string[] | null;
+            /** Default Scope */
+            default_scope?: boolean | null;
         };
         /**
          * Top
