@@ -501,6 +501,21 @@ def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(
     assert not any(r.get("invalid") for r in runs)
 
 
+def test_a_run_its_ceiling_stopped_keeps_its_answers_and_spend_as_partial_with_no_verdict():
+    """What a stopped run paid for is kept, marked partial: no verdict, no digests (it
+    never stands for a measurement of the requests)."""
+    report = {"head": "h1", "base": "h0", "digests": {"sparql": "s1"}, "paths": ["sparql"]}
+    runs = {
+        "base": {"runs": [{"case": "q", "run": 0}], "spent": 1.2},
+        "candidate": {"runs": [{"case": "q", "run": 0}, {"unasked": True}], "spent": 1.3},
+    }
+    kept = prompt_ab.partial(report, runs, 1, 2)
+    assert (kept["verdict"], kept["partial"], kept["unasked"]) == ("partial", True, 1)
+    assert "digests" not in kept and kept["head"] == "h1"
+    assert kept["spent"] == {"base": 1.2, "candidate": 1.3}
+    assert kept["answers"]["candidate"][1] == {"unasked": True}
+
+
 def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatch):
     usage = {"inputTokens": 1000, "cacheWriteInputTokens": 2000, "outputTokens": 100}
     answer = _tool({"answerable": False, "reason": "모름"}) | {"usage": usage}

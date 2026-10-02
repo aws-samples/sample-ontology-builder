@@ -1421,6 +1421,8 @@ def main() -> int:
                 f"prompt-ab: stopped at the cost ceiling (${args.max_usd:.2f}):"
                 f" {stopped} calls not made, no verdict"
             )
+            kept = write(partial(report, measured_runs, stopped, runs))
+            print(f"report (partial, no verdict): {kept.relative_to(ROOT)}")
             return 2
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
@@ -1459,6 +1461,22 @@ def main() -> int:
     )
     print(f"report: {written.relative_to(ROOT)}")
     return 1 if bad else 0
+
+
+def partial(
+    report: dict[str, Any], measured_runs: dict[str, Any], stopped: int, runs: int
+) -> dict[str, Any]:
+    """A run the ceiling stopped, kept for what it paid for: its answers and its spend,
+    marked partial with no verdict and no digests, so it never stands for a measurement
+    (the commit hook's warning reads digests) and its answers are read, never totalled."""
+    return {k: v for k, v in report.items() if k != "digests"} | {
+        "verdict": "partial",
+        "partial": True,
+        "unasked": stopped,
+        "runs_per_case": runs,
+        "spent": {side: measured_runs[side].get("spent") for side in measured_runs},
+        "answers": {side: measured_runs[side]["runs"] for side in measured_runs},
+    }
 
 
 def write(report: dict[str, Any]) -> Path:
