@@ -633,3 +633,18 @@ def test_a_candidate_is_compared_with_ontop_in_both_when_both_ran_it():
     }
     text = "\n".join(render(compared))
     assert "Ontop included" in text and "ontop      EX   1/2 ->   2/2  (+1)" in text
+
+
+def test_two_runs_asked_on_different_days_are_compared_only_when_the_operator_says_so():
+    from datetime import date
+
+    from knoria_api.comparison import compare_reports
+
+    cases = [_typed("a", (True, True), (False, False))]
+    active = _typed_report(1, cases).model_copy(update={"today": date(2026, 10, 2)})
+    candidate = _typed_report(2, cases).model_copy(update={"today": date(2026, 10, 3)})
+    with pytest.raises(ValueError, match="물은 날이 다릅니다"):
+        compare_reports(active, candidate)
+    assert compare_reports(active, candidate, other_days=True).candidate.version == 2
+    # Reports kept before the day was said compare as before.
+    assert compare_reports(_typed_report(1, cases), _typed_report(2, cases)).active.version == 1

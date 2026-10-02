@@ -74,7 +74,7 @@ class Client:
         }
 
 
-def derive(tmp_path, monkeypatch, cases, max_usd):
+def derive(tmp_path, monkeypatch, cases, max_usd, **more):
     from knoria_core.knowledge.model import KnowledgeSnapshot
 
     client = Client()
@@ -108,7 +108,10 @@ def derive(tmp_path, monkeypatch, cases, max_usd):
         no_samples=True,
         today="2026-07-30",
         max_usd=max_usd,
+        only_writer=None,
+        keep=None,
     )
+    args.__dict__.update(more)
     code = gold_derive.derive(args)
     lines = (tmp_path / "out" / "derived.jsonl").read_text().splitlines()
     return code, [json.loads(line) for line in lines], client
@@ -133,6 +136,23 @@ def test_derivation_stops_before_the_call_that_could_pass_the_ceiling(tmp_path, 
     code, stopped, _ = derive(tmp_path, monkeypatch, 3, ceiling)
     assert code == 2 and [line["id"] for line in stopped] == ["q0"]
     assert sum(line["a"]["usd"] + line["b"]["usd"] for line in stopped) <= ceiling
+
+
+def test_one_writer_alone_is_asked_again_and_the_other_s_gold_kept_from_the_same_prompt(
+    tmp_path, monkeypatch
+):
+    """A fix to writer A's prompt asks A alone: B's golds come from the earlier run, only
+    where B was asked with the prompt it would be asked with now."""
+    _, first, _ = derive(tmp_path, monkeypatch, 2, 100.0)
+    keep = tmp_path / "earlier.jsonl"
+    keep.write_text("".join(json.dumps(line) + "\n" for line in first))
+    code, again, client = derive(tmp_path, monkeypatch, 2, 100.0, only_writer="A", keep=str(keep))
+    assert code == 0 and {r["modelId"] for r in client.requests} == {SONNET}
+    assert [line["b"] for line in again] == [line["b"] for line in first]
+    stale = [{**line, "b": {**line["b"], "prompt": "another"}} for line in first]
+    keep.write_text("".join(json.dumps(line) + "\n" for line in stale))
+    with pytest.raises(SystemExit, match="no B gold of this prompt for q0, q1"):
+        derive(tmp_path, monkeypatch, 2, 100.0, only_writer="A", keep=str(keep))
 
 
 def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_contradict(
@@ -385,3 +405,82 @@ def test_rescore_reads_a_stored_report_again_against_a_gold_file_by_its_keys(tmp
     [c, other] = out["cases"]
     assert (c["match_v2"], c["direct"]["match_v2"], c["gold_by"]) == (True, False, "reviewer:rev")
     assert other["match_v2"] is False and out["rescored"] == ["c"]
+
+
+def test_a_gold_whose_figure_is_one_value_on_every_row_is_flagged_before_it_is_written(
+    tmp_path, monkeypatch
+):
+    """A day spine joined as text matches no row: every cell 0. Two writers agreeing on
+    it go to review; a ruling on it is refused unless it says why the figure stands."""
+    import types
+
+    import duckdb
+    import sqlglot
+
+    from knoria_core.analysis.athena import QueryResult
+
+    def result(rows, types_=()):
+        return QueryResult(["d", "n"], rows, 0, types=types_)
+
+    days = [[f"2026-06-{d:02}", "0"] for d in range(10, 16)]
+    assert gold_derive.constant_figures(result(days, ("varchar", "bigint"))) == [
+        "n: 0 on all 6 rows"
+    ]
+    assert gold_derive.constant_figures(result([[d, None] for d, _ in days])) == [
+        "n: NULL on all 6 rows"
+    ]
+    assert gold_derive.constant_figures(result([])) == ["no rows"]
+    assert gold_derive.constant_figures(result(days[:4])) == []  # too few to say
+    # The day column holds one value on every row of a one-day question: text, no figure.
+    assert gold_derive.constant_figures(result([["2026-06-10", str(n)] for n in range(6)])) == []
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw; CREATE TABLE dw.t (d VARCHAR, n BIGINT)")
+    db.executemany("INSERT INTO dw.t VALUES (?, ?)", [(d, 0) for d, _ in days])
+
+    def invoke(_function, payload):
+        [duck] = sqlglot.transpile(payload["sql"], read="trino", write="duckdb")
+        found = db.sql(duck)
+        rows = [[None if v is None else str(v) for v in row] for row in found.fetchall()]
+        return {"columns": [c[0] for c in found.description], "rows": rows, "scanned_bytes": 0}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "knoria_ops",
+        types.SimpleNamespace(
+            deployed_function=lambda _: "worker", invoke=invoke, load_deployed_settings=lambda: None
+        ),
+    )
+    zeros = "SELECT d, sum(n) FROM dw.t GROUP BY 1"
+    derived = tmp_path / "derived.jsonl"
+    pair = {"id": "z", "question": "z", "today": "2026-07-30"}
+    both = {"answerable": True, "sql": zeros, "model": "m", "prompt": "p", "assumptions": ""}
+    derived.write_text(json.dumps({**pair, "a": both, "b": both}) + "\n")
+    agreed = tmp_path / "agreed"
+    args = SimpleNamespace(
+        derived=str(derived), project="p", source="s", out=str(agreed), cases=None,
+        max_scanned_gib=1.0, snapshot=None,
+    )  # fmt: skip
+    assert gold_derive.agree(args) == 0
+    assert (agreed / "gold.jsonl").read_text() == ""
+    [review] = map(json.loads, (agreed / "review.jsonl").read_text().splitlines())
+    assert review["why"].startswith("constant figure: ")
+
+    def resolved(ruling):
+        (tmp_path / "r.jsonl").write_text(json.dumps(ruling) + "\n")
+        (tmp_path / "c.jsonl").write_text(json.dumps({"id": "z", "question": "z"}) + "\n")
+        out = tmp_path / "out"
+        code = gold_derive.resolve(
+            SimpleNamespace(
+                derived=str(derived), agreed=str(agreed), cases=str(tmp_path / "c.jsonl"),
+                rulings=str(tmp_path / "r.jsonl"), reviewer="rev", project="p", source="s",
+                out=str(out), max_scanned_gib=1.0,
+            )
+        )  # fmt: skip
+        return code, (out / "gold.jsonl").read_text()
+
+    assert resolved({"id": "z", "take": "A", "reason": "ok"}) == (1, "")
+    code, written = resolved(
+        {"id": "z", "take": "A", "reason": "ok", "constant": "no sales on those days"}
+    )
+    assert code == 0 and "ruled to stand: no sales on those days" in written
