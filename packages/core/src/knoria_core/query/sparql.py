@@ -34,7 +34,7 @@ from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import READING, catalog_counts
+from knoria_core.knowledge.semantics import PER_BUCKET, READING, catalog_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -63,6 +63,7 @@ Rules:
 - A metric named in the question is computed as its definition says: same aggregation,
   column and filters. A count of rows is COUNT(?row).
 {READING}
+{PER_BUCKET}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.

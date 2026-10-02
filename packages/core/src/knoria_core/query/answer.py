@@ -25,7 +25,15 @@ from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
-from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
+from knoria_core.query.plan.shadow import (
+    OFF,
+    PlanUse,
+    Shadow,
+    digest,
+    routed,
+    shapes_of,
+    unplanned_field,
+)
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
@@ -142,7 +150,11 @@ def _compiled(
 ) -> tuple[_Ready | None, str, Shadow | None]:
     """The spec compiled to what runs (None, and why, when it does not compile): phase
     1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
-    line saying both (Shadow). The plan failing in any way never changes the answer."""
+    line saying both (Shadow). The plan failing in any way never changes the answer, but
+    for a spec routed to it (shadow.routed): phase 1 never compiles that one, and the
+    plan's refusal is why it is not answered."""
+    if routed(spec):
+        return _routed(snapshot, spec, question, today, sense_read)
     started = time.monotonic()
     try:
         first: Compiled | None = compile_spec(snapshot, spec, question)
@@ -177,6 +189,40 @@ def _compiled(
         shadow.ran = "plan"
         return _planned(planned), "", shadow
     return (_phase1(first) if first else None), refused, shadow
+
+
+_ROUTED_CRASH = (
+    "이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다."
+)
+
+
+def _routed(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    sense_read: tuple[int, ...],
+) -> tuple[_Ready | None, str, Shadow]:
+    """A spec routed to the plan: its SQL, or the plan's refusal, coded, as the reason."""
+    shadow = Shadow(spec_hash=digest(spec.model_dump_json()), phase1_code="routed")
+    started = time.monotonic()
+    try:
+        planned = plan_compiler.compile_plan(
+            snapshot, spec, today_is=today, question=question, sense_read=sense_read
+        )
+    except plan_compiler.PlanRefusal as error:
+        shadow.plan_code = error.code
+        shadow.plan_ms = int((time.monotonic() - started) * 1000)
+        return None, str(error), shadow
+    except Exception as error:  # the plan's mistake: refused, said, never another reading
+        shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+        shadow.plan_ms = int((time.monotonic() - started) * 1000)
+        return None, _ROUTED_CRASH, shadow
+    shadow.plan_ms = int((time.monotonic() - started) * 1000)
+    shadow.plan_sql = digest(planned.sql)
+    shadow.shapes = tuple(sorted(shapes_of(planned)))
+    shadow.ran = "plan"
+    return _planned(planned), "", shadow
 
 
 def _name_label(label: str) -> str:
@@ -247,6 +293,8 @@ def _by_spec(
     # Why the first reading was sent back, as a kind (notes answer.retried_<kind>): the
     # reason itself is for the model, never shown (it may be the model's raw output).
     why = ""
+    # The last reading was routed to the plan and refused by it (shadow.routed).
+    refused_routed = False
     # An answer read as computing another thing, kept while the engine reads once more.
     doubted: tuple[Answer, Fallthrough | None] | None = None
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
@@ -314,7 +362,9 @@ def _by_spec(
             if shadow:
                 shadow.write()
             failed, why = (spec, refused), "compile"
+            refused_routed = bool(routed(spec))
             continue
+        refused_routed = False
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
         shown = compiled.checked_sql or compiled.sql
@@ -432,6 +482,8 @@ def _by_spec(
         return doubted
     message = failed[1] if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
+    if refused_routed:
+        kind = "plan_refused"
     return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
 
 
@@ -507,7 +559,9 @@ _DOUBTED = (
 # Why the QuerySpec did not answer that no later path answers better: the engine read the
 # knowledge and found the answer is not in it. A later path reads the same knowledge; it
 # would write SQL for what the knowledge does not hold.
-_FINAL = {"not_answerable"}
+# A spec routed to the plan that the plan refuses (shadow.routed): a later path would
+# answer it by the reading ruled wrong, so the plan's refusal is the answer.
+_FINAL = {"not_answerable", "plan_refused"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
 

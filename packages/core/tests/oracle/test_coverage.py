@@ -127,12 +127,8 @@ def test_a_refusal_of_a_drawn_cell_is_coded(surveyed):
 @pytest.mark.skipif(not ON, reason="the oracle runs with KNORIA_ORACLE=1")
 def known(ex) -> str:
     """A class of difference ruled and scheduled, named so that any other still fails."""
-    spec = ex.spec
-    if spec.over is not None and any(d.time_grain for d in spec.over.dimensions):
-        # Q1 (e5, 2026-10-01): an inner query's time bucket walks the calendar of the
-        # question's period for each subject its figure counts (D9 by over.inner); both
-        # compilers give only the groups with rows. A on both, 0 live: 6.2.
-        return "Q1: inner calendar, 6.2"
+    # None now: Q1 (inner calendar) and the D6 across bucket were fixed in 6.2b. A class
+    # ruled and scheduled is named here, with its ruling and its release.
     return ""
 
 
