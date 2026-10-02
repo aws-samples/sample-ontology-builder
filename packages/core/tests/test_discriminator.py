@@ -320,3 +320,71 @@ def test_a_term_naming_a_game_code_picks_its_member_measured_from_that_shape():
     measured, _ = measure_scope_values(known, lambda cap: query, 10**12)
     spec, asked = family_choice(measured, _au("alpha"), "별칭 AU 알려줘")
     assert asked is None and [m.metric for m in spec.measures] == ["dw.bravo_user_mst.au"]
+
+
+def _game_term(term: str, value: str) -> TermKnowledge:
+    return TermKnowledge(
+        term=term, meaning="한 게임",
+        refers=[TermRef(table="dw.sales", column="game", values=[value])],
+        source="t", added_by="a", added_at=datetime.now(UTC),
+    )  # fmt: skip
+
+
+def test_two_games_named_are_asked_back_never_one_picked():
+    known = knowing(_game_term("별칭비", "B"), _game_term("별칭씨", "C"), scoped=True)
+    spec, asked = family_choice(known, _au("alpha"), "별칭비 별칭씨 AU 알려줘")
+    assert asked is not None and [m.metric for m in spec.measures] == ["dw.alpha_user_mst.au"]
+    asked, _ = family_gate(known, "별칭비 별칭씨 AU", {"dw.bravo_user_mst"})
+    assert asked is not None
+    # Both members read on purpose: answered as asked, a figure per member.
+    both = _au("bravo").model_copy(
+        update={"measures": [*_au("bravo").measures, *_au("charlie").measures]}
+    )
+    spec, asked = family_choice(known, both, "별칭비 별칭씨 AU 알려줘")
+    assert asked is None and spec == both
+
+
+def test_a_term_whose_value_no_member_holds_is_asked_back():
+    known = knowing(_game_term("다른게임", "Z"), scoped=True)
+    _, asked = family_choice(known, _au("alpha"), "다른게임 AU 알려줘")
+    assert asked is not None
+    asked, _ = family_gate(known, "다른게임 AU", {"dw.alpha_user_mst"})
+    assert asked is not None
+
+
+def test_a_code_column_that_partitions_the_table_is_not_measured():
+    """A code the table is partitioned by is listed from its partitions, never read from
+    rows the way containment is counted: not a candidate, and a family whose only code it
+    is stays unmeasured (asked back)."""
+    parted = SALES.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"partition_key": True}) if c.name == "game" else c
+                for c in SALES.columns
+            ]
+        }
+    )
+    known = knowing().model_copy(update={"tables": [*knowing().tables[:3], parted]})
+    family = [t for t in known.tables if t.name.endswith("_user_mst")]
+    [coded] = coded_tables(known, family)
+    assert "game" not in coded.codes
+
+
+def test_a_member_holding_another_game_s_rows_in_small_numbers_keeps_its_value():
+    """A member's master holding a few players of another game (an id across games): a
+    small share of the other's entities, or all of a value too few to be evidence (the
+    Wilson bound: 2 of 2 is 0.34, about 35 of 35 passes), leaves its own value its own."""
+    coded = Coded(SALES, "uid", ("game",))
+    matrix = {
+        "dw.alpha_user_mst": {("game", "A"): (5000, 5000), ("game", "B"): (4000, 120),
+                              ("game", "C"): (20, 20)},
+        "dw.bravo_user_mst": {("game", "A"): (5000, 40), ("game", "B"): (4000, 4000),
+                              ("game", "C"): (20, 0)},
+        "dw.charlie_user_mst": {("game", "A"): (5000, 0), ("game", "B"): (4000, 0),
+                                ("game", "C"): (20, 0)},
+    }  # fmt: skip
+    found = scope_values(matrix, coded)
+    assert {m: v.value for m, v in found.items()} == {
+        "dw.alpha_user_mst": "A",
+        "dw.bravo_user_mst": "B",
+    }

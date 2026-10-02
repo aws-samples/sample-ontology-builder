@@ -15,7 +15,11 @@ distinct entities of each value over the table's newest DAYS partitions, and how
 them the member's newest partition holds. A value is the member's when the evidence says
 so at 95%: the Wilson lower bound of its containment is at least CONTAINED, and above the
 upper bound of the next member's by MARGIN; a value every member holds (a platform's
-code) has no margin and is no one's.
+code) has no margin and is no one's. No count is set by hand: the fewest entities that
+pass follow from the bound (about 35 held whole; 2 of 2 bounds at 0.34 and is none), and
+a member holding a few of another game's entities keeps its own value. A code the table
+is partitioned by is no candidate: its values are listed from its partitions, not read
+from rows as containment is counted, and a family whose only code it is stays unmeasured.
 
 More columns than the family's code pass that for some member: a game's own servers,
 a payment method one game alone used. The family's code column is the one that gives the
