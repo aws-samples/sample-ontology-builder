@@ -414,6 +414,13 @@ PER_BUCKET = """- A mean per day, week or month (일평균, 월평균; daily, mo
   its last), a bucket of no rows counted as 0 for a count or a sum: never over the
   buckets that have rows alone. `reason` says the buckets it divided by."""
 
+# How every path that reads a question's period answers one the data does not wholly
+# hold yet: over what it holds, said; the answer then says how far (coverage).
+COVERED = (
+    "- A period the data does not wholly cover yet (a month still under way) is answered over\n"
+    "  the part it covers, said in `reason`; it is never a reason not to answer."
+)
+
 
 def _norm(name: str) -> str:
     return " ".join(name.split()).casefold()
