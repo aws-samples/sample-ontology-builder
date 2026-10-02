@@ -18,7 +18,7 @@ from datetime import date
 
 from knoria_core.knowledge.days import day_of
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.spec import ColumnRef, Condition, Measure, Period, QuerySpec
+from knoria_core.query.spec import ColumnRef, Condition, InnerQuery, Measure, Period, QuerySpec
 
 CODE = "period.key_condition"
 
@@ -63,7 +63,14 @@ def _refuse(c: Condition, why: str) -> KeyConditionRefused:
 
 def as_period(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     """The spec with a dated partition key's day written as a condition read as its
-    period (the question asks no period)."""
+    period (the question asks no period); so too of the inner query it is over, which
+    reads its own rows by its own period."""
+    if spec.over is not None:
+        spec = spec.model_copy(update={"over": _lifted(snapshot, spec.over)})
+    return _lifted(snapshot, spec)
+
+
+def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
     keyed = [c for c in spec.filters if _on_key(snapshot, c) and _fixing(c)]
     own = [[c for c in m.filters if _on_key(snapshot, c) and _fixing(c)] for m in spec.measures]
     if not keyed and not any(own):
