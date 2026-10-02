@@ -1,7 +1,8 @@
 """A columnar table's columns' compressed bytes in one partition (analysis/size.column_bytes):
-read from the footers of its newest partitions' largest files with ranged reads, scaled to
-all of a partition's files, averaged; checked against the bytes DuckDB wrote. No data is
-scanned; a text table, or one whose files cannot be read, is not measured."""
+each column's share of the chunk bytes in the footers of its newest partitions' largest
+files (ranged reads), times its partition_bytes, summing to them to the byte; the shares
+checked against the bytes DuckDB wrote. No data is scanned; a text table, or one whose
+files cannot be read, is not measured."""
 
 import struct
 import sys
@@ -15,7 +16,7 @@ import test_partition_bytes
 from test_partition_bytes import BUCKET, DAYS, catalogued, partition
 
 from knoria_core.analysis.profile import glue_partitions, pin_of
-from knoria_core.analysis.size import FILES, SAMPLED, column_bytes
+from knoria_core.analysis.size import FILES, SAMPLED, column_bytes, partition_bytes
 from knoria_core.sources.athena_glue import storage_format
 
 aws = test_partition_bytes.aws  # the same Glue and S3, mocked
@@ -47,34 +48,49 @@ def sizes(data: bytes) -> dict[str, int]:
 
 def measured(session, table, why=False):
     partitions = glue_partitions(session, table)
-    found, said = column_bytes(session, table, partitions, pin_of(table, partitions))
+    pin = pin_of(table, partitions)
+    whole = partition_bytes(session, table, partitions, pin)
+    found, said = column_bytes(session, table, partitions, pin, whole)
+    if found:
+        assert sum(found.values()) == whole  # the invariant: to the byte
     return (found, said) if why else found
 
 
-def test_each_column_s_bytes_in_one_partition_are_its_footers_averaged_over_the_newest(
+def shared(chunks: dict[str, int], whole: int) -> dict[str, float]:
+    total = sum(chunks.values())
+    return {c: whole * n / total for c, n in chunks.items()}
+
+
+def near(found: dict[str, int], want: dict[str, float]) -> bool:
+    return found.keys() == want.keys() and all(abs(found[c] - want[c]) < 1 for c in want)
+
+
+def test_each_column_s_bytes_in_one_partition_are_its_share_of_the_newest_times_the_partition(
     aws, tmp_path
 ):
+    """The SAMPLED newest partitions' chunks, the newest among them (a partition still
+    loading has the same columns' mix), give each column its share of partition_bytes."""
     import boto3
 
     s3 = boto3.client("s3")
     table = catalogued("events", ["part_day"], location=f"s3://{BUCKET}/events/")
     table = table.model_copy(update={"storage_format": "parquet"})
-    expected: list[dict[str, int]] = []
+    chunks: list[dict[str, int]] = []
     for i, day in enumerate(DAYS):
         partition(table, (day,), location=f"s3://{BUCKET}/events/part_day={day}")
         data = parquet(tmp_path, 1000 + 10 * i, i)
         s3.put_object(Bucket=BUCKET, Key=f"events/part_day={day}/0.parquet", Body=data)
         s3.put_object(Bucket=BUCKET, Key=f"events/part_day={day}/_SUCCESS", Body=b"")
-        expected.append(sizes(data))
-    # The newest partition may be loading still: the SAMPLED before it.
-    newest = expected[-SAMPLED - 1 : -1]
-    want = {c: round(sum(e[c] for e in newest) / SAMPLED) for c in ("ref", "label")}
-    assert measured(aws, table) == want
+        chunks.append(sizes(data))
+    newest = {c: sum(e[c] for e in chunks[-SAMPLED:]) for c in ("ref", "label")}
+    partitions = glue_partitions(aws, table)
+    whole = partition_bytes(aws, table, partitions, pin_of(table, partitions))
+    assert near(measured(aws, table), shared(newest, whole))
 
 
-def test_a_partition_of_more_files_than_are_read_is_scaled_by_bytes_not_by_files(aws, tmp_path):
-    """The FILES largest are read, and scaled by all the files' bytes over theirs: a count
-    of files would make the largest stand for the small ones too."""
+def test_unequal_files_give_shares_by_chunk_bytes_summing_to_the_partition(aws, tmp_path):
+    """Files of different sizes and mixes: the FILES largest are read and the shares are of
+    their chunk bytes (a count of files never enters), times the partition's bytes."""
     import boto3
 
     s3 = boto3.client("s3")
@@ -86,9 +102,44 @@ def test_a_partition_of_more_files_than_are_read_is_scaled_by_bytes_not_by_files
         s3.put_object(Bucket=BUCKET, Key=f"many/big{n}.parquet", Body=big)
     for n in range(FILES):
         s3.put_object(Bucket=BUCKET, Key=f"many/small{n}.parquet", Body=small)
-    one = sizes(big)
-    scale = (len(big) + len(small)) / len(big)
-    assert measured(aws, table) == {c: round(one[c] * FILES * scale) for c in one}
+    whole = FILES * (len(big) + len(small))
+    found = measured(aws, table)
+    assert sum(found.values()) == whole
+    assert near(found, shared(sizes(big), whole))
+    # The files not read may mix their columns otherwise (here a small file's label is a
+    # tenth of it, a large one's a hundredth): a column's figure is off its own chunks' by
+    # no more than the bytes of the files not read.
+    unread = FILES * len(small)
+    own = {c: FILES * (sizes(big)[c] + sizes(small)[c]) for c in found}
+    assert found["label"] < own["label"] and all(abs(found[c] - own[c]) <= unread for c in found)
+    # Every file read: the file overhead (footers, page headers) is spread by the shares,
+    # each column's figure at or above its own chunks', the conservative way.
+    few = catalogued("few", location=f"s3://{BUCKET}/few/").model_copy(
+        update={"storage_format": "parquet"}
+    )
+    for n in range(FILES // 2):
+        s3.put_object(Bucket=BUCKET, Key=f"few/big{n}.parquet", Body=big)
+        s3.put_object(Bucket=BUCKET, Key=f"few/small{n}.parquet", Body=small)
+    found = measured(aws, few)
+    own = {c: FILES // 2 * (sizes(big)[c] + sizes(small)[c]) for c in found}
+    assert all(found[c] >= own[c] for c in found)
+
+
+def test_without_partition_bytes_nothing_is_apportioned_said(aws, tmp_path):
+    import boto3
+
+    table = catalogued("nobytes", location=f"s3://{BUCKET}/nobytes/").model_copy(
+        update={"storage_format": "parquet"}
+    )
+    boto3.client("s3").put_object(
+        Bucket=BUCKET, Key="nobytes/0.parquet", Body=parquet(tmp_path, 50, 0)
+    )
+    partitions = glue_partitions(aws, table)
+    pin = pin_of(table, partitions)
+    assert column_bytes(aws, table, partitions, pin, None) == (
+        {},
+        "column_bytes.no_partition_bytes",
+    )
 
 
 def test_a_table_not_measured_says_why_coded_and_never_with_a_footer_s_bytes(
