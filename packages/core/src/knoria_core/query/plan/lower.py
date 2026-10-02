@@ -607,10 +607,15 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         node = node.input
     source: exp.Expr
     if isinstance(node, InnerRows):
-        # The inner query's rows, read as a table.
-        inner = _Query(q.names, drop_hidden=q.drop_hidden)
-        select = _select(inner, node.query)
-        q.reads |= inner.reads
+        # The inner query's rows, read as a table: one aggregation, or over a calendar.
+        if is_part(node.query):
+            inner = _Query(q.names, drop_hidden=q.drop_hidden)
+            select = _select(inner, node.query)
+            q.reads |= inner.reads
+        else:
+            calendared = _Lowering(q.names, q.drop_hidden)
+            select = _shown(calendared, node.query)
+            q.reads |= calendared.reads
         q.base = q.names("q")
         q.aliases[()] = q.base
         source = subquery(select, q.base)

@@ -136,8 +136,8 @@ class _Aggregated:
         return self.parts[0]
 
 
-def _single(spec: BoundSpec) -> _Aggregated:
-    question, keys = part(spec)
+def _single(spec: BoundSpec, inner: bool = False) -> _Aggregated:
+    question, keys = part(spec, inner=inner)
     return _Aggregated(
         rows=question,
         keys=keys,
@@ -530,7 +530,15 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
 
 
 def plan_derived(spec: BoundSpec) -> Plan:
-    base = _across(spec) if spec.parts else _single(spec)
+    shown, keys = derived_rows(spec)
+    return ordered(spec, shown, keys)
+
+
+def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKey]]:
+    """The answer's rows before they are ordered and cut: over a calendar, figures made
+    after aggregating, the groups kept and the first n of each. `inner`: an inner query's
+    (over), every row of which the question over it counts (single._inner_part)."""
+    base = _across(spec) if spec.parts else _single(spec, inner)
     keys, axis, types = base.keys, base.axis, base.types
     # A time bucket of each figure's own date has a row for each period its data covers
     # within the question's (COMPILER-DESIGN §2.3), as phase 1's; a bucket of another
@@ -607,8 +615,7 @@ def plan_derived(spec: BoundSpec) -> Plan:
                 source=frozenset({found.source if found else _base(spec)[i].source}),
             )
         )
-    shown = Project(input=rel, outputs=tuple(outputs), carried=carried)
-    return ordered(spec, shown, keys)
+    return Project(input=rel, outputs=tuple(outputs), carried=carried), keys
 
 
 def _aggregated(rows: Relation) -> list[AggMeasure]:
