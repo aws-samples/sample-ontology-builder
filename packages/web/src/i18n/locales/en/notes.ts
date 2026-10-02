@@ -186,6 +186,7 @@ export default {
     this_year: 'this year',
     last_year: 'last year',
     last_n_days: 'the last {{n}} days',
+    last_n_months: 'the last {{n}} months',
     named_month: 'month {{month}}',
     named_day: '{{month}}/{{day}}',
   },
@@ -207,6 +208,8 @@ export default {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:
       'The first reading was not in the expected form, so the question was read again.',
+    retried_relative_days:
+      'The first reading wrote the days of a period said relative to now; read again naming its kind.',
     retried_compile:
       'The first reading could not be made into a query, so the question was read again.',
     retried_run: 'The first query did not run, so the question was read again.',
