@@ -124,6 +124,7 @@ _KO = {
     ),
     "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
     "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
+    "period.late_rows": "{table}: 최근 {n}일은 늦게 들어오는 행이 더 있을 수 있습니다.",
     "period.partition_lag": (
         "{table}: 날짜가 적재된 파티션과 떨어진 만큼(측정: 기간 앞 {before}일, 뒤 {after}일) "
         "파티션을 넓혀 읽었습니다. 측정은 최신 파티션들에서 했습니다."

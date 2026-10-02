@@ -63,7 +63,8 @@ class PlanCompiled:
     checked_sql: str
     explain: str
     explain_json: dict[str, Any]
-    # The head of the answer (the days counted, their coverage, the clock) and the notes.
+    # The head of the answer (the days counted, their coverage, the clock) and the notes:
+    # the reader's. The basis: how it was computed, said in the answer's read (render.Said).
     head: tuple[Note, ...]
     notes: tuple[Note, ...]
     reads: frozenset[str]
@@ -77,6 +78,7 @@ class PlanCompiled:
     # read back when they name the groups only the buckets read back hold.
     carried: tuple[str, ...] = ()
     lookback_only: str = ""
+    basis: tuple[Note, ...] = ()
     # What the plan reads, estimated before it runs (I15).
     cost: Cost | None = field(default=None, compare=False, repr=False)
     plan: Plan | None = field(default=None, compare=False, repr=False)
@@ -148,7 +150,7 @@ def compile_plan(
         spec = as_period(snapshot, spec)
     except KeyConditionRefused as error:
         raise Unsupported(KEY_CONDITION, said=str(error)) from error
-    asked = in_spec(spec)
+    asked = in_spec(snapshot, spec)
     if asked is not None:
         raise Unsupported(SPEC_CODE, column=asked)
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
@@ -188,6 +190,7 @@ def compile_plan(
         explain_json=tree,
         head=tuple(said.head),
         notes=tuple(said.notes),
+        basis=tuple(said.basis),
         reads=lowered.reads,
         base_table=bound.tables[0].id,
         labels=tuple(o.label for o in shown.outputs),

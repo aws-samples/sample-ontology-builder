@@ -17,6 +17,7 @@ import sqlglot
 from sqlglot import exp
 
 from knoria_core.knowledge.days import day_of
+from knoria_core.query.spec import Condition
 from knoria_core.sqltree import DIALECT
 
 
@@ -97,16 +98,25 @@ def _asked_equal(conditions) -> dict[tuple[str, str], set[str]]:
     return found
 
 
-def in_spec(spec) -> str | None:
+def in_spec(snapshot, spec) -> str | None:
     """The column a question requires to equal two values: by two of its conditions, or by
-    one of them and a figure's own. No row meets it; refused before either compiler writes
-    SQL (the plan's I17 then holds of what it writes itself)."""
+    one of them and a figure's own (its conditions, or its metric's). No row meets it;
+    refused before either compiler writes SQL (the plan's I17 then holds of what it
+    writes itself)."""
     asked = _asked_equal(spec.filters)
     for (table, column), values in asked.items():
         if len(values) > 1:
             return f"{table}.{column}"
+    metrics = {m.id: m for m in snapshot.metrics}
     for m in spec.measures:
-        for key, values in _asked_equal(m.filters).items():
+        own = list(m.filters)
+        metric = metrics.get(m.metric or "")
+        if metric is not None:
+            own += [
+                Condition(table=metric.table, column=f.column, op=f.op, value=f.value)
+                for f in metric.filters
+            ]
+        for key, values in _asked_equal(own).items():
             if key in asked and not values <= asked[key]:
                 return f"{key[0]}.{key[1]}"
     return None

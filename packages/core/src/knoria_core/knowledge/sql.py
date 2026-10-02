@@ -197,6 +197,23 @@ class PartitionRead:
     # Days read before and after the period (a measured lag widening it).
     before: int = 0
     after: int = 0
+    # The period's last days whose rows can still arrive in a partition not loaded yet
+    # (late_days): the figure there may still change, and the answer says so.
+    late: int = 0
+
+
+def late_days(table: TableKnowledge, key: str, dates: list[str], start: date, end: date) -> int:
+    """How many of the period's last days, up to the table's newest partition, have rows
+    that can still arrive: a date measured to be [min, max] days from its partition (date -
+    partition) is in partitions up to date - min, so a date after newest + min can sit in a
+    partition not loaded yet. 0 when none can, or the lag or the newest is not known."""
+    newest = _day(table.latest_partition.get(key))
+    lows = [table.partition_lag[d].min_days for d in dates if d != key and d in table.partition_lag]
+    if newest is None or not lows:
+        return 0
+    first = max(start, _shifted(newest, min(lows) + 1))
+    last = min(end, newest)
+    return max((last - first).days + 1, 0)
 
 
 def partition_pin(
@@ -232,9 +249,12 @@ def partition_pin(
     if not days.measured and table.role != "snapshot":
         return PartitionRead(None, None, "period.lag_unmeasured")
     before, after = days.widened(start, end)
+    late = late_days(table, key, dates, start, end)
     if before or after:
-        return PartitionRead(days.start, days.end, "period.partition_lag", before, after)
-    return PartitionRead(days.start, days.end, None if days.measured else "period.partition_other")
+        return PartitionRead(days.start, days.end, "period.partition_lag", before, after, late)
+    if not days.measured:
+        return PartitionRead(days.start, days.end, "period.partition_other")
+    return PartitionRead(days.start, days.end, None, late=late)
 
 
 @dataclass(frozen=True)

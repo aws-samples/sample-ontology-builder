@@ -44,3 +44,22 @@ def test_the_shadow_lines_are_summed_by_shape_and_by_what_the_plan_did():
     assert "over: 1 other SQL" in text
     assert "unplanned funnel: 1" in text
     assert "crash KeyError: 1" in text
+
+
+def test_a_shape_is_switched_after_enough_of_its_specs_and_no_crash_of_any_shape():
+    from knoria_ops import shadow_gate
+
+    planned = [line(spec_hash=f"s{i}") for i in range(3)]
+    refused = line(spec_hash="r", plan_sql=None, plan_code="window.anchor_self", shapes=[])
+    _, ok = shadow_gate(shadow_entries([*planned, refused]), "single", 3)
+    assert ok
+    text, ok = shadow_gate(shadow_entries(planned), "single", 4)
+    assert not ok and "3 specs planned" in text[0]
+    # A crash's shape is not known: one of any shape stops every switch.
+    crash = line(spec_hash="c", plan_sql=None, plan_code="plan.crash", plan_error="PlanBug")
+    text, ok = shadow_gate(shadow_entries([*planned, crash, refused]), "single", 3)
+    assert not ok and "PlanBug 1" in text[1] and "window.anchor_self 1" in text[2]
+    # A spec of two shapes is not one of the shape alone.
+    both = line(spec_hash="b", shapes=["over", "single"])
+    _, ok = shadow_gate(shadow_entries([*planned[:2], both]), "single", 3)
+    assert not ok
