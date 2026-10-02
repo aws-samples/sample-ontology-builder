@@ -15,6 +15,9 @@ jobs:
     timeout-minutes: 90
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      # A precompiled CPython (python-build-standalone), never one built on the runner: a
+      # build without libbz2 was cached once and every run then failed on import _bz2.
+      MISE_PYTHON_COMPILE: "false"
       # A release ref to read this tree's stored objects with (offline); unset: skipped.
       KNORIA_ROLLBACK_REF: ${{ vars.KNORIA_ROLLBACK_REF }}
     steps:
@@ -28,5 +31,13 @@ jobs:
           version: 2026.1.7
           install: true
           cache: true
+          # A new key drops the cached source-built Python (2026-10-02).
+          cache_key_prefix: mise-precompiled-v1
+      # The interpreter has the modules the suite needs: a gap here is the environment's,
+      # said as such, not a hundred test errors.
+      - name: python has its standard modules
+        run: |
+          python -c "import bz2, lzma, sqlite3, ssl, ctypes, zlib; import sys; print('python', sys.version)" \
+            || { echo "::error::the CI Python lacks a standard module (bz2/lzma/sqlite3/ssl/ctypes): an environment gap, not the code"; exit 1; }
       - run: mise run ci-setup
       - run: mise run ci
