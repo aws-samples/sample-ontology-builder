@@ -184,6 +184,11 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # and m0… (its measures) the outer question counts again, with no period of its own. An
 # inner cell of two readings (Loose) or an inner period the data does not cover is not
 # covered here.
+# D21 (정의 표 condition.entries, C1 ruled 2026-10-02) A condition on a value held day after
+# day read as its entries: the counted row holds it, and no row of the same entity (the
+# table's key beyond its dated partition) on the day before, kept by the table's rules,
+# holds it; an entity with no row that day is one entering. Holders are the condition as
+# any. Entries of another table's column than the counted row's: refused (strict).
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -616,7 +621,43 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bo
         if cond.op in (">", ">=", "<", "<=", "like", "not like") and literal == "":
             raise Undefined("filter.value", "empty")
     value = data.value(table_id, row, cond.table, cond.column)
-    return holds(cond.op, col, value, literal, data.readings)
+    held = holds(cond.op, col, value, literal, data.readings)
+    if not held or getattr(cond, "reading", None) != "entries":
+        return held
+    # D21: none of the entity's rows of the day before holds it.
+    table = data.table(table_id)
+    key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    entity = [k for k in table.key_columns if k != key]
+    if cond.table != table_id or key is None or not entity:
+        raise Undefined("condition.entries_where", cond.column)
+    today = _as_date(row[key])
+    if today is None:
+        return False
+    before = today - timedelta(days=1)
+    return not any(
+        _as_date(other[key]) == before
+        and all(other[k] == row[k] for k in entity)
+        and kept_by_rules(data, table_id, other)
+        and holds(cond.op, col, other[cond.column], literal, data.readings)
+        for other in data.rows[table_id]
+    )
+
+
+def _as_date(value: Any) -> date | None:
+    """A partition's day, however it is written (a date, 2026-07-28, 20260728)."""
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    text = str(value)
+    try:
+        return (
+            date.fromisoformat(text[:10])
+            if "-" in text
+            else date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+        )
+    except ValueError:
+        return None
 
 
 # ======================================================================================

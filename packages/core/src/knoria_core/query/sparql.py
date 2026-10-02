@@ -34,7 +34,14 @@ from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import COVERED, PER_BUCKET, READING, catalog_counts
+from knoria_core.knowledge.semantics import (
+    COVERED,
+    PER_BUCKET,
+    READING,
+    STICKY,
+    catalog_counts,
+    dynamics_shown,
+)
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -65,6 +72,9 @@ Rules:
 - A metric named in the question is computed as its definition says: same aggregation,
   column and filters. A count of rows is COUNT(?row).
 {READING}
+{STICKY}
+  Here entries are the rows holding it whose entity has no row of the day before
+  holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
 {PER_BUCKET}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
@@ -200,6 +210,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "label": c.label,
                         "type": _value_type(table, c),
                         **({"values": c.values} if c.values else {}),
+                        **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                     }
                     for c in table.columns
                     if c.role != "other" or (table.id, c.name) in named
