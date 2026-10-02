@@ -93,6 +93,9 @@ class TableProfile(BaseModel):
     # columnar one, read from sampled footers (analysis/size.column_bytes).
     storage_format: str | None = None
     column_bytes: dict[str, int] = {}
+    # Why they are not measured, coded ("" when measured): column_bytes.not_columnar,
+    # column_bytes.AccessDenied (the customer's role refused the read), ...
+    column_bytes_unmeasured: str = ""
     sample_percent: float = 100.0
     sample_rows: int = 0
     partition: PartitionPin | None = None
@@ -397,7 +400,9 @@ def profile_table(
         return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
     result.partition_bytes = partition_bytes(session, table, partitions, result.partition)
     result.storage_format = table.storage_format or None
-    result.column_bytes = column_bytes(session, table, partitions, result.partition)
+    result.column_bytes, result.column_bytes_unmeasured = column_bytes(
+        session, table, partitions, result.partition
+    )
     where = partition_filter(table, result.partition)
     try:
         counted = query(session, target, count_sql(table, where))

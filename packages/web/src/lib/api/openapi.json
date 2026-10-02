@@ -9630,7 +9630,18 @@
         "type": "null"
        }
       ],
-      "description": "기간. 질문에 기간이 없으면 null(최신 데이터 기준)"
+      "description": "날짜로 말한 기간(7월 1일~15일). 질문에 기간이 없으면 null(최신 데이터 기준)"
+     },
+     "period_relative": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RelativePeriod"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "상대로 말한 기간(어제, 지난주, 이번 달, 최근 N일·N주·N개월, 올해, 7월처럼 해 없는 날)의 종류. 날짜는 쓰지 않는다: 데이터의 최신일로 코드가 푼다. 이때 period는 null"
      },
      "used_terms": {
       "items": {
@@ -10225,6 +10236,85 @@
     ],
     "title": "RelationTypeRemove"
    },
+   "RelativePeriod": {
+    "properties": {
+     "relative": {
+      "type": "string",
+      "enum": [
+       "today",
+       "yesterday",
+       "this_week",
+       "last_week",
+       "this_month",
+       "last_month",
+       "this_year",
+       "last_year",
+       "last_n_days",
+       "last_n_months",
+       "named"
+      ],
+      "title": "Relative"
+     },
+     "n": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 3660.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "N",
+      "description": "last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수"
+     },
+     "month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 12.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Month",
+      "description": "named일 때 그 달"
+     },
+     "day": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 31.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Day",
+      "description": "named일 때 그 날. 없으면 그 달 전체"
+     },
+     "column": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "relative"
+    ],
+    "title": "RelativePeriod",
+    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year."
+   },
    "RememberInput": {
     "properties": {
      "assumption": {
@@ -10807,6 +10897,11 @@
       "title": "Location",
       "default": ""
      },
+     "storage_format": {
+      "type": "string",
+      "title": "Storage Format",
+      "default": ""
+     },
      "columns": {
       "items": {
        "$ref": "#/components/schemas/Column"
@@ -10947,6 +11042,36 @@
       ],
       "title": "Partition Bytes"
      },
+     "storage_format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Format"
+     },
+     "column_bytes": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Column Bytes",
+      "default": {}
+     },
+     "scan_floor": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scan Floor"
+     },
      "newest_date": {
       "anyOf": [
        {
@@ -11077,6 +11202,30 @@
        }
       ],
       "title": "Partition Bytes"
+     },
+     "storage_format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Format"
+     },
+     "column_bytes": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Column Bytes",
+      "default": {}
+     },
+     "column_bytes_unmeasured": {
+      "type": "string",
+      "title": "Column Bytes Unmeasured",
+      "default": ""
      },
      "sample_percent": {
       "type": "number",
