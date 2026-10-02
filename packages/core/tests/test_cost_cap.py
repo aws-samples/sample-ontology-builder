@@ -1,0 +1,47 @@
+"""A query the workgroup's scan cap stops (athena.ScanStopped) is not a run failure: the
+answer ends coded (cost.cap), says the period it read and the bytes spent, and goes to no
+later path, which would scan as much again (e5 2026-10-03; customer-017: 20 GB spent, then
+"쿼리 실행 실패")."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+from knoria_core.analysis.athena import ScanStopped
+from knoria_core.query.path import Path as LaterPath
+from knoria_core.query.spec import Period
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query import SNAPSHOT, FakeModel, answer, by_country
+
+
+def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent():
+    spec = by_country(period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21)))
+    model = FakeModel(spec.model_dump(mode="json"))
+    ran: list[str] = []
+    asked: list[str] = []
+
+    def stopped(base_table, sql, *checked):
+        ran.append(sql)
+        raise ScanStopped("쿼리가 스캔 상한(20GB)을 넘어 멈췄습니다.", 21 * 1024**3)
+
+    def later(question, snapshot):
+        asked.append(question)
+        raise AssertionError("a later path read a question the cap stopped")
+
+    found = answer(
+        "6월 10일부터 21일까지 국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=stopped,
+        today=date(2026, 9, 24),
+        later=[LaterPath("direct", later)],
+    )
+    assert found.status == "not_answerable"
+    assert len(ran) == 1 and asked == []  # not read again, not passed on
+    [cap] = [n for n in found.notes if n.code == "cost.cap"]
+    assert cap.params["start"] == "2026-06-10" and cap.params["end"] == "2026-06-21"
+    assert cap.params["spent"] == "21.0GB"
+    assert [f.kind for f in found.fallthrough] == ["cost.cap"]
+    assert "실행 실패" not in found.message

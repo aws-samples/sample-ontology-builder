@@ -204,6 +204,11 @@ export default {
     form_unmeasured:
       'How {{column}} writes days was not measured: it was read both as YYYY-MM-DD and as YYYYMMDD.',
   },
+  cost: {
+    cap: 'Stopped at the scan limit reading {{start}}–{{end}} ({{spent}} read). Ask again with a narrower period or another condition.',
+    cap_whole:
+      'Stopped at the scan limit reading with no period ({{spent}} read). Ask again with a period or another condition.',
+  },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:

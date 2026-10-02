@@ -262,6 +262,14 @@ _KO = {
     # was stored (a release before writes and reads it), never written now.
     "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",
     "answer.retried_unreadable": "첫 해석이 형식에 맞지 않아 다시 해석했습니다.",
+    "cost.cap": (
+        "{start}~{end}을(를) 읽다가 스캔 상한에 닿아 멈췄습니다({spent} 읽음). 기간을 좁히거나 "
+        "조건을 더해 다시 물어 주세요."
+    ),
+    "cost.cap_whole": (
+        "기간 없이 읽다가 스캔 상한에 닿아 멈췄습니다({spent} 읽음). 기간을 정하거나 조건을 "
+        "더해 다시 물어 주세요."
+    ),
     "answer.retried_relative_days": (
         "첫 해석이 상대로 말한 기간의 날짜를 직접 적어, 그 종류로 다시 해석했습니다."
     ),
