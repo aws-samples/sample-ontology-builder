@@ -635,7 +635,7 @@ def _refusal(spec, knowledge=SHOP, **options):
 
 def _bugs() -> set[str]:
     """The plan bugs the tests above each make (bug.node: test_plan_nodes; bug.order:
-    test_post_aggregation_order)."""
+    test_post_aggregation_order; bug.contradiction: test_snapshot_day)."""
     return {
         "bug.unconsumed",
         "bug.period_column",
@@ -652,6 +652,7 @@ def _bugs() -> set[str]:
         "bug.meet",
         "bug.semi_rules",
         "bug.order",
+        "bug.contradiction",
     }
 
 
@@ -661,6 +662,20 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
     made = {
         _refusal(QuerySpec(answerable=False, reason="모름")),
+        # A snapshot's day as a list of days: no period says it (snapshot_days).
+        _refusal(
+            spec(
+                measures=[Measure(table="dw.daily", aggregation="count", label="x")],
+                filters=[
+                    Condition(
+                        table="dw.daily",
+                        column="base_dt",
+                        op="in",
+                        value=["20260701", "20260703"],
+                    )
+                ],
+            )
+        ),
         _refusal(spec()),
         _refusal(spec(measures=[Measure(table="dw.nothing", aggregation="count", label="x")])),
         _refusal(
