@@ -76,11 +76,28 @@ BAD = {
     # split: a question read as independent computations; on a set of single questions
     # a rise is a false split.
     "intent": ("invalid", "refused", "asked", "compile_error", "split"),
-    "direct": ("invalid", "refused", "unparsed", "unknown_names", "newest_only"),
+    # cumulative_dropped: a question asking a total to date answered by a query that sums
+    # over no expanding range (the total to date left out).
+    "direct": (
+        "invalid",
+        "refused",
+        "unparsed",
+        "unknown_names",
+        "newest_only",
+        "cumulative_dropped",
+    ),
     # empty: said answerable with no SPARQL; mismatched: values not written as their
     # columns hold them (or a class written as a property), each sent back for repair.
     # contradictory: SPARQL written under answerable=false.
-    "sparql": ("invalid", "refused", "unparsed", "empty", "mismatched", "contradictory"),
+    "sparql": (
+        "invalid",
+        "refused",
+        "unparsed",
+        "empty",
+        "mismatched",
+        "contradictory",
+        "cumulative_dropped",
+    ),
     "review": ("invalid", "doubted", "missed"),
     "interpret": ("invalid", "unnamed"),
 }
@@ -148,6 +165,94 @@ def _bound(column: exp.Column, root: exp.Expr) -> str:
             return "range"
         child, parent = parent, parent.parent
     return ""
+
+
+# A total to date, in the words READING gives the paths (knowledge/semantics.py).
+_TO_DATE = re.compile(
+    r"누적|지금까지|\bcumulative\b|\bto date\b|\brunning total\b|累計|これまで", re.IGNORECASE
+)
+_ORDERED = (exp.LT, exp.LTE, exp.GT, exp.GTE)
+
+
+def asks_to_date(question: str) -> bool:
+    return bool(_TO_DATE.search(question))
+
+
+def _expanding_window(w: exp.Window) -> bool:
+    """A window SUM or COUNT whose frame runs from the partition's first row: ordered with
+    no frame (the default, RANGE UNBOUNDED PRECEDING) or one from UNBOUNDED PRECEDING
+    that does not run to its last."""
+    if not isinstance(w.this, exp.Sum | exp.Count):
+        return False
+    spec = w.args.get("spec")
+    if spec is None:
+        return w.args.get("order") is not None
+    start = str(spec.args.get("start") or "").upper()
+    end = str(spec.args.get("end") or "").upper()
+    following = str(spec.args.get("end_side") or "").upper() == "FOLLOWING"
+    return start == "UNBOUNDED" and not (end == "UNBOUNDED" and following)
+
+
+def expanding_sql(sql: str) -> bool:
+    """The SQL sums or counts over an expanding range: an expanding window, or a select
+    that sums or counts and compares two columns by order (a self-join, a correlated
+    subquery: each row's total over the rows up to it)."""
+    tree = _parsed(sql)
+    if tree is None:
+        return False
+    if any(_expanding_window(w) for w in tree.find_all(exp.Window)):
+        return True
+    for select in tree.find_all(exp.Select):
+        if not any(isinstance(a, exp.Sum | exp.Count) for a in _outside_queries(select)):
+            continue
+        where = select.args.get("where")
+        conditions = [where] if where else []
+        conditions += [j.args["on"] for j in select.args.get("joins") or [] if j.args.get("on")]
+        for condition in conditions:
+            for c in condition.find_all(*_ORDERED):
+                if c.this.find(exp.Column) and c.expression.find(exp.Column):
+                    return True
+    return False
+
+
+def expanding_sparql(sparql: str) -> bool:
+    """The SPARQL sums or counts and compares two variables by order (a subquery joined
+    on it: each bucket's total over the rows up to it); SPARQL has no window."""
+    from rdflib.plugins.sparql.parser import parseQuery
+    from rdflib.plugins.sparql.parserutils import CompValue
+    from rdflib.term import Variable
+
+    try:
+        with _SPARQL_PARSE:
+            tree = parseQuery(sparql)
+    except Exception:  # the parser raises several kinds
+        return False
+
+    def nodes(x: Any) -> Iterator[Any]:
+        yield x
+        if isinstance(x, dict):
+            for v in x.values():
+                yield from nodes(v)
+        elif isinstance(x, list | tuple) or type(x).__name__ == "ParseResults":
+            for v in x:
+                yield from nodes(v)
+
+    def has_variable(x: Any) -> bool:
+        return any(isinstance(n, Variable) for n in nodes(x))
+
+    found = list(nodes(tree))
+    summed = any(
+        isinstance(n, CompValue) and n.name in ("Aggregate_Sum", "Aggregate_Count") for n in found
+    )
+    ordered = any(
+        isinstance(n, CompValue)
+        and n.name == "RelationalExpression"
+        and dict.get(n, "op") in ("<", "<=", ">", ">=")
+        and has_variable(dict.get(n, "expr"))
+        and has_variable(dict.get(n, "other"))
+        for n in found
+    )
+    return summed and ordered
 
 
 def newest_only(sql: str, partitioned: dict[str, str]) -> list[str]:
@@ -766,6 +871,7 @@ def _read_direct(
         t["table"]: {c["name"] for c in t["columns"]}
         for t in direct.catalog(inputs.snapshot)["tables"]
     }
+    out["cumulative_dropped"] = int(asks_to_date(case["question"]) and not expanding_sql(sql))
     pinned = newest_only(sql, _partitioned(inputs.snapshot))
     unknown = unknown_names(sql, catalog)
     out["newest_only"] = int(bool(pinned))
@@ -805,6 +911,8 @@ def _read_sparql(
         out["unparsed"] = 1
         out["detail"]["error"] = str(error)[:400]
         return
+    dropped = asks_to_date(case["question"]) and not expanding_sparql(answer.sparql)
+    out["cumulative_dropped"] = int(dropped)
     # What the path would send back for repair, as it checks it (to_sparql); each check
     # parses under the path's own lock.
     wrong = [
