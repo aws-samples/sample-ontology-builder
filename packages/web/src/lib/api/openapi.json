@@ -5320,6 +5320,14 @@
       },
       "type": "array",
       "title": "Values"
+     },
+     "frequent": {
+      "items": {
+       "$ref": "#/components/schemas/ValueCount"
+      },
+      "type": "array",
+      "title": "Frequent",
+      "default": []
      }
     },
     "type": "object",
