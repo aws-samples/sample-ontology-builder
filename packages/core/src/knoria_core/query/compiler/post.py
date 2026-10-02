@@ -636,6 +636,7 @@ def post_query(
             spec.period,
             counted=True,
             before=read.start if extended and read else None,
+            beside=frozenset(t for m in measures if (t := _counted_on(snapshot, m))),
         )
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.

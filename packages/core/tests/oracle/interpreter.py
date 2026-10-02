@@ -81,8 +81,9 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # ends at the knowledge's newest day (`latest_partition`, else `newest_date`), and only
 # when the question has a period; a snapshot read along its day covers only the buckets
 # holding one of its days (a partition). Coverage starts at the first partition the
-# knowledge holds (`earliest_partition`), with a period: a bucket ending before it is not
-# covered. Without it a bucket before the data is covered (accepted limitation). A group
+# knowledge holds (`earliest_partition`, else `earliest_date`): a bucket ending before it is
+# not covered, a period asked or not (decided 2026-10-02; the exception once made with no
+# period was for a first day not known, and it is known now). A group
 # of no time bucket (a country beside another table's figure, a figure's own filter, a
 # total) is read by the same rule, the question's period its bucket (no period: covered),
 # decided (§2.3 빈 값과 0). A sum over rows whose values are all NULL is NULL on every
