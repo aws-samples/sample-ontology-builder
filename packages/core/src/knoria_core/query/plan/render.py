@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.sql import coverage
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import (
@@ -389,6 +390,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             code = "window.rows_partial" if n.predicate.end_days > 0 else "window.rows"
             said.add(n, note(code, window=_window_phrase(said, n.predicate)))
             continue
+        if isinstance(n, GrainKey) and n.unless is not None:
+            # 정의 표 id.per_group: a name of this identifier's, empty on the other's rows.
+            found = row_identity_of(n.unless.table.knowledge, n.unless.name)
+            if found is not None:
+                said.add(n, note("groups.other_identifier", label=n.label, other=found.instead))
         if isinstance(n, GrainKey) and n.presence is not None:
             _elsewhere_notes(said, n, n.presence, period)
             continue

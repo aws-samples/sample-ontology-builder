@@ -514,10 +514,17 @@ def post_query(
     first = parts[0]
     name_columns = {d: c for *_, p in parts for d, c in p.name_columns.items()}
     code_columns = {d: c for *_, p in reversed(parts) for d, c in p.code_columns.items()}
+    kind_columns = {d: c for *_, p in parts for d, c in p.kind_columns.items()}
+
+    def group_of(i: int) -> list[exp.Expression]:
+        """A breakdown's group: its value, and which identifier it is (id.per_group)."""
+        return [col(None, f"d{i}"), *([col(None, f"d{i}_kind")] if f"d{i}" in kind_columns else [])]
 
     dims: list[str] = []
     for i in range(count):
         dims.append(f"d{i}")
+        if f"d{i}" in kind_columns:
+            dims.append(f"d{i}_kind")
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     # Shown as its column's type, a time bucket of several dates as text (B2).
@@ -730,14 +737,14 @@ def post_query(
     ):
         """OVER the groups: along time for time-ordered figures, else the whole."""
         if along_time:
-            others = [col(None, f"d{i}") for i in range(count) if i != time_at]
+            others = [c for i in range(count) if i != time_at for c in group_of(i)]
             return {
                 "partition_by": others,
                 "order": exp.Order(expressions=[exp.Ordered(this=col(None, f"d{time_at}"))]),
                 **({"spec": frame} if frame is not None else {}),
             }
         if within is not None:
-            return {"partition_by": [col(None, f"d{within}")]}
+            return {"partition_by": group_of(within)}
         return {}
 
     def windowed(value: exp.Expression, **how) -> exp.Window:
@@ -852,7 +859,7 @@ def post_query(
         ties = [exp.Ordered(this=col(None, f"d{i}")) for i in range(count) if i != top.dimension]
         rank = exp.Window(
             this=exp.RowNumber(),
-            partition_by=[col(None, f"d{top.dimension}")],
+            partition_by=group_of(top.dimension),
             order=exp.Order(
                 expressions=[
                     exp.Ordered(this=col(None, f"m{top.measure}"), desc=True, nulls_first=False),
@@ -935,6 +942,7 @@ def post_query(
         notes=notes,
         code_columns={d: c for d, c in code_columns.items() if d not in name_columns},
         name_columns=name_columns,
+        kind_columns=kind_columns,
         lookback_only=str(read.start) if side and read else "",
         taken=taken,
         points=distinct_points(p for *_, said in parts for p in said.points),

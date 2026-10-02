@@ -1569,7 +1569,9 @@ def _rank(ctx: _Lowering, node: Rank) -> _Rel:
         *(exp.Ordered(this=col(None, g)) for g in node.grain),
     ]
     number_of = exp.Window(
-        this=exp.RowNumber(), partition_by=[col(None, node.per)], order=exp.Order(expressions=order)
+        this=exp.RowNumber(),
+        partition_by=[col(None, node.per), *([col(None, node.per_kind)] if node.per_kind else [])],
+        order=exp.Order(expressions=order),
     )
     ranked = _extended(ctx, below, [("rn", number_of)])
     return _where(ctx, ranked, exp.LTE(this=col(None, "rn"), expression=number(node.n)))

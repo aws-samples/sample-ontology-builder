@@ -515,6 +515,8 @@ class OneTable:
             )
             self._output(shown, f"{name}_name")
             self.name_columns[name] = own
+            other = found.instead
+            self.notes.append(note("groups.other_identifier", label=dimension.label, other=other))
 
     def _timed(self, dimension: Dimension) -> None:
         """A time bucket is of a date or a time: another column has no periods to cut."""
