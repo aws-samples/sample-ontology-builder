@@ -66,8 +66,8 @@ Rules:
   its filters). A ratio metric divides its two figures after aggregating.
 {READING}
 {STICKY}
-  Here entries are the rows holding it whose entity's row of the day before does not hold
-  it: NOT EXISTS on that row, read on the day before's partition.
+  On such a column, entries are the rows holding it whose entity's row of the day before
+  does not hold it: NOT EXISTS on that row, read on the day before's partition.
 {PER_BUCKET}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
