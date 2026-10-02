@@ -3786,8 +3786,10 @@ export interface components {
              * @enum {string}
              */
             time_sense: "period" | "day_state" | "to_date" | "unstated";
-            /** @description 기간. 질문에 기간이 없으면 null(최신 데이터 기준) */
+            /** @description 날짜로 말한 기간(7월 1일~15일). 질문에 기간이 없으면 null(최신 데이터 기준) */
             period?: components["schemas"]["Period"] | null;
+            /** @description 상대로 말한 기간(어제, 지난주, 이번 달, 최근 N일·N주·N개월, 올해, 7월처럼 해 없는 날)의 종류. 날짜는 쓰지 않는다: 데이터의 최신일로 코드가 푼다. 이때 period는 null */
+            period_relative?: components["schemas"]["RelativePeriod"] | null;
             /**
              * Used Terms
              * @description 해석에 쓴 terms의 term들(카탈로그의 terms 중)
@@ -4075,6 +4077,35 @@ export interface components {
             kind: "relation_type.remove";
             /** Name */
             name: string;
+        };
+        /**
+         * RelativePeriod
+         * @description A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
+         *     on the calendar by the plan compiler (plan/periods.py), never written by the model.
+         *     `named` is a month, or a day of it, said without its year.
+         */
+        RelativePeriod: {
+            /**
+             * Relative
+             * @enum {string}
+             */
+            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named";
+            /**
+             * N
+             * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수
+             */
+            n?: number | null;
+            /**
+             * Month
+             * @description named일 때 그 달
+             */
+            month?: number | null;
+            /**
+             * Day
+             * @description named일 때 그 날. 없으면 그 달 전체
+             */
+            day?: number | null;
+            column?: components["schemas"]["ColumnRef"] | null;
         };
         /** RememberInput */
         RememberInput: {
