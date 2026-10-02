@@ -34,6 +34,7 @@ from knoria_core.query.compiler.post import needs_post, post_query
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
+from knoria_core.query.plan_only import plan_only
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
 
@@ -44,7 +45,13 @@ def compile_spec(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> Compiled:
     """`question`: the words asked, which check a value a condition compares a named
-    code with when they say it (code_values.py); none, only the knowledge does."""
+    code with when they say it (code_values.py); none, only the knowledge does. A
+    construct only the plan answers (plan_only.py) is refused, never read past."""
+    key = plan_only(spec)
+    if key is not None:
+        raise CompileError(
+            f"[spec.plan_only] {key}: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+        )
     refuse_left_out(spec)
     try:
         ignored = misnamed_over_columns(spec)

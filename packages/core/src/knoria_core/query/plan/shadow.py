@@ -8,8 +8,8 @@ table or column name.
 Switch (`PlanUse.shapes`): a spec every shape of which is listed, and that the plan
 plans, runs the plan's SQL; any other runs phase 1. An empty list is phase 1 everywhere.
 
-Routed (`routed`): a spec phase 1 answers by a reading ruled wrong is the plan's from the
-start, switched or not; phase 1 never compiles it, and a refusal of the plan is the answer.
+Plan-only (query/plan_only.py): a spec carrying a construct only the plan answers is the
+plan's from the start, switched or not; its key is no shape to switch.
 """
 
 import hashlib
@@ -39,7 +39,7 @@ from knoria_core.query.plan.nodes import (
     Window,
     walk,
 )
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.plan_only import CONSTRUCTS
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +69,9 @@ def named_shapes(value: str) -> frozenset[str]:
     """The shapes KNORIA_PLAN_SHAPES switches: names split on commas, each one of SHAPES
     (ValueError naming the others)."""
     shapes = frozenset(s.strip() for s in value.split(",") if s.strip())
+    routed = sorted(shapes & CONSTRUCTS.keys())
+    if routed:
+        raise ValueError(f"{routed} are plan-only: answered by the plan always, not switched")
     unknown = shapes - SHAPES
     if unknown:
         known = ", ".join(sorted(SHAPES))
@@ -90,16 +93,6 @@ class PlanUse:
 
 
 OFF = PlanUse()
-
-
-def routed(spec: QuerySpec) -> str | None:
-    """The shape a spec is answered by the plan as from the start, whatever `shapes`
-    switches: phase 1, and a path after it, would answer it by a reading ruled wrong.
-    over.inner_calendar (Q1, e5 2026-10-02): an inner query's time bucket walks the
-    calendar, its empty buckets counted by the question over it."""
-    if spec.over is not None and any(d.time_grain for d in spec.over.dimensions):
-        return "over.inner_calendar"
-    return None
 
 
 def shapes_of(compiled: PlanCompiled) -> frozenset[str]:

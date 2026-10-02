@@ -71,3 +71,16 @@ def test_the_plan_turned_off_altogether_is_refused_a_shape_taken_out_is_said(mon
     _plan_env(monkeypatch, deployed, KNORIA_PLAN_SHADOW="1", KNORIA_PLAN_SHAPES="single,derived")
     assert deploy_env_check.main() == 0
     assert "switches on derived" in capsys.readouterr().out
+
+
+def test_a_plan_only_key_in_the_shapes_is_refused_as_no_switch(monkeypatch, capsys):
+    # The plan answers a plan-only construct always (query/plan_only.py): not switched.
+    _plan_env(
+        monkeypatch,
+        {"KNORIA_PLAN_SHADOW": "1"},
+        KNORIA_PLAN_SHADOW="1",
+        KNORIA_PLAN_SHAPES="single,over.inner_calendar",
+        KNORIA_ALLOW_ENV_CHANGE="1",
+    )
+    assert deploy_env_check.main() == 1
+    assert "plan-only" in capsys.readouterr().out
