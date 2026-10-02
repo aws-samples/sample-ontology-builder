@@ -15,7 +15,8 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
 - I9 a text date of unknown form is no period's and no bucket's
 - I11 sql and checked_sql differ only by the rules the person may not see, and what the
   plan reads is what the SQL reads
-- I12 a node that changes what is counted leaves a note
+- I12 a node that changes what is counted leaves a note: the reader's, or the basis's
+  (how it was computed, said in the answer's read: render.Said)
 - I13 a partitioned scan is pinned, ranged, or said to be read in full
 - I14 each output's SQL type is the one its Project declares
 - I16 after the aggregate, one order (D11): derived figures, compare, the first n per

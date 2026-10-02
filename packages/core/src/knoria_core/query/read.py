@@ -30,6 +30,8 @@ PERIOD_CODES = frozenset(
         "period.lag_unmeasured",
         "period.partition_lag",
         "period.partition_other",
+        # The plan's basis: partitions read by a date's measured lag.
+        "scan.lag",
     }
 )
 
