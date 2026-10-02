@@ -24,6 +24,11 @@ class Condition(BaseModel):
         description="코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], "
         "like는 %를 쓴 패턴, is null·is not null은 비움",
     )
+    code_set: str | None = Field(
+        default=None,
+        description="이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지"
+        "(op not in): 그 날의 묶음으로 본다. 이때 value는 비움",
+    )
 
 
 class ColumnRef(BaseModel):

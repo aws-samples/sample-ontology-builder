@@ -95,6 +95,9 @@ Rules:
   reaches the columns it `reads` of that table for the rows joined (a name for a code):
   a question asking for those names is answerable through it; group or filter by them,
   never count or aggregate them.
+- A question kept to a set the vocabulary's `code_sets` names (by that name) is not
+  answerable here: which codes it holds changes by day and the graph does not say. Set
+  answerable=false and name the set; never filter by codes you know of it.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -260,6 +263,12 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         "tables": tables,
         "metrics": metrics,
         **({"unmapped": unmapped} if unmapped else {}),
+        # Named sets of codes the graph holds no membership of (정의 표 cond.code_set).
+        **(
+            {"code_sets": sorted({s.name for s in snapshot.code_sets if s.columns})}
+            if any(s.columns for s in snapshot.code_sets)
+            else {}
+        ),
     }
 
 
