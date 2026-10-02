@@ -862,9 +862,9 @@ def post_query(
                 n=top.n,
             )
         )
-    conditions: list[exp.Expression] = (
-        [exp.LTE(this=col(None, "rn"), expression=number(top.n))] if top else []
-    )
+    # D11: compare keeps groups (in level 4's WHERE, before its rank is numbered), then
+    # the first n of each group.
+    kept: list[exp.Expression] = []
     for c in spec.compare:
         if not 0 <= c.measure < len(measures) or (
             c.other is not None and not 0 <= c.other < len(measures)
@@ -883,7 +883,7 @@ def post_query(
                 "숫자는 숫자와, 날짜·글자는 같은 종류의 값과 비교합니다."
             )
         right = col(None, f"m{c.other}") if c.other is not None else number(c.value)
-        conditions.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
+        kept.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
         said = measures[c.other].label if c.other is not None else f"{c.value:g}"
         notes.append(note("compare.kept", measure=measures[c.measure].label, op=c.op, other=said))
 
@@ -899,11 +899,13 @@ def post_query(
     if cut:
         level3_query = level3_query.where(exp.and_(*cut))
     level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
+    if kept:
+        level4_query = level4_query.where(exp.and_(*kept))
     query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days]]).from_(
         subquery(level4_query, names("w"))
     )
-    if conditions:
-        query = query.where(exp.and_(*conditions))
+    if top:
+        query = query.where(exp.LTE(this=col(None, "rn"), expression=number(top.n)))
     query = finished(
         query,
         spec,

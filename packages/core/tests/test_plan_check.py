@@ -634,7 +634,8 @@ def _refusal(spec, knowledge=SHOP, **options):
 
 
 def _bugs() -> set[str]:
-    """The plan bugs the tests above each make (bug.node: test_plan_nodes)."""
+    """The plan bugs the tests above each make (bug.node: test_plan_nodes; bug.order:
+    test_post_aggregation_order)."""
     return {
         "bug.unconsumed",
         "bug.period_column",
@@ -650,6 +651,7 @@ def _bugs() -> set[str]:
         "bug.additive",
         "bug.meet",
         "bug.semi_rules",
+        "bug.order",
     }
 
 

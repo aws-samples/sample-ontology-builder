@@ -209,6 +209,7 @@ _KO = {
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.semi_rules": "{table}의 행을 그 테이블의 규칙 {rules}개 없이 읽습니다(I10).",
     "bug.node": "{node}: {detail}",
+    "bug.order": "집계 뒤의 순서(D11)에서 {above}이(가) {below} 위에 놓였습니다.",
 }
 
 CODES = frozenset(_KO)
