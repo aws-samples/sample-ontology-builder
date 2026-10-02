@@ -1864,6 +1864,11 @@ export interface components {
             values_complete: boolean;
             /** Values */
             values: components["schemas"]["ValueCount"][];
+            /**
+             * Frequent
+             * @default []
+             */
+            frequent: components["schemas"]["ValueCount"][];
         };
         /** ColumnRef */
         ColumnRef: {
