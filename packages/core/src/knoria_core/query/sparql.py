@@ -64,7 +64,7 @@ Rules:
   example writes days ("2026-07-01", never typed with ^^xsd:date). A day alone bounds a
   time only with >= and <.
 - A metric named in the question is computed as its definition says: same aggregation,
-  column and filters.
+  column and filters. A count of rows is COUNT(?row).
 {COUNTED}
 {READING}
 {PER_BUCKET}
