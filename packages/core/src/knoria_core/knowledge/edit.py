@@ -733,10 +733,61 @@ def computation(metric: MetricKnowledge) -> MetricComputation:
     )
 
 
+# What names the thing an update edits, not what the edit changes of it.
+_TARGET = {"kind", "table", "column", "metric", "concept"}
+
+
+def _label_taken(change: Change) -> tuple[Change, str, bool] | None:
+    """A recorded edit's label that is no name (labels.a_name: an edit made before the
+    rule), taken out: the edit without it, the label, and whether the label was all the
+    edit changed. None when its label is a name, or it has none."""
+    match change:
+        case TableUpdate() | ColumnUpdate() | MetricUpdate() | ConceptUpdate():
+            if change.label is None or a_name(change.label):
+                return None
+            rest = change.model_copy(update={"label": None})
+            alone = not set(rest.model_dump(exclude_defaults=True)) - _TARGET
+            return rest, change.label, alone
+        case MetricAdd() if not a_name(change.definition.label):
+            named = change.definition.model_copy(update={"label": change.name})
+            return change.model_copy(update={"definition": named}), change.definition.label, False
+        case ConceptAdd() if not a_name(change.label):
+            return change.model_copy(update={"label": change.name}), change.label, False
+    return None
+
+
+def _as_description(
+    snapshot: KnowledgeSnapshot, change: Change, text: str
+) -> tuple[KnowledgeSnapshot, bool]:
+    """`text` as the description of what `change` edits, where that has none, and whether
+    it was: what an analysis does with a label that is no name (assemble._described)."""
+    where = _where(change)
+    match change:
+        case TableUpdate() if not _table(snapshot, where).description:
+            return apply_change(snapshot, TableUpdate(table=where, description=text)), True
+        case ColumnUpdate() if not _column(snapshot, change.table, change.column).description:
+            described = ColumnUpdate(table=change.table, column=change.column, description=text)
+            return apply_change(snapshot, described), True
+        case MetricUpdate() | MetricAdd() if not snapshot.metrics[
+            _metric_index(snapshot, where)
+        ].description:
+            return apply_change(snapshot, MetricUpdate(metric=where, description=text)), True
+        case ConceptUpdate() | ConceptAdd() if not _concept(snapshot, where).description:
+            described = [
+                c.model_copy(update={"description": text}) if c.name == where else c
+                for c in snapshot.concepts
+            ]
+            return _with_concepts(snapshot, described), True
+    return snapshot, False
+
+
 def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
     """Apply the snapshot's recorded edits again, over a new analysis.
 
-    An edit that no longer applies (its table or metric is gone) is skipped and named.
+    An edit that no longer applies (its table or metric is gone) is skipped and named. An
+    edit made before labels were held to be names (labels.a_name) is applied without a
+    label that is none, as an analysis writes one (to the description when that is empty,
+    dropped otherwise), and said: a person's other decisions in it stand.
     """
     skipped = []
     for raw in snapshot.edits:
@@ -747,8 +798,42 @@ def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
             c.name == change.concept for c in snapshot.concepts
         ):
             continue  # already gone: a re-analysis that kept the names folded it in
+        taken = _label_taken(change)
+        if taken is not None and taken[2]:
+            skipped.append(
+                f"{raw.get('kind')}: [label.not_a_name] replayed edit {_where(change)}: "
+                "its label alone, which is no name: not applied"
+            )
+            continue
         try:
-            snapshot = apply_change(snapshot, change)
+            if taken is None:
+                snapshot = apply_change(snapshot, change)
+                continue
+            change, label, _ = taken
+            snapshot, moved = _as_description(apply_change(snapshot, change), change, label)
+            kept = "kept as description" if moved else "dropped"
+            skipped.append(
+                f"{raw.get('kind')}: [label.not_a_name] replayed edit {_where(change)}: "
+                f"label {kept}"
+            )
         except EditError as error:
             skipped.append(f"{raw.get('kind')}: {error}")
     return snapshot, skipped
+
+
+def _where(change: Change) -> str:
+    """The id of what a recorded edit that writes a label edits."""
+    match change:
+        case TableUpdate():
+            return change.table
+        case ColumnUpdate():
+            return f"{change.table}.{change.column}"
+        case MetricUpdate():
+            return change.metric
+        case MetricAdd():
+            return f"{change.table}.{change.name}"
+        case ConceptUpdate():
+            return change.concept
+        case ConceptAdd():
+            return change.name
+    return ""
