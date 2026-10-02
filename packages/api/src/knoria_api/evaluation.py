@@ -54,6 +54,8 @@ class EvalPart(BaseModel):
     key_alternatives: list[list[str]] = []
     gold_result: StoredResult | None = None
     gold_result_for: str = ""
+    # What the reviewer said of it (a part bound to another part's answer).
+    note: str = ""
 
 
 class EvalAlternative(BaseModel):
@@ -122,6 +124,22 @@ class EngineResult(BaseModel):
 Engine = Callable[[str, KnowledgeSnapshot], PathAnswer]
 
 
+class PartResult(BaseModel):
+    """One part a question was split in, as it was answered: what a part that missed
+    is read from."""
+
+    question: str
+    status: str
+    sql: str = ""
+    message: str = ""
+    answer_rows: int = 0
+    answer_digest: str = ""
+    answer_sample: list[list[str | None]] = []
+    # The gold part (its index in the case's parts) this answer was, by the comparison
+    # by type; None: none.
+    matched_part: int | None = None
+
+
 class CaseResult(BaseModel):
     id: str
     question: str
@@ -157,6 +175,11 @@ class CaseResult(BaseModel):
     # part's answer (each part once).
     parts_asked: list[str] = []
     parts_matched: int | None = None
+    # Each part as it was answered, in the order asked.
+    parts: list[PartResult] = []
+    # Split, its gold one question: wrong, and counted apart (the split path's false
+    # splits on real questions), not as a miss.
+    false_split: bool = False
     answer_rows: int = 0
     gold_sample: list[list[str | None]] = []
     answer_sample: list[list[str | None]] = []
@@ -216,6 +239,11 @@ class EvaluationReport(BaseModel):
     def split(self) -> int:
         """The cases whose question was split in parts: no fall-through, no refusal."""
         return sum(c.status == "split" for c in self.cases)
+
+    @property
+    def false_splits(self) -> int:
+        """The cases split whose gold is one question."""
+        return sum(c.false_split for c in self.cases)
 
     @property
     def matched(self) -> int:
@@ -530,6 +558,8 @@ def _case(
             "clarify_tables": asked,
             "clarify_correct": clarified(case, asked),
             "matched_alternative": which,
+            "parts_asked": answer.parts if answer.status == "split" else [],
+            "false_split": answer.status == "split",
         }
     )
 
@@ -608,19 +638,33 @@ def _compound(
         ]
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
-    got = [
-        QueryResult(a.columns, a.rows, 0, types=tuple(a.column_types))
-        for a in asked
+    got = {
+        i: QueryResult(a.columns, a.rows, 0, types=tuple(a.column_types))
+        for i, a in enumerate(asked)
         if a.status == "answered"
-    ]
-    left, matched_v1, matched_v2 = list(range(len(got))), 0, 0
-    for part, gold in zip(case.parts, golds, strict=True):
+    }
+    left, matched_v1, which = list(got), 0, {}
+    for n, (part, gold) in enumerate(zip(case.parts, golds, strict=True)):
         judge = _judge(runner, project_id, snapshot, part.gold_sql, gold, part.key_alternatives)
         at = next((i for i in left if judge(got[i]).match), None)
         if at is not None:
             left.remove(at)
-            matched_v2 += 1
-        matched_v1 += any(same_result(gold, g) for g in got)
+            which[at] = n
+        matched_v1 += any(same_result(gold, g) for g in got.values())
+    matched_v2 = len(which)
+    parts = [
+        PartResult(
+            question=text,
+            status=a.status,
+            sql=a.sql,
+            message=a.message,
+            answer_rows=len(a.rows) if a.status == "answered" else 0,
+            answer_digest=result_digest(a.rows) if a.status == "answered" else "",
+            answer_sample=a.rows[:SAMPLE_ROWS] if a.status == "answered" else [],
+            matched_part=which.get(i),
+        )
+        for i, (text, a) in enumerate(zip(answer.parts, asked, strict=True))
+    ]
     whole = len(answer.parts) == len(case.parts)
     return result.model_copy(
         update={
@@ -630,6 +674,7 @@ def _compound(
             "match_v2": whole and matched_v2 == len(case.parts),
             "parts_asked": answer.parts,
             "parts_matched": matched_v2,
+            "parts": parts,
             "message": answer.message,
         }
     )
