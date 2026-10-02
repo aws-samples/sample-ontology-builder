@@ -812,6 +812,9 @@ def main() -> None:
                 f"clarify: {report['clarify_matched']} allowed ask-backs"
                 f" ({report.get('clarify_unverified', 0)} with no stored options to check)"
             )
+        if report.get("false_splits"):
+            # Split where the gold is one question: wrong, and the split path's own error.
+            print(f"false splits: {report['false_splits']} (their gold is one question)")
         if report.get("matched_v2") is not None and total:
             # The comparison by type (finding 5), beside the six-digit one for a release.
             # Each path's, and the same by who wrote each gold: its independence.
