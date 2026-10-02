@@ -198,3 +198,69 @@ def test_a_published_metric_s_sql_counts_who_each_row_is():
     )  # fmt: skip
     sql = metric_sql(_known_with_identity(), payers)
     assert "CASE WHEN user_id = '_' THEN 'member_no|'" in sql.replace('"', "")
+
+
+def _phase_one(spec, known):
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.query.compiler import compile_spec
+
+    return {tuple(r) for r in _ran(loaded(known, _sales_rows()), compile_spec(known, spec).sql)}
+
+
+def test_phase_one_breaks_down_and_counts_over_who_each_row_is():
+    from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
+
+    by_user = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="rows")],
+        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+    )
+    assert _phase_one(by_user, _known_with_identity()) == {
+        ("u1", 2), ("u2", 1), ("member_no|m1", 1), ("member_no|m2", 2), ("member_no|u1", 1),
+    }  # fmt: skip
+    # A question over each payer's own figure: the payers are five, not three.
+    payers = QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="n")],
+            dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+        ),
+        measures=[Measure(table="over", aggregation="count", label="payers")],
+    )
+    assert _phase_one(payers, _known_with_identity()) == {(5,)}
+    assert _phase_one(payers, knowing()) == {(3,)}
+
+
+def test_phase_one_ties_a_subject_s_rows_elsewhere_by_who_it_is():
+    """Payments by the payers who refunded: the member who refunded, not every row of the
+    placeholder."""
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.knowledge.model import SharedAxis
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+
+    measured = RowIdentity(column="user_id", marker="_", instead="member_no")
+    refunds = SALES.model_copy(
+        update={"id": "dw.refunds", "name": "refunds", "row_identities": [measured]}
+    )
+    shared = SharedAxis(
+        id="s", table="dw.sales", column="user_id", other_table="dw.refunds",
+        other_column="user_id", shared=3, overlap=1.0,
+    )  # fmt: skip
+    rows = {**_sales_rows(), "dw.refunds": [("2026-07-29", "C", "_", "m2", "5")]}
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="rows")],
+        rows_in=[RowsIn(table="dw.refunds")],
+    )
+
+    def asked(sales, refund):
+        known = knowing(sales, refund).model_copy(update={"shared_domains": [shared]})
+        return {tuple(r) for r in _ran(loaded(known, rows), compile_spec(known, spec).sql)}
+
+    with_identity = _known_with_identity().table("dw.sales")
+    assert asked(with_identity, refunds) == {(2,)}  # member m2's two payments
+    plain = refunds.model_copy(update={"row_identities": []})
+    assert asked(SALES, plain) == {(4,)}  # every placeholder row, one "subject"

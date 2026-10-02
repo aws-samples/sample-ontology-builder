@@ -206,9 +206,15 @@ def row_identity_of(table: TableKnowledge, column: str) -> RowIdentity | None:
     return next((i for i in table.row_identities if i.column == column), None)
 
 
-def person_key(identity: RowIdentity, column: exp.Expr, instead: exp.Expr) -> exp.Expr:
-    """Who the row is: `instead` where `column` holds its marker, else `column`, each kept
-    apart by a prefix (two identifiers' values never meet as one)."""
+def person_key(
+    identity: RowIdentity, column: exp.Expr, instead: exp.Expr, *, text: bool = True
+) -> exp.Expr:
+    """Who the row is: `instead` where `column` holds its marker, prefixed with its name
+    (another identifier's values never meet this one's: a member number is no user id),
+    else `column` as it is, so a tie to the same column of a table that knows no other
+    identifier still meets it. `text`: the column is text (else it is cast to meet the
+    prefixed values)."""
+    own = column.copy() if text else exp.cast(column.copy(), "VARCHAR")
     return exp.Case(
         ifs=[
             exp.If(
@@ -219,8 +225,18 @@ def person_key(identity: RowIdentity, column: exp.Expr, instead: exp.Expr) -> ex
                 ),
             )
         ],
-        default=exp.DPipe(
-            this=exp.Literal.string(f"{identity.column}|"),
-            expression=exp.cast(column.copy(), "VARCHAR"),
-        ),
+        default=own,
     )
+
+
+def who(table: TableKnowledge, column: str, ref_of: Callable[[str], exp.Expr]) -> exp.Expr:
+    """`column` of `table` as a count, a breakdown or a tie of its subjects reads it: who
+    each row is (person_key) where the table knows another identifier, else the column.
+    `ref_of`: how the query names a column of the table."""
+    ref = ref_of(column)
+    found = row_identity_of(table, column)
+    if found is None:
+        return ref
+    kind = next((c.type for c in table.columns if c.name == column), "string").lower()
+    text = kind.startswith(("string", "varchar", "char"))
+    return person_key(found, ref, ref_of(found.instead), text=text)

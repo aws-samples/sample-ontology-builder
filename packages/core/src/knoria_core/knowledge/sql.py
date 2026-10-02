@@ -852,15 +852,13 @@ def _excluded_by(
 def counted(table: TableKnowledge, metric: MetricKnowledge) -> exp.Expression | None:
     """What a metric aggregates: its column, or for a count of distinct values, who each
     row is where the table knows another identifier says so (row_identity.person_key)."""
-    from knoria_core.knowledge.row_identity import person_key, row_identity_of
+    from knoria_core.knowledge.row_identity import who
 
     if metric.target_column is None:
         return None
-    ref = col(None, metric.target_column)
-    found = row_identity_of(table, metric.target_column)
-    if metric.aggregation != "count_distinct" or found is None:
-        return ref
-    return person_key(found, ref, col(None, found.instead))
+    if metric.aggregation != "count_distinct":
+        return col(None, metric.target_column)
+    return who(table, metric.target_column, lambda c: col(None, c))
 
 
 def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> exp.Expression:
