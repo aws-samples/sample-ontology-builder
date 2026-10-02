@@ -25,6 +25,7 @@ def decide(
     *,
     known: Callable[[str], bool],
     contains: Callable[[str, str], bool],
+    reachable: Callable[[str], bool] = lambda _commit: True,
     rollback: bool = False,
     override: str = "",
 ) -> tuple[bool, str]:
@@ -42,6 +43,11 @@ def decide(
         return False, (
             f"[{CODE}] the running release {live[:12]} is not in this repository (a rewritten"
             " history?); name the reason in KNORIA_LINEAGE_OVERRIDE"
+        )
+    if not reachable(live):
+        return False, (
+            f"[{CODE}] the running release {live[:12]} is from before a history rewrite (no"
+            " branch or tag reaches it); deploy with KNORIA_LINEAGE_OVERRIDE naming why"
         )
     if not contains(live, head):
         return False, (
@@ -69,6 +75,13 @@ def main() -> int:
         head,
         known=lambda c: _git_ok("cat-file", "-e", f"{c}^{{commit}}"),
         contains=lambda a, b: _git_ok("merge-base", "--is-ancestor", a, b),
+        reachable=lambda c: bool(
+            subprocess.run(
+                ["git", "for-each-ref", "--contains", c, "--count=1", "refs/heads", "refs/tags"],
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        ),
         rollback=os.environ.get("KNORIA_ROLLBACK") == "1",
         override=os.environ.get("KNORIA_LINEAGE_OVERRIDE", ""),
     )

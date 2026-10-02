@@ -174,7 +174,9 @@ export default {
     same_day: '{{step}}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.',
   },
   table: {
-    alike: '같은 이름의 테이블 {{others}}도 있습니다. 이 답은 {{table}} 기준입니다.',
+    alike: '이름이나 구조가 같은 테이블 {{others}}도 있습니다. 이 답은 {{table}} 기준입니다.',
+    default_scope:
+      "질문이 {{others}} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {{table}} 기준으로 답했습니다(용어 '{{term}}').",
   },
   filter: {
     value_unnamed:

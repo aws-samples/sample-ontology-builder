@@ -358,6 +358,10 @@ class TermKnowledge(Persisted):
     meaning: str
     refers: list[TermRef] = []
     synonyms: list[str] = []
+    # A person's choice of a default: a question that names no table of the family its
+    # refers fall in (tables alike in structure, one per game: labels.table_families)
+    # is answered from the one it names, and says so. At most one per family (edit.py).
+    default_scope: bool = False
     # Where it came from: the conversation that asked, and who answered.
     source: str
     added_by: str

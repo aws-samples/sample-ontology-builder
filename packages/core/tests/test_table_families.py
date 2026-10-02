@@ -1,0 +1,305 @@
+"""Tables alike in structure, one per game of a template, are a family (labels.
+table_families, from their columns alone); a question that does not pick a member is
+never answered from one picked silently (alike_tables.family_choice): the member it
+names, else the family's default (a person's term), said, else asked back. Synthetic."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from knoria_core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
+from knoria_core.knowledge.labels import table_families
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+)
+from knoria_core.query.alike_tables import alike_tables, family_choice, family_gate
+from knoria_core.query.spec import Measure, QuerySpec
+
+GAMES = ("alpha", "bravo", "charlie")
+
+
+def columns(n: int, *, extra: int = 0, kind: str = "string") -> list[ColumnKnowledge]:
+    made = [ColumnKnowledge(name=f"c{i:02d}", type=kind, role="other") for i in range(n)]
+    return made + [ColumnKnowledge(name=f"x{i}", type="string", role="other") for i in range(extra)]
+
+
+def master(game: str, cols: list[ColumnKnowledge] | None = None, role: str = "snapshot"):
+    return TableKnowledge(
+        id=f"dw.{game}_user_mst", source_id="s", database="dw", name=f"{game}_user_mst",
+        role=role, label=f"{game.upper()} 유저 마스터", columns=cols or columns(20),
+    )  # fmt: skip
+
+
+def nru(game: str) -> MetricKnowledge:
+    return MetricKnowledge(
+        id=f"dw.{game}_user_mst.nru", name="nru", label="NRU", table=f"dw.{game}_user_mst",
+        aggregation="count", target_column=None, filters=[], time_column=None,
+    )  # fmt: skip
+
+
+def knowing(*terms: TermKnowledge, tables=None) -> KnowledgeSnapshot:
+    return KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime.now(UTC), analysis_runs=[],
+        tables=tables or [master(g) for g in GAMES], joins=[], code_domains=[], concepts=[],
+        metrics=[nru(g) for g in GAMES], terms=list(terms),
+    )  # fmt: skip
+
+
+def default(game: str, word: str = "기본 게임") -> TermKnowledge:
+    return TermKnowledge(
+        term=word, meaning="게임을 말하지 않으면 이 게임",
+        refers=[TermRef(table=f"dw.{game}_user_mst")],
+        source="test", added_by="alice", added_at=datetime.now(UTC), default_scope=True,
+    )  # fmt: skip
+
+
+def asking(game: str) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=[Measure(metric=nru(game).id, label="NRU")])
+
+
+def test_a_family_is_read_from_the_columns_alone_and_its_tolerance_is_one_column():
+    assert [sorted(t.id for t in f) for f in table_families(knowing().tables)] == [
+        [f"dw.{g}_user_mst" for g in GAMES]
+    ]
+    # One column a template adds, of 20: still one family (20/21 of the pairs alike).
+    widened = [master("alpha"), master("bravo", columns(20, extra=1))]
+    assert len(table_families(widened)) == 1
+    # Two of 10 different (8/12 alike), another role, another type: no family.
+    narrow = [master("alpha", columns(10)), master("bravo", columns(8, extra=2))]
+    assert table_families(narrow) == []
+    assert table_families([master("alpha"), master("bravo", role="event")]) == []
+    assert table_families([master("alpha"), master("bravo", columns(20, kind="bigint"))]) == []
+    # Two small dictionaries (a code and its name) are alike in structure and nothing else.
+    assert table_families([master("alpha", columns(2)), master("bravo", columns(2))]) == []
+
+
+def test_a_question_naming_no_member_is_asked_back_with_the_members_as_options():
+    _, asked = family_choice(knowing(), asking("bravo"), "어제 NRU 알려줘")
+    assert asked is not None and asked.kind == "choice"
+    assert [o.refers[0].table for o in asked.options] == [f"dw.{g}_user_mst" for g in GAMES]
+
+
+def test_a_question_naming_a_member_is_answered_from_it_whichever_the_model_read():
+    for read in GAMES:
+        spec, asked = family_choice(knowing(), asking(read), "charlie 어제 NRU 알려줘")
+        assert asked is None and [m.metric for m in spec.measures] == [nru("charlie").id]
+    # The member asked for, said nothing of the others.
+    assert alike_tables(knowing(), asking("charlie"), "charlie 어제 NRU") == []
+
+
+def test_a_default_answers_a_question_naming_none_and_says_so_but_a_named_member_wins():
+    known = knowing(default("alpha"))
+    spec, asked = family_choice(known, asking("bravo"), "어제 NRU 알려줘")
+    assert asked is None and [m.metric for m in spec.measures] == [nru("alpha").id]
+    [said] = alike_tables(known, spec, "어제 NRU 알려줘")
+    assert said.code == "table.default_scope" and said.params["term"] == "기본 게임"
+    # Naming another member wins over the default.
+    spec, asked = family_choice(known, asking("alpha"), "bravo NRU 알려줘")
+    assert asked is None and [m.metric for m in spec.measures] == [nru("bravo").id]
+
+
+def test_a_spec_reading_several_members_on_purpose_is_answered_as_it_asks():
+    both = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=nru("alpha").id, label="A"),
+            Measure(metric=nru("bravo").id, label="B"),
+        ],
+    )
+    assert family_choice(knowing(), both, "게임별 NRU") == (both, None)
+
+
+def test_a_twin_without_the_metric_read_is_asked_back_not_answered_another_way():
+    known = knowing(default("alpha"))
+    known = known.model_copy(update={"metrics": [nru("bravo"), nru("charlie")]})
+    _, asked = family_choice(known, asking("bravo"), "어제 NRU")
+    assert asked is not None  # the default has no NRU of its own: not the same question
+
+
+def test_one_default_per_family_and_a_default_names_a_member():
+    known = apply_change(knowing(), TermAdd(term=default("alpha")))
+    with pytest.raises(EditError, match=r"\[term.default_scope_taken\]"):
+        apply_change(known, TermAdd(term=default("bravo", word="다른 기본")))
+    plain = TermKnowledge(
+        term="기본 2", meaning="m", refers=[TermRef(table="dw.charlie_user_mst")],
+        source="t", added_by="a", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    known = apply_change(known, TermAdd(term=plain))
+    with pytest.raises(EditError, match=r"\[term.default_scope_taken\]"):
+        apply_change(known, TermUpdate(term="기본 2", default_scope=True))
+    lone = knowing(tables=[master("alpha"), master("solo", columns(7))])
+    with pytest.raises(EditError, match=r"\[term.default_scope_no_family\]"):
+        apply_change(lone, TermAdd(term=default("solo")))
+
+
+def test_through_the_answer_a_family_member_not_picked_is_asked_and_a_default_answered():
+    import sys
+    from datetime import date
+    from pathlib import Path
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import answer
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import FakeModel
+
+    def asked(known: KnowledgeSnapshot, question: str):
+        return answer(
+            question, known, client=FakeModel(asking("bravo").model_dump(mode="json")),
+            model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["7"]], 0),
+            today=date(2026, 7, 30),
+        )  # fmt: skip
+
+    none = asked(knowing(), "어제 NRU 알려줘")
+    assert none.status == "needs_clarification" and none.sql == ""
+    assert len(none.clarification.options) == 3
+    named = asked(knowing(), "charlie NRU 알려줘")
+    assert named.status == "answered" and "charlie_user_mst" in named.sql
+    defaulted = asked(knowing(default("alpha")), "어제 NRU 알려줘")
+    assert defaulted.status == "answered" and "alpha_user_mst" in defaulted.sql
+    assert "table.default_scope" in {n.code for n in defaulted.notes}
+
+
+def _through_a_later_path(known: KnowledgeSnapshot, question: str, engine: str, sql: str):
+    """The QuerySpec cannot say the question; a later path (Ontop, SQL a model wrote)
+    answers with `sql`, its own reading: the answer as the person gets it."""
+    import sys
+    from datetime import date
+    from pathlib import Path as FilePath
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import answer
+    from knoria_core.query.path import Path, PathAnswer
+
+    sys.path.insert(0, str(FilePath(__file__).parent))
+    from test_query import FakeModel
+
+    cannot = {"answerable": False, "unsupported": "재집계", "reason": "표현 못 함"}
+    later = Path(
+        engine=engine,
+        run=lambda q, s: PathAnswer(status="answered", sql=sql, columns=["n"], rows=[["7"]]),
+    )
+    return answer(
+        question, known, client=FakeModel(cannot), model_id="m",
+        run_sql=lambda *a: QueryResult(["n"], [["7"]], 0), today=date(2026, 7, 30),
+        later=[later],
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("engine", ["ontop", "direct"])
+def test_every_path_s_answer_from_a_member_not_picked_is_asked_back(engine):
+    read_bravo = 'SELECT count(*) AS "n" FROM "dw"."bravo_user_mst"'
+    asked = _through_a_later_path(knowing(), "어제 NRU 알려줘", engine, read_bravo)
+    assert asked.status == "needs_clarification" and asked.rows == [] and asked.sql == ""
+    assert len(asked.clarification.options) == 3
+    [*_, unpicked] = asked.fallthrough
+    assert (unpicked.engine, unpicked.kind) == (engine, "family.unpicked")
+    assert "bravo_user_mst" in unpicked.sql  # what it would have answered, kept
+    # A member the question names is answered; so is the default, said.
+    named = _through_a_later_path(knowing(), "bravo NRU 알려줘", engine, read_bravo)
+    assert named.status == "answered" and named.rows == [["7"]]
+    read_alpha = read_bravo.replace("bravo", "alpha")
+    by_default = _through_a_later_path(knowing(default("alpha")), "어제 NRU", engine, read_alpha)
+    assert by_default.status == "answered"
+    assert "table.default_scope" in {n.code for n in by_default.notes}
+    # A member that is neither named nor the default, with a default set: asked back.
+    off_default = _through_a_later_path(knowing(default("alpha")), "어제 NRU", engine, read_bravo)
+    assert off_default.status == "needs_clarification"
+    # A figure per member, on purpose: answered.
+    both = f"{read_alpha} UNION ALL {read_bravo}"
+    assert _through_a_later_path(knowing(), "게임별 NRU", engine, both).status == "answered"
+
+
+def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice():
+    """A game's own table (its characters) joins that game's user master for its rules:
+    an answer from it reads the member without the question naming it, decided by the
+    table it reads, and is answered."""
+    from knoria_core.knowledge.model import JoinKnowledge
+
+    characters = TableKnowledge(
+        id="dw.alpha_character_mst", source_id="s", database="dw", name="alpha_character_mst",
+        role="snapshot", label="캐릭터 마스터", columns=columns(6),
+    )  # fmt: skip
+    joined = JoinKnowledge(
+        id="c->u", child_table=characters.id, parent_table="dw.alpha_user_mst",
+        pairs=[("c00", "c00")], cardinality="N:1", inner_safe=True,
+    )  # fmt: skip
+    known = knowing(tables=[*(master(g) for g in GAMES), characters])
+    known = known.model_copy(update={"joins": [joined]})
+    sql = 'SELECT count(*) FROM "dw"."alpha_character_mst" c JOIN "dw"."alpha_user_mst" u ON 1=1'
+    asked, _ = family_gate(known, "어제 캐릭터 AU", {characters.id, "dw.alpha_user_mst"})
+    assert asked is None
+    # The same member read alone is still not the question's choice.
+    asked, _ = family_gate(known, "어제 AU", {"dw.alpha_user_mst"})
+    assert asked is not None and sql
+    # A fact across games joins every member: reading one through it decides nothing.
+    sales = characters.model_copy(update={"id": "dw.sales", "name": "sales", "label": "매출"})
+    across = [
+        JoinKnowledge(
+            id=f"s->{g}",
+            child_table="dw.sales",
+            parent_table=f"dw.{g}_user_mst",
+            pairs=[("c00", "c00")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+        for g in GAMES
+    ]
+    known = knowing(tables=[*(master(g) for g in GAMES), sales])
+    known = known.model_copy(update={"joins": across})
+    asked, _ = family_gate(known, "어제 매출", {"dw.sales", "dw.alpha_user_mst"})
+    assert asked is not None
+
+
+def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them():
+    """A member's label has words the others' lack (a game's Korean name): the question
+    saying one picks it; two members sharing it (a game and its region's) are the ones
+    asked between. A term picks only through what it refers to, never its meaning."""
+    labelled = {
+        "alpha": "알파 유저 마스터", "bravo": "브라보 유저 마스터", "charlie": "브라보 유저마스터",
+    }  # fmt: skip
+    tables = [master(g).model_copy(update={"label": labelled[g]}) for g in GAMES]
+    known = knowing(tables=tables)
+    spec, asked = family_choice(known, asking("bravo"), "알파 NRU 알려줘")
+    assert asked is None and [m.metric for m in spec.measures] == [nru("alpha").id]
+    _, asked = family_choice(known, asking("alpha"), "브라보 NRU 알려줘")
+    assert [o.refers[0].table for o in asked.options] == [
+        "dw.bravo_user_mst", "dw.charlie_user_mst",
+    ]  # fmt: skip
+    # The gate narrows alike, on any path.
+    asked, _ = family_gate(known, "브라보 NRU", {"dw.alpha_user_mst"})
+    assert [o.refers[0].table for o in asked.options] == [
+        "dw.bravo_user_mst", "dw.charlie_user_mst",
+    ]  # fmt: skip
+    # A term naming a member only in its meaning picks nothing.
+    worded = TermKnowledge(
+        term="별명", meaning="alpha 게임을 가리키는 말", refers=[TermRef(table="dw.sales")],
+        source="t", added_by="a", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    _, asked = family_choice(knowing(worded), asking("bravo"), "별명 NRU 알려줘")
+    assert asked is not None and len(asked.options) == 3
+
+
+def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
+    """An analysis that wrote a table's description as its label: a note listing the
+    family, and an option asking between them, name it by its table name, never splice
+    the sentence in among the others' names."""
+    described = (
+        "BRAVO 게임의 공통 유저 마스터 테이블로, 유저 단위 가입/접속/결제 기준 정보를 "
+        "날마다 적재한다."
+    )
+    tables = [
+        master(g).model_copy(update={"label": described}) if g == "bravo" else master(g)
+        for g in GAMES
+    ]
+    known = knowing(tables=tables)
+    [said] = alike_tables(known, asking("alpha"), "어제 NRU")
+    assert "bravo_user_mst" in said.params["others"] and "적재한다" not in said.params["others"]
+    _, asked = family_choice(known, asking("alpha"), "어제 NRU")
+    assert "bravo_user_mst" in [o.label for o in asked.options]
+    assert all("적재한다" not in o.label for o in asked.options)
