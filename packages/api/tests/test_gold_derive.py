@@ -385,3 +385,82 @@ def test_rescore_reads_a_stored_report_again_against_a_gold_file_by_its_keys(tmp
     [c, other] = out["cases"]
     assert (c["match_v2"], c["direct"]["match_v2"], c["gold_by"]) == (True, False, "reviewer:rev")
     assert other["match_v2"] is False and out["rescored"] == ["c"]
+
+
+def test_a_gold_whose_figure_is_one_value_on_every_row_is_flagged_before_it_is_written(
+    tmp_path, monkeypatch
+):
+    """A day spine joined as text matches no row: every cell 0. Two writers agreeing on
+    it go to review; a ruling on it is refused unless it says why the figure stands."""
+    import types
+
+    import duckdb
+    import sqlglot
+
+    from knoria_core.analysis.athena import QueryResult
+
+    def result(rows, types_=()):
+        return QueryResult(["d", "n"], rows, 0, types=types_)
+
+    days = [[f"2026-06-{d:02}", "0"] for d in range(10, 16)]
+    assert gold_derive.constant_figures(result(days, ("varchar", "bigint"))) == [
+        "n: 0 on all 6 rows"
+    ]
+    assert gold_derive.constant_figures(result([[d, None] for d, _ in days])) == [
+        "n: NULL on all 6 rows"
+    ]
+    assert gold_derive.constant_figures(result([])) == ["no rows"]
+    assert gold_derive.constant_figures(result(days[:4])) == []  # too few to say
+    # The day column holds one value on every row of a one-day question: text, no figure.
+    assert gold_derive.constant_figures(result([["2026-06-10", str(n)] for n in range(6)])) == []
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw; CREATE TABLE dw.t (d VARCHAR, n BIGINT)")
+    db.executemany("INSERT INTO dw.t VALUES (?, ?)", [(d, 0) for d, _ in days])
+
+    def invoke(_function, payload):
+        [duck] = sqlglot.transpile(payload["sql"], read="trino", write="duckdb")
+        found = db.sql(duck)
+        rows = [[None if v is None else str(v) for v in row] for row in found.fetchall()]
+        return {"columns": [c[0] for c in found.description], "rows": rows, "scanned_bytes": 0}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "knoria_ops",
+        types.SimpleNamespace(
+            deployed_function=lambda _: "worker", invoke=invoke, load_deployed_settings=lambda: None
+        ),
+    )
+    zeros = "SELECT d, sum(n) FROM dw.t GROUP BY 1"
+    derived = tmp_path / "derived.jsonl"
+    pair = {"id": "z", "question": "z", "today": "2026-07-30"}
+    both = {"answerable": True, "sql": zeros, "model": "m", "prompt": "p", "assumptions": ""}
+    derived.write_text(json.dumps({**pair, "a": both, "b": both}) + "\n")
+    agreed = tmp_path / "agreed"
+    args = SimpleNamespace(
+        derived=str(derived), project="p", source="s", out=str(agreed), cases=None,
+        max_scanned_gib=1.0, snapshot=None,
+    )  # fmt: skip
+    assert gold_derive.agree(args) == 0
+    assert (agreed / "gold.jsonl").read_text() == ""
+    [review] = map(json.loads, (agreed / "review.jsonl").read_text().splitlines())
+    assert review["why"].startswith("constant figure: ")
+
+    def resolved(ruling):
+        (tmp_path / "r.jsonl").write_text(json.dumps(ruling) + "\n")
+        (tmp_path / "c.jsonl").write_text(json.dumps({"id": "z", "question": "z"}) + "\n")
+        out = tmp_path / "out"
+        code = gold_derive.resolve(
+            SimpleNamespace(
+                derived=str(derived), agreed=str(agreed), cases=str(tmp_path / "c.jsonl"),
+                rulings=str(tmp_path / "r.jsonl"), reviewer="rev", project="p", source="s",
+                out=str(out), max_scanned_gib=1.0,
+            )
+        )  # fmt: skip
+        return code, (out / "gold.jsonl").read_text()
+
+    assert resolved({"id": "z", "take": "A", "reason": "ok"}) == (1, "")
+    code, written = resolved(
+        {"id": "z", "take": "A", "reason": "ok", "constant": "no sales on those days"}
+    )
+    assert code == 0 and "ruled to stand: no sales on those days" in written
