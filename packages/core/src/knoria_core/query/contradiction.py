@@ -1,0 +1,78 @@
+"""A query no row can answer, refused before it runs (e5, 2026-10-02; customer adv-008).
+
+Two equalities that no value meets at once, on one column of one select: in its WHERE, or
+in its WHERE and a figure's own condition (an aggregate's CASE WHEN). Such a query
+returns no rows, or a figure that is 0 or empty everywhere, and says nothing of why: a
+silent wrong number. Both compilers ask it of what they wrote (compile_spec refuses,
+compile_plan raises PlanBug: I17).
+
+A literal is compared as the day it names when it names one (2026-07-05 and 20260705
+are one day), else as written. Only the conjuncts of an AND are read: an OR's branches
+are alternatives, not requirements.
+"""
+
+from collections.abc import Iterator
+
+import sqlglot
+from sqlglot import exp
+
+from knoria_core.knowledge.days import day_of
+from knoria_core.sqltree import DIALECT
+
+
+def _conjuncts(condition: exp.Expression | None) -> Iterator[exp.Expression]:
+    if condition is None:
+        return
+    while isinstance(condition, exp.Paren):
+        condition = condition.this
+    if isinstance(condition, exp.And):
+        yield from _conjuncts(condition.left)
+        yield from _conjuncts(condition.right)
+        return
+    yield condition
+
+
+def _literal(node: exp.Expression) -> str | None:
+    while isinstance(node, exp.Cast | exp.Paren):
+        node = node.this
+    if isinstance(node, exp.Literal):
+        text = str(node.this)
+        found = day_of(text)
+        return found.isoformat() if found else text
+    return None
+
+
+def _equalities(condition: exp.Expression | None) -> dict[str, set[str]]:
+    """column (as qualified) -> the literals the condition requires it to equal."""
+    found: dict[str, set[str]] = {}
+    for c in _conjuncts(condition):
+        if not isinstance(c, exp.EQ):
+            continue
+        for column, value in ((c.this, c.expression), (c.expression, c.this)):
+            if isinstance(column, exp.Column) and (literal := _literal(value)) is not None:
+                found.setdefault(column.sql(dialect=DIALECT).lower(), set()).add(literal)
+    return found
+
+
+def _cases(select: exp.Select) -> Iterator[exp.Expression]:
+    """Each figure's own condition: a CASE WHEN inside an aggregate of the select."""
+    for item in select.expressions:
+        for agg in item.find_all(exp.AggFunc):
+            for case in agg.find_all(exp.Case):
+                for when in case.args.get("ifs") or []:
+                    yield when.this
+
+
+def contradiction(sql: str) -> str | None:
+    """The column two equalities of one select require two values of, or None."""
+    for select in sqlglot.parse_one(sql, dialect=DIALECT).find_all(exp.Select):
+        where = select.args.get("where")
+        kept = _equalities(where.this if where else None)
+        for column, values in kept.items():
+            if len(values) > 1:
+                return column
+        for condition in _cases(select):
+            for column, values in _equalities(condition).items():
+                if column in kept and not values <= kept[column] and len(kept[column]) == 1:
+                    return column
+    return None

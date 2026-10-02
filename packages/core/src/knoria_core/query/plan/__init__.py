@@ -22,6 +22,7 @@ from knoria_core.query.plan.check import (
     check_i11,
     check_i12,
     check_i14,
+    check_i17,
     check_plan,
     project_of,
 )
@@ -36,6 +37,8 @@ from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
+from knoria_core.query.snapshot_days import CODE as DAY_CONDITION
+from knoria_core.query.snapshot_days import DayConditionRefused, as_period
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import render
 
@@ -136,6 +139,11 @@ def compile_plan(
         unnamed = unchecked_values(snapshot, spec, question)
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
+    try:
+        # A dated snapshot's day written as a condition is its period (snapshot_days).
+        spec = as_period(snapshot, spec)
+    except DayConditionRefused as error:
+        raise Unsupported(DAY_CONDITION, said=str(error)) from error
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
@@ -154,6 +162,7 @@ def compile_plan(
     checked = lower(plan, drop_hidden=True) if hidden else None
     stripped = lower(_without_hidden(plan)) if hidden else None
     check_i11(snapshot, lowered, checked, stripped)
+    check_i17(render(lowered.tree))
     shown = project_of(plan)
     check_i14(shown, lowered)
     said = derive_notes(plan, bound)
