@@ -10,6 +10,7 @@ import pytest
 from sqlglot import exp
 
 from knoria_core.knowledge.model import Filter as MetricFilter
+from knoria_core.query import refusals as refusal_table
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
@@ -28,7 +29,7 @@ from knoria_core.query.plan.check import (
     project_of,
 )
 from knoria_core.query.plan.derived import plan_derived
-from knoria_core.query.plan.errors import CODES, PlanBug, PlanRefusal, ResolveError, Unsupported
+from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.lower import lower
 from knoria_core.query.plan.nodes import (
     Aggregate,
@@ -926,9 +927,10 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         # A join aligned by date whose days are not written alike (test_join_days.py).
         _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
     }
-    refusals = {c for c in CODES if not c.startswith("bug.")}
+    # The plan's block (query/refusals.PLAN); phase 1's and the shared: test_refusals.
+    refusals = {c for c in refusal_table.PLAN if not c.startswith("bug.")}
     assert made == refusals, (refusals - made, made - refusals)
-    assert _bugs() == {c for c in CODES if c.startswith("bug.")} - {"bug.date_form"}
+    assert _bugs() == {c for c in refusal_table.PLAN if c.startswith("bug.")} - {"bug.date_form"}
     # bug.date_form: lower's own guard, behind I9 (a text date of no form never reaches it).
     bound, _ = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     from knoria_core.query.plan.lower import as_day
