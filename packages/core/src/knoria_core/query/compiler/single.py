@@ -20,11 +20,14 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import (
+    NUMBER_AGGREGATIONS,
     aggregate,
+    column_type,
     condition,
     entity_rules,
     exclusions,
     inherited_exclusion_conditions,
+    is_number,
     newest_partition,
     partition_pin,
     row_rules,
@@ -68,6 +71,7 @@ from knoria_core.query.compiler.result import Compiled, CompileError, Point
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
+from knoria_core.query.subjects import counted_columns
 from knoria_core.sqltree import (
     Names,
     aliased,
@@ -82,6 +86,20 @@ from knoria_core.sqltree import (
 )
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
+
+
+def numbers_only(measure: Measure, table: TableKnowledge) -> None:
+    """A sum, an average or a percentile of a column that is not a number is refused:
+    Trino has none (FUNCTION_NOT_FOUND)."""
+    if (
+        measure.aggregation in NUMBER_AGGREGATIONS
+        and measure.column
+        and not is_number(column_type(table, measure.column))
+    ):
+        raise CompileError(
+            f"{measure.label}: {measure.aggregation}은(는) 숫자에만 쓸 수 있는데 "
+            f"{measure.column}은(는) 숫자가 아닙니다."
+        )
 
 
 def bins(ref: exp.Expression, edges: list[float]) -> exp.Expression:
@@ -167,17 +185,7 @@ class OneTable:
         # The dates picked among another table's rows, each with its check (Point).
         self.points: list[Point] = []
         # The columns the figures count: what "players with no purchase" is about.
-        self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
-            column
-            for measure in spec.measures
-            if (
-                column := (
-                    measure.column
-                    if measure.metric is None
-                    else (m.target_column if (m := metric_of(snapshot, measure)) else None)
-                )
-            )
-        }
+        self.counted = counted_columns(snapshot, spec, base_id)
 
     # 1. rows beside each counted row -------------------------------------------------
 
@@ -738,6 +746,7 @@ class OneTable:
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
             raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
+        numbers_only(measure, self.base)
         target: exp.Expression | None = (
             self.rows.column(self.base.id, measure.column) if measure.column else None
         )
@@ -817,6 +826,20 @@ class OneTable:
                     table=parent.label or parent.name,
                     rule=rule,
                     table_id=parent.id,
+                )
+                if said not in self.notes:
+                    self.notes.append(said)
+            # The day each daily table was read on: the row's own, or its newest.
+            for join in (*inherited.joins, *inherited.partners):
+                parent = inherited.table(join.parent_table)
+                if parent.role != "snapshot" or not parent.temporal_partition_keys:
+                    continue
+                named = parent.label or parent.name
+                day = parent.latest_partition.get(parent.temporal_partition_keys[0], "")
+                said = (
+                    note("rows.inherited_row_day", table=named)
+                    if join.aligned_on
+                    else note("rows.inherited_day", table=named, day=str(day))
                 )
                 if said not in self.notes:
                     self.notes.append(said)

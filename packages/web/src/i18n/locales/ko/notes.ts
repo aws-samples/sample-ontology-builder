@@ -59,11 +59,19 @@ export default {
     read_as: '{{metric}}: {{sense}} 기준으로 셌습니다. {{others}} 기준 지표도 있습니다.',
     sense_missing: '{{metric}}: {{sense}} 기준으로 센 지표가 없습니다({{have}} 기준만 있습니다).',
   },
+  sense: {
+    event_period:
+      '{{measure}}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
+    snapshot_state:
+      '{{measure}}: 날마다의 상태를 담은 표의 값이라 그날 상태로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
+  },
   presence: {
     has: '{{measure}}: {{other}}에{{later}} 행이 있는 대상만 셌습니다.',
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    namesake_period:
+      '{{metric}}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 이름의 지표도 있습니다).',
     partition_range:
       '각 측정값의 조건이 읽는 파티션 범위를 정했습니다: 그 범위 밖에만 있는 그룹은 보이지 않습니다.',
     period_on: '{{measure}}: 기간을 {{column}} 기준으로 셌습니다.',
@@ -77,6 +85,8 @@ export default {
   rows: {
     excluded: '{{column}} = {{value}}인 행은 집계에서 뺐습니다.',
     inherited: '{{table}}에서 {{rule}}인 대상의 행은 집계에서 뺐습니다.',
+    inherited_day: '{{table}}은(는) {{day}} 기준의 상태로 읽었습니다.',
+    inherited_row_day: '{{table}}은(는) 각 행의 날짜의 상태로 읽었습니다.',
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
   rows_in: {
@@ -209,6 +219,9 @@ export default {
     retried_picked_none: '첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.',
     retried_empty: '첫 결과의 수치가 모두 비어 다시 해석했습니다.',
     retried_doubted: '첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.',
+    retried_constant_figure:
+      '첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다.',
+    constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',
     catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
     catalog_trimmed:
       '지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다.',

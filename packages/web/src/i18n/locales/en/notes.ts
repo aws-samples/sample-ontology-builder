@@ -50,11 +50,19 @@ export default {
     read_as: '{{metric}}: counted as {{sense}}. There are metrics counting {{others}} too.',
     sense_missing: '{{metric}}: no metric counts it as {{sense}} (only {{have}}).',
   },
+  sense: {
+    event_period:
+      '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
+    snapshot_state:
+      '{{measure}}: a value of a table that holds each day’s state is counted as a day’s state only; no metric counts it as {{sense}}.',
+  },
   presence: {
     has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    namesake_period:
+      '{{metric}}: the question asks over a period, so the figure counted over a period was read (one of the same name counts each day’s state).',
     partition_range:
       'Each figure’s condition set the partitions read: a group only outside them is not shown.',
     period_on: '{{measure}}: the period is counted by {{column}}.',
@@ -68,6 +76,8 @@ export default {
   rows: {
     excluded: 'Rows where {{column}} = {{value}} are left out of every figure.',
     inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
+    inherited_day: '{{table}} was read as it stood on {{day}}.',
+    inherited_row_day: '{{table}} was read as it stood on each row’s own day.',
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
   rows_in: {
@@ -204,6 +214,9 @@ export default {
     retried_empty: "The first result's figures were all empty, so the question was read again.",
     retried_doubted:
       'The first result looked like a different calculation from the question, so the question was read again.',
+    retried_constant_figure:
+      'One figure of the first result was the same in every group (another varied), so it was read again.',
+    constant_figure_kept: '{{measure}} is {{value}} in every group.',
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',
     catalog_trimmed:

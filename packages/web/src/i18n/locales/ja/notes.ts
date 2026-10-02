@@ -50,11 +50,19 @@ export default {
     read_as: '{{metric}}: {{sense}}の基準で数えました。{{others}}の基準の指標もあります。',
     sense_missing: '{{metric}}: {{sense}}の基準で数えた指標がありません（{{have}}の基準のみ）。',
   },
+  sense: {
+    event_period:
+      '{{measure}}：出来事を持つ表の値なので、期間中に起きたこととしてのみ数えます。{{sense}}の基準で数えた指標はありません。',
+    snapshot_state:
+      '{{measure}}：日ごとの状態を持つ表の値なので、その日の状態としてのみ数えます。{{sense}}の基準で数えた指標はありません。',
+  },
   presence: {
     has: '{{measure}}: {{other}}に{{later}}行がある対象だけを数えました。',
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    namesake_period:
+      '{{metric}}：期間を問う質問のため、期間にわたって数えた指標で読みました（日ごとの状態で数えた同名の指標もあります）。',
     partition_range:
       '各指標の条件が読むパーティションの範囲を決めました。その範囲の外にしかないグループは表示されません。',
     period_on: '{{measure}}：期間は{{column}}基準で数えました。',
@@ -68,6 +76,8 @@ export default {
   rows: {
     excluded: '{{column}} = {{value}}の行は集計から除きました。',
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
+    inherited_day: '{{table}}は{{day}}時点の状態で読みました。',
+    inherited_row_day: '{{table}}は各行の日付時点の状態で読みました。',
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
   rows_in: {
@@ -196,6 +206,9 @@ export default {
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',
     retried_empty: '最初の結果の数値がすべて空だったため、解釈し直しました。',
     retried_doubted: '最初の結果が質問と異なる計算に見えたため、解釈し直しました。',
+    retried_constant_figure:
+      '最初の結果のある数値がすべてのグループで同じ（他の数値はグループごとに異なる）だったため、解釈し直しました。',
+    constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',
     catalog_trimmed:
       'ナレッジが大きいため、質問に添えるカタログの一部（値のサンプル、同義語など）を減らして送りました。',

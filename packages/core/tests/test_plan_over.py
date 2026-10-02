@@ -65,3 +65,56 @@ def test_the_period_is_the_inner_query_s():
     )
     assert rows == [(100.0,)]
     assert any(n.code == "period.range" for n in c.head)
+
+
+def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
+    """The inner query's time bucket is its own breakdown (d1), not the outer one's: the
+    notes read it there (it was read in the outer breakdowns, of none: a crash)."""
+    per_day = PER_PAYER.model_copy(
+        update={
+            "dimensions": [
+                Dimension(table="dw.pay", column="guid", label="결제자"),
+                Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day"),
+            ]
+        }
+    )
+    # Days paid on, per payer: u1 two (7/1, 7/3), u2 one; their sum of amounts is 300.
+    rows, _ = answer(
+        QuerySpec(
+            answerable=True,
+            over=per_day,
+            measures=[
+                Measure(table="over", aggregation="count", label="행"),
+                Measure(table="over", aggregation="sum", column="m0", label="합"),
+            ],
+        )
+    )
+    assert rows == [(3, 300.0)]
+
+
+def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar():
+    """(e5's ruling Q2, D9's own-time rule) Payers by the day of their last payment: the
+    bucket is of a value of the inner rows, not any figure's own time, so it groups those
+    rows like bins and walks no calendar: no day of 0 between or around them. Phase 1
+    reads it the same way."""
+    from knoria_core.query.compiler import compile_spec
+
+    last_day = InnerQuery(
+        measures=[
+            Measure(table="dw.pay", column="paid_on", aggregation="max", label="마지막 결제일")
+        ],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+        period=PAY_DAYS,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=last_day,
+        measures=[Measure(table="over", aggregation="count", label="결제자 수")],
+        dimensions=[Dimension(table="over", column="m0", label="마지막 결제일", time_grain="day")],
+    )
+    # u2 last paid on 7/1, u1 on 7/3; 7/2 is no one's last day, and no row of 0.
+    rows, _ = answer(spec)
+    assert sorted(rows) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]
+    phase1 = compile_spec(PAYING, spec)
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
+    assert sorted(got) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]

@@ -54,6 +54,18 @@ _KO = {
     "metric.sense_missing": (
         "{metric}: {sense} 기준으로 센 지표가 없습니다({have} 기준만 있습니다)."
     ),
+    "sense.event_period": (
+        "{measure}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {sense} "
+        "기준으로 센 지표는 없습니다."
+    ),
+    "measure.namesake_period": (
+        "{metric}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 "
+        "이름의 지표도 있습니다)."
+    ),
+    "sense.snapshot_state": (
+        "{measure}: 날마다의 상태를 담은 표의 값이라 그날 상태로만 셉니다. {sense} 기준으로 "
+        "센 지표는 없습니다."
+    ),
     "presence.has": "{measure}: {other}에{later} 행이 있는 대상만 셌습니다.",
     "presence.lacks": "{measure}: {other}에{later} 행이 없는 대상만 셌습니다.",
     "measure.window": "{measure}: {window}인 행만 셌습니다.",
@@ -67,6 +79,8 @@ _KO = {
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
     "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
+    "rows.inherited_day": "{table}은(는) {day} 기준의 상태로 읽었습니다.",
+    "rows.inherited_row_day": "{table}은(는) 각 행의 날짜의 상태로 읽었습니다.",
     "rows.hidden_rule": "볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.",
     "membership.has": "{other}에{later} 행이 있는 {subject}만 셌습니다.",
     "rows_in.within": "{other}의 행은 질문 기간({start}~{end}) 안의 것만 봤습니다.",
@@ -251,6 +265,10 @@ _KO = {
     "answer.retried_picked_none": "첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.",
     "answer.retried_empty": "첫 결과의 수치가 모두 비어 다시 해석했습니다.",
     "answer.retried_doubted": "첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.",
+    "answer.retried_constant_figure": (
+        "첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다."
+    ),
+    "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
     "answer.catalog_trimmed": (
         "지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다."

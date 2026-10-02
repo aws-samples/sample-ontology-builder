@@ -19,7 +19,14 @@ import pytest
 
 from oracle.causes import diagnose
 from oracle.engine import differ
-from oracle.generator import SHAPES, RandomChooser, over_example, ranged_example, shaped_example
+from oracle.generator import (
+    SHAPES,
+    RandomChooser,
+    first_value_over_example,
+    over_example,
+    ranged_example,
+    shaped_example,
+)
 from oracle.plan_survey import survey_subset
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
@@ -126,5 +133,24 @@ def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, "plan", dict(kinds), "phase1", dict(old))
+    assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def test_subjects_counted_by_a_first_text_value_answer_as_the_interpreter_counts():
+    """A text first/last under an outer breakdown (the live csv question's shape), on the
+    plan compiler, phase 1 beside it: run on the executor that answers as Trino does."""
+    kinds: Counter = Counter()
+    old: Counter = Counter()
+    wrong = []
+    n = max(100, N // 20)
+    for i in range(n):
+        ex = first_value_over_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        kinds[out.kind] += 1
+        old[differ(ex.world.snapshot, ex.spec, ex.world.rows, "phase1").kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("first_last over: plan", dict(kinds), "phase1", dict(old))
     assert kinds["match"] >= n // 3, dict(kinds)
     assert not wrong, wrong[:5]

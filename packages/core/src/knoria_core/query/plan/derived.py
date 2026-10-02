@@ -99,8 +99,9 @@ def made_after(spec: BoundSpec) -> bool:
         or spec.derived
         or spec.top_per_group
         or spec.compare
-        # A time-bucketed answer is read over a calendar of its periods (§2.3).
-        or any(d.fill or d.grain for d in spec.dimensions)
+        # A time-bucketed answer is read over a calendar of its periods (§2.3); a bucket of
+        # an inner query's value is a breakdown of its rows, of no calendar (D9's own time).
+        or any(d.fill or (d.grain and d.column.table.id != "over") for d in spec.dimensions)
     )
 
 
@@ -541,16 +542,7 @@ def plan_derived(spec: BoundSpec) -> Plan:
             source=frozenset(d.source for d in each),
         )
     grain = tuple(k.name for k in keys)
-    top = spec.top_per_group
-    if top is not None:
-        rel = Rank(
-            input=rel,
-            by=f"m{top.measure}",
-            per=f"d{top.dimension}",
-            n=top.n,
-            grain=grain,
-            source=frozenset({"top_per_group"}),
-        )
+    # D11: compare keeps groups before the first n of each is taken (I16).
     if spec.compare:
         rel = Keep(
             input=rel,
@@ -564,6 +556,16 @@ def plan_derived(spec: BoundSpec) -> Plan:
                 for c in spec.compare
             ),
             source=frozenset(c.source for c in spec.compare),
+        )
+    top = spec.top_per_group
+    if top is not None:
+        rel = Rank(
+            input=rel,
+            by=f"m{top.measure}",
+            per=f"d{top.dimension}",
+            n=top.n,
+            grain=grain,
+            source=frozenset({"top_per_group"}),
         )
     derived = {d.index: d for d in spec.derived}
     labels = _labels(spec)

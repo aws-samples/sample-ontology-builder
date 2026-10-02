@@ -4,12 +4,11 @@ the counted rows' subject."""
 
 import re
 from datetime import date
-from typing import NamedTuple
 
 from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.knowledge.labels import table_labels
+from knoria_core.knowledge.labels import table_label
 from knoria_core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -23,14 +22,12 @@ from knoria_core.knowledge.sql import (
     denominator_of,
     rule_only,
 )
+from knoria_core.query import subjects
 from knoria_core.query.compiler.result import AmbiguousPath, CompileError
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
+from knoria_core.query.subjects import Tie, Untied, _same_subject
 from knoria_core.sqltree import column as col
-
-# A label longer than this is a description written as a label: the table's name reads better.
-_SHORT_LABEL = 24
-
 
 # The fields of a spec that name a table (database.table), by the model that holds them;
 # `table` is one wherever it is a field.
@@ -396,14 +393,6 @@ def newest_day(table: TableKnowledge) -> date | None:
     return None
 
 
-def table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
-    """A table's short label, told apart from another's of the same label by its name
-    (labels.table_labels); a long one is its name."""
-    table = snapshot.table(table_id)
-    label = table_labels(snapshot)[table_id] if table.label else ""
-    return label if label and len(label) <= _SHORT_LABEL else table.name
-
-
 def labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
     """A column's label, else its name."""
     found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
@@ -455,46 +444,6 @@ def tie_hint(snapshot: KnowledgeSnapshot, other_id: str) -> str:
     return f" 이을 수 있는 테이블: {', '.join(ties[:6])}." if ties else ""
 
 
-def _identifiers(table: TableKnowledge) -> set[str]:
-    return {c.name for c in table.columns if c.role == "identifier" and not c.partition_key}
-
-
-def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
-    """(base column, other column) pairs measured to hold the same subject: both joining
-    one parent key, or holding the same values with no join between them. A table's rows
-    elsewhere in itself (the same players a month later) hold it in the same column."""
-    if base_id == other_id:
-        return {(c, c) for c in _identifiers(snapshot.table(base_id))}
-
-    def keys(table_id: str) -> dict[tuple[str, str], str]:
-        return {
-            (j.parent_table, j.pairs[0][1]): j.pairs[0][0]
-            for j in snapshot.joins
-            if j.child_table == table_id and len(j.pairs) == 1 and not j.parent_conditions
-        }
-
-    mine, theirs = keys(base_id), keys(other_id)
-    found = {(mine[k], theirs[k]) for k in mine.keys() & theirs.keys()}
-    for d in snapshot.shared_domains:
-        if (d.table, d.other_table) == (base_id, other_id):
-            found.add((d.column, d.other_column))
-        elif (d.table, d.other_table) == (other_id, base_id):
-            found.add((d.other_column, d.column))
-    return found
-
-
-class Tie(NamedTuple):
-    """How rows of another table belong to the counted rows' subject: the other table's
-    column equals `table`.`column` of the counted rows, their own column wherever they
-    hold one (a row whose parent is missing keeps its key); `entity`: the subject, as
-    it is named to the reader."""
-
-    other: str
-    table: str
-    column: str
-    entity: str
-
-
 def tie(
     snapshot: KnowledgeSnapshot,
     base_id: str,
@@ -503,99 +452,18 @@ def tie(
     counted: set[str],
     purpose: str,
 ) -> Tie | None:
-    """How rows of another table belong to the counted rows' subject: (the other
-    table's column, the subject table, its column). None when nothing ties them.
+    """query/subjects.py's decision, refused in phase 1's words."""
 
-    The subject is the one asked for, else the one the counted columns name (a count of
-    distinct players: the player), else the nearest. Two left equally near (a player and
-    a game both tie the two tables) are not chosen between: it says so. Only what was
-    measured ties two tables: a join, or values found to be the same subject's.
-    """
-    base = snapshot.table(base_id)
-    same = _same_subject(snapshot, base_id, other_id)
-    # The counted rows' own subject, held by the other table too (a player's id in both):
-    # tied on it directly, whatever else the two join through.
-    direct = sorted((mine, theirs) for mine, theirs in same if mine in counted)
-    if not subject and len(direct) == 1:
-        [(column, theirs)] = direct
-        # Named, when the knowledge knows its entity, as that entity (the players).
-        entity = next(
-            (
-                (j.parent_table, dict(j.pairs)[column])
-                for j in snapshot.joins
-                if j.child_table == base_id and len(j.pairs) == 1 and column in dict(j.pairs)
-            ),
-            (base_id, column),
-        )
-        return Tie(theirs, base_id, column, entity[0])
-    named = {
-        join.parent_table
-        for join in snapshot.joins
-        if join.child_table == base_id and any(c in counted for c, _ in join.pairs)
-    }
-    if set(base.key_columns) & counted:
-        named.add(base_id)
-    candidates = []
-    for join in snapshot.joins:
-        if join.child_table != other_id or len(join.pairs) != 1 or join.parent_conditions:
-            continue
-        if subject and join.parent_table != subject:
-            continue
-        child, parent = join.pairs[0]
-        if join.parent_table == base_id:
-            candidates.append((0, child, join.parent_table, parent))
-            continue
+    def distance(start: str, goal: str) -> int | None:
         try:
-            path = join_path(snapshot, base_id, join.parent_table)
+            return len(join_path(snapshot, start, goal))
         except CompileError:
-            continue
-        candidates.append((len(path), child, join.parent_table, parent))
-    if not subject and named:
-        candidates = [c for c in candidates if c[2] in named] or candidates
-    if not candidates:
-        # No join from the other table: values measured to be the same subject's.
-        keyed = {c for j in snapshot.joins if j.child_table == base_id for c, _ in j.pairs}
-        pairs = sorted(same)
-        preferred = (
-            [p for p in pairs if p[0] in counted] or [p for p in pairs if p[0] in keyed] or pairs
-        )
-        if subject or not preferred:
             return None
-        if len(preferred) > 1:
-            raise CompileError(
-                f"{table_label(snapshot, other_id)}와(과) 이을 식별자가 여럿입니다("
-                + ", ".join(mine for mine, _ in preferred)
-                + "). 세는 컬럼이나 나누는 기준으로 어느 대상인지 정해 주세요."
-            )
-        [(mine, theirs)] = preferred
-        return Tie(theirs, base_id, mine, base_id)
-    nearest = min(c[0] for c in candidates)
-    entities = sorted({c[2] for c in candidates if c[0] == nearest})
-    if len(entities) > 1:
-        raise CompileError(
-            f"{table_label(snapshot, other_id)}의 {purpose} 대상이 여럿입니다("
-            + ", ".join(table_label(snapshot, e) for e in entities)
-            + "). 어느 대상 기준인지 정해 주세요."
-        )
-    _, child, parent_table, parent = min(c for c in candidates if c[0] == nearest)
-    if parent_table == base_id:
-        return Tie(child, base_id, parent, base_id)
-    # One join from the counted rows to the subject: its key is their own column.
-    own = next(
-        (
-            j.pairs[0][0]
-            for j in snapshot.joins
-            if j.child_table == base_id
-            and j.parent_table == parent_table
-            and len(j.pairs) == 1
-            and j.pairs[0][1] == parent
-            and not j.parent_conditions
-        ),
-        None,
-    )
-    if own is not None:
-        return Tie(child, base_id, own, parent_table)
-    return Tie(child, parent_table, parent, parent_table)
+
+    try:
+        return subjects.tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
+    except Untied as error:
+        raise CompileError(str(error)) from error
 
 
 def tie_or_refuse(
