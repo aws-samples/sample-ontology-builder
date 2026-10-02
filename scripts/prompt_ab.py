@@ -854,10 +854,33 @@ def _read_intent(
     try:
         if resolved is not None:
             spec, _ = resolved(inputs.snapshot, spec, inputs.today)
-        compile_spec(inputs.snapshot, settle(inputs.snapshot, spec))
+        settled = settle(inputs.snapshot, spec)
+        if _plan_only(settled):
+            # A construct only the plan answers is compiled as an answer compiles it
+            # (answer._routed): phase 1 refuses it by its key, by design; each metric read
+            # by the question's sense of time first, as the answer reads it.
+            from knoria_core.query.plan import compile_plan
+            from knoria_core.query.settle import by_sense
+
+            sense = by_sense(inputs.snapshot, settled)
+            if sense.refused:
+                raise ValueError(sense.refused)
+            compile_plan(inputs.snapshot, sense.spec, today_is=inputs.today, sense_read=sense.read)
+        else:
+            compile_spec(inputs.snapshot, settled)
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]
+
+
+def _plan_only(spec: Any) -> bool:
+    """Whether the spec carries a construct only the plan answers (a base from before the
+    registry has none)."""
+    try:
+        from knoria_core.query.plan_only import plan_only
+    except ImportError:
+        return False
+    return plan_only(spec) is not None
 
 
 def _read_direct(
@@ -1064,8 +1087,18 @@ def measure(
             read = rewritten(case, read, client, model, inputs)
         return head | read
 
+    # Each path's prefix (its system blocks, tools and catalog) is the same for all its
+    # calls: its first call is made alone, so it writes the cache once and every call
+    # after reads it. Fanned out cold, each worker's first call wrote it again.
+    first = {job[0]: i for i, job in reversed(list(enumerate(jobs)))}
+    warm = sorted(first.values())
+    answers: list[dict[str, Any]] = [{} for _ in jobs]
+    for i in warm:
+        answers[i] = one(jobs[i])
+    rest = [i for i in range(len(jobs)) if i not in first.values()]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        answers = list(pool.map(one, jobs))
+        for i, found in zip(rest, pool.map(one, [jobs[i] for i in rest]), strict=True):
+            answers[i] = found
     return answers, budgeted.spent if budgeted is not None else None
 
 
