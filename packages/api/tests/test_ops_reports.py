@@ -60,3 +60,13 @@ def test_a_report_is_written_whole_with_nothing_left_beside_it(tmp_path):
     knoria_ops.write_report(str(out), {"cases": [], "scored": 0}, "evaluate")
     assert json.loads(out.read_text()) == {"cases": [], "scored": 0}
     assert list(tmp_path.glob("*.partial")) == []
+
+
+def test_an_evaluation_with_no_case_scored_says_so_instead_of_dividing_by_nothing(
+    monkeypatch, tmp_path, capsys
+):
+    report = {"cases": [], "matched": 0, "scored": 0, "knowledge_version": 1, "key": "k"}
+    out = evaluate(monkeypatch, tmp_path, FakeLambda(report))
+    knoria_ops.main()
+    printed = capsys.readouterr().out
+    assert "EX 0/0 = no case scored" in printed and out.exists()
