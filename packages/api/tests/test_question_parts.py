@@ -127,6 +127,35 @@ def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
     assert found == {"two": ("split", True, 2, 2), "three": ("split", False, 2, 2)}
     assert report.split == 2 and report.scored == 2
     assert all(not c.fallthrough for c in report.cases)
+    # Each part kept as it was answered: what a part that missed is read from.
+    two = next(c for c in report.cases if c.id == "two")
+    assert [(p.question, p.status, p.answer_rows) for p in two.parts] == [
+        ("결제 건수", "answered", 1),
+        ("유저 수", "answered", 1),
+    ]
+    assert all(p.sql and p.answer_digest for p in two.parts)
+    assert sorted(p.matched_part for p in two.parts) == [0, 1]
+    assert report.false_splits == 0
+
+
+def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_false_split(
+    app, client, as_user, source_queries
+):
+    """A case with one gold whose question the answer splits: not matched, and counted
+    apart as a false split (the split path's error on a real question), its parts kept."""
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+
+    app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
+    project_id = project(client, as_user)
+    source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
+    case = EvalCase(id="one", question=COMPOUND, gold_sql="SELECT count(*) FROM game_dw.sales_txn")
+    report = evaluate(app.state.question_starter._runner, project_id, [case], workers=1)
+    [got] = report.cases
+    assert (got.status, got.match, got.match_v2, got.false_split) == ("split", False, False, True)
+    assert got.parts_asked == ["결제 건수", "유저 수"]
+    assert report.false_splits == 1 and report.split == 1 and report.scored == 1
 
 
 def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_own(
