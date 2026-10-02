@@ -205,6 +205,10 @@ export default {
       'How {{column}} writes days was not measured: it was read both as YYYY-MM-DD and as YYYYMMDD.',
   },
   cost: {
+    estimate:
+      'Measured before running, this question would read about {{size}}, over the {{limit}} limit. Ask again with a narrower period or another condition.',
+    estimate_fits:
+      'Measured before running, this question would read about {{size}}, over the {{limit}} limit. A period of {{n}} days fits.',
     cap: 'Stopped at the scan limit reading {{start}}–{{end}} ({{spent}} read). Ask again with a narrower period or another condition.',
     cap_whole:
       'Stopped at the scan limit reading with no period ({{spent}} read). Ask again with a period or another condition.',

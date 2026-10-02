@@ -27,6 +27,7 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
+from knoria_core.query.plan.cost import QUESTION_SCAN_BUDGET_BYTES
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
@@ -40,6 +41,7 @@ from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.relative_days import resolved, stated_for_relative
 from knoria_core.query.review import read_of, review
+from knoria_core.query.scan_estimate import Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
@@ -425,6 +427,14 @@ def _by_spec(
             *compiled.notes,
         ]
         on_step("query")
+        sized = estimate(snapshot, compiled.sql)
+        if sized.measured_bytes > QUESTION_SCAN_BUDGET_BYTES:
+            # Measured by the columns it reads (scan_estimate): over the question's budget
+            # before it runs; the answer, said with what fits, not a scan to stop.
+            if shadow:
+                shadow.run_code = "cost.estimate"
+                shadow.write()
+            return _over_budget(result, spec, sized)
         started = time.monotonic()
         try:
             # A query applying rules the person may not see comes with the one they may.
@@ -613,9 +623,25 @@ _DOUBTED = (
 # would write SQL for what the knowledge does not hold.
 # A spec routed to the plan that the plan refuses (shadow.routed): a later path would
 # answer it by the reading ruled wrong, so the plan's refusal is the answer.
-_FINAL = {"not_answerable", "plan_refused", "cost.cap"}
+_FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
+
+
+def _over_budget(result: Answer, spec: QuerySpec, sized: Estimate) -> tuple[Answer, Fallthrough]:
+    """A question measured to scan past its budget before it runs (cost.estimate)."""
+    size = f"{sized.measured_bytes / 1024**3:.1f}GB"
+    limit = f"{QUESTION_SCAN_BUDGET_BYTES / 1024**3:.0f}GB"
+    days = fits(sized, QUESTION_SCAN_BUDGET_BYTES)
+    said = (
+        note("cost.estimate_fits", size=size, limit=limit, n=days)
+        if days is not None
+        else note("cost.estimate", size=size, limit=limit)
+    )
+    refused = result.model_copy(
+        update={"status": "not_answerable", "message": said.text, "notes": [*result.notes, said]}
+    )
+    return refused, _fell("cost.estimate", said.text, sql=result.sql)
 
 
 def _capped(result: Answer, spec: QuerySpec, error: ScanStopped) -> tuple[Answer, Fallthrough]:

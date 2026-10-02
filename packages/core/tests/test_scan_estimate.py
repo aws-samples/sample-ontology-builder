@@ -1,0 +1,61 @@
+"""query/scan_estimate.py: what a query scans, from its SQL and the knowledge's sizes. A
+read keeps the partitions its select's key bounds keep; a rule's parent read on the
+counted row's own day keeps the days the query's own bounds keep; a columnar table counts
+the columns read (measured), any other the whole partition (an upper bound)."""
+
+import sys
+from pathlib import Path
+
+from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge
+from knoria_core.query.scan_estimate import estimate, fits
+
+sys.path.insert(0, str(Path(__file__).parent))
+from oracle.generator import RandomChooser, world
+
+GB = 1024**3
+
+
+def table(name: str, role: str = "event", **more) -> TableKnowledge:
+    return TableKnowledge(
+        id=f"dw.{name}",
+        source_id="s",
+        database="dw",
+        name=name,
+        role=role,
+        temporal_partition_keys=["dt"],
+        earliest_partition={"dt": "2026-01-01"},
+        latest_partition={"dt": "2026-07-31"},
+        columns=[
+            ColumnKnowledge(name="dt", type="string", role="time", partition_key=True),
+            ColumnKnowledge(name="uid", type="string", role="identifier"),
+            ColumnKnowledge(name="amt", type="double", role="measure"),
+            ColumnKnowledge(name="memo", type="string", role="attribute"),
+        ],
+        **more,
+    )
+
+
+SALES = table("sales", column_bytes={"dt": 0, "uid": GB, "amt": 2 * GB, "memo": 50 * GB})
+FLAGS = table("flags", role="snapshot", partition_bytes=10 * GB)
+SNAPSHOT = world(RandomChooser(0)).snapshot.model_copy(
+    update={"tables": [SALES, FLAGS], "joins": [], "metrics": []}
+)
+SQL = (
+    "SELECT SUM(t0.amt) FROM dw.sales AS t0 WHERE t0.dt BETWEEN '2026-07-01' AND '2026-07-12'"
+    " AND NOT EXISTS (SELECT 1 FROM dw.flags AS p WHERE p.uid = t0.uid AND p.dt = t0.dt)"
+)
+
+
+def test_a_read_keeps_its_key_s_days_and_counts_the_columns_it_reads():
+    found = estimate(SNAPSHOT, SQL)
+    sales, flags = found.reads
+    assert (sales.partitions, sales.measured) == (12, True)
+    assert sales.bytes == 12 * (GB + 2 * GB)  # uid and amt read; memo not
+    # The rule's parent, read on each counted row's day: the same 12 days, upper bound.
+    assert (flags.partitions, flags.measured, flags.bytes) == (12, False, 120 * GB)
+    assert found.measured_bytes == 36 * GB
+
+
+def test_what_fits_is_said_from_the_measured_reads():
+    assert fits(estimate(SNAPSHOT, SQL), 20 * GB) == 6
+    assert fits(estimate(SNAPSHOT, SQL), 2 * GB) is None  # not one day

@@ -45,3 +45,58 @@ def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent()
     assert cap.params["spent"] == "21.0GB"
     assert [f.kind for f in found.fallthrough] == ["cost.cap"]
     assert "실행 실패" not in found.message
+
+
+def _sized(column_bytes: dict[str, int] | None, partition_bytes: int):
+    """SNAPSHOT with dw.sales sized: by its columns (measured) or as a whole partition."""
+    sales = SNAPSHOT.table("dw.sales").model_copy(
+        update={
+            "partition_bytes": partition_bytes,
+            "column_bytes": column_bytes or {},
+            "earliest_partition": {"base_dt": "2026-01-01"},
+        }
+    )
+    return SNAPSHOT.model_copy(
+        update={"tables": [sales if t.id == "dw.sales" else t for t in SNAPSHOT.tables]}
+    )
+
+
+def _asked(snapshot, plan=None):
+    from knoria_core.query.plan.shadow import OFF, SHAPES, PlanUse
+
+    spec = by_country(period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21)))
+    ran: list[str] = []
+
+    def run_sql(base_table, sql, *checked):
+        ran.append(sql)
+        from test_query import result_rows
+
+        return result_rows()
+
+    found = answer(
+        "6월 10일부터 21일까지 국가별 매출",
+        snapshot,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run_sql,
+        today=date(2026, 9, 24),
+        plan=PlanUse(shadow=True, shapes=SHAPES) if plan else OFF,
+    )
+    return found, ran
+
+
+def test_a_question_measured_past_its_budget_is_refused_before_it_runs_by_both():
+    # 3 GB a day in the columns read, 12 days: 36 GB, over 20 GB; 6 days fit.
+    measured = _sized({c.name: 1024**3 for c in SNAPSHOT.table("dw.sales").columns}, 1)
+    for plan in (False, True):
+        found, ran = _asked(measured, plan)
+        assert ran == [] and found.status == "not_answerable", plan
+        [said] = [n for n in found.notes if n.code.startswith("cost.estimate")]
+        assert said.code == "cost.estimate_fits" and said.params["n"] < 12
+        assert [f.kind for f in found.fallthrough] == ["cost.estimate"]
+
+
+def test_an_upper_bound_alone_never_refuses_the_question_runs():
+    # Whole partitions of 10 GB, the columns read not measured: an upper bound, so it runs.
+    found, ran = _asked(_sized(None, 10 * 1024**3))
+    assert found.status == "answered" and len(ran) == 1

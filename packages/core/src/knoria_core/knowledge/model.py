@@ -145,6 +145,12 @@ class TableKnowledge(Persisted):
     # the newest ones; of the whole table when it has no dated partition. Read from
     # metadata as profiled (analysis/size.py), for the cost of a plan. None: not measured.
     partition_bytes: int | None = None
+    # How its files are written (the catalog's storage descriptor: "parquet", "orc",
+    # "text", ...), and for a columnar one each column's compressed bytes in one partition,
+    # read from the footers of sampled files (e5, 2026-10-03): what a query reading those
+    # columns scans. Empty: not measured; partition_bytes is then an upper bound.
+    storage_format: str | None = None
+    column_bytes: dict[str, int] = {}
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None
