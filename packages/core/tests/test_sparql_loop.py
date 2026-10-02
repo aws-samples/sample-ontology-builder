@@ -211,8 +211,9 @@ def test_rows_of_a_table_whose_metrics_count_its_whole_key_are_not_sent_back():
     assert written.answerable and len(model.sent) == 1
 
 
-def test_both_writers_are_told_a_repeated_thing_is_counted_by_its_id():
-    from knoria_core.knowledge.semantics import COUNTED
+def test_the_sparql_writer_alone_is_told_a_repeated_thing_is_counted_by_its_id():
+    """Direct is not: told it, it joined the code dictionary for a code's name (measured)."""
     from knoria_core.query import direct
 
-    assert COUNTED in sparql.SYSTEM and COUNTED in direct.SYSTEM
+    assert sparql.COUNTED in sparql.SYSTEM and "COUNT(?row)" in sparql.SYSTEM
+    assert "rows repeat" not in direct.SYSTEM
