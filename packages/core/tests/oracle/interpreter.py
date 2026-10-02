@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import knoria_core.query.spec as contract
 from knoria_core.analysis.interpret import Filter
@@ -1467,6 +1467,32 @@ def select_days(
     return [c for c in inside if c.day == newest]
 
 
+class Who(NamedTuple):
+    """D22: a key of who the rows are, the identifier's value and which identifier."""
+
+    value: Any
+    kind: str
+
+
+def _shown(answer: Answer) -> Answer:
+    """D22: a Who key shown as two columns, its value and then which identifier it is."""
+    if not answer.rows or not any(isinstance(v, Who) for v in answer.rows[0].values[: answer.keys]):
+        return answer
+    at = [i for i, v in enumerate(answer.rows[0].values[: answer.keys]) if isinstance(v, Who)]
+
+    def flat(values: tuple) -> tuple:
+        out: list[Any] = []
+        for i, v in enumerate(values):
+            out += [v.value, v.kind] if i in at else [v]
+        return tuple(out)
+
+    labels = []
+    for i, label in enumerate(answer.labels):
+        labels += [label, f"{label} 식별자"] if i in at else [label]
+    rows = [replace(r, values=flat(r.values)) for r in answer.rows]
+    return replace(answer, labels=labels, keys=answer.keys + len(at), rows=rows)
+
+
 def row_identity(table: TableKnowledge, column: str | None) -> Any:
     """D22: the table's row identity of `column`, if it has one."""
     return next((r for r in table.row_identities if r.column == column), None)
@@ -1599,8 +1625,13 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
-    if dr.kind not in ("bins", "bucket") and d.table == f.table:
-        raw = who_is(row_identity(data.table(d.table), d.column), c.row, d.column)
+    found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
+    if dr.kind not in ("bins", "bucket") and found is not None:
+        # D22: by who the rows are, shown as the identifier's value and which one it is.
+        marked = c.row.get(d.column) == found.marker
+        return Who(
+            c.row.get(found.instead) if marked else raw, found.instead if marked else d.column
+        )
     if dr.kind == "bins":
         return bin_label(raw, d.bins or [])
     if dr.kind == "bucket":
@@ -1663,16 +1694,18 @@ def interpret(
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
     readings: frozenset[str] = NO_READINGS,
+    shown: bool = True,
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
-    A gap over rows of one subject at one moment is read in both orders: either answer."""
+    A gap over rows of one subject at one moment is read in both orders: either answer.
+    `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
     answer = _interpret(snapshot, spec, rows, readings)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
         other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
         if other.rows != answer.rows:
-            answer = replace(answer, either=[other])
-    return answer
+            answer = replace(answer, either=[_shown(other) if shown else other])
+    return _shown(answer) if shown else answer
 
 
 def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
@@ -1898,7 +1931,7 @@ def over_answer(ctx: Context) -> Answer:
         windows=over.windows,
         rows_in=over.rows_in,
     )
-    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings, shown=False)
     if inner.truncated:
         # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
         # shown, which an inner query has none of). Not covered beyond (draw 4207: an

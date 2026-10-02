@@ -16,6 +16,7 @@ the parts meet on the bucket.
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.query.compiler.empty import (
     ADDING,
     Covered,
@@ -193,6 +194,12 @@ def across_query(
     tables = list(dict.fromkeys(t for t, _ in keys))
     if len({snapshot.table(t).source_id for t in tables}) > 1:
         raise CompileError("서로 다른 소스의 테이블은 한 질문에서 함께 계산하지 않습니다.")
+    if (who := met_on_who(snapshot, spec.dimensions)) is not None:
+        raise CompileError(
+            f"[meet.row_identity] {who}: 이 컬럼은 행마다 다른 식별자(값이 비면 다른 컬럼)로 "
+            "누구인지 말해서, 다른 표의 수치와 이 컬럼의 값으로 맞출 수 없습니다. "
+            "한 표의 수치로 나눠 물어 주세요."
+        )
     notes: list[Note] = []
 
     # Each measure goes to its part; a ratio across parts is split into its two sides.

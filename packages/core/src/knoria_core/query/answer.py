@@ -106,6 +106,7 @@ class _Ready:
     # How many columns after the answer's own `rows` takes off (what they say is a note).
     carried: int = 0
     name_columns: dict[str, str] = field(default_factory=dict)
+    kind_columns: dict[str, str] = field(default_factory=dict)
     code_columns: dict[str, str] = field(default_factory=dict)
     # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
     labels: list[str] = field(default_factory=list)
@@ -124,6 +125,7 @@ def _phase1(compiled: Compiled) -> _Ready:
         rows=lambda rows: phase1_rows(compiled, rows),
         carried=len(phase1_carried(compiled)),
         name_columns=compiled.name_columns,
+        kind_columns=compiled.kind_columns,
         code_columns=compiled.code_columns,
         labels=compiled.labels,
         newest_kept=compiled.newest_kept,
@@ -142,6 +144,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         rows=lambda rows: plan_compiler.answer_rows(compiled, rows),
         carried=len(compiled.carried),
         name_columns=compiled.name_columns,
+        kind_columns=compiled.kind_columns,
         code_columns=compiled.code_columns,
         labels=list(compiled.labels) if funnel else [],
         newest_kept=compiled.newest_kept,
@@ -549,6 +552,10 @@ def _render(
     for index, dimension in enumerate(spec.dimensions):
         columns.append(dimension.label)
         layout.append(("value", None))
+        if f"d{index}" in compiled.kind_columns:
+            # Which identifier the value is (정의 표 id.per_group).
+            columns.append(f"{dimension.label} 식별자")
+            layout.append(("value", None))
         if f"d{index}" in compiled.name_columns:
             columns.append(_name_label(dimension.label))
             layout.append(("value", None))

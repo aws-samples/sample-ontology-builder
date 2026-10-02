@@ -17,6 +17,7 @@ from dataclasses import replace
 from itertools import pairwise
 from typing import Literal
 
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.sql import partition_pin, spine_range
 from knoria_core.query.plan.bound import (
     BoundBetween,
@@ -93,6 +94,17 @@ _SQL_TYPES = {
     "date": "DATE",
     "timestamp": "TIMESTAMP",
 }
+
+
+def who_type(column: BoundColumn) -> str:
+    """The type of who a row is by `column` (id.per_group): the column's, where the other
+    identifier is of it too, else text."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    other = next(
+        (c.type for c in column.table.knowledge.columns if found and c.name == found.instead), None
+    )
+    mine = sql_type(column.type)
+    return mine if other is not None and sql_type(other) == mine else "VARCHAR"
 
 
 def sql_type(knowledge_type: str) -> str:
@@ -424,17 +436,38 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
     for d in spec.dimensions:
         if d.rows_in is not None:
             continue  # read beside the others, below
+        column = _bucket_column(d, figures)
+        # 정의 표 id.per_group: a breakdown by who the rows are is two keys, never the
+        # placeholder as one group.
+        who = (
+            row_identity_of(column.table.knowledge, column.name)
+            if d.grain is None and not d.bins
+            else None
+        )
         keys.append(
             GrainKey(
                 name=f"d{d.index}",
                 label=d.label,
-                column=_bucket_column(d, figures),
+                column=column,
                 grain=d.grain,
                 dimension=d.index,
                 bins=d.bins,
                 source=frozenset({d.source}),
+                who="value" if who else None,
             )
         )
+        if who is not None:
+            keys.append(
+                GrainKey(
+                    name=f"d{d.index}_kind",
+                    label=d.label,
+                    column=column,
+                    grain=None,
+                    dimension=d.index,
+                    source=frozenset({d.source}),
+                    who="kind",
+                )
+            )
         if d.name is not None:
             keys.append(
                 GrainKey(
@@ -444,6 +477,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                     grain=None,
                     dimension=d.index,
                     source=frozenset({d.source}),
+                    unless=column if who else None,
                 )
             )
     for d in spec.dimensions:
@@ -728,7 +762,15 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
     measures: list[AggMeasure] = []
     outputs: list[Output] = []
     for k in keys:
-        kind = "DATE" if k.grain else "VARCHAR" if k.presence or k.bins else sql_type(k.column.type)
+        kind = (
+            "DATE"
+            if k.grain
+            else "VARCHAR"
+            if k.presence or k.bins or k.who == "kind"
+            else who_type(k.column)
+            if k.who == "value"
+            else sql_type(k.column.type)
+        )
         outputs.append(
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )

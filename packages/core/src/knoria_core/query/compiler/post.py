@@ -18,6 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.knowledge.sql import SpineRange, column_type, is_number, spine_range
 from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
@@ -641,6 +642,11 @@ def post_query(
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.
         apart = count and len(parts) > 1
+        if apart and (who := met_on_who(snapshot, spec.dimensions)) is not None:
+            raise CompileError(
+                f"[meet.row_identity] {who}: 이 컬럼은 행마다 다른 식별자로 누구인지 말해서, "
+                "기간끼리 이 컬럼의 값으로 맞추지 않습니다."
+            )
         source = meet(
             [(aliases[k], marked(p[2]) if apart else p[2]) for k, p in enumerate(parts)], count
         )
