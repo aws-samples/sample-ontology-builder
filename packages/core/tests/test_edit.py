@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -299,3 +300,44 @@ def test_a_label_edit_does_not_make_an_invalid_metric_valid():
         "invalid",
         broken.problems,
     )
+
+
+SENTENCE = "게임별 결제 거래를 한 건씩 담는 테이블입니다."
+
+
+@pytest.mark.parametrize(
+    "change, where",
+    [
+        (TableUpdate(table="dw.sales", label=SENTENCE), "table dw.sales"),
+        (
+            ColumnUpdate(table="dw.sales", column="amt", label="결제 금액 " * 9),
+            "column dw.sales.amt",
+        ),
+        (MetricUpdate(metric="dw.sales.revenue", label=SENTENCE), "metric dw.sales.revenue"),
+        (
+            MetricAdd(
+                table="dw.sales",
+                name="pay_count",
+                definition=MetricDefinition(label=SENTENCE, aggregation="count"),
+            ),
+            "metric dw.sales.pay_count",
+        ),
+    ],
+)
+def test_an_edit_writes_no_label_that_names_nothing_by_the_rule_an_analysis_writes_by(
+    change, where
+):
+    with pytest.raises(EditError, match=rf"\[label\.not_a_name\] {re.escape(where)}"):
+        apply_changes(snapshot(), [change])
+
+
+def test_a_label_already_naming_nothing_is_not_the_edits_and_a_replayed_one_is_skipped_said():
+    # Knowledge an analysis wrote before the rule: an edit of something else applies.
+    old = snapshot(tables=[SALES.model_copy(update={"label": SENTENCE}), COUNTRY])
+    edited = apply_changes(old, [TableUpdate(table="dw.sales", description="결제 한 줄")])
+    assert edited.table("dw.sales").label == SENTENCE
+    # A person's edit kept from before the rule is skipped at the next analysis, named.
+    kept = snapshot(edits=[TableUpdate(table="dw.sales", label=SENTENCE).model_dump(mode="json")])
+    merged, skipped = replay(kept)
+    assert merged.table("dw.sales").label == "매출"
+    assert len(skipped) == 1 and "[label.not_a_name] table dw.sales" in skipped[0]

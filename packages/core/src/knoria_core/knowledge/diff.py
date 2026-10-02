@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from knoria_core.knowledge.labels import a_name
 from knoria_core.knowledge.model import KnowledgeSnapshot
 
 Kind = Literal["join", "metric", "term", "table", "exclusion"]
@@ -140,12 +141,13 @@ def diff_versions(
 
 
 def unnamed(snapshot: KnowledgeSnapshot) -> int:
-    """Tables and columns whose name is empty or their description again: what every
-    prompt reads them by, left to the interpreting model's omission."""
+    """Tables and columns whose label is no name (empty, or a sentence: labels.a_name)
+    or their description again: what every prompt reads them by, left to the interpreting
+    model's omission."""
     found = 0
     for table in snapshot.tables:
-        found += not table.label.strip() or table.label == table.description
-        found += sum(not c.label.strip() or c.label == c.description for c in table.columns)
+        found += not a_name(table.label) or table.label == table.description
+        found += sum(not a_name(c.label) or c.label == c.description for c in table.columns)
     return found
 
 

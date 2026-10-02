@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
-from knoria_core.knowledge.labels import table_families
+from knoria_core.knowledge.labels import NAME_LENGTH, a_name, table_families
 from knoria_core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     STORED,
@@ -387,7 +387,36 @@ def _one_default(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     return snapshot
 
 
+def _labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """Each label the knowledge names something by, keyed by what it names."""
+    found = {f"table {t.id}": t.label for t in snapshot.tables}
+    found |= {f"column {t.id}.{c.name}": c.label for t in snapshot.tables for c in t.columns}
+    found |= {f"metric {m.id}": m.label for m in snapshot.metrics}
+    return found | {f"concept {c.name}": c.label for c in snapshot.concepts}
+
+
+def label_problems(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[str]:
+    """Each label `after` writes that `before` did not and that is no name (labels.a_name,
+    the rule an analysis writes labels by): a label already there is not the edit's."""
+    was = _labels(before)
+    return [
+        f"[label.not_a_name] {where}: 라벨은 짧은 이름이어야 합니다"
+        f"({NAME_LENGTH}자 이하, 문장이 아닌 것). 설명은 description에 적어 주세요."
+        for where, label in _labels(after).items()
+        if label != was.get(where) and label.strip() and not a_name(label)
+    ]
+
+
 def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
+    """The snapshot with `change` applied, or EditError saying why it cannot be: a person's
+    edit, a replayed one or an accepted proposal writes no label that is no name."""
+    applied = _applied(snapshot, change)
+    if problems := label_problems(snapshot, applied):
+        raise EditError(" ".join(problems))
+    return applied
+
+
+def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     match change:
         case TableUpdate():
             table = _table(snapshot, change.table)

@@ -3450,6 +3450,14 @@
       "title": "Label Collisions",
       "default": []
      },
+     "label_notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Label Notes",
+      "default": []
+     },
      "candidate": {
       "type": "boolean",
       "title": "Candidate",
