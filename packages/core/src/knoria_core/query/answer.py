@@ -110,6 +110,8 @@ class _Ready:
     labels: list[str] = field(default_factory=list)
     newest_kept: bool = False
     points: list[Point] = field(default_factory=list)
+    # How it was computed (the plan's basis notes): said in the answer's read, not its notes.
+    basis: list[Note] = field(default_factory=list)
 
 
 def _phase1(compiled: Compiled) -> _Ready:
@@ -135,6 +137,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         checked_sql=compiled.checked_sql,
         base_table=compiled.base_table,
         notes=[*compiled.head, *compiled.notes],
+        basis=list(compiled.basis),
         rows=lambda rows: plan_compiler.answer_rows(compiled, rows),
         carried=len(compiled.carried),
         name_columns=compiled.name_columns,
@@ -476,7 +479,7 @@ def _by_spec(
                 "column_types": column_types,
                 "rows": rendered,
                 "scanned_bytes": rows.scanned_bytes,
-                "read": answer_read(snapshot, shown, result.notes),
+                "read": answer_read(snapshot, shown, [*result.notes, *compiled.basis]),
             }
         )
         if rendered and _all_empty(rendered, len(spec.measures)):

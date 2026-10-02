@@ -112,6 +112,7 @@ export default {
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
+    late_rows: '{{table}}: the last {{n}} days may still gain rows that arrive late.',
     partition_lag:
       '{{table}}: partitions read wider by how far its dates were measured from their partitions ({{before}} days before the period, {{after}} after), measured on the newest partitions.',
     spine_from_rows:

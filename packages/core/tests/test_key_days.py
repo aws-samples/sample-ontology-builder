@@ -170,3 +170,35 @@ def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
     )
     for compiler in ("phase1", "plan"):
         assert differ(SNAPSHOT, listed, ROWS, compiler).kind == "refused_both"
+
+
+def test_a_question_s_condition_against_its_metric_s_own_is_refused_by_both():
+    # The oracle's draws 4282/4819/8228: a metric of aos payments, asked of ios ones.
+    metric = next(m for m in SNAPSHOT.metrics if m.filters)
+    f = metric.filters[0]
+    other = Condition(table=metric.table, column=f.column, op="=", value=f"{f.value}_other")
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(metric=metric.id, label="m")], filters=[other]
+    )
+    for compiler in ("phase1", "plan"):
+        assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
+
+
+def test_an_inner_query_s_key_day_is_its_own_period():
+    # The oracle's draw 8513: the inner query fixes the partition key to a day, no period.
+    from knoria_core.query.key_days import as_period
+    from knoria_core.query.spec import Dimension, InnerQuery
+
+    inner = InnerQuery(
+        measures=[Measure(table="o.daily", aggregation="count", label="n")],
+        dimensions=[Dimension(table="o.daily", column="player_id", label="대상")],
+        filters=[on_key("=", BEFORE_NEWEST)],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=inner,
+        measures=[Measure(table="over", aggregation="count", label="대상 수")],
+    )
+    lifted = as_period(SNAPSHOT, spec)
+    assert lifted.over is not None and lifted.over.filters == []
+    assert lifted.over.period is not None and str(lifted.over.period.start) == BEFORE_NEWEST

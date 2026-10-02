@@ -197,7 +197,7 @@ def test_a_month_the_data_holds_in_part_is_said_on_both_paths_in_the_same_words(
         clock=date(2026, 7, 30),
         covered_until=date(2026, 7, 29),
     )
-    compiler = texts(head_of(july))
+    compiler = texts([n for n, _ in head_of(july)])
     assert "데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다." in said
     assert set(said) & set(compiler) == {
         "데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다."

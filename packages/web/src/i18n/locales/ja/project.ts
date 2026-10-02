@@ -374,6 +374,7 @@ export default {
       'period.lag_unmeasured': '最新パーティション (遅延未測定)',
       'period.partition_lag': '遅延を考慮したパーティション',
       'period.partition_other': '別の基準のパーティション',
+      'scan.lag': '測定した遅延の分だけ広げたパーティション',
       none: '期間の条件なし',
     },
     title: 'この回答はこうして出ました',

@@ -64,7 +64,7 @@ def test_the_period_is_the_inner_query_s():
         )
     )
     assert rows == [(100.0,)]
-    assert any(n.code == "period.range" for n in c.head)
+    assert any(n.code == "period.range" for n in c.basis)
 
 
 def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
