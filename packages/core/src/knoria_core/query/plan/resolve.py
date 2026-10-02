@@ -13,7 +13,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
 
@@ -26,7 +26,17 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, date_form, rule_only
+from knoria_core.knowledge.sql import (
+    NUMBER_AGGREGATIONS,
+    Inherited,
+    JoinDayMismatch,
+    aligned_days,
+    date_form,
+    entity_rules,
+    is_number,
+    row_rules,
+    rule_only,
+)
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -59,7 +69,7 @@ from knoria_core.query.plan.bound import (
     TimedMeasure,
     TimelessMeasure,
 )
-from knoria_core.query.plan.errors import ResolveError, Unsupported
+from knoria_core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.periods import (
     bucket_start,
     check_quote,
@@ -79,6 +89,7 @@ from knoria_core.query.spec import (
     RowsIn,
     Window,
 )
+from knoria_core.query.subjects import Untied, counted_columns, tie
 from knoria_core.query.windows import degenerate, said
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
@@ -154,7 +165,14 @@ def _unplanned(spec: QuerySpec) -> None:
         raise Unsupported("plan.unplanned", field="during")
     for m in spec.measures:
         if m.derive is not None:
-            extra = [name for name in _NOT_DERIVED if getattr(m, name)]
+            # The base's own fields written again on its derivation are the same words
+            # twice (2 pins, phase 1 = gold): read once; any other is a contradiction.
+            base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
+            extra = [
+                name
+                for name in _NOT_DERIVED
+                if getattr(m, name) and (base is None or getattr(base, name) != getattr(m, name))
+            ]
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
             continue
@@ -416,59 +434,80 @@ def _condition(snapshot: KnowledgeSnapshot, counted: str, c: Condition) -> Bound
 # ======================================================================================
 
 
-def _rules(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, seen: frozenset[str] = frozenset()
-) -> tuple[BoundRule, ...]:
-    found: list[BoundRule] = [
-        OwnRule(bound_column(table, c.name), c.excludes_rows_when)
-        for c in table.columns
-        if c.excludes_rows_when is not None
-    ]
-    for join in snapshot.joins:
-        if (
-            join.child_table != table.id
-            or join.parent_table in seen | {table.id}
-            or join.parent_conditions
-            or not _followed(join)
-        ):
-            continue
-        parent = next((t for t in snapshot.tables if t.id == join.parent_table), None)
-        if parent is None:
-            continue
-        inherited = _rules(snapshot, parent, seen | {table.id})
-        if inherited:
-            found.append(ParentRule(_bound_join(snapshot, join), inherited))
-    return tuple(found)
-
-
-def _hidden_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[BoundRule, ...]:
-    """The rules one person's view keeps without showing (firewall.visible): worked out
-    on the whole knowledge, applied all the same."""
-    kept = snapshot._row_rules
-    if kept is None or table.id not in kept:
-        return ()
-    rules = kept[table.id]
-    found: list[BoundRule] = [
-        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=True)
-        for c, hidden in rules.own
-        if hidden
-    ]
-    for inherited in rules.inherited:
-        if not inherited.hidden:
-            continue
-        parent = inherited.parent
-        flags = tuple(
-            OwnRule(bound_column(parent, c.name, known=c), c.excludes_rows_when, hidden=True)
-            for c in parent.columns
-            if c.excludes_rows_when is not None
-        )
-        join = _bound_join(snapshot, inherited.join, parent=parent)
-        found.append(ParentRule(join, flags, hidden=True))
-    return tuple(found)
-
-
 def table_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[BoundRule, ...]:
-    return _rules(snapshot, table) + _hidden_rules(snapshot, table)
+    """The table's rules as knowledge.sql's entity graph reads them for every path (phase
+    1, the Direct catalog, Ontop): its own, and each ancestor entity's it inherits along
+    a reference to that entity's key, the hidden ones (firewall.visible) worked out on the
+    whole knowledge and applied all the same."""
+    rules = row_rules(snapshot, table)
+    own = tuple(
+        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=hidden)
+        for c, hidden in rules.own
+        if c.excludes_rows_when is not None
+    )
+    return own + _inherited_rules(snapshot, rules.inherited)
+
+
+@dataclass
+class _Reached:
+    """A parent the inherited rules read, and what is checked on its rows."""
+
+    join: JoinKnowledge
+    parent: TableKnowledge
+    hidden: bool
+    rules: list[BoundRule] = field(default_factory=list)
+    further: dict[tuple[str, bool], _Reached] = field(default_factory=dict)
+
+
+def _inherited_rules(
+    snapshot: KnowledgeSnapshot, inherited: tuple[Inherited, ...]
+) -> tuple[ParentRule, ...]:
+    """Each ancestor entity's rule (Inherited), its chain's joins nested, and the rules
+    whose chains begin alike checked under the same parent rows: each parent is read once
+    (a subject's own rule and its owner's, one read of the subject)."""
+    roots: dict[tuple[str, bool], _Reached] = {}
+    for one in inherited:
+        level, reached = roots, None
+        for j in one.joins:
+            reached = level.setdefault(
+                (j.id, one.hidden), _Reached(j, one.table(j.parent_table), one.hidden)
+            )
+            level = reached.further
+        assert reached is not None
+        reached.rules += [r for r in _entity(snapshot, one, one.parent) if r not in reached.rules]
+
+    def rule(reached: _Reached) -> ParentRule:
+        return ParentRule(
+            _bound_join(snapshot, reached.join, parent=reached.parent),
+            (*reached.rules, *(rule(r) for r in reached.further.values())),
+            hidden=reached.hidden,
+        )
+
+    return tuple(rule(r) for r in roots.values())
+
+
+def _entity(
+    snapshot: KnowledgeSnapshot, inherited: Inherited, table: TableKnowledge
+) -> tuple[BoundRule, ...]:
+    """What an ancestor entity checks on `table`'s row: its entity rules where it marks
+    rows, and its partners (joined key to key) beside it."""
+    hidden = inherited.hidden
+    marked = table.id in {t.id for t in inherited.marks}
+    flags = tuple(
+        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=hidden)
+        for c in (entity_rules(table) if marked else [])
+        if c.excludes_rows_when is not None
+    )
+    partners = tuple(
+        ParentRule(
+            _bound_join(snapshot, j, parent=inherited.table(j.parent_table)),
+            _entity(snapshot, inherited, inherited.table(j.parent_table)),
+            hidden=hidden,
+        )
+        for j in inherited.partners
+        if j.child_table == table.id
+    )
+    return (*flags, *partners)
 
 
 # ======================================================================================
@@ -562,7 +601,10 @@ def additivity(table: TableKnowledge, agg: str, column: str | None, ratio: bool)
     """§3, measured from the aggregation: sum and count add up; count_distinct only over
     a verified one-column key; ratios and the rest never. A snapshot's counts do not add
     up along its day."""
-    day = table.temporal_partition_keys[0] if table.role == "snapshot" else None
+    # A snapshot's day is its dated partition; one of none has no day to count once (as
+    # phase 1 reads it: single.OneTable).
+    keys = table.temporal_partition_keys
+    day = keys[0] if table.role == "snapshot" and keys else None
     if ratio:
         return Additivity("non_additive")
     if agg == "sum":
@@ -625,11 +667,25 @@ def _measure(
             raise ResolveError("between.metric", measure=m.label)
         if column is not None:
             raise ResolveError("between.column", measure=m.label)
-        between = _between(snapshot, table.id, m.between)
+        between = _between(
+            snapshot, table.id, m.between, frozenset(counted_columns(snapshot, spec, table.id))
+        )
     window = (
-        _window(snapshot, table.id, m.window, f"{source}.window") if m.window is not None else None
+        _window(
+            snapshot,
+            table.id,
+            m.window,
+            f"{source}.window",
+            frozenset(counted_columns(snapshot, spec, table.id)),
+        )
+        if m.window is not None
+        else None
     )
     target = bound_column(table, column) if column else None
+    if agg in NUMBER_AGGREGATIONS and target is not None and not is_number(target.type):
+        raise ResolveError(
+            "measure.not_number", measure=m.label, aggregation=agg, column=target.label
+        )
     by = None
     if agg in ("first", "last"):
         # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
@@ -983,7 +1039,10 @@ def _one(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)
         for i, r in enumerate(spec.rows_in)
     )
-    windows = tuple(_window(snapshot, base, w, f"windows[{i}]") for i, w in enumerate(spec.windows))
+    named = frozenset(counted_columns(snapshot, spec, base))
+    windows = tuple(
+        _window(snapshot, base, w, f"windows[{i}]", named) for i, w in enumerate(spec.windows)
+    )
     asked = [(p.other.id, p.subject.id, p.filters, p.later, p.span, p.present) for p in presences]
     if any((*a[:5], not a[5]) in asked for a in asked):
         raise ResolveError("rows_in.opposite")
@@ -1014,7 +1073,7 @@ def _one(
         set_fields=set_fields(spec),
         derived=derived,
         top_per_group=_top_per_group(spec),
-        compare=_compare(spec),
+        compare=_compare(spec, measures),
         rows_in=presences,
         windows=windows,
     )
@@ -1185,7 +1244,9 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
         agg, table, target = m.aggregation, m.table, m.column
     if agg in ("count", "count_distinct"):
         return "bigint"
-    if agg in ("min", "max") and table and target:
+    if agg in ("min", "max", "first", "last") and table and target:
+        # A row's own value (a first purchase's kind, a first day): its column's type, as
+        # phase 1 reads it (compiler/over.py).
         known = next((c for c in _table(snapshot, table).columns if c.name == target), None)
         return known.type if known else "double"
     return "double"
@@ -1263,24 +1324,30 @@ def _joins_n1(snapshot: KnowledgeSnapshot, child: str) -> list[JoinKnowledge]:
     ]
 
 
-def _subject_of(snapshot: KnowledgeSnapshot, counted: str, other: str) -> str:
-    """The subject both tables' rows point at: their one common N:1 parent, or one of the
-    two when the other points at it (the other table's rows of the counted rows' own)."""
-    mine = {j.parent_table for j in _joins_n1(snapshot, counted)}
-    theirs = {j.parent_table for j in _joins_n1(snapshot, other)}
-    if counted == other:
-        candidates = mine
-    else:
-        candidates = mine & theirs
-        if counted in theirs:
-            candidates |= {counted}
-        if other in mine:
-            candidates |= {other}
-    if len(candidates) != 1:
+def _subject_of(
+    snapshot: KnowledgeSnapshot, counted: str, other: str, named: frozenset[str] = frozenset()
+) -> str:
+    """The subject the counted rows and the other table's rows share, as every compiler
+    decides it (query/subjects.py): the one the counted columns `named` name, else the
+    nearest by join path; two equally near, or none, are refused."""
+
+    def distance(start: str, goal: str) -> int | None:
+        if start == goal:
+            return 0
+        try:
+            return len(join_path(snapshot, start, goal))
+        except PlanRefusal:
+            return None
+
+    try:
+        found = tie(snapshot, counted, other, None, set(named), "행이 있는지 볼", distance)
+    except Untied as error:
         raise ResolveError(
-            "rows_in.subject", table=other, candidates=", ".join(sorted(candidates)) or "-"
-        )
-    return next(iter(candidates))
+            "rows_in.subject", table=other, candidates=", ".join(error.entities) or "-"
+        ) from error
+    if found is None:
+        raise ResolveError("rows_in.subject", table=other, candidates="-")
+    return found.entity
 
 
 def _tied(
@@ -1350,7 +1417,8 @@ def rows_in(
         if c.table != other.id:
             raise ResolveError("rows_in.filter_table", table=c.table, other=other.id)
     subject = _table(snapshot, r.subject) if r.subject else None
-    subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id)
+    named = frozenset(counted_columns(snapshot, spec, counted))
+    subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
     if counted == subject_id and other.id == subject_id:
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     if counted == subject_id:
@@ -1375,8 +1443,8 @@ def rows_in(
             later = BoundLater(date_column, of, r.grain, r.after)
     time = None
     if spec.period is not None and r.within == "question" and later is None and span is None:
-        named = _rows_time(other)
-        time = bound_column(other, named) if named else None
+        own_time = _rows_time(other)
+        time = bound_column(other, own_time) if own_time else None
     whole, figure_tables = reading or (spec, frozenset(_counted(snapshot, spec)))
     series = spec.period is None and _read_as_series(other, whole, figure_tables)
     return BoundRowsIn(
@@ -1406,6 +1474,7 @@ def _point(
     default: Literal["earliest", "latest"],
     moment: bool,
     source: SpecPath,
+    named: frozenset[str] = frozenset(),
 ) -> BoundPoint:
     """A date of each counted row (정의 표 point.pick): the column it reaches N:1 when
     nothing is picked or kept, else the earliest (latest) among the other table's rows of
@@ -1419,7 +1488,9 @@ def _point(
         if not _reaches(snapshot, table.id, c.table):
             raise ResolveError("point.filter_table", table=table.id, other=c.table)
     try:
-        subject_id = _table(snapshot, per).id if per else _subject_of(snapshot, counted, table.id)
+        subject_id = (
+            _table(snapshot, per).id if per else _subject_of(snapshot, counted, table.id, named)
+        )
         if counted == subject_id and table.id == subject_id:
             raise ResolveError("rows_in.tie", table=table.id, subject=subject_id)
         if counted == subject_id:
@@ -1448,7 +1519,9 @@ def _point(
     return BoundPoint(bound_column(table, column), moment, pick or default, rows)
 
 
-def _between(snapshot: KnowledgeSnapshot, counted: str, b: Between) -> BoundBetween:
+def _between(
+    snapshot: KnowledgeSnapshot, counted: str, b: Between, named: frozenset[str] = frozenset()
+) -> BoundBetween:
     """정의 표 between: its two dates picked earliest by default."""
     moment = b.unit != "day"
     start, end = (
@@ -1462,13 +1535,20 @@ def _between(snapshot: KnowledgeSnapshot, counted: str, b: Between) -> BoundBetw
             "earliest",
             moment,
             f"between.{side}",
+            named,
         )
         for side, p in (("start", b.start), ("end", b.end))
     )
     return BoundBetween(start, end, b.unit)
 
 
-def _window(snapshot: KnowledgeSnapshot, counted: str, w: Window, source: SpecPath) -> BoundWindow:
+def _window(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    w: Window,
+    source: SpecPath,
+    named: frozenset[str] = frozenset(),
+) -> BoundWindow:
     """정의 표 window: the row's own date reached N:1, its anchor picked latest by
     default."""
     code = degenerate(w)
@@ -1488,6 +1568,7 @@ def _window(snapshot: KnowledgeSnapshot, counted: str, w: Window, source: SpecPa
         "latest",
         False,
         f"{source}.anchor",
+        named,
     )
     return BoundWindow(source, own, anchor, w.start_days, w.end_days)
 
@@ -1746,7 +1827,7 @@ def _met(
         set_fields=set_fields(spec),
         derived=_derived(spec),
         top_per_group=_top_per_group(spec),
-        compare=_compare(spec),
+        compare=_compare(spec, measures.values()),
         parts=tuple(parts),
         axes=tuple(dict.fromkeys(axes)),
     )
@@ -1804,7 +1885,18 @@ def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:
     return BoundTopPerGroup(dimension=top.dimension, n=top.n, measure=top.measure)
 
 
-def _compare(spec: QuerySpec) -> tuple[BoundCompare, ...]:
+def figure_kind(m: BoundMeasure) -> str:
+    """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    plain = m.divided_by is None and m.gap is None and m.between is None
+    if plain and m.agg in ("min", "max", "first", "last") and m.target is not None:
+        return "number" if is_number(m.target.type) else m.target.type.lower()
+    return "number"
+
+
+def _compare(spec: QuerySpec, measures: Iterable[BoundMeasure]) -> tuple[BoundCompare, ...]:
+    """Each comparison of a figure with a number or another figure of its kind (Trino
+    compares no date, text or boolean with a number: TYPE_MISMATCH)."""
+    kinds = {m.index: figure_kind(m) for m in measures}
     found = []
     for i, c in enumerate(spec.compare):
         for ref in (c.measure, c.other):
@@ -1812,6 +1904,13 @@ def _compare(spec: QuerySpec) -> tuple[BoundCompare, ...]:
                 raise ResolveError("compare.index", measure=ref)
         if (c.other is None) == (c.value is None):
             raise ResolveError("compare.value")
+        mine = kinds.get(c.measure, "number")
+        theirs = kinds.get(c.other, "number") if c.other is not None else "number"
+        if mine != theirs:
+            other = spec.measures[c.other].label if c.other is not None else f"{c.value:g}"
+            raise ResolveError(
+                "compare.unlike", measure=spec.measures[c.measure].label, kind=mine, other=other
+            )
         found.append(
             BoundCompare(
                 measure=c.measure, op=c.op, other=c.other, value=c.value, source=f"compare[{i}]"

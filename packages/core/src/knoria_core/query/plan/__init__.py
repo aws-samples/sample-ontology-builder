@@ -7,7 +7,7 @@ Not on the answer path yet: the phase 1 compiler (query/compiler) answers, and t
 is compiled beside it in tests and the oracle until the shadow run (M4).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from typing import Any
@@ -17,7 +17,7 @@ from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.notes import Note, note
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
-from knoria_core.query.plan.bound import BoundSpec
+from knoria_core.query.plan.bound import BoundMeasure, BoundSpec
 from knoria_core.query.plan.check import (
     check_i11,
     check_i12,
@@ -101,6 +101,20 @@ def _newest_kept(plan: Plan) -> bool:
     return isinstance(plan, Sort) and plan.beyond_first
 
 
+def _read_with(bound: BoundSpec, read: frozenset[int]) -> BoundSpec:
+    """The measures settle read time_sense for (settle.by_sense), each consuming it where
+    its own node does: in the spec's measures and in the parts they are split into."""
+
+    def told(m: BoundMeasure) -> BoundMeasure:
+        return replace(m, read_with=(*m.read_with, "time_sense")) if m.index in read else m
+
+    return replace(
+        bound,
+        measures=tuple(told(m) for m in bound.measures),
+        parts=tuple(_read_with(p, read) for p in bound.parts),
+    )
+
+
 def compile_plan(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -110,6 +124,7 @@ def compile_plan(
     rewrite: bool = True,
     scan_sizes: Mapping[str, int] | None = None,
     budget_bytes: int = QUESTION_SCAN_BUDGET_BYTES,
+    sense_read: Sequence[int] = (),
 ) -> PlanCompiled:
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
     words a stated period's quote must be in; `rewrite`: off, the plan as it was made
@@ -122,6 +137,8 @@ def compile_plan(
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
+    if sense_read:
+        bound = _read_with(bound, frozenset(sense_read))
     if bound.steps:
         plan: Plan = plan_funnel(bound)
     else:

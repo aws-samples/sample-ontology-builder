@@ -45,7 +45,8 @@ class Authored:
 
 
 class SpecEngine(Protocol):
-    name: str
+    @property
+    def name(self) -> str: ...
 
     def author(self, request: SpecRequest) -> Authored:
         """The spec for `request.question`. Raises IntentError, whose `raw` (what was

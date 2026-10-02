@@ -18,8 +18,9 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 
 import itertools
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -132,7 +133,10 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # last; offset skips by rank; top n is not a cut. Rows are shown in time order when there
 # is a time bucket dimension, otherwise in rank order. Without top, at most ROWS_SHOWN
 # rows: the newest buckets for a series, the first by rank otherwise. share totals every
-# group before top cuts.
+# group before top cuts. After the aggregate (decided 2026-10-02), in this order: every
+# derived figure over every group (lookbacks, shares, derivations), compare keeps groups,
+# the first n per group of those kept, top/offset, the rows shown; a group whose best row
+# fails a compare keeps its best row that holds (plan check I16).
 # D12 = B1 (decided, design §2.3; O1) A time bucket dimension on a time column of a
 # measured table is the time axis. A figure whose metric has its own date
 # (metric.time_column) receives the period AND is bucketed on that date; an ad-hoc
@@ -158,7 +162,9 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # a count or count_distinct, and a share whose groups add up several of its days, are
 # refused; a period of one day is one day.
 # D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
-# own in phase 1 (they belong on the figure it derives from): refused.
+# own in phase 1 (they belong on the figure it derives from): refused. Its base's own
+# fields written again on it (the base's metric on its running total) are the same words
+# twice, read once (2026-10-02, 2 csv pins phase 1 answered right).
 # D19 (정의 표 rows_in.range) rows_in over a range of days: the other table's rows whose
 # `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
 # own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
@@ -240,6 +246,9 @@ class Answer:
     # More rows than shown: the rows kept are the newest buckets (D11), a cut said, never
     # silent.
     truncated: bool = False
+    # The same question read another way the definitions leave open (a gap over rows of
+    # one moment, D13): an answer is right when it is this one or one of these.
+    either: list[Answer] = field(default_factory=list)
 
 
 # ======================================================================================
@@ -509,6 +518,11 @@ def _literal(col: ColumnKnowledge, text: Any) -> Any:
     try:
         if _numeric(col.type):
             return float(text)
+        if col.type.lower().startswith("boolean"):
+            # §2.3: a boolean's literal is true or false, in any case.
+            if str(text).lower() not in ("true", "false"):
+                raise ValueError(text)
+            return str(text).lower() == "true"
         if col.type == "date":
             return date.fromisoformat(str(text))
         if col.type.startswith("timestamp"):
@@ -523,6 +537,8 @@ def _comparable(col: ColumnKnowledge, value: Any) -> Any:
         return None
     if _numeric(col.type):
         return float(value)
+    if col.type.lower().startswith("boolean"):
+        return bool(value)
     if col.type == "date":
         return day(value)
     if col.type.startswith("timestamp"):
@@ -735,7 +751,13 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
     out: list[Figure | DerivedFigure] = []
     for i, m in enumerate(spec.measures):
         if m.derive is not None:
-            if m.metric or m.aggregation or m.period_shift or m.gap or m.between:
+            # D17: the base's own fields written again on it are the same words twice.
+            base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
+            fields = ("metric", "aggregation", "period_shift", "gap", "between")
+            if any(
+                getattr(m, f) and (base is None or getattr(base, f) != getattr(m, f))
+                for f in fields
+            ):
                 raise Undefined("derive.fields", "a derived figure with a metric or shift")
             out.append(DerivedFigure(i, m.label, m.derive))
             continue
@@ -744,7 +766,25 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         if isinstance(d, DerivedFigure) and 0 <= d.derive.of < len(out):
             target = out[d.derive.of]
             d.figure_of = target if isinstance(target, Figure) else None
+    for mc in spec.compare:
+        # A number with a number, a date or text with its own kind (Trino: TYPE_MISMATCH).
+        kinds = [
+            _figure_kind(data, out[i]) if i is not None and 0 <= i < len(out) else "number"
+            for i in (mc.measure, mc.other)
+        ]
+        if kinds[0] != kinds[1]:
+            raise Undefined("compare.unlike", f"{kinds[0]} against {kinds[1]}")
     return out
+
+
+def _figure_kind(data: Data, f: Figure | DerivedFigure) -> str:
+    """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    if not isinstance(f, Figure) or f.divide_by or f.gap or f.between or not f.column:
+        return "number"
+    if f.agg not in ("min", "max", "first", "last"):
+        return "number"
+    kind = data.column(f.table, f.column).type
+    return "number" if _numeric(kind) else kind.lower()
 
 
 def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
@@ -771,6 +811,11 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             data.column(table, column)
         elif agg not in ("count",) and m.gap is None and m.between is None:
             raise Undefined("measure.column", f"{agg} needs a column")
+    numbers = ("sum", "avg", "median", "p90", "p95", "p99")
+    if agg in numbers and column and not _numeric(data.column(table, column).type):
+        # Of numbers only: Trino has no sum, average or percentile of text, a date or a
+        # boolean (conformance/trino.json: FUNCTION_NOT_FOUND).
+        raise Undefined("measure.not_number", f"{agg} of {table}.{column}")
     if agg in ("median", "p90", "p95", "p99"):
         raise uncovered("measure.aggregation", agg)
     if agg in ("first", "last"):
@@ -1020,6 +1065,7 @@ class Presence:
     def __init__(self, ctx: Context, counted: str, rows_in: RowsIn):
         data = ctx.data
         self.data, self.counted, self.rows_in = data, counted, rows_in
+        self.spec = ctx.spec
         other = rows_in.table
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
@@ -1080,20 +1126,59 @@ class Presence:
             self.keys = {k for k in (theirs(r) for r in kept) if None not in k}
 
     def _subject(self, counted: str, other: str) -> str:
+        """D8: the subject the question states (rows_in.subject), else among the tables the
+        other table's rows point at and the counted rows reach, the ones the counted
+        columns name, then the nearest; two equally near are no subject (undefined)."""
         data = self.data
-        mine = {j.parent_table for j in data.parents(counted)}
-        theirs = {j.parent_table for j in data.parents(other)}
         if counted == other:
-            candidates = mine
-        else:
-            candidates = mine & theirs
-            if any(j.parent_table == counted for j in data.parents(other)):
-                candidates |= {counted}
-            if any(j.parent_table == other for j in data.parents(counted)):
-                candidates |= {other}
-        if len(candidates) != 1:
-            raise uncovered("rows_in.subject", f"{counted} ~ {other}: {sorted(candidates)}")
-        return next(iter(candidates))
+            mine = {j.parent_table for j in data.parents(counted)}
+            if len(mine) != 1:
+                raise uncovered("rows_in.subject", f"{counted}: {sorted(mine)}")
+            return next(iter(mine))
+        far = self._distances(counted)
+        near = [
+            (far[j.parent_table], j.parent_table)
+            for j in data.parents(other)
+            if len(j.pairs) == 1 and not j.parent_conditions and j.parent_table in far
+        ]
+        columns = self._counted_columns(counted)
+        named = {
+            j.parent_table for j in data.parents(counted) if any(c in columns for c, _ in j.pairs)
+        }
+        if set(data.table(counted).key_columns) & columns:
+            named.add(counted)
+        near = [c for c in near if c[1] in named] or near
+        if not near:
+            raise uncovered("rows_in.subject", f"{counted} ~ {other}: none")
+        nearest = min(d for d, _ in near)
+        subjects = sorted({t for d, t in near if d == nearest})
+        if len(subjects) > 1:
+            raise Undefined("rows_in.subject", f"{counted} ~ {other}: {subjects}")
+        return subjects[0]
+
+    def _distances(self, start: str) -> dict[str, int]:
+        """Each table the counted rows reach N:1, by its number of joins (itself 0)."""
+        found, frontier = {start: 0}, [start]
+        while frontier:
+            here = frontier.pop(0)
+            for j in self.data.parents(here):
+                if j.parent_table not in found:
+                    found[j.parent_table] = found[here] + 1
+                    frontier.append(j.parent_table)
+        return found
+
+    def _counted_columns(self, counted: str) -> set[str]:
+        """The counted table's columns the question counts or breaks down by."""
+        spec = self.spec
+        found = {d.column for d in spec.dimensions if d.table == counted and d.column}
+        for m in spec.measures:
+            if m.metric:
+                metric = _metric(self.data.snapshot, m.metric)
+                if metric.table == counted and metric.target_column:
+                    found.add(metric.target_column)
+            elif m.table == counted and m.column:
+                found.add(m.column)
+        return found
 
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
         data = self.data
@@ -1139,8 +1224,6 @@ class Presence:
             if on is None:
                 raise uncovered("rows_in.time", f"{other}: {times}")
         rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
-        if "prune_by_other_date" in data.readings:
-            rows = _pruned(data, other, rows, on, ctx.period)
         return rows
 
     def of(self, row: dict) -> bool | None:
@@ -1170,13 +1253,6 @@ class Presence:
             wanted = shift(bucket(d, self.rows_in.grain), self.rows_in.grain, self.rows_in.after)
             return (k, wanted) in self.later
         return k in self.keys
-
-
-def _pruned(data: Data, table_id: str, rows: list[dict], on: str | None, period: Range) -> list:
-    """Diagnosis (prune_by_other_date): the compiler's reading until the lag of partitions
-    behind dates is measured, each partition key of another date cut by the period's range."""
-    keys = [k for k in data.table(table_id).temporal_partition_keys if k != on]
-    return [r for r in rows if all(period.holds(day(r.get(k))) for k in keys)]
 
 
 def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
@@ -1223,9 +1299,6 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.time)
     rows = pinned_rows(data, f.table, period_on, bucketed)
-    if "prune_by_other_date" in data.readings and ctx.period is not None:
-        # The rows reported; a gap's row before is read on every partition (the compiler's).
-        rows = _pruned(data, f.table, rows, f.time, ctx.period)
     if f.gap is not None:
         # §2.3.2: a gap reads the rows before the reporting range; the newest partition
         # is that range here (D4), so every partition is read and the pin applied after.
@@ -1295,8 +1368,13 @@ def _gaps(gap: contract.Gap, counted: list[Counted], readings: frozenset) -> Non
             continue
         per_subject.setdefault(subject, []).append((moment, i))
     unit = _UNIT_SECONDS[gap.unit]
+    # Rows of one subject at one moment are in no order (D13): which one is after the row
+    # before is either; interpret() reads both ways and takes either answer.
+    reversed_ties = "gap_ties_reversed" in readings
     for seq in per_subject.values():
-        seq.sort()
+        seq.sort(key=lambda x: (x[0], -x[1] if reversed_ties else x[1]))
+        if max(Counter(moment for moment, _ in seq).values(), default=0) > 2:
+            raise uncovered("gap.same_moment", "three rows of one subject at one moment")
         for (before, _), (now, i) in itertools.pairwise(seq):
             counted[i].gap = (now - before).total_seconds() / unit
 
@@ -1505,7 +1583,23 @@ def interpret(
     rows: dict[str, list[tuple]],
     readings: frozenset[str] = NO_READINGS,
 ) -> Answer:
-    """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above)."""
+    """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
+    A gap over rows of one subject at one moment is read in both orders: either answer."""
+    answer = _interpret(snapshot, spec, rows, readings)
+    gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
+    if gaps and "gap_ties_reversed" not in readings:
+        other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
+        if other.rows != answer.rows:
+            answer = replace(answer, either=[other])
+    return answer
+
+
+def _interpret(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    rows: dict[str, list[tuple]],
+    readings: frozenset[str],
+) -> Answer:
     _refuse_unread(spec)
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
@@ -1543,7 +1637,8 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         agg, table, target = m.aggregation, m.table, m.column
     if agg in ("count", "count_distinct"):
         return "bigint"
-    if agg in ("min", "max") and table and target:
+    if agg in ("min", "max", "first", "last") and table and target:
+        # A row's own value (a first purchase's platform), typed as its column.
         return data.column(table, target).type
     return "double"
 
@@ -2288,17 +2383,33 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 # ======================================================================================
 
 
+class _Reversed(str):
+    """A text compared the other way round: a text figure ranked from its highest."""
+
+    def __lt__(self, other: object) -> bool:
+        return str.__gt__(self, other)  # type: ignore[operator]
+
+
 def _rank_key(value: Any, descending: bool) -> tuple:
     """D11: a value's place in the ranking, NULL last. A day or an instant (a min or max
-    of a date) ranks by its time, not as a number."""
+    of a date) ranks by its time, not as a number; a text (a first or last value of a
+    text column) as text. A value read several ways ranks by its first (the cut says it
+    is loose)."""
+    if isinstance(value, Loose):
+        value = value.options[0]
     if isinstance(value, datetime):
         value = value.timestamp()
     elif isinstance(value, date):
         value = float(value.toordinal())
+    if isinstance(value, str):
+        try:
+            float(value)
+        except ValueError:
+            return (0, 0.0, _Reversed(value) if descending else value)
     v = number(value)
     if v is None:
-        return (1, 0.0)
-    return (0, -v if descending else v)
+        return (1, 0.0, "")
+    return (0, -v if descending else v, "")
 
 
 def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) -> Answer:

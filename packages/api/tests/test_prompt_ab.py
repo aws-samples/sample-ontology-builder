@@ -1,6 +1,7 @@
 """The prompt A/B's reading of the model's answers, offline: what it counts as a worse
 answer, when a rise in those is a WORSE verdict, and which paths' prompts changed."""
 
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -509,6 +510,28 @@ def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():
         "intent", case, _tool({"answerable": False, "reason": "없음"}), inputs, "m"
     )
     assert (one["split"], one["refused"]) == (0, 1)
+
+
+def test_the_intent_request_measured_is_the_one_the_answer_path_sends():
+    """prompt-ab's intent request and the answer path's (its spec engine's) are the same
+    bytes for one question and knowledge: the A/B measures what users get. (2026-10-01:
+    a 100% vs 45% split gap looked like drift; it was two texts of one question.)"""
+    from knoria_core.query.engines import ModelSpecEngine, SpecRequest
+
+    fixture = Path(__file__).parent / "fixtures" / "prompt_ab"
+    inputs = prompt_ab.load_inputs(fixture / "snapshot.json", fixture / "cases.json")
+    case = inputs.questions[0]
+    measured = prompt_ab.request("intent", case, inputs)
+    sent = prompt_ab.Recorder()
+    # The recorder answers with nothing: the request is what is compared.
+    with contextlib.suppress(Exception):
+        ModelSpecEngine(sent, "prompt-ab").author(
+            SpecRequest(case["question"], inputs.snapshot, inputs.today)
+        )
+    assert sent.calls, "the answer path sent no request"
+    assert json.dumps(measured, sort_keys=True, default=str) == json.dumps(
+        sent.calls[0], sort_keys=True, default=str
+    )
 
 
 def test_prompt_ab_asks_the_sparql_path_byte_for_byte_as_an_answer_asks_it():

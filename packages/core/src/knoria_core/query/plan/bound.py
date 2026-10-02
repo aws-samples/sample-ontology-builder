@@ -158,6 +158,9 @@ class TimedMeasure:
     divided_by: BoundMeasure | None = None
     # Its place among the spec's measures (derived figures take the others).
     index: int = 0
+    # The spec's fields read for it before planning (time_sense, by settle.by_sense):
+    # consumed where it is (I1).
+    read_with: tuple[SpecPath, ...] = ()
     # Its output's name when not m{index}: a ratio's two sides met from two parts.
     name: str = ""
     # Its own rows_in: the rows it counts are those whose subject has (or lacks) rows.
@@ -190,6 +193,7 @@ class TimelessMeasure:
     caveats: tuple[str, ...] = ()
     divided_by: BoundMeasure | None = None
     index: int = 0
+    read_with: tuple[SpecPath, ...] = ()
     name: str = ""
     rows_in: tuple[BoundRowsIn, ...] = ()
     gap: BoundGap | None = None

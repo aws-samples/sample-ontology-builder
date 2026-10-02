@@ -634,7 +634,8 @@ def _refusal(spec, knowledge=SHOP, **options):
 
 
 def _bugs() -> set[str]:
-    """The plan bugs the tests above each make (bug.node: test_plan_nodes)."""
+    """The plan bugs the tests above each make (bug.node: test_plan_nodes; bug.order:
+    test_post_aggregation_order)."""
     return {
         "bug.unconsumed",
         "bug.period_column",
@@ -650,6 +651,7 @@ def _bugs() -> set[str]:
         "bug.additive",
         "bug.meet",
         "bug.semi_rules",
+        "bug.order",
     }
 
 
@@ -667,6 +669,16 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(spec(measures=[Measure(metric="nope", label="x")])),
         _refusal(spec(measures=[Measure(label="x")])),
         _refusal(spec(measures=[Measure(table=orders, aggregation="sum", label="x")])),
+        _refusal(
+            spec(measures=[Measure(table=orders, aggregation="avg", column="status", label="x")])
+        ),
+        _refusal(
+            spec(
+                measures=[Measure(table=orders, aggregation="max", column="status", label="x")],
+                dimensions=[Dimension(table=orders, column="user_id", label="u")],
+                compare=[MeasureCompare(measure=0, op=">", value=1.0)],
+            )
+        ),
         _refusal(spec(measures=[amount(), amount().model_copy(update={"label": "또"})])),
         _refusal(spec(measures=[amount()], period=JULY)),
         _refusal(

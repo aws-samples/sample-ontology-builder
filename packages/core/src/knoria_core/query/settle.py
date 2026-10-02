@@ -10,7 +10,7 @@ computes it the same way.
 
 from dataclasses import dataclass
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Measure, QuerySpec
 
@@ -68,20 +68,102 @@ class SenseReading:
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     refused: str = ""
+    code: str = ""  # the refusal's
+    # The measures time_sense was read for (each naming a valid metric, among namesakes
+    # or not): what a compiler counts it consumed by (the plan's I1).
+    read: tuple[int, ...] = ()
+
+
+def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
+    """The sense of time a table's own figure has: an event table's is what happened over
+    the period; a snapshot's of each day (its day a dated partition, the plan's day_key)
+    is that day's state; any other table's, none."""
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    if table is None:
+        return None
+    if table.role == "event":
+        return "period"
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return "day_state"
+    return None
+
+
+def _over_a_period(
+    snapshot: KnowledgeSnapshot,
+    valid: dict[str, MetricKnowledge],
+    chosen: MetricKnowledge,
+    spec: QuerySpec,
+) -> MetricKnowledge | None:
+    """The namesake defined over a period for a figure of a daily snapshot whose time
+    semantics was never measured, when the question asks over more than a day and not
+    for the day's state (e5's ruling of 2026-10-01): an event metric of the same label.
+    Unmeasured never qualifies as a period's figure; None keeps the figure as it is."""
+    period = spec.period
+    if period is None or period.end <= period.start or spec.time_sense == "day_state":
+        return None
+    if (
+        chosen.time_semantics not in (None, "unknown")
+        or _own_sense(snapshot, chosen.table) != "day_state"
+    ):
+        return None
+    # Of one figure: the same label, or the same name on another table (its label told
+    # apart there, "유저 ARPPU" beside "ARPPU").
+    # Read only where the spec's other columns are reached from it too (a breakdown by
+    # the snapshot's own column stays the snapshot's figure: no event row reaches it).
+    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
+    events = sorted(
+        (
+            m
+            for m in valid.values()
+            if (m.label == chosen.label or m.name == chosen.name) and m.time_semantics == "event"
+        ),
+        key=lambda m: m.id,
+    )
+    events = [m for m in events if asked <= _reached(snapshot, m.table)]
+    return events[0] if events else None
+
+
+def _reached(snapshot: KnowledgeSnapshot, start: str) -> set[str]:
+    """The tables a table's rows reach N:1, itself among them."""
+    found, frontier = {start}, [start]
+    while frontier:
+        here = frontier.pop()
+        for j in snapshot.joins:
+            if (
+                j.child_table == here
+                and j.cardinality in ("N:1", "1:1")
+                and j.parent_table not in found
+            ):
+                found.add(j.parent_table)
+                frontier.append(j.parent_table)
+    return found
 
 
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     """Each measure's metric among its namesakes (valid metrics of one label and another
     measured semantics): the one of the question's stated sense; none stated, the first
     of DEFAULT_ORDER there is; a stated sense no namesake has is refused, never
-    substituted. A metric with no namesake of another semantics is as it was."""
+    substituted. A metric with no namesake of another semantics is as it was.
+
+    A figure of a table's own rows (no metric) has its table's sense: an event table's is
+    what happened over the period (read by its aggregation), a snapshot's is one day's
+    state (read by its day selection). That sense asked is read for it; another is
+    refused, never read as its own (a snapshot's last day, a period's events)."""
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
-    measures, notes = [], []
-    for measure in spec.measures:
+    measures, notes, read = [], [], []
+    for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
+            own = _own_sense(snapshot, measure.table) if not measure.metric else None
+            if own is not None and spec.time_sense == own:
+                read.append(index)
+            elif own is not None and spec.time_sense != "unstated":
+                code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
+                said = note(code, measure=measure.label, sense=_SAID[_SENSE[spec.time_sense]])
+                return SenseReading(spec, refused=said.text, code=said.code)
             measures.append(measure)
             continue
+        read.append(index)
         namesakes = [
             m
             for m in valid.values()
@@ -89,6 +171,10 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         ]
         kinds = {m.time_semantics for m in namesakes}
         if len(kinds) < 2:
+            over = _over_a_period(snapshot, valid, chosen, spec)
+            if over is not None:
+                measure = measure.model_copy(update={"metric": over.id})
+                notes.append(note("measure.namesake_period", metric=chosen.label))
             measures.append(measure)
             continue
         if spec.time_sense != "unstated":
@@ -98,7 +184,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 said = note(
                     "metric.sense_missing", metric=chosen.label, sense=_SAID[wanted], have=have
                 )
-                return SenseReading(spec, refused=said.text)
+                return SenseReading(spec, refused=said.text, code=said.code)
         else:
             wanted = next(k for k in DEFAULT_ORDER if k in kinds)
         if chosen.time_semantics != wanted:
@@ -112,4 +198,6 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
         )
         measures.append(measure)
-    return SenseReading(spec.model_copy(update={"measures": measures}), tuple(notes))
+    return SenseReading(
+        spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
+    )

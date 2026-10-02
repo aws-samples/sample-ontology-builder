@@ -163,7 +163,6 @@ def cause(ex: Example, out: Outcome) -> str:
 READINGS = {
     # Tried first. Not a 1.1 defect: kept, and said (period.partition_other), until the
     # lag of partitions behind the dates is measured (a later knowledge field).
-    "prune_by_other_date": "(definition pending) pruning by another date's range",
     "sql_null_complement": "M8a != / not in / not like drop NULL rows",
     "null_key_absent": "M2 rows_in lacks counts a NULL key as absent",
     "rules_after_gap": "k_gap gap computed before the rules",

@@ -30,6 +30,9 @@ _KO = {
     ),
     "measure.incomplete": "{measure}: 지표도, 테이블과 집계 방법도 없습니다.",
     "measure.needs_column": "{measure}: {aggregation}에는 컬럼이 필요합니다.",
+    "measure.not_number": (
+        "{measure}: {aggregation}은(는) 숫자에만 쓸 수 있는데 {column}은(는) 숫자가 아닙니다."
+    ),
     "measure.duplicate": (
         "이름만 다르고 계산이 같은 측정값이 있습니다. 대상을 나눠 비교하려면 측정값이 아니라 "
         "기준(dimension)으로 나누세요."
@@ -163,6 +166,10 @@ _KO = {
     ),
     "compare.index": "비교 조건이 없는 측정값({measure})을 가리킵니다.",
     "compare.value": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
+    "compare.unlike": (
+        "{measure}은(는) {kind} 값이라 {other}와(과) 비교할 수 없습니다: 숫자는 숫자와, "
+        "날짜·글자는 같은 종류의 값과 비교합니다."
+    ),
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
@@ -202,6 +209,7 @@ _KO = {
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.semi_rules": "{table}의 행을 그 테이블의 규칙 {rules}개 없이 읽습니다(I10).",
     "bug.node": "{node}: {detail}",
+    "bug.order": "집계 뒤의 순서(D11)에서 {above}이(가) {below} 위에 놓였습니다.",
 }
 
 CODES = frozenset(_KO)

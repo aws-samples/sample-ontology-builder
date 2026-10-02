@@ -300,10 +300,12 @@ def across_query(
     name_columns: dict[str, str] = {}
     for i in range(count):
         d = f"d{i}"
-        select.append(aliased(merged(d, everyone, len(order)), d))
+        # Shown as its column's type: a level is a number, never '10' before '9' (B2).
+        typed = not spec.dimensions[i].time_grain
+        select.append(aliased(merged(d, everyone, len(order), typed), d))
         named = [aliases[p] for p in order if d in built[p][1].name_columns]
         if named:
-            select.append(aliased(merged(f"{d}_name", named, len(order)), f"{d}_name"))
+            select.append(aliased(merged(f"{d}_name", named, len(order), True), f"{d}_name"))
             name_columns[d] = next(
                 built[p][1].name_columns[d] for p in order if d in built[p][1].name_columns
             )

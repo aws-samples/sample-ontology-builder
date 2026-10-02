@@ -18,6 +18,8 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
 - I12 a node that changes what is counted leaves a note
 - I13 a partitioned scan is pinned, ranged, or said to be read in full
 - I14 each output's SQL type is the one its Project declares
+- I16 after the aggregate, one order (D11): derived figures, compare, the first n per
+  group, top/offset; every node has its place in it (PLACE)
 """
 
 from collections.abc import Iterable
@@ -38,28 +40,40 @@ from knoria_core.query.plan.nodes import (
     Combine,
     Derive,
     Each,
+    Elapsed,
     EveryPartition,
     Filter,
     Funnel,
+    FunnelRows,
+    FunnelStep,
     Gaps,
     GrainKey,
+    InnerRows,
     InPeriod,
+    InWindow,
+    JoinN1,
     Keep,
+    Limit,
     Meet,
+    Output,
     Part,
     PartitionWindow,
     Pick,
     Pin,
+    PointAt,
     Project,
     Rank,
     Ratio,
     Scan,
     SemiJoin,
+    Sort,
     TimedAgg,
     TimelessAgg,
     TimeSpine,
+    Trim,
     Window,
     Within,
+    children,
     consumed,
     covers,
     is_part,
@@ -132,7 +146,7 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
 
 
 def _read_columns(plan: Part) -> Iterable[BoundColumn]:
-    for n in walk(plan):
+    for n in walk_own(plan):
         if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate):
             yield n.predicate.column
         elif isinstance(n, GrainKey):
@@ -144,10 +158,22 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
 
 
 def check_i6(plan: Part) -> None:
-    """Within each aggregation: parts of other tables reach a table their own way."""
+    """Within each aggregation: parts of other tables reach a table their own way. Each
+    reading on its own (the counted rows, and apart from them another table's rows a
+    rows_in reads, an inner query, the rows a point is picked from): two readings may
+    each reach a table by their own table's join (a window's anchor of the same game)."""
     found: list[Part] = [*_aggregates(plan)]
     for grouped in found or [plan]:
-        _check_i6(grouped)
+        for scope in _scopes(grouped):
+            _check_i6(scope)
+
+
+def _scopes(plan: Part) -> Iterable[Part]:
+    """The plan's own reading, then each reading below it apart from it (walk_own)."""
+    yield plan
+    for n in walk(plan):
+        if isinstance(n, SemiJoin | InnerRows | Pick):
+            yield from children(n)
 
 
 def _check_i6(plan: Part) -> None:
@@ -403,6 +429,60 @@ def check_i10(plan: Part, spec: BoundSpec) -> None:
             raise PlanBug("bug.semi_rules", table=s.table.id, rules=len(missing))
 
 
+# Where each node is in the order of a question (D11): 1 the rows, 2 their aggregate,
+# then over the aggregated rows 3 the derived figures (lookbacks, shares, derivations)
+# over every group, 4 compare, 5 the first n per group, 6 top/offset. None: a node of
+# the rows' shape (outputs, order), which keeps every row. A node is given its place
+# when it is added (test_post_aggregation_order).
+PLACE: dict[type[Part], int | None] = {
+    Scan: 1,
+    JoinN1: 1,
+    Filter: 1,
+    SemiJoin: 1,
+    Pick: 1,
+    PointAt: 1,
+    InWindow: 1,
+    Elapsed: 1,
+    Gaps: 1,
+    InnerRows: 1,
+    GrainKey: 1,
+    FunnelRows: 1,
+    FunnelStep: 1,
+    TimedAgg: 2,
+    TimelessAgg: 2,
+    Aggregate: 2,
+    Meet: 2,
+    Combine: 2,
+    TimeSpine: 2,
+    Funnel: 2,
+    Window: 3,
+    Trim: 3,
+    Derive: 3,
+    Keep: 4,
+    Rank: 5,
+    Limit: 6,
+    Project: None,
+    Output: None,
+    Sort: None,
+}
+
+
+def check_i16(plan: Part) -> None:
+    """I16: down from each node after the aggregate, through the nodes after it, each is
+    of an earlier place or the same one, and they stand on an aggregate."""
+    for node in walk(plan):
+        place = PLACE[type(node)]
+        if place is None or place < 3:
+            continue
+        below = getattr(node, "input", None)
+        while isinstance(below, Part) and (PLACE[type(below)] or 3) >= 3:
+            if (PLACE[type(below)] or 0) > place:
+                raise PlanBug("bug.order", above=type(node).__name__, below=type(below).__name__)
+            below = getattr(below, "input", None)
+        if not isinstance(below, Part) or PLACE[type(below)] != 2:
+            raise PlanBug("bug.order", above=type(node).__name__, below=type(below).__name__)
+
+
 def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     """The invariants read on the plan alone, before it is lowered. `rewritten`: after
     rewrite, which merges only parts it shows alike (I3 held of the plan it began from;
@@ -417,6 +497,7 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_i8(plan)
     check_i9(plan)
     check_i13(plan)
+    check_i16(plan)
 
 
 def _tables(sql: str) -> set[str]:

@@ -18,7 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
-from knoria_core.knowledge.sql import SpineRange, spine_range
+from knoria_core.knowledge.sql import SpineRange, column_type, is_number, spine_range
 from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.empty import (
@@ -231,6 +231,28 @@ def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str
     )
 
 
+def figure_kind(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str:
+    """`number`, or the type of the row's value a first, last, minimum or maximum picks
+    (an inner query's output typed as its column)."""
+    if measure.derive is not None or measure.gap or measure.between or measure.divide_by:
+        return "number"
+    agg, table, column = measure.aggregation, measure.table, measure.column
+    metric = metric_of(snapshot, measure)
+    if metric is not None:
+        agg, table, column = metric.aggregation, metric.table, metric.target_column
+    if agg not in ("min", "max", "first", "last") or not table or not column:
+        return "number"
+    if table == "over":
+        from knoria_core.query.compiler.over import inner_kind
+
+        if spec.over is None:
+            return "number"
+        kind = inner_kind(snapshot, spec.over, column)
+    else:
+        kind = column_type(snapshot.table(table), column)
+    return "number" if is_number(kind) else kind.lower()
+
+
 def _reads_back(derived: Derived) -> bool:
     """Whether a figure reads the periods before its own: the period before, the change
     from it, a moving average."""
@@ -245,8 +267,9 @@ def needs_post(spec: QuerySpec) -> bool:
         or spec.top_per_group
         or spec.offset
         or any(m.derive or m.period_shift for m in spec.measures)
-        # A time-bucketed answer is read over a calendar of its periods (§2.3).
-        or any(d.fill or d.time_grain for d in spec.dimensions)
+        # A time-bucketed answer is read over a calendar of its periods (§2.3); a bucket of
+        # an inner query's value is a breakdown of its rows, of no calendar (D9's own time).
+        or any(d.fill or (d.time_grain and d.table != "over") for d in spec.dimensions)
     )
 
 
@@ -496,7 +519,11 @@ def post_query(
         dims.append(f"d{i}")
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
-    level1: list[exp.Expression] = [aliased(merged(d, aliases, len(parts)), d) for d in dims]
+    # Shown as its column's type, a time bucket of several dates as text (B2).
+    timed = {f"d{i}" for i, d in enumerate(spec.dimensions) if d.time_grain}
+    level1: list[exp.Expression] = [
+        aliased(merged(d, aliases, len(parts), d not in timed), d) for d in dims
+    ]
     # The groups the lookback alone holds, carried after the answer's columns.
     side: list[str] = []
     covered: Covered | None = None
@@ -835,9 +862,9 @@ def post_query(
                 n=top.n,
             )
         )
-    conditions: list[exp.Expression] = (
-        [exp.LTE(this=col(None, "rn"), expression=number(top.n))] if top else []
-    )
+    # D11: compare keeps groups (in level 4's WHERE, before its rank is numbered), then
+    # the first n of each group.
+    kept: list[exp.Expression] = []
     for c in spec.compare:
         if not 0 <= c.measure < len(measures) or (
             c.other is not None and not 0 <= c.other < len(measures)
@@ -845,8 +872,18 @@ def post_query(
             raise CompileError("비교 조건이 없는 측정값을 가리킵니다.")
         if (c.other is None) == (c.value is None):
             raise CompileError("비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.")
+        mine = figure_kind(snapshot, spec, spec.measures[c.measure])
+        theirs = (
+            figure_kind(snapshot, spec, spec.measures[c.other]) if c.other is not None else "number"
+        )
+        if mine != theirs:
+            # Trino compares no date, text or boolean with a number (TYPE_MISMATCH).
+            raise CompileError(
+                f"{spec.measures[c.measure].label}은(는) {mine} 값이라 비교할 수 없습니다: "
+                "숫자는 숫자와, 날짜·글자는 같은 종류의 값과 비교합니다."
+            )
         right = col(None, f"m{c.other}") if c.other is not None else number(c.value)
-        conditions.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
+        kept.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
         said = measures[c.other].label if c.other is not None else f"{c.value:g}"
         notes.append(note("compare.kept", measure=measures[c.measure].label, op=c.op, other=said))
 
@@ -862,11 +899,13 @@ def post_query(
     if cut:
         level3_query = level3_query.where(exp.and_(*cut))
     level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
+    if kept:
+        level4_query = level4_query.where(exp.and_(*kept))
     query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days]]).from_(
         subquery(level4_query, names("w"))
     )
-    if conditions:
-        query = query.where(exp.and_(*conditions))
+    if top:
+        query = query.where(exp.LTE(this=col(None, "rn"), expression=number(top.n)))
     query = finished(
         query,
         spec,
