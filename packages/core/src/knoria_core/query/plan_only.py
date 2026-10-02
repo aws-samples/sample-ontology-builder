@@ -49,3 +49,21 @@ def _inner_calendar(spec: QuerySpec) -> bool:
 # groups, its empty buckets counted by the question over it; phase 1 counts the buckets
 # with rows alone.
 register(PlanOnly("over.inner_calendar", (), _inner_calendar))
+
+
+def _windows(spec: QuerySpec):
+    yield from spec.windows
+    yield from (m.window for m in spec.measures if m.window is not None)
+    if spec.over is not None:
+        yield from spec.over.windows
+
+
+def _anchor_joined(spec: QuerySpec) -> bool:
+    return any(c.table != w.anchor.table for w in _windows(spec) for c in w.anchor_filters)
+
+
+# A window's anchor picked by a condition on a table its anchor's table reaches ("the
+# patch of game X", by the game's name): phase 1 reads anchor conditions on the anchor's
+# own table only (customer eval patch_before_after, 6.1: refused 3 of 3, then answered
+# wrong by Direct); the plan reads it through the join.
+register(PlanOnly("window.anchor_joined", (), _anchor_joined))
