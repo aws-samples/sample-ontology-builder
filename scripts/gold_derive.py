@@ -263,7 +263,9 @@ def _client() -> Any:
 def derive(args: argparse.Namespace) -> int:
     """Each question's two golds, serially (the first call of each writer warms its
     cache), within `--max-usd`: exit 2 when it stopped before the ceiling, the golds
-    written so far kept."""
+    written so far kept. `--only-writer A` (or B) asks that writer alone and takes the
+    other's gold from `--keep` (an earlier derived.jsonl), where it was written from the
+    same prompt: a fix to one writer's prompt is not paid for twice."""
     from knoria_core.knowledge.model import KnowledgeSnapshot
 
     snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
@@ -281,13 +283,33 @@ def derive(args: argparse.Namespace) -> int:
     seen_a, seen_b = published(snapshot), raw(snapshot, samples=not args.no_samples)
     prompt_a, prompt_b = A + json.dumps(seen_a), B + json.dumps(seen_b)
     meter.estimate(args.model_a, prompt_a), meter.estimate(args.model_b, prompt_b)  # priced
+    kept: dict[str, dict[str, Any]] = {}
+    if args.only_writer:
+        if not args.keep:
+            raise SystemExit("--only-writer needs --keep, the derived.jsonl the other gold is in")
+        other = "b" if args.only_writer == "A" else "a"
+        prompt = digest(prompt_b if other == "b" else prompt_a)
+        for written in Path(args.keep).read_text().splitlines():
+            if written.strip():
+                earlier = json.loads(written)
+                if earlier[other].get("prompt") == prompt:
+                    kept[earlier["id"]] = earlier[other]
+        missing = [c["id"] for c in cases if c["id"] not in kept]
+        if missing:
+            # Asked again with another prompt it would not be the same writer's gold.
+            raise SystemExit(
+                f"--keep holds no {other.upper()} gold of this prompt for {', '.join(missing)}"
+            )
+    asks_a, asks_b = args.only_writer != "B", args.only_writer != "A"
     client = _client()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stopped = False
     with (out / "derived.jsonl").open("w", encoding="utf-8") as found:
         for case in cases:
-            ahead = meter.estimate(args.model_a, prompt_a) + meter.estimate(args.model_b, prompt_b)
+            ahead = (meter.estimate(args.model_a, prompt_a) if asks_a else 0.0) + (
+                meter.estimate(args.model_b, prompt_b) if asks_b else 0.0
+            )
             if meter.spent + ahead > args.max_usd:
                 print(
                     f"stopped before {case['id']}: ${meter.spent:.2f} spent, the next question"
@@ -297,17 +319,19 @@ def derive(args: argparse.Namespace) -> int:
                 stopped = True
                 break
             today = case.get("as_of") or args.today
-            a = write(client, args.model_a, A, seen_a, case["question"], today)
-            a["usd"] = round(meter.charge(args.model_a, a["usage"]), 6)
-            b = write(client, args.model_b, B, seen_b, case["question"], today)
-            b["usd"] = round(meter.charge(args.model_b, b["usage"]), 6)
-            line = {
-                "id": case["id"],
-                "question": case["question"],
-                "today": today,
-                "a": {**a, "model": args.model_a, "prompt": digest(prompt_a)},
-                "b": {**b, "model": args.model_b, "prompt": digest(prompt_b)},
-            }
+            if asks_a:
+                a = write(client, args.model_a, A, seen_a, case["question"], today)
+                a["usd"] = round(meter.charge(args.model_a, a["usage"]), 6)
+                a |= {"model": args.model_a, "prompt": digest(prompt_a)}
+            else:
+                a = kept[case["id"]]
+            if asks_b:
+                b = write(client, args.model_b, B, seen_b, case["question"], today)
+                b["usd"] = round(meter.charge(args.model_b, b["usage"]), 6)
+                b |= {"model": args.model_b, "prompt": digest(prompt_b)}
+            else:
+                b = kept[case["id"]]
+            line = {"id": case["id"], "question": case["question"], "today": today, "a": a, "b": b}
             found.write(json.dumps(line, ensure_ascii=False) + "\n")
             print(
                 case["id"],
@@ -694,6 +718,10 @@ def main() -> int:
     )
     deriving.add_argument("--no-samples", action="store_true", help="B reads no sampled values")
     deriving.add_argument("--today", default="2026-09-28")
+    deriving.add_argument("--only-writer", choices=["A", "B"], help="ask this writer alone")
+    deriving.add_argument(
+        "--keep", help="the derived.jsonl the other writer's golds are taken from"
+    )
     agreeing = commands.add_parser("agree")
     agreeing.add_argument("--derived", required=True)
     agreeing.add_argument("--project", required=True)

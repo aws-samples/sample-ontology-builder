@@ -74,7 +74,7 @@ class Client:
         }
 
 
-def derive(tmp_path, monkeypatch, cases, max_usd):
+def derive(tmp_path, monkeypatch, cases, max_usd, **more):
     from knoria_core.knowledge.model import KnowledgeSnapshot
 
     client = Client()
@@ -108,7 +108,10 @@ def derive(tmp_path, monkeypatch, cases, max_usd):
         no_samples=True,
         today="2026-07-30",
         max_usd=max_usd,
+        only_writer=None,
+        keep=None,
     )
+    args.__dict__.update(more)
     code = gold_derive.derive(args)
     lines = (tmp_path / "out" / "derived.jsonl").read_text().splitlines()
     return code, [json.loads(line) for line in lines], client
@@ -133,6 +136,23 @@ def test_derivation_stops_before_the_call_that_could_pass_the_ceiling(tmp_path, 
     code, stopped, _ = derive(tmp_path, monkeypatch, 3, ceiling)
     assert code == 2 and [line["id"] for line in stopped] == ["q0"]
     assert sum(line["a"]["usd"] + line["b"]["usd"] for line in stopped) <= ceiling
+
+
+def test_one_writer_alone_is_asked_again_and_the_other_s_gold_kept_from_the_same_prompt(
+    tmp_path, monkeypatch
+):
+    """A fix to writer A's prompt asks A alone: B's golds come from the earlier run, only
+    where B was asked with the prompt it would be asked with now."""
+    _, first, _ = derive(tmp_path, monkeypatch, 2, 100.0)
+    keep = tmp_path / "earlier.jsonl"
+    keep.write_text("".join(json.dumps(line) + "\n" for line in first))
+    code, again, client = derive(tmp_path, monkeypatch, 2, 100.0, only_writer="A", keep=str(keep))
+    assert code == 0 and {r["modelId"] for r in client.requests} == {SONNET}
+    assert [line["b"] for line in again] == [line["b"] for line in first]
+    stale = [{**line, "b": {**line["b"], "prompt": "another"}} for line in first]
+    keep.write_text("".join(json.dumps(line) + "\n" for line in stale))
+    with pytest.raises(SystemExit, match="no B gold of this prompt for q0, q1"):
+        derive(tmp_path, monkeypatch, 2, 100.0, only_writer="A", keep=str(keep))
 
 
 def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_contradict(
