@@ -30,6 +30,7 @@ and results stay in DIR (docs/local or /tmp): they name the customer's tables.
 import argparse
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -345,6 +346,43 @@ def unruled(sql: str, columns: set[str]) -> str | None:
     return tree.sql(dialect="trino") if dropped else None
 
 
+# A gold's figure is suspect on this many rows or more holding one value (FIGURE_ROWS).
+FIGURE_ROWS = 5
+
+
+def constant_figures(result: Any) -> list[str]:
+    """What says a gold's figures were not computed: no rows, or a column of numbers (by
+    its type, else by its values) or of no values holding one value on FIGURE_ROWS rows
+    or more: 0, NULL or another (a day spine joined as text never matched, and every
+    cell was 0). Checked before a gold is written; a reviewer may rule one stands."""
+    rows = result.rows
+    if not rows:
+        return ["no rows"]
+    if len(rows) < FIGURE_ROWS:
+        return []
+    found = []
+    types = list(result.types) or [""] * len(result.columns)
+    for i, (name, kind) in enumerate(zip(result.columns, types, strict=True)):
+        held = {row[i] for row in rows}
+        numbers = bool(
+            re.match(r"(?i)(tiny|small|big)?int|integer|double|real|decimal|float", kind)
+        )
+        if not kind:
+            numbers = all(_number(v) for v in held if v is not None)
+        if len(held) == 1 and (numbers or held == {None}):
+            [value] = held
+            found.append(f"{name}: {'NULL' if value is None else value} on all {len(rows)} rows")
+    return found
+
+
+def _number(value: str) -> bool:
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
+
+
 class Warehouse:
     """Where the project's data lives, read-only: the deployed worker's source_query, each
     query bounded by `max_scanned_gib` and run once."""
@@ -415,7 +453,8 @@ class Warehouse:
 
 
 def agree(args: argparse.Namespace) -> int:
-    compared = Warehouse(args.project, args.source, args.max_scanned_gib).compared
+    warehouse = Warehouse(args.project, args.source, args.max_scanned_gib)
+    compared, run = warehouse.compared, warehouse.run
 
     # The rules the analysis applied and no person confirmed: writer B was not told them.
     unconfirmed: set[str] = set()
@@ -445,7 +484,12 @@ def agree(args: argparse.Namespace) -> int:
             review.append({**case, "why": "a writer found it not answerable"})
             continue
         same, why = compared(a["sql"], b["sql"])
-        if same:
+        # Both ran when they agree: the result read again from the run's own record.
+        figures = constant_figures(run(a["sql"])) if same else []
+        if same and figures:
+            # Two writers agreeing on figures never computed: a reviewer rules on it.
+            review.append({**case, "why": "constant figure: " + "; ".join(figures)})
+        elif same:
             gold.append(
                 {
                     "id": case["id"],
@@ -533,7 +577,16 @@ def resolve(args: argparse.Namespace) -> int:
         if isinstance(found, str):
             problems.append(f"{case_id}: the ruled gold did not run: {found[:200]}")
             continue
+        figures = constant_figures(found)
+        if figures and not ruling.get("constant"):
+            problems.append(
+                f"{case_id}: constant figure ({'; '.join(figures)}): rule `constant` with why "
+                "it stands, or fix the gold"
+            )
+            continue
         said = ruling["reason"]
+        if figures:
+            said += f" (its figure is constant, ruled to stand: {ruling['constant']})"
         if ruling["take"] == "sql":
             equals = [w for w, sql in (("A", both["a"]["sql"]), ("B", both["b"]["sql"])) if sql]
             same = [w for w in equals if warehouse.compared(chosen, chosen_of(both, w))[0]]
@@ -654,7 +707,10 @@ def main() -> int:
     resolving.add_argument("--agreed", required=True, help="agree's output directory")
     resolving.add_argument("--cases", required=True, help="the eval's cases (JSONL)")
     resolving.add_argument(
-        "--rulings", required=True, help="JSONL: id, take, sql, reason, rule_only, keys"
+        "--rulings",
+        required=True,
+        help="JSONL: id, take, sql, reason, rule_only, keys, constant (why a constant "
+        "figure stands)",
     )
     resolving.add_argument("--reviewer", required=True)
     resolving.add_argument("--project", required=True)
