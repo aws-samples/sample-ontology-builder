@@ -63,3 +63,25 @@ def test_a_note_only_the_plan_says_is_checked_against_its_sql():
     table = Table()
     compare([], planned(july("period.relative")), table)
     assert table.gained == {("period.relative", "unchecked: read it"): 1}
+
+
+def test_a_note_the_plan_says_in_its_basis_is_moved_not_lost_and_its_basis_is_listed():
+    lag = note("period.partition_lag", table="t", before=0, after=1)
+    scan = note(
+        "scan.lag",
+        table="t",
+        column="c",
+        key="dt",
+        low="-1",
+        high="+0",
+        first="2026-07-01",
+        last="2026-07-02",
+        rows=5,
+        start="2026-07-01",
+        end="2026-07-31",
+    )
+    table = Table()
+    shown = SimpleNamespace(head=[], notes=[], basis=[scan, july("period.range")], sql=SQL)
+    compare([lag], shown, table)
+    assert not table.blocks and table.to_basis == {"period.partition_lag": 1}
+    assert table.basis == {"scan.lag": 1, "period.range": 1} and not table.gained

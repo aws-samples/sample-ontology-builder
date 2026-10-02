@@ -1,8 +1,10 @@
 """The note-code table a plan-shape flip carries (e5, 2026-10-02): for each pinned spec the
-plan answers as the shape alone, phase 1's note codes beside the plan's, each difference
-classed. A note phase 1 says and the plan does not blocks the flip; one the plan says in
-another code of the same meaning is listed; one only the plan says is checked against the
-plan's SQL where a check is known, and listed to be read where none is.
+plan answers as the shape alone, phase 1's note codes beside the plan's reader notes (its
+head and notes), each difference classed. A note phase 1 says and the plan does not blocks
+the flip, unless the plan says it in its basis (how it was computed, render.Said) or in
+another code of the same meaning; one only the plan says to the reader is checked against
+the plan's SQL where a check is known, and listed to be read where none is. The plan's
+basis notes are listed apart: they are said in the answer's read, not to the reader.
 
 Only codes and counts are printed: no value, no table or column name. The specs are the
 ones evaluation reports kept (their `cases[].spec`), read over the knowledge snapshot they
@@ -62,6 +64,9 @@ class Table:
     lost: Counter[str] = field(default_factory=Counter)
     same: Counter[tuple[str, str]] = field(default_factory=Counter)
     gained: Counter[tuple[str, str]] = field(default_factory=Counter)
+    # Phase 1's reader notes the plan says in its basis, and the plan's basis notes.
+    to_basis: Counter[str] = field(default_factory=Counter)
+    basis: Counter[str] = field(default_factory=Counter)
 
     @property
     def blocks(self) -> bool:
@@ -73,8 +78,17 @@ class Table:
         out += [f"  {code}: {n}" for code, n in sorted(self.lost.items())]
         out.append(f"same meaning, another code: {sum(self.same.values())}")
         out += [f"  {a} -> {b}: {n}" for (a, b), n in sorted(self.same.items())]
-        out.append(f"gained (the plan says, phase 1 not): {sum(self.gained.values())}")
+        out.append(
+            "moved to the basis (phase 1 says, the plan in its read): "
+            f"{sum(self.to_basis.values())}"
+        )
+        out += [f"  {code}: {n}" for code, n in sorted(self.to_basis.items())]
+        out.append(
+            f"gained (the plan says to the reader, phase 1 not): {sum(self.gained.values())}"
+        )
         out += [f"  {code} {how}: {n}" for (code, how), n in sorted(self.gained.items())]
+        out.append(f"basis (said in the answer's read, listed only): {sum(self.basis.values())}")
+        out += [f"  {code}: {n}" for code, n in sorted(self.basis.items())]
         out.append("verdict: " + ("BLOCKED by a lost note" if self.blocks else "no note lost"))
         return out
 
@@ -84,14 +98,18 @@ def compare(first: list[Note], planned: PlanCompiled, table: Table) -> None:
     mine = Counter(n.code for n in first)
     said = [*planned.head, *planned.notes]
     theirs = Counter(n.code for n in said)
+    basis = Counter(n.code for n in getattr(planned, "basis", ()))
+    table.basis.update(basis)
     gained = theirs - mine
     for code, n in (mine - theirs).items():
         other = next((c for c in SAME_MEANING.get(code, ()) if gained[c]), None)
-        if other is None:
+        if other is not None:
+            table.same[(code, other)] += n
+            gained[other] -= n
+        elif basis[code] or any(basis[c] for c in SAME_MEANING.get(code, ())):
+            table.to_basis[code] += n
+        else:
             table.lost[code] += n
-            continue
-        table.same[(code, other)] += n
-        gained[other] -= n
     for code in +gained:
         check = TRUE_IN_SQL.get(code)
         for note in [n for n in said if n.code == code][: gained[code]]:
