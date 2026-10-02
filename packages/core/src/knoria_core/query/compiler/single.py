@@ -20,7 +20,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.days import earliest_day, newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
-from knoria_core.knowledge.row_identity import person_key, row_identity_of
+from knoria_core.knowledge.row_identity import who
 from knoria_core.knowledge.sql import (
     NUMBER_AGGREGATIONS,
     aggregate,
@@ -424,6 +424,10 @@ class OneTable:
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
             ref: exp.Expression = self.rows.column(dimension.table, dimension.column)
+            if not dimension.bins and not dimension.time_grain:
+                # A breakdown by who the rows are: their person, never a placeholder's group.
+                table = self.snapshot.table(dimension.table)
+                ref = who(table, dimension.column, lambda c, t=table.id: self.rows.column(t, c))
             if dimension.bins:
                 # Ranges read in their own order, not by the label's letters.
                 self.bin_order = self.bin_order or fragment("min(:r)", r=ref)
@@ -748,11 +752,9 @@ class OneTable:
     def who(self, table_id: str, column: str, aggregation: str) -> exp.Expression:
         """`column` as a count of distinct values reads it: who each row is where the table
         knows another identifier says so (row_identity.person_key), else the column."""
-        ref = self.rows.column(table_id, column)
-        found = row_identity_of(self.snapshot.table(table_id), column)
-        if aggregation != "count_distinct" or found is None:
-            return ref
-        return person_key(found, ref, self.rows.column(table_id, found.instead))
+        if aggregation != "count_distinct":
+            return self.rows.column(table_id, column)
+        return who(self.snapshot.table(table_id), column, lambda c: self.rows.column(table_id, c))
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
