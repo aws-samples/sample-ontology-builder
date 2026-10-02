@@ -22,7 +22,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.semantics import PER_BUCKET, READING, catalog_counts
+from knoria_core.knowledge.semantics import COUNTED, PER_BUCKET, READING, catalog_counts
 from knoria_core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
@@ -58,6 +58,7 @@ Rules:
   (or its join's ON), with the table's alias in place of the bare column.
 - A published metric means what its SQL says: compute it the same way (its aggregate,
   its filters). A ratio metric divides its two figures after aggregating.
+{COUNTED}
 {READING}
 {PER_BUCKET}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
