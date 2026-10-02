@@ -219,7 +219,9 @@ def _window(
     read = partition_pin(table.knowledge, key, [t.name for t in times], (period.start, period.end))
     if read.start is None or read.end is None:
         return EveryPartition(table, "lag_unmeasured")
-    return PartitionWindow(bound_column(table.knowledge, key), read.start, read.end, lagged)
+    return PartitionWindow(
+        bound_column(table.knowledge, key), read.start, read.end, lagged, late=read.late
+    )
 
 
 def _partition(
