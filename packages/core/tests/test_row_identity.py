@@ -305,3 +305,12 @@ def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
         measures=[Measure(table="over", aggregation="count", label="payers")],
     )  # fmt: skip
     assert _planned(payers, known) == {(5,)}
+
+
+def test_the_direct_catalog_says_who_a_column_s_rows_are_and_how_to_count_them():
+    from knoria_core.query.direct import SYSTEM, catalog
+
+    [table] = [t for t in catalog(_known_with_identity())["tables"] if t["table"] == "dw.sales"]
+    [user] = [c for c in table["columns"] if c["name"] == "user_id"]
+    assert user["who"] == "user_id, or member_no where user_id = '_'"
+    assert "never the column alone" in SYSTEM

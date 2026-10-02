@@ -25,6 +25,7 @@ from knoria_core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     PartitionLag,
+    RowIdentity,
     TableKnowledge,
 )
 from knoria_core.query.spec import (
@@ -1079,6 +1080,59 @@ def code_set_example(c: Chooser, w: World | None = None) -> Example:
     if c.chance(0.4):
         spec["dimensions"] = [Dimension(table=table, column=column, label="코드")]
     return Example(world_, QuerySpec(answerable=True, **spec), feats)
+
+
+PAID = "o.paid"
+
+
+def identity_example(c: Chooser, w: World | None = None) -> Example:
+    """A question over payments of several games, some of which leave the player id as
+    its placeholder and say the payer in a member number (정의 표 id.per_group): counted,
+    broken down, counted over each payer, by game or not. Drawn apart, so the numbered
+    examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"id.per_group"}
+    marker = c.pick(["_", "-"])
+    keyed = c.subset(["g1", "g2", "g3"], 1, 2)
+    rows = []
+    for _ in range(c.int(0, 16)):
+        game = c.pick(["g1", "g2", "g3"])
+        member = c.pick(["m1", "m2", "p1", None])  # a member number can equal a player id
+        player = marker if game in keyed else c.pick(["p1", "p2", "p3", None])
+        rows.append((c.pick(DAYS[:6]), game, player, member, c.pick([1.0, 5.0, None])))
+    paid = _table(
+        PAID,
+        [
+            _col("paid_on", "date", "time"),
+            _col("game", "string", "code"),
+            _col("player_id", "string", "identifier"),
+            _col("member_no", "string", "identifier"),
+            _col("amt", "double", "measure"),
+        ],
+        row_identities=[RowIdentity(column="player_id", marker=marker, instead="member_no")],
+    )
+    snapshot = w.snapshot.model_copy(update={"tables": [*w.snapshot.tables, paid]})
+    world_ = World(**{**w.__dict__, "snapshot": snapshot, "rows": {**w.rows, PAID: rows}})
+    count = Measure(table=PAID, column="player_id", aggregation="count_distinct", label="payers")
+    by_game = [Dimension(table=PAID, column="game", label="game")] if c.chance(0.5) else []
+    kind = c.pick(["count", "breakdown", "over"])
+    if kind == "count":
+        spec = QuerySpec(answerable=True, measures=[count], dimensions=by_game)
+    elif kind == "breakdown":
+        rows_ = Measure(table=PAID, aggregation="count", label="rows")
+        who = Dimension(table=PAID, column="player_id", label="who")
+        spec = QuerySpec(answerable=True, measures=[rows_], dimensions=[who])
+    else:
+        inner = InnerQuery(
+            measures=[Measure(table=PAID, aggregation="count", label="n")],
+            dimensions=[Dimension(table=PAID, column="player_id", label="who"), *by_game],
+        )
+        spec = QuerySpec(
+            answerable=True,
+            over=inner,
+            measures=[Measure(table="over", aggregation="count", label="payers")],
+        )
+    return Example(world_, spec, feats)
 
 
 SHAPES = ("bins", "first_last", "between", "window", "shift")
