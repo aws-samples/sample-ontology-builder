@@ -17,6 +17,9 @@ class Table(BaseModel):
     description: str = ""
     table_type: str = ""
     location: str = ""
+    # How its files are written, from the storage descriptor ("parquet", "orc", "text",
+    # "json", ...; "" when the catalog does not say).
+    storage_format: str = ""
     columns: list[Column]
     partition_keys: list[Column] = []
 
