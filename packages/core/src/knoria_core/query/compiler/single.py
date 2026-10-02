@@ -18,6 +18,7 @@ from collections.abc import Callable
 
 from sqlglot import exp
 
+from knoria_core.knowledge.days import earliest_day, newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import (
     NUMBER_AGGREGATIONS,
@@ -49,7 +50,6 @@ from knoria_core.query.compiler.empty import (
 )
 from knoria_core.query.compiler.knowledge import (
     denominator,
-    earliest_day,
     has_column,
     join_path,
     labelled,
@@ -57,7 +57,6 @@ from knoria_core.query.compiler.knowledge import (
     metric_by_id,
     metric_of,
     name_lookup,
-    newest_day,
     own_conditions,
     own_name,
     period_column,
@@ -930,7 +929,8 @@ class OneTable:
                 not in {"count", "count_distinct"}
                 for m in spec.measures
             )
-            if self._snapshot_key() and summed:
+            if self._snapshot_key() and summed and start < end:
+                # Added over several of the snapshot's days: one day adds nothing up.
                 self.notes.append(note("period.snapshot"))
             newest, earliest = newest_day(base), earliest_day(base)
             if newest and start > newest:

@@ -564,6 +564,15 @@ def _inner_part(inner: BoundSpec) -> Project:
         or any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures)
     ):
         raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
+    if any(d.grain for d in inner.dimensions):
+        # D9 by over.inner (Q1): an inner time bucket walks the calendar of each group,
+        # an empty bucket a row the question over it counts. The inner query is a
+        # question of its own, planned by derived.py, which plans an outer question's
+        # rows through this module: the one recursion between the two.
+        from knoria_core.query.plan import derived
+
+        calendared, _ = derived.derived_rows(inner, inner=True)
+        return calendared
     shown, _ = part(inner, inner=True)
     return shown
 

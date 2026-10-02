@@ -607,10 +607,15 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         node = node.input
     source: exp.Expr
     if isinstance(node, InnerRows):
-        # The inner query's rows, read as a table.
-        inner = _Query(q.names, drop_hidden=q.drop_hidden)
-        select = _select(inner, node.query)
-        q.reads |= inner.reads
+        # The inner query's rows, read as a table: one aggregation, or over a calendar.
+        if is_part(node.query):
+            inner = _Query(q.names, drop_hidden=q.drop_hidden)
+            select = _select(inner, node.query)
+            q.reads |= inner.reads
+        else:
+            calendared = _Lowering(q.names, q.drop_hidden)
+            select = _shown(calendared, node.query)
+            q.reads |= calendared.reads
         q.base = q.names("q")
         q.aliases[()] = q.base
         source = subquery(select, q.base)
@@ -1267,11 +1272,9 @@ def _funnel_rows(ctx: _Lowering, rows: FunnelRows) -> exp.Select:
     number_of = exp.Window(
         this=exp.RowNumber(),
         partition_by=[q.ref(rows.apart)] if rows.apart is not None else [],
+        # Each value as its type orders it (D7): an amount as a number, never as text.
         order=exp.Order(
-            expressions=[
-                exp.Ordered(this=cast(q.ref(c), "VARCHAR"), nulls_first=False)
-                for c in rows.identity
-            ]
+            expressions=[exp.Ordered(this=q.ref(c), nulls_first=False) for c in rows.identity]
         ),
     )
     query = exp.Select(

@@ -408,6 +408,11 @@ READING = """- Metrics sharing a label may count different things in time; each 
   残高, 時点) or a total to date (누적, 지금까지; cumulative, to date; 累計, これまで). A
   question split by day or month (일별, 월별; daily, monthly; 日別, 月別) asks the events
   of each day or month, not a state; `reason` says which one was read."""
+# D9 by over.inner (Q1, e5 2026-10-02): what the plan answers, said to the paths after it.
+PER_BUCKET = """- A mean per day, week or month (일평균, 월평균; daily, monthly average; 日平均,
+  月平均) is over every bucket of the period (with none, from the data's first bucket to
+  its last), a bucket of no rows counted as 0 for a count or a sum: never over the
+  buckets that have rows alone. `reason` says the buckets it divided by."""
 
 # How every path that reads a question's period answers one the data does not wholly
 # hold yet: over what it holds, said; the answer then says how far (coverage).

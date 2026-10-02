@@ -27,7 +27,15 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
-from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
+from knoria_core.query.plan.shadow import (
+    OFF,
+    PlanUse,
+    Shadow,
+    digest,
+    shapes_of,
+    unplanned_field,
+)
+from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
@@ -144,7 +152,11 @@ def _compiled(
 ) -> tuple[_Ready | None, str, Shadow | None]:
     """The spec compiled to what runs (None, and why, when it does not compile): phase
     1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
-    line saying both (Shadow). The plan failing in any way never changes the answer."""
+    line saying both (Shadow). The plan failing in any way never changes the answer, but
+    for a spec of a construct only the plan answers (plan_only.py): the plan's, its
+    refusal the reason it is not answered."""
+    if plan_only(spec):
+        return _routed(snapshot, spec, question, today, sense_read)
     started = time.monotonic()
     try:
         first: Compiled | None = compile_spec(snapshot, spec, question)
@@ -179,6 +191,59 @@ def _compiled(
         shadow.ran = "plan"
         return _planned(planned), "", shadow
     return (_phase1(first) if first else None), refused, shadow
+
+
+def _code_of(refused: str) -> str:
+    """A refusal's code, when it says one ([code] text), else that phase 1 refused."""
+    if refused.startswith("[") and "]" in refused:
+        return refused[1 : refused.index("]")]
+    return "compile.refused"
+
+
+_ROUTED_CRASH = (
+    "이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다."
+)
+
+
+def _routed(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    sense_read: tuple[int, ...],
+) -> tuple[_Ready | None, str, Shadow]:
+    """A plan-only spec: the plan's SQL, or its refusal, coded, as the reason. Phase 1 is
+    its shadow where it compiles it (it refuses a construct registered plan-only)."""
+    started = time.monotonic()
+    try:
+        first: Compiled | None = compile_spec(snapshot, spec, question)
+        phase1_code = ""
+    except CompileError as error:
+        first, phase1_code = None, _code_of(str(error))
+    shadow = Shadow(
+        spec_hash=digest(spec.model_dump_json()),
+        phase1_ms=int((time.monotonic() - started) * 1000),
+        phase1_sql=digest(first.sql) if first else None,
+        phase1_code=phase1_code,
+    )
+    started = time.monotonic()
+    try:
+        planned = plan_compiler.compile_plan(
+            snapshot, spec, today_is=today, question=question, sense_read=sense_read
+        )
+    except plan_compiler.PlanRefusal as error:
+        shadow.plan_code = error.code
+        shadow.plan_ms = int((time.monotonic() - started) * 1000)
+        return None, str(error), shadow
+    except Exception as error:  # the plan's mistake: refused, said, never another reading
+        shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+        shadow.plan_ms = int((time.monotonic() - started) * 1000)
+        return None, _ROUTED_CRASH, shadow
+    shadow.plan_ms = int((time.monotonic() - started) * 1000)
+    shadow.plan_sql = digest(planned.sql)
+    shadow.shapes = tuple(sorted(shapes_of(planned)))
+    shadow.ran = "plan"
+    return _planned(planned), "", shadow
 
 
 def _name_label(label: str) -> str:
@@ -522,9 +587,23 @@ _DOUBTED = (
 # Why the QuerySpec did not answer that no later path answers better: the engine read the
 # knowledge and found the answer is not in it. A later path reads the same knowledge; it
 # would write SQL for what the knowledge does not hold.
-_FINAL = {"not_answerable"}
+# A spec routed to the plan that the plan refuses (shadow.routed): a later path would
+# answer it by the reading ruled wrong, so the plan's refusal is the answer.
+_FINAL = {"not_answerable", "plan_refused"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
+
+
+def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough | None]:
+    """A plan-only construct (plan_only.py) goes to no later path, whatever stopped the
+    plan's answer: refused, failed to run, empty, or doubted. A later path would read it
+    the way ruled wrong. An answer it gave stands, said why; none is not answerable."""
+    if fell is None or not goes_on(fell) or first.spec is None or not plan_only(first.spec):
+        return first, fell
+    held = fell.model_copy(update={"kind": "plan_refused"})
+    if first.status == "answered":
+        return first, held
+    return first.model_copy(update={"status": "not_answerable"}), held
 
 
 def goes_on(fell: Fallthrough) -> bool:
@@ -731,6 +810,7 @@ def _cascade(
         split=split,
         part=part,
     )
+    first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})
     passed = [fell]

@@ -14,19 +14,20 @@ Over a calendar (post.py), how many of the periods read each snapshot was taken 
 counted in the query and said from its rows (result.Taken); elsewhere a snapshot's periods
 without one are said to be empty if there are any.
 
-A table's first day is known only as its first dated partition (`earliest_partition`):
-a period before it is not covered, and says so. A limitation, accepted: without it, a
-period before a table's first data is taken to be covered, and a count or sum there is 0,
-not empty (a table whose rows start in March has January and February as 0).
+A table's first day is its first dated partition (`earliest_partition`, else its time
+column's measured oldest, knowledge/days.py): a period before it is not covered, and says
+so, a period asked or not (D6). With none, only where another table's figures share the
+calendar and may start before it: a table's own calendar starts at its own data.
 """
 
 from datetime import date, timedelta
 
 from sqlglot import exp
 
+from knoria_core.knowledge.days import covered_from, earliest_day, newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_of, grain_start, partitions_within
-from knoria_core.query.compiler.knowledge import earliest_day, metric_of, newest_day, table_label
+from knoria_core.query.compiler.knowledge import metric_of, table_label
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Dimension, Period
 from knoria_core.sqltree import (
@@ -74,17 +75,21 @@ class Covered:
         period: Period | None,
         counted: bool = False,
         before: date | None = None,
+        beside: frozenset[str] = frozenset(),
     ) -> None:
         """`counted`: the periods each snapshot was taken in are counted in the query and
         said from its rows (result.Taken), not said beforehand as a snapshot's. `before`:
         the periods from that day to the question's first are read back in full, as the
-        question asked of each; the question's own periods are read within its period."""
+        question asked of each; the question's own periods are read within its period.
+        `beside`: the tables whose figures share the calendar (with no period, a table's
+        first day bounds its periods where another may start before it)."""
         self.snapshot = snapshot
         self.counted = counted
         self.names = names
         self.grain = grain
         self.period = period
         self.before = before
+        self.beside = beside
         # Table -> the alias of the periods it was taken in, joined on `bucket`.
         self.taken: dict[str, str] = {}
         self.joins: list[tuple[exp.Expression, exp.Expression]] = []
@@ -119,7 +124,20 @@ class Covered:
                     )
             return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
         if self.period is None:
-            return None
+            # D6: a period before the table's first day is not covered, a period asked or
+            # not; with none, only where another table's figures may start before it.
+            beside = [self.snapshot.table(t) for t in sorted(self.beside - {table_id})]
+            first = covered_from(table, beside)
+            if first is None:
+                return None
+            said = note(
+                "empty.before_earliest",
+                table=table_label(self.snapshot, table_id),
+                earliest=str(first),
+            )
+            if said not in self.notes:
+                self.notes.append(said)
+            return exp.GTE(this=bucket.copy(), expression=_day(grain_start(first, self.grain, 0)))
         kept: list[exp.Expression] = []
         newest, earliest = newest_day(table), earliest_day(table)
         if newest is not None and self.period.end > newest:

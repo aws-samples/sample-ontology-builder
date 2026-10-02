@@ -332,7 +332,9 @@ def across_query(
         None,
     )
     grain = spec.dimensions[axis].time_grain if axis is not None else None
-    covered = Covered(snapshot, names, grain, spec.period) if grain else None
+    covered = (
+        Covered(snapshot, names, grain, spec.period, beside=frozenset(tables)) if grain else None
+    )
 
     def figure(at: tuple[Part, int]) -> exp.Expression:
         value = col(aliases[at[0]], f"m{at[1]}")

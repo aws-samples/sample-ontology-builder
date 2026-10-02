@@ -15,6 +15,9 @@ from typing import Any
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
+from knoria_core.query.contradiction import SPEC_CODE, in_spec
+from knoria_core.query.key_days import CODE as KEY_CONDITION
+from knoria_core.query.key_days import KeyConditionRefused, as_period
 from knoria_core.query.notes import Note, note
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan.bound import BoundMeasure, BoundSpec
@@ -22,6 +25,7 @@ from knoria_core.query.plan.check import (
     check_i11,
     check_i12,
     check_i14,
+    check_i17,
     check_plan,
     project_of,
 )
@@ -136,6 +140,14 @@ def compile_plan(
         unnamed = unchecked_values(snapshot, spec, question)
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
+    try:
+        # A dated partition key's day written as a condition is its period (key_days).
+        spec = as_period(snapshot, spec)
+    except KeyConditionRefused as error:
+        raise Unsupported(KEY_CONDITION, said=str(error)) from error
+    asked = in_spec(snapshot, spec)
+    if asked is not None:
+        raise Unsupported(SPEC_CODE, column=asked)
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
@@ -154,6 +166,7 @@ def compile_plan(
     checked = lower(plan, drop_hidden=True) if hidden else None
     stripped = lower(_without_hidden(plan)) if hidden else None
     check_i11(snapshot, lowered, checked, stripped)
+    check_i17(render(lowered.tree))
     shown = project_of(plan)
     check_i14(shown, lowered)
     said = derive_notes(plan, bound)

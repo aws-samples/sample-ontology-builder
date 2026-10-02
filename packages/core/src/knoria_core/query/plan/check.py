@@ -18,6 +18,8 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
 - I12 a node that changes what is counted leaves a note
 - I13 a partitioned scan is pinned, ranged, or said to be read in full
 - I14 each output's SQL type is the one its Project declares
+- I17 no select of the SQL requires one column to equal two values (contradiction.py):
+  no row answers it, and a figure would be 0 with no word of why
 - I16 after the aggregate, one order (D11): derived figures, compare, the first n per
   group, top/offset; every node has its place in it (PLACE)
 """
@@ -30,6 +32,7 @@ import sqlglot
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.contradiction import contradiction
 from knoria_core.query.firewall import Refused, guard_sql, source_columns
 from knoria_core.query.plan.bound import BoundColumn, BoundPredicate, BoundSpec
 from knoria_core.query.plan.errors import PlanBug, Unsupported
@@ -608,3 +611,10 @@ def project_of(plan: Part) -> Project:
 
 def scan_of(plan: Part) -> Scan:
     return scans(plan)[0]
+
+
+def check_i17(sql: str) -> None:
+    """I17: no select requires one column to equal two values at once."""
+    column = contradiction(sql)
+    if column is not None:
+        raise PlanBug("bug.contradiction", column=column)

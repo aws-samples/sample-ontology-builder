@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from knoria_core.knowledge.days import earliest_day, newest_day
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -105,8 +106,6 @@ Reading = tuple[QuerySpec, frozenset[str]]
 _MOST_CHAINS = 64
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
-_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_COMPACT_DAY = re.compile(r"^\d{8}$")
 
 _VALUE_LISTS = frozenset({"=", "!=", "in", "not in", "between"})
 _ONE_VALUE = frozenset({">", ">=", "<", "<=", "like", "not like"})
@@ -183,33 +182,6 @@ def _unplanned(spec: QuerySpec) -> None:
 # ======================================================================================
 # Tables, columns and joins
 # ======================================================================================
-
-
-def _day(text: str) -> date | None:
-    if _ISO_DAY.match(text[:10]) and (len(text) == 10 or not text[10:11].isdigit()):
-        return date.fromisoformat(text[:10])
-    if _COMPACT_DAY.match(text[:8]) and (len(text) in (8, 14)):
-        return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
-    return None
-
-
-def newest_day(table: TableKnowledge) -> date | None:
-    """The newest day the table holds: its dated partition's, or its time column's."""
-    for key in table.temporal_partition_keys:
-        found = _day(table.latest_partition.get(key, ""))
-        if found:
-            return found
-    return _day(table.newest_date) if table.newest_date else None
-
-
-def earliest_day(table: TableKnowledge) -> date | None:
-    """The first day the table holds: its first dated partition's, or its time column's
-    oldest (measured with its newest), when known."""
-    for key in table.temporal_partition_keys:
-        found = _day(table.earliest_partition.get(key, ""))
-        if found:
-            return found
-    return _day(table.earliest_date) if table.earliest_date else None
 
 
 def bound_table(table: TableKnowledge) -> BoundTable:

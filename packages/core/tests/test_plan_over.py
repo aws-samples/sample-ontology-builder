@@ -69,7 +69,9 @@ def test_the_period_is_the_inner_query_s():
 
 def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
     """The inner query's time bucket is its own breakdown (d1), not the outer one's: the
-    notes read it there (it was read in the outer breakdowns, of none: a crash)."""
+    notes read it there (it was read in the outer breakdowns, of none: a crash). It walks
+    the calendar for each payer (Q1, D9 by over.inner): a day a payer paid nothing is a
+    row of the inner query, its sum 0."""
     per_day = PER_PAYER.model_copy(
         update={
             "dimensions": [
@@ -78,7 +80,8 @@ def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
             ]
         }
     )
-    # Days paid on, per payer: u1 two (7/1, 7/3), u2 one; their sum of amounts is 300.
+    # The days 7/1 to 7/3 for each of the two payers (u1 paid on two, u2 on one): six
+    # rows; their sum of amounts is 300.
     rows, _ = answer(
         QuerySpec(
             answerable=True,
@@ -89,7 +92,7 @@ def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
             ],
         )
     )
-    assert rows == [(3, 300.0)]
+    assert rows == [(6, 300.0)]
 
 
 def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar():
