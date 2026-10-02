@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.notes import _KO, Note, note
+from knoria_core.query.notes import KO, Note, note
 
 WEB_KO = Path(__file__).parents[2] / "web/src/i18n/locales/ko/notes.ts"
 
@@ -44,7 +44,7 @@ def _string(literal: str) -> str:
 
 def test_the_web_says_every_note_the_core_says_in_the_same_korean():
     web = _web_messages(WEB_KO.read_text(encoding="utf-8"))
-    ours = {code: re.sub(r"\{(\w+)\}", r"{{\1}}", text) for code, text in _KO.items()}
+    ours = {code: re.sub(r"\{(\w+)\}", r"{{\1}}", text) for code, text in KO.items()}
     assert web == ours
 
 
