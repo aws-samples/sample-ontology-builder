@@ -123,8 +123,6 @@ def test_a_refusal_of_a_drawn_cell_is_coded(surveyed):
     assert not uncoded, uncoded
 
 
-@pytest.mark.oracle
-@pytest.mark.skipif(not ON, reason="the oracle runs with KNORIA_ORACLE=1")
 def known(ex) -> str:
     """A class of difference ruled and scheduled, named so that any other still fails."""
     # None now: Q1 (inner calendar) and the D6 across bucket were fixed in 6.2b. A class
@@ -132,6 +130,8 @@ def known(ex) -> str:
     return ""
 
 
+@pytest.mark.oracle
+@pytest.mark.skipif(not ON, reason="the oracle runs with KNORIA_ORACLE=1")
 def test_the_guided_draws_answer_as_the_interpreter_counts_on_the_plan(surveyed):
     _, failures = surveyed
     wrong = [
