@@ -95,13 +95,13 @@ def _create() -> None:
 
 
 def _note_params(code: str, template: str) -> dict[str, Any]:
-    from knoria_core.query.notes import _KO, note
+    from knoria_core.query.notes import KO, note
 
     params: dict[str, Any] = {}
     for _, name, _, _ in string.Formatter().parse(template):
         if not name or name in params:
             continue
-        if name in PHRASES and PHRASES[name][0] in _KO and code != PHRASES[name][0]:
+        if name in PHRASES and PHRASES[name][0] in KO and code != PHRASES[name][0]:
             params[name] = note(PHRASES[name][0], **PHRASES[name][1])
         elif name in {"n", "limit", "low", "high"}:
             params[name] = 7
@@ -114,11 +114,11 @@ def _note_params(code: str, template: str) -> dict[str, Any]:
 
 def _notes() -> list[Any]:
     """A note of every code this tree says, each value filled, phrases held as notes."""
-    from knoria_core.query.notes import _KO, note
+    from knoria_core.query.notes import KO, note
 
-    said = [note(code, **_note_params(code, template)) for code, template in _KO.items()]
+    said = [note(code, **_note_params(code, template)) for code, template in KO.items()]
     # A phrase stored inside the note that holds it, as the compiler says them.
-    if {"period.snapshot_last", "period.each_bucket"} <= _KO.keys():
+    if {"period.snapshot_last", "period.each_bucket"} <= KO.keys():
         said.append(
             note(
                 "period.snapshot_last",
@@ -126,7 +126,7 @@ def _notes() -> list[Any]:
                 each=note("period.each_bucket"),
             )
         )
-    if "periods.week" in _KO:
+    if "periods.week" in KO:
         said.append(
             note(
                 "during.each",
@@ -589,7 +589,7 @@ def _write() -> dict[str, Any]:
     from knoria_core.knowledge.model import TermKnowledge
     from knoria_core.knowledge.steward import Check, Choice
     from knoria_core.knowledge.steward import Question as StewardQuestion
-    from knoria_core.query.notes import _KO
+    from knoria_core.query.notes import KO
     from knoria_core.sources.athena_glue import AthenaGlueConfig
     from knoria_core.sources.catalog import Catalog, Column, Table
 
@@ -1017,7 +1017,7 @@ def _write() -> dict[str, Any]:
     newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
 
     return {
-        "codes": sorted(_KO),
+        "codes": sorted(KO),
         "notes": [n.text for n in notes],
         "note_codes": [n.code for n in notes],
         "newest": newest_dates,
