@@ -46,13 +46,13 @@ jobs:
       # Every commit of the pushed range, as the hooks read it: a commit made past them
       # (--no-verify) turns main red here, which stops merges and deploys.
       - name: commits pass the hooks
+        # The checkout has the whole history (fetch-depth: 0 above): both ends of the range
+        # resolve, or the step fails as unresolved; it never checks part of a range.
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
-          elif git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
-            range="${{ github.event.before }}..${{ github.sha }}"
           else
-            range="${{ github.sha }}~1..${{ github.sha }}"
+            range="${{ github.event.before }}..${{ github.sha }}"
           fi
           mise exec -- uv run python scripts/precommit.py --range "$range"
       - run: mise run ci
