@@ -56,7 +56,7 @@ from knoria_core.analysis.lag import measure_lags
 from knoria_core.analysis.link import Axis, Markers, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.bedrock import model_client
-from knoria_core.knowledge.assemble import assemble
+from knoria_core.knowledge.assemble import assemble, label_notes
 from knoria_core.knowledge.discriminator import measure_scope_values
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
@@ -598,6 +598,9 @@ class Pipeline:
                     # Tables still sharing a label in what was published: shown apart by
                     # their names, theirs to relabel (labels.py).
                     "label_collisions": label_collisions(snapshot.tables),
+                    # Labels the model gave that name nothing (a sentence, too long):
+                    # written as the description or the derived name instead (assemble).
+                    "label_notes": label_notes(interpretations),
                 }
             )
         )
