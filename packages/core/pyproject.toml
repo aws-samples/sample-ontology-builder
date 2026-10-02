@@ -41,6 +41,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_plan_compile.py",
     "tests/test_plan_cost.py",
     "tests/test_plan_derived.py",
+    "tests/test_plan_entered.py",
     "tests/test_plan_lag.py",
     "tests/test_plan_nodes.py",
     "tests/test_plan_numbers.py",
