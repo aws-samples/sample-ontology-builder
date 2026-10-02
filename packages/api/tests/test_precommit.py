@@ -230,3 +230,25 @@ def test_the_whole_tree_is_checked_for_binaries_as_ci_runs_it(tmp_path):
     _git(root, "add", "fixture.jsonl", "icon.png")
     assert [p.split(":")[0] for p in precommit.tree_problems(root)] == ["icon.png"]
     assert precommit.tree_problems(root, allowed={"icon.png": "the tab icon"}) == []
+
+
+def test_a_commit_message_crediting_an_authoring_tool_is_refused_by_its_line(tmp_path):
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(
+        "fix: a thing\n\nwhy it changed\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\n"
+        "🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
+        "co-authored-by: CLAUDE <x@example.com>\n"
+        "# Co-Authored-By: Claude (a git comment line, never kept)\n",
+        encoding="utf-8",
+    )
+    assert precommit.attribution_problems(message) == ["line 5", "line 6", "line 7"]
+    assert precommit.main(["--message", str(message)]) == 1
+
+
+def test_a_commit_message_with_no_credit_line_passes_the_credit_check(tmp_path):
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(
+        "fix: a thing\n\nCo-Authored-By: A Person <person@example.com>\nclaude is a word here\n",
+        encoding="utf-8",
+    )
+    assert precommit.attribution_problems(message) == []
