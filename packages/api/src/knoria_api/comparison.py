@@ -104,9 +104,17 @@ def compare_reports(
     *,
     active_key: str = "",
     candidate_key: str = "",
+    other_days: bool = False,
 ) -> Comparison:
     if active.project_id != candidate.project_id:
         raise ValueError("두 평가의 프로젝트가 다릅니다.")
+    # Asked on different days, relative dates ("어제") read differently on each side: not
+    # compared as alike unless the operator says so (other_days).
+    if active.today and candidate.today and active.today != candidate.today and not other_days:
+        raise ValueError(
+            f"두 평가를 물은 날이 다릅니다({active.today} / {candidate.today}). "
+            "같은 날로 다시 평가하거나(--today), 다른 날끼리 비교함을 밝히세요(--other-days)."
+        )
     before = {c.id: c for c in active.cases if c.status != "no_gold"}
     after = {c.id: c for c in candidate.cases if c.status != "no_gold"}
     ids = sorted(before.keys() & after.keys())
