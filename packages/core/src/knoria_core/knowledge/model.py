@@ -72,7 +72,7 @@ class ColumnKnowledge(Persisted):
     # Markers a person declined: no later analysis proposes them again.
     declined_no_value_markers: list[str] = []
     # The groups its marker holds the rows of, measured (knowledge/row_identity.py): grouping
-    # column -> its values where the marker is nearly every row's (a game whose rows
+    # column -> its values where the marker is nearly every row's (a group whose rows
     # leave this column empty).
     no_value_groups: dict[str, list[str]] = {}
     partition_key: bool = False

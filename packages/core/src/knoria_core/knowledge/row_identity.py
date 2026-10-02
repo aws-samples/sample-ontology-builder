@@ -1,10 +1,10 @@
 """Who a row is where its identifier column is empty by group (RowIdentity), measured.
 
-A table of several kinds of rows (one per game) may leave an identifier empty on some of
+A table of several kinds of rows (one per group) may leave an identifier empty on some of
 them, writing its no-value marker there (analysis/profile.no_value_marker: a value made of
 no letter or digit), and say who the row is in another identifier of the same thing: a
-payment of a game keyed by a member number holds the marker in its user id and the member
-number beside it. Counted by the user id alone, that game's payers are one.
+row of a group keyed by a second reference holds the marker in the first and the second
+beside it. Counted by the first alone, that group's subjects are one.
 
 Measured on the table's newest partition, one query a table: for each column holding a
 marker (confirmed, else proposed) and each grouping column (2..GROUPS_MAX profiled values,
@@ -90,7 +90,7 @@ def row_identity_query(
     groups = [g for g in groupings(table, profile) if g not in markers]
     if not markers or not groups or not table.latest_partition:
         return None
-    # An identifier of few values (a game) names a group of rows, not who a row is.
+    # An identifier of few values (a group code) names a group of rows, not who a row is.
     few = set(groupings(table, profile))
     where = " AND ".join(f"{_id(k)} = {_text(v)}" for k, v in table.latest_partition.items())
     counts = []
@@ -216,7 +216,7 @@ def person_key(
     identity: RowIdentity, column: exp.Expr, instead: exp.Expr, *, text: bool = True
 ) -> exp.Expr:
     """Who the row is: `instead` where `column` holds its marker, prefixed with its name
-    (another identifier's values never meet this one's: a member number is no user id),
+    (another identifier's values never meet this one's: one reference is not the other),
     else `column` as it is, so a tie to the same column of a table that knows no other
     identifier still meets it. `text`: the column is text (else it is cast to meet the
     prefixed values)."""
@@ -254,7 +254,7 @@ def is_text(table: TableKnowledge, column: str) -> bool:
 def met_on_who(snapshot: KnowledgeSnapshot, dimensions: list) -> str | None:
     """The first breakdown (a spec's Dimension) by an identifier its table knows another
     for, as figures apart would be met on it: None when there is none. Met on its value
-    alone, a member number of one part would meet a user id of another (정의 표
+    alone, one reference's value of one part would meet another reference's (정의 표
     id.per_group): such a question is refused, never met so."""
     for d in dimensions:
         if d.column and not d.time_grain and not d.bins and d.rows_in is None:

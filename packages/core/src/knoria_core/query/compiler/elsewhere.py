@@ -97,7 +97,7 @@ def join_elsewhere(
     alias = rows.names("h")
     # The other table's rows as that table counts them: its rules, its partitions.
     read = rows.names("x")
-    # Each side's subjects as who they are (row_identity.who): a member number where an
+    # Each side's subjects as who they are (row_identity.who): the other reference where an
     # identifier holds its placeholder, never the placeholder as one subject.
     theirs = who(other, child, lambda c: col(read, c))
     keys: list[exp.Expression] = [exp.alias_(theirs, "k")]
