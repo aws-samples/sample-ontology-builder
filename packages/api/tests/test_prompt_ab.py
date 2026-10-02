@@ -79,34 +79,49 @@ def test_sql_that_does_not_parse_is_told_apart():
     assert not prompt_ab.parses("")
 
 
-def test_names_the_catalog_does_not_hold_are_found():
-    sql = (
-        "SELECT c.region, SUM(o.amount) AS revenue, SUM(o.discount) FROM shop.orders o "
-        "JOIN shop.customers c ON o.customer_id = c.customer_id "
-        "JOIN shop.stores s ON s.store_cd = o.store_cd GROUP BY 1 ORDER BY revenue"
-    )
-    assert prompt_ab.unknown_names(sql, COLUMNS) == [
-        "column shop.orders.discount",
-        "column shop.orders.store_cd",
-        "table shop.stores",
-    ]
+def _fixture():
+    return prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES).snapshot
 
 
-def test_output_aliases_ctes_and_subquery_columns_are_not_unknown_names():
-    sql = (
-        "WITH daily AS (SELECT date(ordered_at) AS day, SUM(amount) AS revenue FROM shop.orders "
-        "WHERE order_day >= '2026-07-01' GROUP BY 1) "
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A column the table does not hold, qualified or not; a table the knowledge lacks.
+        "SELECT SUM(o.discount) FROM shop.orders o WHERE o.load_dt >= '2026-07-01'",
+        "SELECT SUM(price) FROM shop.orders WHERE load_dt >= '2026-07-01'",
+        "SELECT o.amount FROM shop.orders o JOIN shop.stores s ON s.store_cd = o.store_cd "
+        "WHERE o.load_dt >= '2026-07-01'",
+        # A subquery reusing the outer alias and reading a column through it: the product
+        # refuses it (which rows it meant cannot be told).
+        "SELECT o.customer_id FROM shop.orders o WHERE o.load_dt >= '2026-07-01' AND o.amount > "
+        "(SELECT AVG(o.amount) FROM shop.orders o WHERE o.load_dt >= '2026-07-01')",
+        # Not one read-only SELECT.
+        "DELETE FROM shop.orders",
+    ],
+)
+def test_sql_the_product_s_firewall_refuses_is_counted_with_its_reason(sql):
+    assert prompt_ab.firewall_refusal(sql, _fixture())
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The same alias inside a CTE and outside it, read outside for the CTE's own output
+        # (a figure the CTE counts): the outer s is the CTE, never the table inside it.
+        "WITH s AS (SELECT s.customer_id, COUNT(DISTINCT s.order_id) AS buy_cnt "
+        "FROM shop.orders AS s WHERE s.load_dt >= '2026-07-01' GROUP BY 1) "
+        "SELECT c.region_nm, COALESCE(SUM(s.buy_cnt), 0) FROM shop.customers c "
+        "LEFT JOIN s ON s.customer_id = c.customer_id GROUP BY 1",
+        # Output aliases, a CTE's and a derived table's columns are the SQL's own names.
+        "WITH daily AS (SELECT date(order_dtm) AS day, SUM(amount) AS revenue "
+        "FROM shop.orders WHERE load_dt >= '2026-07-01' GROUP BY 1) "
         'SELECT d.day AS "일", d.revenue AS "매출" FROM daily d '
         "JOIN (SELECT customer_id AS cid FROM shop.customers) x ON x.cid = x.cid "
-        'ORDER BY "매출" DESC'
-    )
-    assert prompt_ab.unknown_names(sql, COLUMNS) == []
-
-
-def test_an_unqualified_column_no_table_holds_is_an_unknown_name():
-    assert prompt_ab.unknown_names("SELECT SUM(price) FROM shop.orders", COLUMNS) == [
-        "column price"
-    ]
+        'ORDER BY "매출" DESC',
+    ],
+)
+def test_names_the_sql_makes_itself_are_not_refused_whatever_alias_they_share(sql):
+    assert prompt_ab.firewall_refusal(sql, _fixture()) == ""
 
 
 def test_a_rise_above_one_run_or_a_tenth_of_the_runs_is_worse():
@@ -189,7 +204,7 @@ def _tool(answer):
     }
 
 
-def test_a_direct_answer_is_read_for_newest_only_refusals_and_unknown_names():
+def test_a_direct_answer_is_read_for_newest_only_refusals_and_firewall_refusals():
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     case = inputs.questions[0]
     pinned = {
@@ -197,10 +212,11 @@ def test_a_direct_answer_is_read_for_newest_only_refusals_and_unknown_names():
         "sql": "SELECT SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE t.load_dt = '2026-07-29'",
     }
     read = prompt_ab.read_answer("direct", case, _tool(pinned), inputs, "m")
-    assert read["newest_only"] == 1 and read["unknown_names"] == 0 and read["answered"] == 1
+    assert read["newest_only"] == 1 and read["firewall_refused"] == 0 and read["answered"] == 1
     unknown = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.nothing"}
     read = prompt_ab.read_answer("direct", case, _tool(unknown), inputs, "m")
-    assert read["unknown_names"] == 1 and read["newest_only"] == 0
+    assert read["firewall_refused"] == read["firewall_refused_final"] == 1
+    assert read["detail"]["firewall_refusal"] and read["newest_only"] == 0
     refused = prompt_ab.read_answer(
         "direct", case, _tool({"answerable": False, "reason": "없음"}), inputs, "m"
     )
@@ -654,3 +670,55 @@ def test_a_question_asking_a_total_to_date_answered_without_one_is_bad():
         0,
     )
     assert all("cumulative_dropped" in prompt_ab.BAD[p] for p in ("direct", "sparql"))
+
+
+class _Answers:
+    """A model client answering each request with the next of `answers`, keeping them."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def converse(self, **kwargs):
+        self.calls.append(kwargs)
+        return _tool(self.answers.pop(0))
+
+
+def test_a_refused_direct_sql_is_written_again_once_and_the_gate_reads_the_second():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    bad = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.orders"}
+    good = {"answerable": True, "sql": "SELECT SUM(amount) FROM shop.orders"}
+    first = prompt_ab.read_answer("direct", case, _tool(bad), inputs, "m")
+    client = _Answers(good)
+    read = prompt_ab.rewritten(case, first, client, "m", inputs)
+    assert read["firewall_refused"] == 1 and read["firewall_refused_final"] == 0
+    assert read["detail"]["rewrite_sql"] == good["sql"]
+    # Refused again: the person sees the refusal.
+    read = prompt_ab.rewritten(case, first, _Answers(bad), "m", inputs)
+    assert read["firewall_refused_final"] == 1
+    assert "firewall_refused_final" in prompt_ab.BAD["direct"]
+    assert "firewall_refused" in prompt_ab.INFO["direct"]
+
+
+def test_the_rewrite_request_is_the_one_the_product_sends():
+    """direct.answer_directly's second request, after a refusal, against prompt-ab's: the
+    same messages, the refusal said in the same words."""
+    from knoria_core.query import direct
+    from knoria_core.query.firewall import Refused
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    bad = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.orders"}
+    client = _Answers(bad, {"answerable": False, "reason": "없음"})
+
+    def run_sql(table, sql):
+        raise Refused(prompt_ab.firewall_refusal(sql, inputs.snapshot))
+
+    direct.answer_directly(
+        case["question"], inputs.snapshot, client=client, model_id="m", run_sql=run_sql,
+        today=inputs.today,
+    )  # fmt: skip
+    sent = prompt_ab.rewrite_request(
+        case, inputs, bad["sql"], prompt_ab.firewall_refusal(bad["sql"], inputs.snapshot)
+    )
+    assert client.calls[1]["messages"] == sent["messages"]
