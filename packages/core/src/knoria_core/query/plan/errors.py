@@ -173,6 +173,10 @@ _KO = {
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
+    # A dated partition key fixed by a condition no period can say (query/key_days).
+    "period.key_condition": "{said}",
+    # A question requiring one column to equal two values (query/contradiction.in_spec).
+    "spec.contradiction": "{column}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다.",
     "across.unreachable": (
         "{table}의 수치를 {what}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 "
         "가진 컬럼도 없습니다."
@@ -209,6 +213,7 @@ _KO = {
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.semi_rules": "{table}의 행을 그 테이블의 규칙 {rules}개 없이 읽습니다(I10).",
     "bug.node": "{node}: {detail}",
+    "bug.contradiction": "SQL이 {column}에 서로 다른 두 값을 동시에 요구합니다(I17).",
     "bug.order": "집계 뒤의 순서(D11)에서 {above}이(가) {below} 위에 놓였습니다.",
 }
 

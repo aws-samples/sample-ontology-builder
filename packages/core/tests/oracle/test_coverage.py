@@ -123,35 +123,15 @@ def test_a_refusal_of_a_drawn_cell_is_coded(surveyed):
     assert not uncoded, uncoded
 
 
-@pytest.mark.oracle
-@pytest.mark.skipif(not ON, reason="the oracle runs with KNORIA_ORACLE=1")
 def known(ex) -> str:
     """A class of difference ruled and scheduled, named so that any other still fails."""
-    spec = ex.spec
-    if spec.over is not None and any(d.time_grain for d in spec.over.dimensions):
-        # Q1 (e5, 2026-10-01): an inner query's time bucket walks the calendar of the
-        # question's period for each subject its figure counts (D9 by over.inner); both
-        # compilers give only the groups with rows. A on both, 0 live: 6.2.
-        return "Q1: inner calendar, 6.2"
-    tables = {m.table for m in spec.measures if m.table} | {
-        next((x.table for x in ex.world.snapshot.metrics if x.id == m.metric), "")
-        for m in spec.measures
-        if m.metric
-    }
-    first = [ex.world.snapshot.table(t).earliest_partition for t in tables if t]
-    if (
-        len(tables - {""}) > 1
-        and spec.period is None
-        and any(d.time_grain for d in spec.dimensions)
-        and any(first)
-    ):
-        # Found 2026-10-02, on main as on 6.1 (not a regression): figures of several
-        # tables by a time bucket, no period, one table's first partition after the
-        # bucket: both compilers 0, D6 NULL (not covered). For e5's ruling.
-        return "D6: across bucket before a part's first partition, both compilers 0"
+    # None now: Q1 (inner calendar) and the D6 across bucket were fixed in 6.2b. A class
+    # ruled and scheduled is named here, with its ruling and its release.
     return ""
 
 
+@pytest.mark.oracle
+@pytest.mark.skipif(not ON, reason="the oracle runs with KNORIA_ORACLE=1")
 def test_the_guided_draws_answer_as_the_interpreter_counts_on_the_plan(surveyed):
     _, failures = surveyed
     wrong = [

@@ -7,6 +7,9 @@ table or column name.
 
 Switch (`PlanUse.shapes`): a spec every shape of which is listed, and that the plan
 plans, runs the plan's SQL; any other runs phase 1. An empty list is phase 1 everywhere.
+
+Plan-only (query/plan_only.py): a spec carrying a construct only the plan answers is the
+plan's from the start, switched or not; its key is no shape to switch.
 """
 
 import hashlib
@@ -36,6 +39,7 @@ from knoria_core.query.plan.nodes import (
     Window,
     walk,
 )
+from knoria_core.query.plan_only import CONSTRUCTS
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +69,9 @@ def named_shapes(value: str) -> frozenset[str]:
     """The shapes KNORIA_PLAN_SHAPES switches: names split on commas, each one of SHAPES
     (ValueError naming the others)."""
     shapes = frozenset(s.strip() for s in value.split(",") if s.strip())
+    routed = sorted(shapes & CONSTRUCTS.keys())
+    if routed:
+        raise ValueError(f"{routed} are plan-only: answered by the plan always, not switched")
     unknown = shapes - SHAPES
     if unknown:
         known = ", ".join(sorted(SHAPES))

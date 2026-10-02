@@ -1,0 +1,51 @@
+"""What only the plan compiler answers (e5, 2026-10-02): a construct phase 1 would read
+the way ruled wrong, or not read at all, and a path after it would read the same way.
+
+A spec carrying one is the plan's from the start, whatever KNORIA_PLAN_SHAPES switches:
+phase 1 refuses it with its key (`spec.plan_only`), never reads past it; a refusal of the
+plan is the answer, never a later path's (answer._routed). A key is no shape to switch
+(shadow.named_shapes refuses it there).
+
+Each construct registers its key, the spec fields it is made of (none: a combination of
+fields phase 1 reads, ruled to mean another thing), and how a spec is found to carry it.
+A spec field phase 1 reads nowhere is registered here or is said to carry no figure
+(test_plan_only).
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from knoria_core.query.spec import QuerySpec
+
+
+@dataclass(frozen=True)
+class PlanOnly:
+    key: str
+    # "Model.field" of the spec fields it is made of.
+    fields: tuple[str, ...]
+    found: Callable[[QuerySpec], bool]
+
+
+CONSTRUCTS: dict[str, PlanOnly] = {}
+
+
+def register(construct: PlanOnly) -> PlanOnly:
+    if construct.key in CONSTRUCTS:
+        raise ValueError(f"plan-only construct {construct.key} is registered twice")
+    CONSTRUCTS[construct.key] = construct
+    return construct
+
+
+def plan_only(spec: QuerySpec) -> str | None:
+    """The key of the first plan-only construct the spec carries, or None."""
+    return next((c.key for c in CONSTRUCTS.values() if c.found(spec)), None)
+
+
+def _inner_calendar(spec: QuerySpec) -> bool:
+    return spec.over is not None and any(d.time_grain for d in spec.over.dimensions)
+
+
+# Q1 (D9 by over.inner): an inner query's time bucket walks the calendar of each of its
+# groups, its empty buckets counted by the question over it; phase 1 counts the buckets
+# with rows alone.
+register(PlanOnly("over.inner_calendar", (), _inner_calendar))

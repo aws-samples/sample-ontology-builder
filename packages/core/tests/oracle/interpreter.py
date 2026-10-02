@@ -33,7 +33,15 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec, RowsIn
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+)
 
 # ======================================================================================
 # DEFINITIONS: what the doc and spec.py leave open, chosen once and only here.
@@ -81,8 +89,9 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # ends at the knowledge's newest day (`latest_partition`, else `newest_date`), and only
 # when the question has a period; a snapshot read along its day covers only the buckets
 # holding one of its days (a partition). Coverage starts at the first partition the
-# knowledge holds (`earliest_partition`), with a period: a bucket ending before it is not
-# covered. Without it a bucket before the data is covered (accepted limitation). A group
+# knowledge holds (`earliest_partition`, else `earliest_date`): a bucket ending before it is
+# not covered, a period asked or not (decided 2026-10-02; the exception once made with no
+# period was for a first day not known, and it is known now). A group
 # of no time bucket (a country beside another table's figure, a figure's own filter, a
 # total) is read by the same rule, the question's period its bucket (no period: covered),
 # decided (§2.3 빈 값과 0). A sum over rows whose values are all NULL is NULL on every
@@ -1594,6 +1603,60 @@ def interpret(
     return answer
 
 
+def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D4a (decided 2026-10-02): a dated partition key's day written as a condition on the
+    key (= one day, between two) in a question of no period is the figures' day: those
+    partitions are read, never ANDed with the newest one D4 reads otherwise. A figure's
+    own such condition is the day only when every figure has it; a list of days, or one
+    for some figures: no day the definitions can read. With a period, an event table's
+    condition narrows the rows as any does; a snapshot's meets the one day D5 reads."""
+
+    def keyed(c) -> bool:
+        t = next((x for x in snapshot.tables if x.id == c.table), None)
+        return (
+            t is not None
+            and bool(t.temporal_partition_keys)
+            and c.column == t.temporal_partition_keys[0]
+            and c.op in ("=", "in", "between")
+        )
+
+    asked = [c for c in spec.filters if keyed(c)]
+    own = [[c for c in m.filters if keyed(c)] for m in spec.measures]
+    if not asked and not any(own):
+        return spec
+    if spec.period is not None:
+        first = (asked or [c for o in own for c in o])[0]
+        if next(t for t in snapshot.tables if t.id == first.table).role == "snapshot":
+            raise Undefined("period.key_condition", "a snapshot's day beside a period")
+        return spec
+    if any(own):
+        if not all(own) or len({repr(sorted(c.model_dump_json() for c in o)) for o in own}) > 1:
+            raise Undefined("period.key_condition", "a key's day for some figures")
+        asked = asked + own[0]
+    if len(asked) != 1:
+        raise Undefined("period.key_condition", "several key days")
+    c = asked[0]
+    values = c.value if isinstance(c.value, list) else [c.value]
+    days = [day(v) for v in values]
+    one = c.op in ("=", "in") and len(days) == 1
+    span = c.op == "between" and len(days) == 2 and None not in days and days[0] <= days[1]
+    if None in days or not (one or span):
+        raise Undefined("period.key_condition", f"{c.op} of {len(days)} values")
+    start, end = days[0], days[-1]
+    return spec.model_copy(
+        update={
+            "filters": [f for f in spec.filters if f != c],
+            "measures": [
+                m.model_copy(update={"filters": [f for f in m.filters if f != c]})
+                for m in spec.measures
+            ],
+            "period": Period(
+                start=start, end=end, column=ColumnRef(table=c.table, column=c.column)
+            ),
+        }
+    )
+
+
 def _interpret(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -1604,6 +1667,10 @@ def _interpret(
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
+    if spec.over is not None:
+        spec = spec.model_copy(update={"over": _key_day(snapshot, spec.over)})
+    spec = _key_day(snapshot, spec)
+    _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
     period = None
     if spec.period is not None:
@@ -1760,6 +1827,11 @@ def over_answer(ctx: Context) -> Answer:
         rows_in=over.rows_in,
     )
     inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    if inner.truncated:
+        # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
+        # shown, which an inner query has none of). Not covered beyond (draw 4207: an
+        # inner day calendar of 1840 rows).
+        raise uncovered("over.inner_rows_shown")
     if any(not r.required or any(isinstance(v, Loose) for v in r.values) for r in inner.rows):
         raise uncovered("over.loose")
     if inner_spec.period is not None:
@@ -1839,6 +1911,38 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
     if spec.funnel:
         for st in spec.funnel.steps:
             yield from st.filters
+
+
+def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+    """(decided 2026-10-02) A question that requires one column to equal two values, by
+    two of its conditions or by one of its conditions and a figure's own: no row meets it,
+    and its figures would be 0 for no reason the question gave. Refused."""
+
+    def equals(conditions: list[Condition]) -> dict[tuple[str, str], set[str]]:
+        found: dict[tuple[str, str], set[str]] = {}
+        for c in conditions:
+            if c.op == "=" or (c.op == "in" and isinstance(c.value, list) and len(c.value) == 1):
+                value = c.value[0] if isinstance(c.value, list) else c.value
+                said = day(value)
+                found.setdefault((c.table, c.column), set()).add(
+                    said.isoformat() if said else str(value)
+                )
+        return found
+
+    asked = equals(spec.filters)
+    if any(len(v) > 1 for v in asked.values()):
+        raise Undefined("spec.contradiction", "two values of one column asked")
+    metrics = {x.id: x for x in snapshot.metrics}
+    for m in spec.measures:
+        own = list(m.filters)
+        if m.metric in metrics:
+            x = metrics[m.metric]
+            own += [
+                Condition(table=x.table, column=f.column, op=f.op, value=f.value) for f in x.filters
+            ]
+        for column, values in equals(own).items():
+            if column in asked and not values <= asked[column]:
+                raise Undefined("spec.contradiction", f"{m.label}: another value of {column}")
 
 
 def _refuse_empty_lists(spec: QuerySpec) -> None:

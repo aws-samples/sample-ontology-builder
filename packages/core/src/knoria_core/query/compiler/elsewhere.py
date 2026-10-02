@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from sqlglot import exp
 
+from knoria_core.knowledge.days import newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
     PartitionRead,
@@ -32,7 +33,6 @@ from knoria_core.query.compiler.knowledge import (
     date_of,
     labelled,
     may_be_empty,
-    newest_day,
     own_conditions,
     table_label,
     tie_or_refuse,

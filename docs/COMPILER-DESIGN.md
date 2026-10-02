@@ -379,6 +379,7 @@ check가 하는 것(노드를 가로지른다):
 | I13 파티션이 있는 `Scan`은 파티션 `Filter`를 갖거나, 전체 읽기를 명시하고 노트를 남긴다 | 조용한 전체 읽기 | (새로 추가) |
 | I14 출력 컬럼의 SQL 타입은 `Project`가 선언하고, lower된 SQL의 타입이 선언과 같다 | drill-across의 시간이 TIMESTAMP 문자열로 나옴 | (새로 추가) |
 | I16 집계 뒤의 순서는 하나다(D11): 파생 수치(모든 그룹 위에서) → compare → 그룹별 상위 n → top/offset → 보이는 행. 모든 노드는 이 순서에 자리(`check.PLACE`)가 있다 | 그룹별 1위가 compare에서 떨어지면 그룹이 통째로 사라짐(oracle seed 6135) | (새로 추가) |
+| I17 SQL의 어떤 select도 한 컬럼이 두 값과 동시에 같기를 요구하지 않는다(`query/contradiction.py`, 1단계도 같은 함수로 거절). 날짜로 나뉜 파티션 키에 건 날짜 조건은 그 수치의 기준일이다(`query/key_days.py`, D4a: 스냅샷·이벤트 테이블 모두). 질문이 한 컬럼에 두 값을 요구하면 SQL 전에 거절한다(`contradiction.in_spec`) | 키 조건과 최신 파티션 고정이 AND 되어 어떤 행도 맞지 않고 0이 말없이 나감(고객 adv-008) | (새로 추가) |
 | I15 계획에서 읽을 파티션 수와 추정 스캔 바이트(profile의 파티션 크기)를 계산하고, 프로젝트 예산을 넘으면 코드 붙은 거절 `cost.over_budget`을 낸다. 거절에는 "기간을 {n}일로 좁히면 {bytes}"처럼 계획에서 계산한 대안을 함께 보인다 | 비용 상한 없음 | (새로 추가) |
 
 `check`가 실패하는 것은 두 종류다. 지원하지 않는 조합(`Unsupported`: 사용자에게 코드 붙은 거절)과,
@@ -520,6 +521,13 @@ check가 하는 것(노드를 가로지른다):
    켜지고 꺼지는 모양을 이름으로 말하고, 이 트리가 모르는 모양 이름은 막으며(워커 설정이 모든 질문
    앞에서 거절한다), plan을 통째로 끄는 배포는 막는다(전환 판단의 그림자 줄이 멈춘다).
    `rollback-check`는 plan이 답한 질문을 phase 1과 같은 열로 저장하는지, 이전 릴리스가 읽는지 본다.
+   **plan 전용 구성(`query/plan_only.py`)**: phase 1(과 그 뒤의 경로)이 틀렸다고 판정된 읽기로
+   답하거나 읽지 못하는 구성은 key와 detector로 한 번 등록한다. 그런 spec은 전환과 무관하게
+   처음부터 plan이 답하고, phase 1은 `[spec.plan_only] <key>`로 거절하며(shadow에는 그 code만
+   남는다), plan의 거절이 답이다(`not_answerable`, `plan_refused`, 뒤 경로로 넘기지 않음). key는
+   `KNORIA_PLAN_SHAPES`에 넣을 수 없다(`named_shapes`, `deploy-env`). phase 1이 아무 데서도 읽지
+   않는 spec field는 plan 전용으로 등록됐거나 수치를 싣지 않는 것이어야 한다(test_plan_only).
+   첫 key: `over.inner_calendar`(Q1).
    더하기 전에:
    - `mise run mutation --full`이 통과한다(모든 모듈이 기준선 이상, stale 동등 변이 없음).
    - between이나 window를 쓰는 모양은 plan 답에도 "고를 날짜가 없음" 재확인(1단계
