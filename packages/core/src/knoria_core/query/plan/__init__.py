@@ -15,6 +15,9 @@ from typing import Any
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
+from knoria_core.query.contradiction import SPEC_CODE, in_spec
+from knoria_core.query.key_days import CODE as KEY_CONDITION
+from knoria_core.query.key_days import KeyConditionRefused, as_period
 from knoria_core.query.notes import Note, note
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan.bound import BoundMeasure, BoundSpec
@@ -37,8 +40,6 @@ from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
-from knoria_core.query.snapshot_days import CODE as DAY_CONDITION
-from knoria_core.query.snapshot_days import DayConditionRefused, as_period
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import render
 
@@ -140,10 +141,13 @@ def compile_plan(
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
     try:
-        # A dated snapshot's day written as a condition is its period (snapshot_days).
+        # A dated partition key's day written as a condition is its period (key_days).
         spec = as_period(snapshot, spec)
-    except DayConditionRefused as error:
-        raise Unsupported(DAY_CONDITION, said=str(error)) from error
+    except KeyConditionRefused as error:
+        raise Unsupported(KEY_CONDITION, said=str(error)) from error
+    asked = in_spec(snapshot, spec)
+    if asked is not None:
+        raise Unsupported(SPEC_CODE, column=asked)
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
