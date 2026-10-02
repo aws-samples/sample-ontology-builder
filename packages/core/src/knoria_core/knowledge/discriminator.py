@@ -9,12 +9,21 @@ member, its game's. Measured, that member gets the code as its scope value; a te
 condition naming the code then picks it (query/alike_tables._picked), never through words.
 
 Measured per member, in one query: for each candidate code column of each table across
-the family (2 to CODE_VALUES known values, not a partition key), the distinct entities
-of each value over the table's newest DAYS partitions, and how many of them the member's
-newest partition holds. A value is the member's when the evidence says so at 95%:
-the Wilson lower bound of its containment is at least CONTAINED, and above the upper
-bound of the next member's by MARGIN. One value per member, one member per value; a
-value every member holds (a platform's code) has no margin and is no one's.
+the family (2 to CODE_VALUES known values, not a partition key, whatever role the
+analysis gave it: what tells the members apart is measured, never read from a role), the
+distinct entities of each value over the table's newest DAYS partitions, and how many of
+them the member's newest partition holds. A value is the member's when the evidence says
+so at 95%: the Wilson lower bound of its containment is at least CONTAINED, and above the
+upper bound of the next member's by MARGIN; a value every member holds (a platform's
+code) has no margin and is no one's.
+
+More columns than the family's code pass that for some member: a game's own servers,
+a payment method one game alone used. The family's code column is the one that gives the
+most members exactly one value each, at least two of them (a code across the family
+tells games apart; a member's own table holds every value of its columns, telling none);
+each of those members gets its value, and a member holding several values of it (its
+servers) is told by none. Two columns giving as many members one value are no one code
+column: none, and the question is asked back as if unmeasured.
 """
 
 from collections.abc import Callable
@@ -72,10 +81,7 @@ def coded_tables(snapshot: KnowledgeSnapshot, family: list[TableKnowledge]) -> l
         codes = tuple(
             c.name
             for c in table.columns
-            if c.role == "code"
-            and not c.partition_key
-            and c.name != entity
-            and 2 <= len(c.values) <= CODE_VALUES
+            if not c.partition_key and c.name != entity and 2 <= len(c.values) <= CODE_VALUES
         )
         if codes:
             found.append(Coded(table, entity, codes))
@@ -137,9 +143,9 @@ def read_containment(result: QueryResult) -> dict[tuple[str, str], tuple[int, in
 
 
 def scope_values(matrix: Matrix, coded: Coded) -> dict[str, ScopeValue]:
-    """Member -> the value of `coded` its rows are of, where the evidence says so (the
-    rule above); a member with none, or with more than one, gets none."""
-    picked: dict[str, list[ScopeValue]] = {}
+    """Member -> the value of the family's code column of `coded` its rows are of, where
+    the evidence says so (the rules above); none where no one column is the family's."""
+    held: dict[str, dict[str, list[ScopeValue]]] = {}  # column -> member -> its values
     pairs = {pair for counts in matrix.values() for pair in counts}
     for pair in sorted(pairs):
         bounds = {
@@ -153,7 +159,7 @@ def scope_values(matrix: Matrix, coded: Coded) -> dict[str, ScopeValue]:
         upper_next = max((bounds[m][1] for m in ranked[1:]), default=0.0)
         if low >= CONTAINED and low - upper_next >= MARGIN:
             entities = matrix[best].get(pair, (0, 0))[0]
-            picked.setdefault(best, []).append(
+            held.setdefault(pair[0], {}).setdefault(best, []).append(
                 ScopeValue(
                     table=coded.table.id,
                     column=pair[0],
@@ -163,7 +169,14 @@ def scope_values(matrix: Matrix, coded: Coded) -> dict[str, ScopeValue]:
                     entities=entities,
                 )
             )
-    return {m: values[0] for m, values in picked.items() if len(values) == 1}
+    told = sorted(
+        ({m: vs[0] for m, vs in members.items() if len(vs) == 1} for members in held.values()),
+        key=len,
+        reverse=True,
+    )
+    if not told or len(told[0]) < 2 or (len(told) > 1 and len(told[1]) == len(told[0])):
+        return {}
+    return told[0]
 
 
 class ScopeRead(BaseModel):
