@@ -10,13 +10,14 @@ from pydantic import ValidationError
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
-from knoria_core.knowledge.semantics import catalog_counts
+from knoria_core.knowledge.semantics import COVERED, catalog_counts
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.trim import Fitted, fit
 from knoria_core.untrusted import BLOCK
 
-SYSTEM = """You translate a business question into a QuerySpec for a data warehouse.
+SYSTEM = (
+    """You translate a business question into a QuerySpec for a data warehouse.
 Answer only through the `record_query` tool.
 
 You get a catalog: metrics (use their id), tables, columns with Korean labels and
@@ -152,8 +153,9 @@ Rules:
   against the newest data date of the measure's table (`data_until` in the request is
   the latest any table holds), never against today, and say so in `reason`. No
   period in the question means period = null.
-- A period the data does not wholly cover yet (a month still under way) is answered over
-  the part it covers, said in `reason`; it is never a reason not to answer.
+"""
+    + COVERED
+    + """
 - A breakdown over time (daily, monthly) is a dimension on the time column with
   time_grain.
 - When one table answers the question as asked (a total over every value of a column
@@ -196,6 +198,7 @@ Rules:
   are the ones the spec learns next. Never force a question into fields that do not
   mean it. Do not guess tables or columns.
 """
+)
 
 
 def _newest_data(snapshot: KnowledgeSnapshot) -> str:

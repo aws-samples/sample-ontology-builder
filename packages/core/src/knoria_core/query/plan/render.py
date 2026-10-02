@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from knoria_core.knowledge.sql import coverage
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import (
     BoundColumn,
@@ -97,11 +98,10 @@ def head_of(period: BoundPeriod) -> list[Note]:
     said.append(
         note("period.relative", asked=asked, **days) if asked else note("period.range", **days)
     )
-    until = period.covered_until
-    if until is not None and until < period.start:
-        said.append(note("period.no_data", newest=str(until), **days))
-    elif until is not None and until < period.end:
-        said.append(note("period.covered_until", start=str(period.start), newest=str(until)))
+    covered = coverage(period.start, period.end, period.covered_until)
+    if covered is not None:
+        code, values = covered
+        said.append(note(code, **values))
     return said
 
 
