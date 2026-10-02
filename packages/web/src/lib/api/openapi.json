@@ -4038,11 +4038,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -4212,11 +4220,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -4518,11 +4534,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -4861,6 +4885,142 @@
      "label_column"
     ],
     "title": "CodeDomain"
+   },
+   "CodeSet": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "code_column": {
+      "type": "string",
+      "title": "Code Column"
+     },
+     "key": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "title": "Key"
+     },
+     "valid": {
+      "anyOf": [
+       {
+        "prefixItems": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "string"
+         }
+        ],
+        "type": "array",
+        "maxItems": 2,
+        "minItems": 2
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Valid"
+     },
+     "codes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Codes"
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Columns",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "table",
+     "code_column",
+     "key",
+     "codes"
+    ],
+    "title": "CodeSet",
+    "description": "A named set of codes a dictionary table lists: its rows under one key (a group id,\nand the service it is of), each code a member on the days between the row's `valid`\ncolumns (its first and last), and the columns of other tables whose values are those\ncodes, so a question may count the rows whose code is in it, or is not\n(knowledge/code_sets.py). Not a CodeDomain: that names each code of a column; this\nsays which codes belong together."
+   },
+   "CodeSetAttach": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "code_set.attach",
+      "title": "Kind",
+      "default": "code_set.attach"
+     },
+     "code_set": {
+      "type": "string",
+      "title": "Code Set"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "description": "database.table.column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code_set",
+     "column"
+    ],
+    "title": "CodeSetAttach",
+    "description": "The column's values are codes of the set (or, detached, are not): a person's\ndecision over what an analysis measured (code_sets.py), kept by every re-analysis."
+   },
+   "CodeSetDetach": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "code_set.detach",
+      "title": "Kind",
+      "default": "code_set.detach"
+     },
+     "code_set": {
+      "type": "string",
+      "title": "Code Set"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "description": "database.table.column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code_set",
+     "column"
+    ],
+    "title": "CodeSetDetach"
    },
    "Column": {
     "properties": {
@@ -7405,11 +7565,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -7861,6 +8029,14 @@
       },
       "type": "array",
       "title": "Code Domains"
+     },
+     "code_sets": {
+      "items": {
+       "$ref": "#/components/schemas/CodeSet"
+      },
+      "type": "array",
+      "title": "Code Sets",
+      "default": []
      },
      "concepts": {
       "items": {

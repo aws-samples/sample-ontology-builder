@@ -57,6 +57,7 @@ from knoria_core.analysis.link import Axis, Markers, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble, label_notes
+from knoria_core.knowledge.code_sets import by_scope
 from knoria_core.knowledge.discriminator import measure_scope_values
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
@@ -523,6 +524,8 @@ class Pipeline:
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
             left,
         )
+        # A family member reads the code sets keyed by its own scope value (code_sets.py).
+        fresh = by_scope(fresh)
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
