@@ -520,10 +520,13 @@ check가 하는 것(노드를 가로지른다):
    켜지고 꺼지는 모양을 이름으로 말하고, 이 트리가 모르는 모양 이름은 막으며(워커 설정이 모든 질문
    앞에서 거절한다), plan을 통째로 끄는 배포는 막는다(전환 판단의 그림자 줄이 멈춘다).
    `rollback-check`는 plan이 답한 질문을 phase 1과 같은 열로 저장하는지, 이전 릴리스가 읽는지 본다.
-   **라우팅(`shadow.routed`)**: phase 1(과 그 뒤의 경로)이 틀렸다고 판정된 읽기로 답하는 spec은
-   전환과 무관하게 처음부터 plan이 답한다. phase 1은 컴파일하지 않고, plan의 거절이 답이다
-   (`plan_refused`, 뒤 경로로 넘기지 않음). 첫 키: `over.inner_calendar`(Q1, 내부 쿼리의 시간
-   버킷은 달력을 걷는다).
+   **plan 전용 구성(`query/plan_only.py`)**: phase 1(과 그 뒤의 경로)이 틀렸다고 판정된 읽기로
+   답하거나 읽지 못하는 구성은 key와 detector로 한 번 등록한다. 그런 spec은 전환과 무관하게
+   처음부터 plan이 답하고, phase 1은 `[spec.plan_only] <key>`로 거절하며(shadow에는 그 code만
+   남는다), plan의 거절이 답이다(`not_answerable`, `plan_refused`, 뒤 경로로 넘기지 않음). key는
+   `KNORIA_PLAN_SHAPES`에 넣을 수 없다(`named_shapes`, `deploy-env`). phase 1이 아무 데서도 읽지
+   않는 spec field는 plan 전용으로 등록됐거나 수치를 싣지 않는 것이어야 한다(test_plan_only).
+   첫 key: `over.inner_calendar`(Q1).
    더하기 전에:
    - `mise run mutation --full`이 통과한다(모든 모듈이 기준선 이상, stale 동등 변이 없음).
    - between이나 window를 쓰는 모양은 plan 답에도 "고를 날짜가 없음" 재확인(1단계

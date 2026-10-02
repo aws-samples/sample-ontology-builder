@@ -9,13 +9,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query import answer as answer_module
 from knoria_core.query import plan as plan_compiler
 from knoria_core.query.answer import answer
 from knoria_core.query.engines import ReplayEngine
 from knoria_core.query.path import Path as LaterPath
 from knoria_core.query.plan import Unsupported, compile_plan
-from knoria_core.query.plan.shadow import OFF, routed
+from knoria_core.query.plan.shadow import OFF
+from knoria_core.query.plan_only import plan_only
 from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -39,21 +39,17 @@ PER_DAY = QuerySpec(
 
 
 def test_an_inner_query_bucketed_in_time_is_routed_to_the_plan():
-    assert routed(PER_DAY) == "over.inner_calendar"
-    assert routed(PER_DAY.model_copy(update={"over": None})) is None
+    assert plan_only(PER_DAY) == "over.inner_calendar"
+    assert plan_only(PER_DAY.model_copy(update={"over": None})) is None
 
 
-def test_phase_1_never_compiles_it_and_the_plan_answers_it_unswitched(monkeypatch, caplog):
-    def no_phase_1(*_, **__):
-        raise AssertionError("phase 1 compiled a routed spec")
-
-    monkeypatch.setattr(answer_module, "compile_spec", no_phase_1)
+def test_phase_1_refuses_it_and_the_plan_answers_it_unswitched(caplog):
     caplog.set_level(logging.INFO, logger="knoria_core.query.plan.shadow")
     found, ran = _asked(PER_DAY, OFF)
     assert found.status == "answered"
     assert ran == [compile_plan(SHOP, PER_DAY, today_is=T).sql]
     [line] = _lines(caplog)
-    assert (line["ran"], line["phase1_code"]) == ("plan", "routed")
+    assert (line["ran"], line["phase1_code"]) == ("plan", "spec.plan_only")
 
 
 def test_a_refusal_of_the_plan_is_the_answer_and_no_later_path_reads_it(monkeypatch):
@@ -77,7 +73,7 @@ def test_a_refusal_of_the_plan_is_the_answer_and_no_later_path_reads_it(monkeypa
         engine=ReplayEngine(PER_DAY),
         later=[LaterPath("direct", later)],
     )
-    assert found.status != "answered" and asked == []
+    assert found.status == "not_answerable" and asked == []
     assert [f.kind for f in found.fallthrough] == ["plan_refused"]
     assert found.message == str(Unsupported("plan.unplanned", field="over"))
 

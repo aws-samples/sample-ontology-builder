@@ -30,10 +30,10 @@ from knoria_core.query.plan.shadow import (
     PlanUse,
     Shadow,
     digest,
-    routed,
     shapes_of,
     unplanned_field,
 )
+from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
@@ -151,9 +151,9 @@ def _compiled(
     """The spec compiled to what runs (None, and why, when it does not compile): phase
     1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
     line saying both (Shadow). The plan failing in any way never changes the answer, but
-    for a spec routed to it (shadow.routed): phase 1 never compiles that one, and the
-    plan's refusal is why it is not answered."""
-    if routed(spec):
+    for a spec of a construct only the plan answers (plan_only.py): the plan's, its
+    refusal the reason it is not answered."""
+    if plan_only(spec):
         return _routed(snapshot, spec, question, today, sense_read)
     started = time.monotonic()
     try:
@@ -191,6 +191,13 @@ def _compiled(
     return (_phase1(first) if first else None), refused, shadow
 
 
+def _code_of(refused: str) -> str:
+    """A refusal's code, when it says one ([code] text), else that phase 1 refused."""
+    if refused.startswith("[") and "]" in refused:
+        return refused[1 : refused.index("]")]
+    return "compile.refused"
+
+
 _ROUTED_CRASH = (
     "이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다."
 )
@@ -203,8 +210,20 @@ def _routed(
     today: date,
     sense_read: tuple[int, ...],
 ) -> tuple[_Ready | None, str, Shadow]:
-    """A spec routed to the plan: its SQL, or the plan's refusal, coded, as the reason."""
-    shadow = Shadow(spec_hash=digest(spec.model_dump_json()), phase1_code="routed")
+    """A plan-only spec: the plan's SQL, or its refusal, coded, as the reason. Phase 1 is
+    its shadow where it compiles it (it refuses a construct registered plan-only)."""
+    started = time.monotonic()
+    try:
+        first: Compiled | None = compile_spec(snapshot, spec, question)
+        phase1_code = ""
+    except CompileError as error:
+        first, phase1_code = None, _code_of(str(error))
+    shadow = Shadow(
+        spec_hash=digest(spec.model_dump_json()),
+        phase1_ms=int((time.monotonic() - started) * 1000),
+        phase1_sql=digest(first.sql) if first else None,
+        phase1_code=phase1_code,
+    )
     started = time.monotonic()
     try:
         planned = plan_compiler.compile_plan(
@@ -362,7 +381,7 @@ def _by_spec(
             if shadow:
                 shadow.write()
             failed, why = (spec, refused), "compile"
-            refused_routed = bool(routed(spec))
+            refused_routed = bool(plan_only(spec))
             continue
         refused_routed = False
         # The SQL shown is what the person asked for: a rule they may not see is applied,
@@ -483,7 +502,9 @@ def _by_spec(
     message = failed[1] if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
     if refused_routed:
-        kind = "plan_refused"
+        # Coded and final: no later path answers a plan-only construct.
+        said = result.model_copy(update={"status": "not_answerable", "message": message})
+        return said, _fell("plan_refused", message, sql=result.sql)
     return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
 
 
