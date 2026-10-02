@@ -133,7 +133,10 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # last; offset skips by rank; top n is not a cut. Rows are shown in time order when there
 # is a time bucket dimension, otherwise in rank order. Without top, at most ROWS_SHOWN
 # rows: the newest buckets for a series, the first by rank otherwise. share totals every
-# group before top cuts.
+# group before top cuts. After the aggregate (decided 2026-10-02), in this order: every
+# derived figure over every group (lookbacks, shares, derivations), compare keeps groups,
+# the first n per group of those kept, top/offset, the rows shown; a group whose best row
+# fails a compare keeps its best row that holds (plan check I16).
 # D12 = B1 (decided, design §2.3; O1) A time bucket dimension on a time column of a
 # measured table is the time axis. A figure whose metric has its own date
 # (metric.time_column) receives the period AND is bucketed on that date; an ad-hoc
