@@ -324,6 +324,8 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
 
     split = analysis_worker.handler({**event, "split": True}, None)
     assert split["split_questions"] is True
+    # The summary totals what is right apart from answers, as the report counts it.
+    assert (split["clarify_matched"], split["clarify_unverified"]) == (0, 0)
     assert (split["cases"][0]["status"], split["cases"][0]["match_v2"]) == ("split", True)
     assert app.state.question_runner.split_questions is False
     # Without it, the deployment's setting: not split.
