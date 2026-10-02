@@ -79,34 +79,49 @@ def test_sql_that_does_not_parse_is_told_apart():
     assert not prompt_ab.parses("")
 
 
-def test_names_the_catalog_does_not_hold_are_found():
-    sql = (
-        "SELECT c.region, SUM(o.amount) AS revenue, SUM(o.discount) FROM shop.orders o "
-        "JOIN shop.customers c ON o.customer_id = c.customer_id "
-        "JOIN shop.stores s ON s.store_cd = o.store_cd GROUP BY 1 ORDER BY revenue"
-    )
-    assert prompt_ab.unknown_names(sql, COLUMNS) == [
-        "column shop.orders.discount",
-        "column shop.orders.store_cd",
-        "table shop.stores",
-    ]
+def _fixture():
+    return prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES).snapshot
 
 
-def test_output_aliases_ctes_and_subquery_columns_are_not_unknown_names():
-    sql = (
-        "WITH daily AS (SELECT date(ordered_at) AS day, SUM(amount) AS revenue FROM shop.orders "
-        "WHERE order_day >= '2026-07-01' GROUP BY 1) "
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A column the table does not hold, qualified or not; a table the knowledge lacks.
+        "SELECT SUM(o.discount) FROM shop.orders o WHERE o.load_dt >= '2026-07-01'",
+        "SELECT SUM(price) FROM shop.orders WHERE load_dt >= '2026-07-01'",
+        "SELECT o.amount FROM shop.orders o JOIN shop.stores s ON s.store_cd = o.store_cd "
+        "WHERE o.load_dt >= '2026-07-01'",
+        # A subquery reusing the outer alias and reading a column through it: the product
+        # refuses it (which rows it meant cannot be told).
+        "SELECT o.customer_id FROM shop.orders o WHERE o.load_dt >= '2026-07-01' AND o.amount > "
+        "(SELECT AVG(o.amount) FROM shop.orders o WHERE o.load_dt >= '2026-07-01')",
+        # Not one read-only SELECT.
+        "DELETE FROM shop.orders",
+    ],
+)
+def test_sql_the_product_s_firewall_refuses_is_counted_with_its_reason(sql):
+    assert prompt_ab.firewall_refusal(sql, _fixture())
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The same alias inside a CTE and outside it, read outside for the CTE's own output
+        # (a figure the CTE counts): the outer s is the CTE, never the table inside it.
+        "WITH s AS (SELECT s.customer_id, COUNT(DISTINCT s.order_id) AS buy_cnt "
+        "FROM shop.orders AS s WHERE s.load_dt >= '2026-07-01' GROUP BY 1) "
+        "SELECT c.region_nm, COALESCE(SUM(s.buy_cnt), 0) FROM shop.customers c "
+        "LEFT JOIN s ON s.customer_id = c.customer_id GROUP BY 1",
+        # Output aliases, a CTE's and a derived table's columns are the SQL's own names.
+        "WITH daily AS (SELECT date(order_dtm) AS day, SUM(amount) AS revenue "
+        "FROM shop.orders WHERE load_dt >= '2026-07-01' GROUP BY 1) "
         'SELECT d.day AS "일", d.revenue AS "매출" FROM daily d '
         "JOIN (SELECT customer_id AS cid FROM shop.customers) x ON x.cid = x.cid "
-        'ORDER BY "매출" DESC'
-    )
-    assert prompt_ab.unknown_names(sql, COLUMNS) == []
-
-
-def test_an_unqualified_column_no_table_holds_is_an_unknown_name():
-    assert prompt_ab.unknown_names("SELECT SUM(price) FROM shop.orders", COLUMNS) == [
-        "column price"
-    ]
+        'ORDER BY "매출" DESC',
+    ],
+)
+def test_names_the_sql_makes_itself_are_not_refused_whatever_alias_they_share(sql):
+    assert prompt_ab.firewall_refusal(sql, _fixture()) == ""
 
 
 def test_a_rise_above_one_run_or_a_tenth_of_the_runs_is_worse():
@@ -189,7 +204,7 @@ def _tool(answer):
     }
 
 
-def test_a_direct_answer_is_read_for_newest_only_refusals_and_unknown_names():
+def test_a_direct_answer_is_read_for_newest_only_refusals_and_firewall_refusals():
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     case = inputs.questions[0]
     pinned = {
@@ -197,10 +212,11 @@ def test_a_direct_answer_is_read_for_newest_only_refusals_and_unknown_names():
         "sql": "SELECT SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE t.load_dt = '2026-07-29'",
     }
     read = prompt_ab.read_answer("direct", case, _tool(pinned), inputs, "m")
-    assert read["newest_only"] == 1 and read["unknown_names"] == 0 and read["answered"] == 1
+    assert read["newest_only"] == 1 and read["firewall_refused"] == 0 and read["answered"] == 1
     unknown = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.nothing"}
     read = prompt_ab.read_answer("direct", case, _tool(unknown), inputs, "m")
-    assert read["unknown_names"] == 1 and read["newest_only"] == 0
+    assert read["firewall_refused"] == read["firewall_refused_final"] == 1
+    assert read["detail"]["firewall_refusal"] and read["newest_only"] == 0
     refused = prompt_ab.read_answer(
         "direct", case, _tool({"answerable": False, "reason": "없음"}), inputs, "m"
     )
@@ -485,6 +501,21 @@ def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(
     assert not any(r.get("invalid") for r in runs)
 
 
+def test_a_run_its_ceiling_stopped_keeps_its_answers_and_spend_as_partial_with_no_verdict():
+    """What a stopped run paid for is kept, marked partial: no verdict, no digests (it
+    never stands for a measurement of the requests)."""
+    report = {"head": "h1", "base": "h0", "digests": {"sparql": "s1"}, "paths": ["sparql"]}
+    runs = {
+        "base": {"runs": [{"case": "q", "run": 0}], "spent": 1.2},
+        "candidate": {"runs": [{"case": "q", "run": 0}, {"unasked": True}], "spent": 1.3},
+    }
+    kept = prompt_ab.partial(report, runs, 1, 2)
+    assert (kept["verdict"], kept["partial"], kept["unasked"]) == ("partial", True, 1)
+    assert "digests" not in kept and kept["head"] == "h1"
+    assert kept["spent"] == {"base": 1.2, "candidate": 1.3}
+    assert kept["answers"]["candidate"][1] == {"unasked": True}
+
+
 def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatch):
     usage = {"inputTokens": 1000, "cacheWriteInputTokens": 2000, "outputTokens": 100}
     answer = _tool({"answerable": False, "reason": "모름"}) | {"usage": usage}
@@ -569,3 +600,140 @@ def test_a_sparql_answer_sent_back_for_its_values_or_said_answerable_with_none_i
     )
     assert empty["empty"] == 1 and not empty.get("unparsed")
     assert "empty" in prompt_ab.BAD["sparql"] and "mismatched" in prompt_ab.BAD["sparql"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "expanding"),
+    [
+        # A window summing from the partition's first row: ordered (its default frame), or
+        # framed from UNBOUNDED PRECEDING.
+        ("SELECT m, SUM(s) OVER (ORDER BY m) FROM t", True),
+        ("SELECT m, SUM(s) OVER (ORDER BY m ROWS UNBOUNDED PRECEDING) FROM t", True),
+        (
+            "SELECT m, COUNT(*) OVER (ORDER BY m ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT"
+            " ROW) FROM t",
+            True,
+        ),
+        # Each row's total over the rows up to it: a correlated subquery, a self-join.
+        (
+            "SELECT a.m, SUM(a.s), (SELECT SUM(b.s) FROM t b WHERE b.m <= a.m) FROM t a"
+            " GROUP BY a.m",
+            True,
+        ),
+        ("SELECT a.m, SUM(b.s) FROM t a JOIN t b ON b.m <= a.m GROUP BY a.m", True),
+        # Per bucket alone, a window over the whole partition, a range of literals.
+        ("SELECT m, SUM(s) FROM t GROUP BY m", False),
+        ("SELECT m, SUM(s) OVER (PARTITION BY g) FROM t", False),
+        (
+            "SELECT m, SUM(s) OVER (ORDER BY m ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED"
+            " FOLLOWING) FROM t",
+            False,
+        ),
+        ("SELECT SUM(s) FROM t WHERE d <= DATE '2026-07-31'", False),
+    ],
+)
+def test_a_total_to_date_is_an_aggregate_over_an_expanding_range(sql, expanding):
+    assert prompt_ab.expanding_sql(sql) is expanding
+
+
+MONTH = "<urn:x:column/shop__orders/order_day>"
+AMOUNT = "<urn:x:column/shop__orders/amount>"
+PER_MONTH = (
+    f"SELECT ?m (SUM(?a) AS ?s) WHERE {{ ?r {MONTH} ?d . ?r {AMOUNT} ?a ."
+    " BIND(SUBSTR(STR(?d), 1, 7) AS ?m) } GROUP BY ?m"
+)
+TO_DATE = (
+    f"SELECT ?m (SUM(?c) AS ?cum) WHERE {{ {{ SELECT DISTINCT ?m WHERE {{ ?r {MONTH} ?d ."
+    f" BIND(SUBSTR(STR(?d), 1, 7) AS ?m) }} }} {{ SELECT ?m2 (SUM(?a) AS ?c) WHERE {{"
+    f" ?r2 {MONTH} ?d2 . ?r2 {AMOUNT} ?a . BIND(SUBSTR(STR(?d2), 1, 7) AS ?m2) }}"
+    " GROUP BY ?m2 } FILTER(?m2 <= ?m) } GROUP BY ?m"
+)
+
+
+def test_a_sparql_total_to_date_is_a_sum_joined_on_an_ordered_comparison():
+    assert prompt_ab.expanding_sparql(TO_DATE)
+    assert not prompt_ab.expanding_sparql(PER_MONTH)
+    assert not prompt_ab.expanding_sparql("SELECT nothing")
+
+
+def test_a_question_asking_a_total_to_date_answered_without_one_is_bad():
+    """A running total the query leaves out, a figure placeholder in its place, is a worse
+    answer the other counts do not see (rev_running, 2026-10-03: 3 to 13 of 30 first
+    answers summed each month alone)."""
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    running = next(c for c in inputs.questions if c["id"] == "running_month")
+    other = next(c for c in inputs.questions if c["id"] == "by_month")
+    monthly = "SELECT m, SUM(amount) FROM shop.orders GROUP BY m"
+    windowed = "SELECT m, SUM(SUM(amount)) OVER (ORDER BY m) FROM shop.orders GROUP BY m"
+
+    def direct(case, sql):
+        answer = _tool({"answerable": True, "sql": sql})
+        return prompt_ab.read_answer("direct", case, answer, inputs, "m")["cumulative_dropped"]
+
+    def sparql(case, query):
+        answer = _tool({"answerable": True, "sparql": query})
+        return prompt_ab.read_answer("sparql", case, answer, inputs, "m")["cumulative_dropped"]
+
+    assert (direct(running, monthly), direct(running, windowed), direct(other, monthly)) == (
+        1,
+        0,
+        0,
+    )
+    assert (sparql(running, PER_MONTH), sparql(running, TO_DATE), sparql(other, PER_MONTH)) == (
+        1,
+        0,
+        0,
+    )
+    assert all("cumulative_dropped" in prompt_ab.BAD[p] for p in ("direct", "sparql"))
+
+
+class _Answers:
+    """A model client answering each request with the next of `answers`, keeping them."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def converse(self, **kwargs):
+        self.calls.append(kwargs)
+        return _tool(self.answers.pop(0))
+
+
+def test_a_refused_direct_sql_is_written_again_once_and_the_gate_reads_the_second():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    bad = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.orders"}
+    good = {"answerable": True, "sql": "SELECT SUM(amount) FROM shop.orders"}
+    first = prompt_ab.read_answer("direct", case, _tool(bad), inputs, "m")
+    client = _Answers(good)
+    read = prompt_ab.rewritten(case, first, client, "m", inputs)
+    assert read["firewall_refused"] == 1 and read["firewall_refused_final"] == 0
+    assert read["detail"]["rewrite_sql"] == good["sql"]
+    # Refused again: the person sees the refusal.
+    read = prompt_ab.rewritten(case, first, _Answers(bad), "m", inputs)
+    assert read["firewall_refused_final"] == 1
+    assert "firewall_refused_final" in prompt_ab.BAD["direct"]
+    assert "firewall_refused" in prompt_ab.INFO["direct"]
+
+
+def test_the_rewrite_request_is_the_one_the_product_sends():
+    """direct.answer_directly's second request, after a refusal, against prompt-ab's: the
+    same messages, the refusal said in the same words."""
+    from knoria_core.query import direct
+    from knoria_core.query.firewall import Refused
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    bad = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.orders"}
+    client = _Answers(bad, {"answerable": False, "reason": "없음"})
+
+    def run_sql(table, sql):
+        raise Refused(prompt_ab.firewall_refusal(sql, inputs.snapshot))
+
+    direct.answer_directly(
+        case["question"], inputs.snapshot, client=client, model_id="m", run_sql=run_sql,
+        today=inputs.today,
+    )  # fmt: skip
+    sent = prompt_ab.rewrite_request(
+        case, inputs, bad["sql"], prompt_ab.firewall_refusal(bad["sql"], inputs.snapshot)
+    )
+    assert client.calls[1]["messages"] == sent["messages"]
