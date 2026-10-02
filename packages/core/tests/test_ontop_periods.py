@@ -125,7 +125,11 @@ def _shipped(start: str, end: str) -> int:
         f"WHERE r1.\"shipped_on\" >= DATE '{start}' AND r1.\"shipped_on\" <= DATE '{end}'"
     )
     [(n,)], said = _ontop(LAGGED, sparql, sql, PAYS)
-    assert said == ["period.partition_lag"]
+    # Past the newest partition, how far the data holds it is said too, as the compiler
+    # says it of the same period.
+    newest = date.fromisoformat(PAY.latest_partition["paid_on"])
+    past = date.fromisoformat(end) > newest
+    assert said == ["period.partition_lag", *(["period.covered_until"] if past else [])]
     return n
 
 
@@ -170,3 +174,41 @@ def test_a_period_on_a_lagged_date_reads_the_partitions_it_can_be_in():
 
 def test_the_notes_are_the_compilers_words():
     assert note("period.latest", latest="base_dt=2026-07-29").text.startswith("기간을 지정하지")
+
+
+def test_a_month_the_data_holds_in_part_is_said_on_both_paths_in_the_same_words():
+    """July asked of data to the 29th: the Ontop answer says how far the data holds it,
+    by the one rule (knowledge/sql.py coverage) and in the words the compiler says it."""
+    from knoria_core.query.notes import texts
+    from knoria_core.query.plan.bound import BoundPeriod
+    from knoria_core.query.plan.render import head_of
+
+    sparql = (
+        f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a . ?r {DT} ?d . "
+        'FILTER(?d >= "2026-07-01" && ?d < "2026-08-01") }'
+    )
+    sql = f'SELECT SUM(r1."amt") AS "s" FROM {REL}."dw__sales" r1'
+    expanded = expand(sql, KNOWN, asked_periods(KNOWN, sparql))
+    said = texts([note(code, **dict(values)) for code, values in expanded.notes])
+    july = BoundPeriod(
+        start=date(2026, 7, 1),
+        end=date(2026, 7, 31),
+        asked=None,
+        clock=date(2026, 7, 30),
+        covered_until=date(2026, 7, 29),
+    )
+    compiler = texts(head_of(july))
+    assert "데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다." in said
+    assert set(said) & set(compiler) == {
+        "데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다."
+    }
+
+
+def test_a_period_the_data_holds_whole_says_nothing_of_its_coverage():
+    sparql = (
+        f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a . ?r {DT} ?d . "
+        'FILTER(?d >= "2026-07-27" && ?d <= "2026-07-29") }'
+    )
+    sql = f'SELECT SUM(r1."amt") AS "s" FROM {REL}."dw__sales" r1'
+    codes = [c for c, _ in expand(sql, KNOWN, asked_periods(KNOWN, sparql)).notes]
+    assert "period.covered_until" not in codes and "period.no_data" not in codes

@@ -34,7 +34,7 @@ from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import READING, catalog_counts
+from knoria_core.knowledge.semantics import COVERED, READING, catalog_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -57,9 +57,11 @@ Rules:
 - Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.
-- Values are written as each column's `type` says: a number unquoted (?flag = 1, not
-  "1"), a date typed ("2026-07-01"^^xsd:date), text quoted, and a text date as its
-  example writes days. A day alone bounds a time only with >= and <.
+- Values are written as each column's `type` says: a `number` unquoted (?flag = 1, not
+  "1"), an `xsd:date` typed ("2026-07-01"^^xsd:date), `text` quoted. A `text date`
+  column holds its days as text: compare it with a plain quoted string written as its
+  example writes days ("2026-07-01", never typed with ^^xsd:date). A day alone bounds a
+  time only with >= and <.
 - A metric named in the question is computed as its definition says: same aggregation,
   column and filters. A count of rows is COUNT(?row).
 {READING}
@@ -69,6 +71,7 @@ Rules:
 - A join property reaches the parent's row of the same day, or of the parent's newest
   day: do not filter the parent's day.
 - Periods: resolve relative dates against the newest data date, not today.
+{COVERED}
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.
 - A ratio (one figure per another) is one expression over two aggregates, divided as
@@ -96,8 +99,18 @@ Rules:
 
 
 class SparqlAnswer(BaseModel):
-    answerable: bool
+    # Its reason before its verdict: written first, the verdict is the reason's (put
+    # first, `answerable` was false in answers whose reason went on to answer, SPARQL and
+    # all).
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    # Said on the field it is written by: the measured contradiction was a reason that
+    # answered under answerable=false, a period the data held in part.
+    answerable: bool = Field(
+        description=(
+            "sparql이 질문에 답하면 true입니다(데이터가 기간의 일부만 덮어도 true). 답할 수 "
+            "없을 때만 false이고, 그때 sparql은 비웁니다"
+        )
+    )
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
 
 
@@ -284,6 +297,26 @@ def fitted_vocabulary(snapshot: KnowledgeSnapshot) -> Fitted:
     )
 
 
+# An answer said answerable with no SPARQL (twice: asked again once, as such), one cut off
+# at the output limit, and SPARQL sent back for repair that came back as wrong.
+EMPTY_ANSWER = "sparql.empty_answer"
+CONTRADICTORY = "sparql.contradictory"
+CUT_OFF = "sparql.cut_off"
+REPAIR_FAILED = "sparql.repair_failed"
+
+# What the model is told of an answerable answer with no SPARQL: what is missing, and the
+# two ways out of it.
+_EMPTY = (
+    "answerable이 true인데 sparql이 비어 있습니다. 답할 수 있으면 sparql에 SELECT 하나를 "
+    "쓰고, 답할 수 없으면 answerable을 false로 두고 reason에 이유를 쓰세요."
+)
+# And of SPARQL written under answerable=false: the two ways out of that.
+_CONTRADICTORY = (
+    "answerable이 false인데 sparql을 썼습니다. 답할 수 있으면 answerable을 true로 두고, "
+    "답할 수 없으면 sparql을 비우고 reason에 이유를 쓰세요."
+)
+
+
 def to_sparql(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -293,7 +326,11 @@ def to_sparql(
     *,
     fitted: Fitted | None = None,
 ) -> tuple[SparqlAnswer, dict[str, int]]:
-    """One model call; SPARQL that does not parse goes back once with the parser's error.
+    """One model call; what it writes goes back once with what is wrong: SPARQL that
+    does not parse, values not written as their columns hold them, no SPARQL for an
+    answer it says it can give, or SPARQL for one it says it cannot. The same wrong twice
+    is refused by its code; so is an answer cut off at the output limit, never asked
+    again.
     `fitted`: the vocabulary, fitted already (fitted_vocabulary)."""
     shown = fitted or fitted_vocabulary(snapshot)
     messages: list[dict[str, Any]] = [
@@ -309,40 +346,62 @@ def to_sparql(
         }
     ]
     tokens: dict[str, int] = {}
+    said = ""
     for _ in range(2):
-        written, used = _write(shown, client, model_id, messages)
+        written, used, cut = _write(shown, client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
-        if not written.answerable:
+        if cut:
+            return SparqlAnswer(
+                answerable=False, reason=f"[{CUT_OFF}] 모델의 답이 출력 한도에서 잘렸습니다."
+            ), tokens
+        if not written.answerable and not written.sparql.strip():
             return written, tokens
-        try:
-            if not written.sparql.strip():
-                raise ValueError("SPARQL이 비어 있습니다")
-            parse(written.sparql)
-        except Exception as error:  # the parser raises several kinds
-            said = f"SPARQL 문법 오류: {error}"
+        if not written.answerable:
+            if said == _CONTRADICTORY:
+                why = f": {written.reason}" if written.reason.strip() else ""
+                return SparqlAnswer(
+                    answerable=False,
+                    reason=f"[{CONTRADICTORY}] 답할 수 없다면서 SPARQL을 썼습니다{why}"[:500],
+                ), tokens
+            said = _CONTRADICTORY
+        elif not written.sparql.strip():
+            if said == _EMPTY:
+                why = f": {written.reason}" if written.reason.strip() else ""
+                return SparqlAnswer(
+                    answerable=False,
+                    reason=f"[{EMPTY_ANSWER}] 답할 수 있다면서 SPARQL을 쓰지 않았습니다{why}"[:500],
+                ), tokens
+            said = _EMPTY
         else:
-            # A value not written as its column holds them compares with nothing, or
-            # leaves a day out: sent back, with how the column writes its values.
-            wrong = [
-                *classes_as_properties(snapshot, written.sparql),
-                *literal_mismatches(snapshot, written.sparql),
-            ]
-            if not wrong:
-                return written, tokens
-            said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
+            try:
+                parse(written.sparql)
+            except Exception as error:  # the parser raises several kinds
+                said = f"SPARQL 문법 오류: {error}"
+            else:
+                # A value not written as its column holds them compares with nothing, or
+                # leaves a day out: sent back, with how the column writes its values.
+                wrong = [
+                    *classes_as_properties(snapshot, written.sparql),
+                    *literal_mismatches(snapshot, written.sparql),
+                ]
+                if not wrong:
+                    return written, tokens
+                said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
         messages += [
             # Its turn as it answered; never an empty block (Bedrock refuses one).
             {"role": "assistant", "content": [{"text": written.sparql.strip() or "(빈 SPARQL)"}]},
             {"role": "user", "content": [{"text": f"{said}\n고쳐서 다시 답하세요."}]},
         ]
     return SparqlAnswer(
-        answerable=False, reason="SPARQL을 고쳐 달라는 요청이 반복됐습니다."
+        answerable=False,
+        reason=f"[{REPAIR_FAILED}] SPARQL을 고쳐 달라는 요청이 반복됐습니다: {said}"[:500],
     ), tokens
 
 
 def _write(
     fitted: Fitted, client: Any, model_id: str, messages: list[dict[str, Any]]
-) -> tuple[SparqlAnswer, dict[str, int]]:
+) -> tuple[SparqlAnswer, dict[str, int], bool]:
+    """The model's answer, its tokens, and whether it was cut off at the output limit."""
     response = converse_within(
         client,
         "sparql",
@@ -359,11 +418,17 @@ def _write(
     )
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
+    if response.get("stopReason") == "max_tokens":
+        return SparqlAnswer(answerable=False), tokens, True
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:
-        return SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."), tokens
-    return SparqlAnswer.model_validate(tool["input"]), tokens
+        return (
+            SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."),
+            tokens,
+            False,
+        )
+    return SparqlAnswer.model_validate(tool["input"]), tokens, False
 
 
 class Unreadable(ValueError):
