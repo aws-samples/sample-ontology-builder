@@ -320,13 +320,13 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
             bound, keys = base.part_of(m.index)
             day_keys = [k for k in keys if k.grain and k.column.name == day and not k.column.via]
             axis = next((k for k in keys if base.axis and k.name == base.axis.name), None)
-            table = m.table.label or m.table.name
+            where = {"table": m.table.id, "table_label": m.table.label or m.table.name, "hint": ""}
             if m.agg == "count_distinct" and not _one_day_each(bound, day_keys):
-                raise Unsupported("derive.snapshot_days", table=table, **said)
+                raise Unsupported("derive.snapshot_days", **where, **said)
             if d.op == "running_total" and axis is not None and axis in day_keys:
-                raise Unsupported("derive.snapshot_days", table=table, **said)
+                raise Unsupported("derive.snapshot_days", **where, **said)
             if d.op == "share" and any(k.dimension != d.within for k in day_keys):
-                raise Unsupported("derive.snapshot_days", table=table, **said)
+                raise Unsupported("derive.snapshot_days", **where, **said)
 
 
 # ======================================================================================

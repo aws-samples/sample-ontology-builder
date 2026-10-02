@@ -626,10 +626,16 @@ def _measured_lag(knowledge):
     )
 
 
+# Each refusal code's first spec below, with its knowledge and options: test_refusals
+# reads a shared code's plan side from here, the same spec phase 1 is held to.
+MADE_BY: dict[str, tuple] = {}
+
+
 def _refusal(spec, knowledge=SHOP, **options):
     try:
         compile_plan(knowledge, spec, today_is=T, **options)
     except PlanRefusal as error:
+        MADE_BY.setdefault(error.code, (knowledge, spec, options))
         return error.code
     raise AssertionError("compiled")
 
@@ -657,11 +663,12 @@ def _bugs() -> set[str]:
     }
 
 
-def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
+def plan_refusals() -> set[str]:
+    """Every refusal code of the plan, each made by a spec (MADE_BY: the first of each)."""
     orders = "dw.orders"
     spec = lambda **f: QuerySpec(answerable=True, **f)  # noqa: E731
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
-    made = {
+    return {
         _refusal(QuerySpec(answerable=False, reason="모름")),
         # One column asked to be two values (contradiction.in_spec).
         _refusal(
@@ -927,6 +934,10 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         # A join aligned by date whose days are not written alike (test_join_days.py).
         _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
     }
+
+
+def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
+    made = plan_refusals()
     # The plan's block (query/refusals.PLAN); phase 1's and the shared: test_refusals.
     refusals = {c for c in refusal_table.PLAN if not c.startswith("bug.")}
     assert made == refusals, (refusals - made, made - refusals)

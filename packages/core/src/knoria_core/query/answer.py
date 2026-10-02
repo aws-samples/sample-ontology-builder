@@ -158,18 +158,19 @@ def _compiled(
     if plan_only(spec):
         return _routed(snapshot, spec, question, today, sense_read)
     started = time.monotonic()
+    first: Compiled | None = None
+    refused = phase1_code = ""
     try:
-        first: Compiled | None = compile_spec(snapshot, spec, question)
-        refused = ""
+        first = compile_spec(snapshot, spec, question)
     except CompileError as error:
-        first, refused = None, str(error)
+        refused, phase1_code = str(error), error.code
     if not use.on:
         return (_phase1(first) if first else None), refused, None
     shadow = Shadow(
         spec_hash=digest(spec.model_dump_json()),
         phase1_ms=int((time.monotonic() - started) * 1000),
         phase1_sql=digest(first.sql) if first else None,
-        phase1_code="" if first else "compile.refused",
+        phase1_code=phase1_code,
     )
     started = time.monotonic()
     planned = None
@@ -193,13 +194,6 @@ def _compiled(
     return (_phase1(first) if first else None), refused, shadow
 
 
-def _code_of(refused: str) -> str:
-    """A refusal's code, when it says one ([code] text), else that phase 1 refused."""
-    if refused.startswith("[") and "]" in refused:
-        return refused[1 : refused.index("]")]
-    return "compile.refused"
-
-
 _ROUTED_CRASH = (
     "이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다."
 )
@@ -219,7 +213,7 @@ def _routed(
         first: Compiled | None = compile_spec(snapshot, spec, question)
         phase1_code = ""
     except CompileError as error:
-        first, phase1_code = None, _code_of(str(error))
+        first, phase1_code = None, error.code
     shadow = Shadow(
         spec_hash=digest(spec.model_dump_json()),
         phase1_ms=int((time.monotonic() - started) * 1000),

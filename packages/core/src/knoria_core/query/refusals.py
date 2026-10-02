@@ -5,6 +5,13 @@ In blocks by who keeps them, each sorted by code, so two units adding codes meet
 where their codes do: the plan's (query/plan), the snapshot block's, phase 1's own
 (query/compiler: a refusal the plan has no code for), and the codes both compilers
 raise, listed by name.
+
+One meaning per placeholder, for both compilers, a reader of a refusal and the screen's
+words alike: {table} and {column} are as the knowledge names them (database.table, a
+column's name; {column} "table.column" where the text names no table); {table_label} and
+{column_label} the person's names for them; every other placeholder words as the person
+reads them (the spec's labels, values, lists), {said} words another module made, {hint}
+words a compiler adds that it alone can say ("" for the other).
 """
 
 from knoria_core.query.code_values import SAID as VALUE_UNCHECKED
@@ -15,8 +22,8 @@ from knoria_core.query.over_columns import SAID as OVER_COLUMN
 PLAN = {
     "across.sources": "서로 다른 소스의 테이블({tables})은 한 질문에서 함께 계산하지 않습니다.",
     "across.unreachable": (
-        "{table}의 수치를 {what}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 "
-        "가진 컬럼도 없습니다."
+        "{table_label}의 수치를 {what}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, "
+        "같은 값을 가진 컬럼도 없습니다."
     ),
     "answer.nothing": "무엇을 계산할지 정하지 못했습니다.",
     "answer.unanswerable": "{reason}",
@@ -68,9 +75,9 @@ PLAN = {
     "derive.of": "{measure}: 파생 값은 집계한 측정값에서만 만듭니다(없는 순서 {ref}).",
     "derive.periods": "{measure}: 이동 평균에는 1 이상의 행 수(periods)가 필요합니다.",
     "derive.snapshot_days": (
-        "{measure}: {table}은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. "
-        "여러 날의 {of}을(를) 더하면 같은 대상을 날마다 다시 세니 {what}을(를) 구하지 "
-        "않습니다. 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요."
+        "{measure}: {table_label}은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 "
+        "행입니다. 여러 날의 {of}을(를) 더하면 같은 대상을 날마다 다시 세니 {what}을(를) 구하지 "
+        "않습니다. 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.{hint}"
     ),
     "derive.two": "{measure}: {op}에는 두 측정값(of, other)이 필요합니다.",
     "derive.within": "{measure}: 비중을 셀 그룹 {within}은(는) 없는 기준입니다.",
@@ -105,13 +112,18 @@ PLAN = {
         "{measure}: {aggregation}에는 값의 컬럼(column)과 순서의 컬럼(by)이 필요합니다."
     ),
     "measure.duplicate": (
-        "이름만 다르고 계산이 같은 측정값이 있습니다. 대상을 나눠 비교하려면 측정값이 아니라 "
-        "기준(dimension)으로 나누세요."
+        "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 "
+        "나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
     ),
-    "measure.incomplete": "{measure}: 지표도, 테이블과 집계 방법도 없습니다.",
-    "measure.needs_column": "{measure}: {aggregation}에는 컬럼이 필요합니다.",
+    "measure.incomplete": (
+        "{measure}: 지표도, 테이블과 집계 방법도 없습니다. 등록된 지표면 metric에, 집계할 "
+        "컬럼이면 그 테이블을 table에 적으세요.{hint}"
+    ),
+    "measure.needs_column": (
+        "{measure}: {aggregation}에는 컬럼이 필요합니다. 행 수를 세려면 count를 쓰세요."
+    ),
     "measure.not_number": (
-        "{measure}: {aggregation}은(는) 숫자에만 쓸 수 있는데 {column}은(는) 숫자가 아닙니다."
+        "{measure}: {aggregation}은(는) 숫자에만 쓸 수 있는데 {column_label}은(는) 숫자가 아닙니다."
     ),
     "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
@@ -128,26 +140,29 @@ PLAN = {
         "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."
     ),
     "path.ambiguous": (
-        "{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: {chains}."
+        "{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: "
+        "{chains}.{hint}"
     ),
     "path.none": "{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.",
     "period.column_elsewhere": (
-        "기간을 거는 날짜 {column}은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 "
-        "period.column 대신 조건(filters)에 between으로 적으세요."
+        "기간을 거는 날짜 {column_label}은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 "
+        "period.column 대신 조건(filters)에, 다른 테이블에 행이 있는지(rows_in)의 날짜면 그 "
+        "rows_in의 filters에 between으로 적으세요."
     ),
     "period.column_not_time": (
-        "기간을 거는 컬럼 {column}은(는) 날짜가 아닙니다. 날짜 컬럼({dates}) 중에서 적어 주세요."
+        "기간을 거는 컬럼 {column_label}은(는) 날짜가 아닙니다. 날짜 컬럼({dates}) 중에서 "
+        "적어 주세요."
     ),
     "period.column_unused": (
-        "{measure}은(는) 제 날짜 {own}(으)로 기간을 세어, 기간을 건 {column}은(는) 쓰이지 "
-        "않습니다. {own}(으)로 세려면 period.column을 비우고, {column}(으)로 거르려면 조건에 "
+        "{measure}은(는) 제 날짜 {own}(으)로 기간을 세어, 기간을 건 {column_label}은(는) 쓰이지 "
+        "않습니다. {own}(으)로 세려면 period.column을 비우고, {column_label}(으)로 거르려면 조건에 "
         "between으로 적으세요."
     ),
     # A dated partition key fixed by a condition no period can say (query/key_days).
     "period.key_condition": "{said}",
     "period.no_such_day": "{month}월 {day}일은 없는 날짜입니다.",
     "period.no_time": "{measure}: {table}에는 날짜가 없어 기간을 걸 수 없습니다.",
-    "period.order": "기간의 시작({start})이 끝({end})보다 늦습니다.",
+    "period.order": "기간의 시작({start})이 끝({end})보다 늦습니다. start와 end를 바로 적으세요.",
     "period.quote_not_asked": (
         "기간의 원문 '{quote}'이(가) 질문에 없습니다. 질문이 날짜를 말하지 않았으면 "
         "RelativePeriod로 다시 쓰세요."
@@ -169,10 +184,11 @@ PLAN = {
     ),
     "rows_in.filter_table": "rows_in의 조건은 그 테이블({other})의 컬럼에만 겁니다: {table}.",
     "rows_in.not_yet": (
-        "{table}의 데이터가 {newest}까지라 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요."
+        "{table_label}의 데이터가 {newest}까지라 그 다음 기간은 아직 없습니다. 끝난 기간으로 "
+        "물어 주세요."
     ),
     "rows_in.of": (
-        "{table}에서 다음 기간이나 날짜 범위를 보려면 date와 이 행의 날짜(of)가 필요합니다."
+        "{table_label}에서 다음 기간이나 날짜 범위를 보려면 date와 이 행의 날짜(of)가 필요합니다."
     ),
     "rows_in.opposite": (
         "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 그 테이블의 "
@@ -193,15 +209,20 @@ PLAN = {
         "옮긴 기간의 측정값(period_shift)은 시간 단위로 나눈 기준과 함께 쓰지 않습니다."
     ),
     # A question requiring one column to equal two values (query/contradiction.in_spec).
-    "spec.contradiction": "{column}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다.",
+    "spec.contradiction": (
+        "{column}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다. 조건 하나로 적으세요."
+    ),
     "spec.over_dimension": OVER_COLUMN,
     "spec.over_measure": OVER_COLUMN,
-    "table.unknown": "없는 테이블 {table}",
+    "table.unknown": "없는 테이블 {table}입니다. 카탈로그의 테이블(database.table)만 씁니다.",
     "time.ambiguous": (
-        "{table}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
+        "{table_label}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
         "period.column에 적습니다."
     ),
-    "time.not_time": "{column}은(는) 날짜가 아니라 시간 단위로 나눌 수 없습니다.",
+    "time.not_time": (
+        "{column_label}은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 "
+        "컬럼을 고르거나 time_grain을 비우세요."
+    ),
     "top.no_measure": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
     "top_per_group.index": (
         "그룹별 상위 조건이 없는 기준({dimension})이나 측정값({measure})을 가리킵니다."
@@ -209,16 +230,114 @@ PLAN = {
     "window.anchor_self": "{text}",
     # A window that tells no rows apart (query/windows.py: the words phase 1 says too).
     "window.empty": "{text}",
-    "window.unreachable": "{table}의 행에서 기간 창의 날짜({column})에 닿지 않습니다.",
+    "window.unreachable": (
+        "{table_label}의 행에서 기간 창의 날짜({column_label})에 닿지 않습니다. 창은 그 날짜를 "
+        "가진 측정값의 window에 적고, 창 없이 셀 수치(전체 대상 수 같은)는 그대로 두세요."
+    ),
 }
 
 # The snapshot block (query/plan's sense of a snapshot's day): its codes to come.
 SNAPSHOT: dict[str, str] = {}
 
 # Phase 1's own (query/compiler): a refusal the plan has no code for.
-PHASE1: dict[str, str] = {}
+PHASE1 = {
+    "derive.no_base": "파생 값은 집계한 측정값에서 만듭니다: 집계할 측정값이 없습니다.",
+    "dimension.no_column": "{dimension}: 나눌 컬럼이 없습니다.",
+    "filter.literal_empty": "조건에 값이 없습니다(빈 목록): {said}. 값을 하나 이상 주세요.",
+    "filter.literal_many": (
+        "패턴(like)이나 크기 비교는 값 하나만 받습니다: {said}. 값 하나로 적거나, 값 목록이면 "
+        "in을 쓰세요."
+    ),
+    "filter.literal_type": "조건 값이 컬럼의 타입에 맞지 않습니다: {said}",
+    "filter.other_table": "{table_label}의 조건은 그 테이블의 컬럼이어야 합니다.",
+    "gap.with_during_window": (
+        "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
+    ),
+    "measure.ratio_metrics": "비율은 등록된 지표끼리만 계산합니다.",
+    "over.fields_unsupported": "안쪽 질의 위의 {fields}은(는) 아직 지원하지 않습니다.",
+    "over.rows_unsupported": "안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.",
+    "rows_in.no_key": "{table_label}의 행을 세는 대상과 이을 키가 없습니다.{hint}",
+    "shift.over_unsupported": (
+        "안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다."
+    ),
+    "spec.clarify_answerable": (
+        "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
+    ),
+    "spec.plan_only": "{field}: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+    "sql.contradiction": "{column}에 서로 다른 두 값을 동시에 요구해 어떤 행도 맞지 않습니다.",
+    "subject.untied": "{said}",
+    "time.ambiguous_grain": (
+        "{table_label}을(를) 두 날짜로 나누어 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
+        "period.column에 적습니다."
+    ),
+}
 
 # The codes both compilers raise, each by name: one moving between blocks is seen.
-SHARED: frozenset[str] = frozenset()
+SHARED = frozenset(
+    {
+        "across.sources",
+        "across.unreachable",
+        "answer.nothing",
+        "answer.unanswerable",
+        "between.metric",
+        "column.unknown",
+        "compare.index",
+        "compare.unlike",
+        "compare.value",
+        "derive.fields",
+        "derive.no_time",
+        "derive.not_additive",
+        "derive.of",
+        "derive.periods",
+        "derive.snapshot_days",
+        "derive.two",
+        "derive.within",
+        "derive.within_whole",
+        "dimension.bins",
+        "filter.value_unchecked",
+        "funnel.fields",
+        "funnel.filter_table",
+        "funnel.step_filter",
+        "funnel.step_time",
+        "gap.between",
+        "gap.metric",
+        "join.day_form",
+        "measure.by",
+        "measure.duplicate",
+        "measure.incomplete",
+        "measure.needs_column",
+        "measure.not_number",
+        "metric.denominator_missing",
+        "metric.invalid",
+        "metric.rule_only",
+        "metric.unknown",
+        "over.aggregation",
+        "over.measures",
+        "over.period",
+        "path.ambiguous",
+        "path.none",
+        "period.column_elsewhere",
+        "period.column_not_time",
+        "period.column_unused",
+        "period.key_condition",
+        "period.order",
+        "rows_in.not_yet",
+        "rows_in.of",
+        "rows_in.opposite",
+        "shift.period",
+        "shift.time_dimension",
+        "spec.contradiction",
+        "spec.over_dimension",
+        "spec.over_measure",
+        "table.unknown",
+        "time.ambiguous",
+        "time.not_time",
+        "top.no_measure",
+        "top_per_group.index",
+        "window.anchor_self",
+        "window.empty",
+        "window.unreachable",
+    }
+)
 
 KO = {**PLAN, **SNAPSHOT, **PHASE1}
