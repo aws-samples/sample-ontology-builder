@@ -91,18 +91,22 @@ def _asked(period: BoundPeriod) -> Note | None:
     return note(f"relative.{asked.relative}")
 
 
-def head_of(period: BoundPeriod) -> list[Note]:
-    """The days counted, the data's coverage of them, and the clock."""
-    said: list[Note] = []
+def head_of(period: BoundPeriod) -> list[tuple[Note, bool]]:
+    """The days counted, the data's coverage of them, and the clock: (note, of the basis).
+    The question's own dates are the basis's (the answer's read says them); a relative
+    period resolved ("지난달" as its days) is the reader's."""
+    said: list[tuple[Note, bool]] = []
     days = {"start": str(period.start), "end": str(period.end)}
     asked = _asked(period)
     said.append(
-        note("period.relative", asked=asked, **days) if asked else note("period.range", **days)
+        (note("period.relative", asked=asked, **days), False)
+        if asked
+        else (note("period.range", **days), True)
     )
     covered = coverage(period.start, period.end, period.covered_until)
     if covered is not None:
         code, values = covered
-        said.append(note(code, **values))
+        said.append((note(code, **values), False))
     return said
 
 
@@ -150,14 +154,20 @@ def inherited_notes(rule: ParentRule) -> list[Note]:
 
 @dataclass
 class Said:
+    """What the plan says, in two tiers (e5, 2026-10-02). The head and the notes are the
+    reader's: what changes how a number is read. The basis is how it was computed (the
+    days, the partitions, how a date was read): said in the answer's read and the explain
+    tree, not among its notes. A node that changes what is counted is said in one (I12)."""
+
     head: list[Note] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
+    basis: list[Note] = field(default_factory=list)
     # The nodes a note was derived from (I12).
     noted: set[int] = field(default_factory=set)
 
-    def add(self, node: Part, n: Note, *, head: bool = False) -> None:
+    def add(self, node: Part, n: Note, *, head: bool = False, basis: bool = False) -> None:
         self.noted.add(id(node))
-        into = self.head if head else self.notes
+        into = self.basis if basis else self.head if head else self.notes
         if n not in into:
             into.append(n)
 
@@ -174,7 +184,9 @@ def _null_kept(said: Said, node: Part, p: BoundPredicate) -> None:
 
 def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
     if column.form == "iso_or_compact":
-        said.add(node, note("date.form_unmeasured", column=_column_label(column)))
+        # How the date was read, not how the number reads: the basis's. The knowledge
+        # lacks the form; the analysis says so (knowledge.sql.date_form).
+        said.add(node, note("date.form_unmeasured", column=_column_label(column)), basis=True)
 
 
 def _later(s: SemiJoin) -> Note | str:
@@ -434,8 +446,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     )
             if isinstance(p, InPeriod | AnyInPeriod):
                 assert period is not None
-                for h in head_of(period):
-                    said.add(n, h, head=True)
+                for h, basis in head_of(period):
+                    said.add(n, h, head=True, basis=basis)
                 parts = [p] if isinstance(p, InPeriod) else list(p.parts)
                 for part in parts:
                     _unmeasured(said, n, part.column)
@@ -568,6 +580,9 @@ def _window_notes(said: Said, node: Part, p: PartitionWindow) -> None:
     (and that a row later than its window may be missed), or that it is not measured."""
     table = p.key.table.label or p.key.table.name
     days = {"start": str(p.start), "end": str(p.end), "key": p.key.name, "table": table}
+    if p.late:
+        # The period's last days may still change: the reader's (knowledge.sql.late_days).
+        said.add(node, note("period.late_rows", table=table, n=p.late))
     for d in p.dates:
         if d.lag is None:
             said.add(node, note("scan.lag_unmeasured", column=d.column.label, **days))
@@ -584,6 +599,7 @@ def _window_notes(said: Said, node: Part, p: PartitionWindow) -> None:
                 rows=d.lag.rows,
                 **days,
             ),
+            basis=True,
         )
 
 
