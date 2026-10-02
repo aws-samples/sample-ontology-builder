@@ -140,6 +140,9 @@ def compile_plan(
         unnamed = unchecked_values(snapshot, spec, question)
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
+    if getattr(spec, "period_relative", None) is not None:
+        # Its days are found once, on the answer path (relative_days.resolved).
+        raise Unsupported("period.relative_unresolved")
     try:
         # A dated partition key's day written as a condition is its period (key_days).
         spec = as_period(snapshot, spec)

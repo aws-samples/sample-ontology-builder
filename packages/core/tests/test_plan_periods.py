@@ -1,7 +1,6 @@
 """Relative periods on the calendar and a stated period's quote (COMPILER-DESIGN.md §2.1):
 each row of the definition table, today = T, a week starting on Monday."""
 
-import json
 from datetime import date
 
 import pytest
@@ -102,11 +101,12 @@ def test_a_stated_period_is_the_question_s_own_words_naming_a_year():
     assert without_year.value.code == "period.quote_without_year"
 
 
-def test_the_model_s_schema_is_as_before_and_only_the_plan_s_spec_holds_a_relative_period():
+def test_the_model_names_a_relative_period_s_kind_apart_and_its_period_is_stated_days():
+    # Since 6.2c (e5, 2026-10-02) the model names the kind (period_relative), code finds
+    # the days (relative_days); `period` is stated days only, as before.
     schema = QuerySpec.model_json_schema()
-    assert "RelativePeriod" not in schema["$defs"]
+    assert schema["properties"]["period_relative"]["anyOf"][0]["$ref"].endswith("RelativePeriod")
     assert "quote" not in schema["$defs"]["Period"]["properties"]
-    assert '"relative"' not in json.dumps(schema)
     answer = {
         "answerable": True,
         "measures": [{"metric": "m", "label": "매출"}],

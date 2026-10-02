@@ -27,6 +27,7 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
+from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
     PlanUse,
@@ -37,6 +38,7 @@ from knoria_core.query.plan.shadow import (
 )
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
+from knoria_core.query.relative_days import resolved, stated_for_relative
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -339,7 +341,18 @@ def _by_spec(
             # An answer out of shape is sent back once, as a spec that does not compile is.
             failed, why = (None, error.raw), "unreadable"
             continue
-        spec = settle(snapshot, authored.spec)
+        spec = authored.spec
+        if not attempt and stated_for_relative(question, spec):
+            # The question says a relative period; its days are code's to find, never
+            # the model's (relative_days): read once more, naming its kind.
+            failed, why = (spec, _RELATIVE_DAYS), "relative_days"
+            continue
+        try:
+            spec, period_said = resolved(snapshot, spec, today)
+        except ResolveError as error:
+            failed, why = (spec, str(error)), "relative_days"
+            continue
+        spec = settle(snapshot, spec)
         # Each metric among its namesakes as the question's sense of time says (events,
         # a day's state, a total to date); a sense no metric has is the answer itself,
         # not passed on: another path would read another figure for it.
@@ -404,6 +417,7 @@ def _by_spec(
         )
         result.notes = [
             *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
+            *period_said,
             *reading.notes,
             *compiled.notes,
         ]
@@ -615,6 +629,10 @@ _CONSTANT = (
     "{measure}의 값이 모든 그룹({groups}개)에서 {value}(으)로 같은데, 다른 수치는 그룹마다 "
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
+)
+_RELATIVE_DAYS = (
+    "질문이 상대로 말한 기간(어제, 지난주, 최근 N일·N주·N개월, 올해 같은)의 날짜를 period에 직접 "
+    "적었습니다. 날짜는 쓰지 말고 period_relative에 그 종류만 적으세요(period는 null)."
 )
 _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "

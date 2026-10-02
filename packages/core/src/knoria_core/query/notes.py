@@ -218,6 +218,7 @@ _KO = {
     "relative.this_year": "올해",
     "relative.last_year": "작년",
     "relative.last_n_days": "최근 {n}일",
+    "relative.last_n_months": "최근 {n}개월",
     "relative.named_month": "{month}월",
     "relative.named_day": "{month}월 {day}일",
     "period.range": "{start}~{end} 기준입니다.",
@@ -260,6 +261,9 @@ _KO = {
     # was stored (a release before writes and reads it), never written now.
     "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",
     "answer.retried_unreadable": "첫 해석이 형식에 맞지 않아 다시 해석했습니다.",
+    "answer.retried_relative_days": (
+        "첫 해석이 상대로 말한 기간의 날짜를 직접 적어, 그 종류로 다시 해석했습니다."
+    ),
     "answer.retried_compile": "첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.",
     "answer.retried_run": "첫 쿼리가 실행되지 않아 다시 해석했습니다.",
     "answer.retried_picked_none": "첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.",
