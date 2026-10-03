@@ -84,6 +84,12 @@ def reports(root: Path = ROOT) -> Path:
     return Path(common) / "knoria" / "prompt-ab"
 
 
+def shown(path: Path) -> str:
+    """A report's path as said: from this tree when in it, else whole (the reports sit in
+    the git common dir, outside every worktree but the main one)."""
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
 MODEL = "global.anthropic.claude-sonnet-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
@@ -1556,7 +1562,7 @@ def main() -> int:
                 f" {stopped} calls not made, no verdict"
             )
             kept = write(partial(report, measured_runs, stopped, runs))
-            print(f"report (partial, no verdict): {kept.relative_to(ROOT)}")
+            print(f"report (partial, no verdict): {shown(kept)}")
             return 2
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
@@ -1593,7 +1599,7 @@ def main() -> int:
             "answers": {s: measured_runs[s]["runs"] for s in measured_runs},
         }
     )
-    print(f"report: {written.relative_to(ROOT)}")
+    print(f"report: {shown(written)}")
     return 1 if bad else 0
 
 
