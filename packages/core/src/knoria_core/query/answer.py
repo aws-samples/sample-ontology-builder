@@ -38,8 +38,9 @@ from knoria_core.query.plan.shadow import (
 )
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
+from knoria_core.query.refusals import KO
 from knoria_core.query.relative_days import resolved, stated_for_relative
-from knoria_core.query.review import read_of, review, rules_applied
+from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -554,7 +555,7 @@ def _by_spec(
         found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
         if verdict.answers:
             return found, None
-        doubt = _fell("doubted", plain(verdict.problem), sql=result.sql)
+        doubt = _doubted("queryspec", verdict, result.sql)
         if attempt:
             return found, doubt
         # Doubted once: the engine reads the question again with the doubt before any other
@@ -718,6 +719,69 @@ _EMPTY = (
 
 def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:
     return Fallthrough(engine="queryspec", kind=kind, reason=reason, shape=shape, sql=sql)
+
+
+def _doubted(engine: str, verdict: Review, sql: str) -> Fallthrough:
+    return Fallthrough(
+        engine=engine,
+        kind="doubted",
+        reason=plain(verdict.problem),
+        sql=sql,
+        difference=verdict.kind or "",
+        stated=verdict.stated,
+        column=verdict.column,
+    )
+
+
+def refused_by_doubt(doubt: Fallthrough | None, read: Read | None) -> Refusal | None:
+    """An answer doubted in a difference no doubted answer was found right in (review.py's
+    REFUSED_KINDS: a condition missing or extra, another figure) is refused with its
+    doubt, not served. An extra condition that is a rule the answer applied is the
+    project's own definition; one the gate cannot tell from such a rule (no column named,
+    a hidden rule, SQL that says nothing of its rules) is served with its doubt."""
+    if doubt is None or doubt.difference not in REFUSED_KINDS:
+        return None
+    if doubt.difference == "condition_extra" and not _not_a_rule(doubt.column, read):
+        return None
+    return _refusal(f"review.{doubt.difference}", {"stated": doubt.stated, "problem": doubt.reason})
+
+
+def _not_a_rule(column: str, read: Read | None) -> bool:
+    """Whether a condition on `column` (database.table.column, or its tail) is surely none
+    of the rules the answer applied."""
+    if not column or read is None or read.rules is None:
+        return False
+    if any(rule.how == "hidden" for rule in read.rules):
+        return False
+    said = _dotted(column)
+    for rule in read.rules:
+        named = _dotted(f"{rule.table}.{rule.column}")
+        tail = min(len(said), len(named))
+        if said[-tail:] == named[-tail:]:
+            return False
+    return True
+
+
+def _dotted(name: str) -> list[str]:
+    return [part.strip('"`[] ').lower() for part in name.split(".")]
+
+
+def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
+    """`answer` served, or, doubted in a difference refused_by_doubt refuses, not answerable
+    with the doubt's words: its SQL kept, its rows not shown."""
+    refusal = refused_by_doubt(doubt, answer.read) if answer.status == "answered" else None
+    if refusal is None:
+        return answer
+    return answer.model_copy(
+        update={
+            "status": "not_answerable",
+            "message": KO[refusal.code].format(**refusal.params),
+            "refusal": refusal,
+            "columns": [],
+            "column_types": [],
+            "rows": [],
+        }
+    )
 
 
 def _picked_none(
@@ -906,11 +970,12 @@ def _cascade(
     )
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
-        return first.model_copy(update={"fallthrough": [fell] if fell else []})
+        return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     passed = [fell]
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
+    kept_doubt: Fallthrough | None = None
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer."""
@@ -985,23 +1050,23 @@ def _cascade(
                 )
                 tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
                 if not verdict.answers:
-                    doubt = Fallthrough(
-                        engine=path.engine,
-                        kind="doubted",
-                        reason=plain(verdict.problem),
-                        sql=got.sql,
-                    )
+                    doubt = _doubted(path.engine, verdict, got.sql)
             if doubt is None:
                 return by(path, got, cut)
             passed.append(doubt)
             # Kept for want of a better one: better than none when no path after answers.
-            kept = kept or (path, got, cut)
+            if kept is None:
+                kept, kept_doubt = (path, got, cut), doubt
             continue
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
         kind = refused or kind
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
         passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
     if first.status != "answered" and kept is not None:
-        # Doubted, yet the only answer: it stands, with every reason, its own doubt too.
-        return by(*kept)
-    return first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed})
+        # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
+        # unless its doubt refuses it.
+        return _gated(by(*kept), kept_doubt)
+    return _gated(
+        first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
+        fell,
+    )

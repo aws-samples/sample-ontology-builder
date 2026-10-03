@@ -7012,6 +7012,21 @@
       "type": "string",
       "title": "Sql",
       "default": ""
+     },
+     "difference": {
+      "type": "string",
+      "title": "Difference",
+      "default": ""
+     },
+     "stated": {
+      "type": "string",
+      "title": "Stated",
+      "default": ""
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "default": ""
      }
     },
     "type": "object",

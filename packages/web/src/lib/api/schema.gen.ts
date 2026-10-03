@@ -2661,6 +2661,21 @@ export interface components {
              * @default
              */
             sql: string;
+            /**
+             * Difference
+             * @default
+             */
+            difference: string;
+            /**
+             * Stated
+             * @default
+             */
+            stated: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
         };
         /** FallthroughReport */
         FallthroughReport: {

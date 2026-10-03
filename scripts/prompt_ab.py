@@ -128,7 +128,7 @@ INFO = {
     ),
     "direct": ("answered", "firewall_refused"),
     "sparql": ("answered",),
-    "review": ("doubts", "kind_missing"),
+    "review": ("doubts", "kind_missing", "column_missing"),
     "interpret": ("role_changes", "issues"),
 }
 SHARE = 0.1
@@ -1070,10 +1070,14 @@ def _read_review(
     refused: frozenset[str] = getattr(review, "REFUSED_KINDS", frozenset())
     out["false_refusal"] = int(doubt and case["answers"] and kind in refused)
     out["kind_missing"] = int(doubt and kind is None)
+    column = getattr(found, "column", "")
+    on_condition = kind in ("condition_missing", "condition_extra")
+    out["column_missing"] = int(doubt and on_condition and not column)
     out["detail"] |= {
         "problem": found.problem,
         "kind": kind,
         "stated": getattr(found, "stated", ""),
+        "column": column,
     }
 
 
