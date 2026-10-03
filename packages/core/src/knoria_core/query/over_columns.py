@@ -98,3 +98,30 @@ def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
         for what, table in stated
         if table and table != "over"
     ]
+
+
+def as_inner_columns(spec: QuerySpec) -> QuerySpec:
+    """The outer fields of an over query on table "over": each column named by its inner
+    position, and a count of no column (it counts the inner rows), whatever table is
+    written beside it or none (정의 표 over.inner). Read after misnamed_over_columns, which
+    refuses any other name and says each table it does not read (over.table_ignored)."""
+    over = spec.over
+    if over is None:
+        return spec
+
+    def own(x):
+        return x.model_copy(update={"table": "over"}) if _named(over, x.column) else x
+
+    def counted(m):
+        if m.metric is not None or m.derive is not None:
+            return m
+        kept = m.model_copy(update={"table": "over"}) if m.column is None else own(m)
+        return kept.model_copy(update={"filters": [own(c) for c in m.filters]})
+
+    return spec.model_copy(
+        update={
+            "measures": [counted(m) for m in spec.measures],
+            "dimensions": [own(d) for d in spec.dimensions],
+            "filters": [own(c) for c in spec.filters],
+        }
+    )
