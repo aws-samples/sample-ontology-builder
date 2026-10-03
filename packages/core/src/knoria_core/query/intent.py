@@ -143,6 +143,11 @@ Rules:
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
+- A column with `code_sets` is kept to the codes of a named set (the catalog's
+  `code_sets`: its name, its key, its codes) by a filter with `code_set` the set's id and
+  op "in" (the rest: "not in"), value empty, where the question names the set. Never
+  list the set's codes instead: which codes it holds changes by day. Of sets one name
+  calls, the one whose key the question's other words pick (its service, its game).
 - Never filter on an id or code you have not seen in the catalog (its values, its code
   lists): filter on the name the question says, where it is written.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
@@ -235,6 +240,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     category or a key: a time or an amount is rarely what a question filters by."""
     tables = []
     shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
+    sets_of = code_sets_of(snapshot)
     for table in snapshot.tables:
         columns = [
             {
@@ -243,6 +249,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "role": c.role,
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
+                **({"code_sets": s} if (s := sets_of.get(f"{table.id}.{c.name}")) else {}),
                 **(
                     {"values": c.values}
                     if c.values and not c.code_domain and c.role not in VALUELESS_ROLES
@@ -317,7 +324,28 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         "joins": joins,
         **({"shared_axes": axes} if axes else {}),
         "code_lists": codes,
+        **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),
         **({"alike": groups} if groups else {}),
+    }
+
+
+def code_sets_of(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
+    """Column ("database.table.column") -> the ids of the code sets it is of."""
+    found: dict[str, list[str]] = {}
+    for code_set in snapshot.code_sets:
+        for column in code_set.columns:
+            found.setdefault(column, []).append(code_set.id)
+    return found
+
+
+def code_set_list(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
+    """Each code set some column is of, as a catalog names it: its name, what tells it
+    from another of its name (its key), and its codes as analysed (a condition reads
+    them on each row's day)."""
+    return {
+        s.id: {"name": s.name, "key": dict(s.key), "codes": s.codes}
+        for s in snapshot.code_sets
+        if s.columns
     }
 
 

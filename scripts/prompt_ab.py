@@ -852,9 +852,24 @@ def _read_intent(
         # path reads it once more (relative_days).
         out["days_written"] = 1
     try:
+        from knoria_core.query.plan_only import plan_only
+    except ImportError:  # a base from before plan-only constructs
+
+        def plan_only(spec: QuerySpec) -> str | None:
+            return None
+
+    try:
         if resolved is not None:
             spec, _ = resolved(inputs.snapshot, spec, inputs.today)
-        compile_spec(inputs.snapshot, settle(inputs.snapshot, spec))
+        settled = settle(inputs.snapshot, spec)
+        if key := plan_only(settled):
+            # Answered by the plan alone (phase 1 refuses it by design): compiled there.
+            from knoria_core.query.plan import compile_plan
+
+            out["detail"]["plan_only"] = key
+            compile_plan(inputs.snapshot, settled, today_is=inputs.today)
+        else:
+            compile_spec(inputs.snapshot, settled)
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]

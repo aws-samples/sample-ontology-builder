@@ -390,6 +390,44 @@ def _funnel_refusals() -> set[str]:
     }
 
 
+def _code_set_refusals() -> set[str]:
+    """Every refusal of a condition on a code set (정의 표 cond.code_set), made once."""
+    from test_plan_code_set import KNOWN, SET, USERS, _users
+
+    def asked(op="not in", code_set=SET.id, knowledge=KNOWN):
+        spec = _users(op)
+        condition = spec.filters[0].model_copy(update={"op": op, "code_set": code_set})
+        return _refusal(spec.model_copy(update={"filters": [condition]}), knowledge)
+
+    undated = USERS.model_copy(
+        update={
+            "temporal_partition_keys": [],
+            "latest_partition": {},
+            "columns": [
+                c.model_copy(update={"role": "code", "partition_key": False})
+                if c.name == "base_dt"
+                else c
+                for c in USERS.columns
+            ],
+        }
+    )
+    no_day = KNOWN.model_copy(
+        update={
+            "tables": [
+                undated if t.id == USERS.id else t.model_copy(update={"latest_partition": {}})
+                for t in KNOWN.tables
+            ]
+        }
+    )
+    elsewhere = KNOWN.model_copy(update={"code_sets": [SET.model_copy(update={"columns": []})]})
+    return {
+        asked(code_set="meta.code_bas#nothing"),
+        asked(op="="),
+        asked(knowledge=elsewhere),
+        _refusal(_users("in").model_copy(update={"period": None}), no_day),
+    }
+
+
 def _shape_refusals() -> set[str]:
     """Every refusal of the other figure shapes (first/last, bins), made once."""
 
@@ -892,6 +930,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         *_over_refusals(),
         *_funnel_refusals(),
         *_shape_refusals(),
+        *_code_set_refusals(),
         _refusal(
             spec(
                 measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")],

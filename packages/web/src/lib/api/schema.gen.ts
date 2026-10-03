@@ -2128,6 +2128,11 @@ export interface components {
              * @default
              */
             value: string | string[];
+            /**
+             * Code Set
+             * @description 이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지(op not in): 그 날의 묶음으로 본다. 이때 value는 비움
+             */
+            code_set?: string | null;
         };
         /** Conversation */
         Conversation: {
