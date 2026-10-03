@@ -396,14 +396,14 @@ def post_query(
     measures = spec.measures
     base = [i for i, m in enumerate(measures) if m.derive is None]
     if not base:
-        raise CompileError("파생 값은 집계한 측정값에서 만듭니다: 집계할 측정값이 없습니다.")
+        raise CompileError("derive.no_base")
     for m in measures:
         d = m.derive
         if d is None:
             continue
         for ref in (d.of, d.other):
             if ref is not None and (not 0 <= ref < len(measures) or measures[ref].derive):
-                raise CompileError(f"{m.label}: 파생 값은 집계한 측정값에서만 만듭니다.")
+                raise CompileError("derive.of", measure=m.label, ref=ref)
         # A figure that does not add up across groups (distinct subjects, an average, a
         # ratio) is not added up again: its running total, share or sum is another figure.
         if d.op in _ADDING:
@@ -414,20 +414,25 @@ def post_query(
                         if d.op == "running_total"
                         else _one_day_share(snapshot, spec, measures[ref])
                     )
+                    counted = _counted_on(snapshot, measures[ref])
                     raise CompileError(
-                        f"{m.label}: {table_label(snapshot, _counted_on(snapshot, measures[ref]))}"
-                        "은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. 여러 "
-                        f"날의 {measures[ref].label}을(를) 더하면 같은 대상을 날마다 다시 세니 "
-                        f"{_ADDING[d.op]}을(를) 구하지 않습니다. {tail}"
+                        "derive.snapshot_days",
+                        measure=m.label,
+                        table=counted,
+                        table_label=table_label(snapshot, counted),
+                        of=measures[ref].label,
+                        what=_ADDING[d.op],
+                        hint=f" {tail}",
                     )
                 if ref is not None and not additive(snapshot, spec, measures[ref]):
                     raise CompileError(
-                        f"{m.label}: {measures[ref].label}은(는) 기준마다 더할 수 없는 값이라 "
-                        f"{_ADDING[d.op]}을(를) 구하지 않습니다. 고유 대상의 누적은 대상마다 "
-                        "첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 나눕니다."
+                        "derive.not_additive",
+                        measure=m.label,
+                        of=measures[ref].label,
+                        what=_ADDING[d.op],
                     )
         if d.op in {"difference", "sum", "ratio"} and d.other is None:
-            raise CompileError(f"{m.label}: 두 측정값이 필요합니다.")
+            raise CompileError("derive.two", measure=m.label, op=d.op)
     time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
     along = [
         m
@@ -438,9 +443,7 @@ def post_query(
         )
     ]
     if along and time_at is None:
-        raise CompileError(
-            f"{along[0].label}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
-        )
+        raise CompileError("derive.no_time", measure=along[0].label)
     # Figures read along time are read over a calendar (a time spine): every period is a
     # row, an empty one too, and a moving average or the period before reads back past
     # the question's start as far as it needs, cut to the question's period after.
@@ -464,14 +467,12 @@ def post_query(
     )
     shifts = sorted({measures[i].period_shift for i in base if measures[i].period_shift})
     if shifts and spec.over is not None:
-        raise CompileError("안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다.")
+        raise CompileError("shift.over_unsupported")
     # Before the period's check: a retry that adds a period is refused again here.
     if shifts and time_at is not None:
-        raise CompileError(
-            "시간 기준으로 나눈 추이에서는 기간을 옮기지 않고 직전 값(previous)으로 비교합니다."
-        )
+        raise CompileError("shift.time_dimension")
     if shifts and spec.period is None:
-        raise CompileError("이전 기간과 비교하려면 질문의 기간이 필요합니다.")
+        raise CompileError("shift.period")
 
     notes: list[Note] = []
     # One aggregation per period: the question's, and each shifted one.
@@ -536,7 +537,8 @@ def post_query(
     question_start: exp.Expression | None = None
     if spine and grain is not None:
         if len(parts) != 1:
-            raise CompileError("시간 축 위의 값은 기간을 옮긴 비교와 함께 구하지 않습니다.")
+            # A shift beside a time breakdown was refused above (shift.time_dimension).
+            raise AssertionError("a time spine beside a period shift")
         rows, time = aliases[0], f"d{time_at}"
         # The calendar's days: the question's period where the figures' data covers it,
         # or the whole cover (knowledge.sql.spine_range, both compilers); the rows' own
@@ -790,13 +792,10 @@ def post_query(
             value = fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)
         elif d.op == "share":
             if d.within is not None and not 0 <= d.within < count:
-                raise CompileError(f"{m.label}: 비중을 셀 그룹이 없는 기준입니다.")
+                raise CompileError("derive.within", measure=m.label, within=d.within)
             if d.within is not None and count < 2:
                 # Each group of the only breakdown holds one row: every share is 100%.
-                raise CompileError(
-                    f"{m.label}: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 "
-                    "비중이면 within을 비우세요."
-                )
+                raise CompileError("derive.within_whole", measure=m.label)
             total = windowed(fragment("sum(:a)", a=of), **over(within=d.within))
             value = ratio(of, total)
         elif d.op == "running_total":
@@ -804,7 +803,7 @@ def post_query(
             value = windowed(fragment("sum(:a)", a=of), **over(along_time=True, frame=frame))
         elif d.op == "moving_average":
             if not d.periods or d.periods < 1:
-                raise CompileError(f"{m.label}: 이동 평균에는 행 수(periods)가 필요합니다.")
+                raise CompileError("derive.periods", measure=m.label)
             average = windowed(
                 fragment("avg(:a)", a=of),
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
@@ -847,7 +846,7 @@ def post_query(
     top = spec.top_per_group
     if top:
         if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
-            raise CompileError("그룹별 상위 조건이 없는 기준이나 측정값을 가리킵니다.")
+            raise CompileError("top_per_group.index", dimension=top.dimension, measure=top.measure)
         # Ties within a group by the other columns in order (the plan's TotalOrder): the
         # same rows are kept every time.
         ties = [exp.Ordered(this=col(None, f"d{i}")) for i in range(count) if i != top.dimension]
@@ -877,9 +876,9 @@ def post_query(
         if not 0 <= c.measure < len(measures) or (
             c.other is not None and not 0 <= c.other < len(measures)
         ):
-            raise CompileError("비교 조건이 없는 측정값을 가리킵니다.")
+            raise CompileError("compare.index", measure=c.measure)
         if (c.other is None) == (c.value is None):
-            raise CompileError("비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.")
+            raise CompileError("compare.value")
         mine = figure_kind(snapshot, spec, spec.measures[c.measure])
         theirs = (
             figure_kind(snapshot, spec, spec.measures[c.other]) if c.other is not None else "number"
@@ -887,8 +886,10 @@ def post_query(
         if mine != theirs:
             # Trino compares no date, text or boolean with a number (TYPE_MISMATCH).
             raise CompileError(
-                f"{spec.measures[c.measure].label}은(는) {mine} 값이라 비교할 수 없습니다: "
-                "숫자는 숫자와, 날짜·글자는 같은 종류의 값과 비교합니다."
+                "compare.unlike",
+                measure=spec.measures[c.measure].label,
+                kind=mine,
+                other=spec.measures[c.other].label if c.other is not None else "숫자",
             )
         right = col(None, f"m{c.other}") if c.other is not None else number(c.value)
         kept.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))

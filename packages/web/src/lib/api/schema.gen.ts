@@ -1218,6 +1218,7 @@ export interface components {
              * @default
              */
             message: string;
+            refusal?: components["schemas"]["Refusal"] | null;
             /** Knowledge Version */
             knowledge_version: number;
             clarification?: components["schemas"]["Clarification"] | null;
@@ -4018,6 +4019,23 @@ export interface components {
             since: number | null;
             /** Reached */
             reached: components["schemas"]["Reached"][];
+        };
+        /**
+         * Refusal
+         * @description Why a spec was not answered: a code of query/refusals.py and its values, for the
+         *     screen to say in the person's language (the answer's `message` is its Korean words,
+         *     what a release that does not know the code shows).
+         */
+        Refusal: {
+            /** Code */
+            code: string;
+            /**
+             * Params
+             * @default {}
+             */
+            params: {
+                [key: string]: string | number;
+            };
         };
         /** RelationProposal */
         RelationProposal: {

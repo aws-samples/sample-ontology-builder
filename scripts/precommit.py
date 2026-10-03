@@ -248,8 +248,19 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
         wanted = re.compile(
             r"^\s*(from|import)\s+(" + "|".join(re.escape(m) for m in modules) + r")\b", re.M
         )
+        # `from package import module` (one line, or wrapped in parentheses) imports it too.
+        by_name = [
+            re.compile(
+                rf"^\s*from\s+{re.escape(package)}\s+import\s+"
+                rf"(\([^)]*\b{re.escape(name)}\b[^)]*\)|[^\n(]*\b{re.escape(name)}\b)",
+                re.M,
+            )
+            for package, _, name in (m.rpartition(".") for m in modules)
+            if package
+        ]
         for test in sorted(root.glob("packages/*/tests/**/test_*.py")):
-            if wanted.search(test.read_text(encoding="utf-8")):
+            text = test.read_text(encoding="utf-8")
+            if wanted.search(text) or any(p.search(text) for p in by_name):
                 chosen.add(str(test.relative_to(root)))
     return sorted(chosen)
 
