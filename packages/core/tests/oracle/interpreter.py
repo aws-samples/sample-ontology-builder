@@ -1850,6 +1850,9 @@ def over_answer(ctx: Context) -> Answer:
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
+    # An outer column is read by its name (정의 표 over.inner): one named by its inner
+    # position is the inner result's, whatever table is written beside it or none.
+    spec = _as_inner_columns(spec, set(names))
     for used in [
         *(m.column for m in spec.measures if m.column),
         *(d.column for d in spec.dimensions),
@@ -1890,6 +1893,31 @@ def of_two(d) -> bool:
     """A figure made of two others of the same group: their difference, sum, ratio or
     change from one to the other."""
     return d.op in ("difference", "sum", "ratio") or (d.op == "change_rate" and d.other is not None)
+
+
+def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:
+    """The outer fields whose column is an inner position, on table "over"."""
+
+    def own(x):
+        return x.model_copy(update={"table": "over"}) if x.column in names else x
+
+    def counted(m):
+        # A count of no column counts the inner rows, whatever table is written.
+        if m.metric or m.derive:
+            return m
+        return m.model_copy(update={"table": "over"}) if m.column is None else own(m)
+
+    measures = [
+        counted(m).model_copy(update={"filters": [own(c) for c in m.filters]})
+        for m in spec.measures
+    ]
+    return spec.model_copy(
+        update={
+            "measures": measures,
+            "dimensions": [own(d) for d in spec.dimensions],
+            "filters": [own(c) for c in spec.filters],
+        }
+    )
 
 
 def _tuples(data: Data) -> dict[str, list[tuple]]:
@@ -1953,6 +1981,8 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
                 Condition(table=x.table, column=f.column, op=f.op, value=f.value) for f in x.filters
             ]
         for column, values in equals(own).items():
+            if len(values) > 1:
+                raise Undefined("spec.contradiction", f"{m.label}: two values of {column}")
             if column in asked and not values <= asked[column]:
                 raise Undefined("spec.contradiction", f"{m.label}: another value of {column}")
 

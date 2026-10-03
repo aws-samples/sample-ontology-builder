@@ -27,7 +27,7 @@
     uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
     uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
-        [--since <iso>] [--gate <shape> --at-least 300]   # exit 1 when the gate is not met
+        [--since <iso>] [--gate <shape> --at-least 100]   # exit 1 when the gate is not met
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
 
@@ -229,7 +229,13 @@ def shadow_gate(entries: list[dict[str, Any]], shape: str, at_least: int) -> tup
     """Whether the shadow says a shape may be switched (e5's precondition): at least
     `at_least` specs the plan planned as the shape alone, and no spec of any shape the plan
     crashed on (a PlanBug or another exception: its shape is not known, so none may stand).
-    Its refusal codes are listed, for the flip request to say."""
+    Its refusal codes are listed, for the flip request to say.
+
+    The threshold (d5, 2026-10-03): 100 specs of the shape on the deployed build that
+    carries the plan code to be switched. A shape of fewer than 100 distinct stored specs
+    anywhere (live, pins, post-check reports) has every one of them replayed through the
+    deployed worker instead (knoria_ops replay), and that count is its n. With none
+    failing, the failure rate is below 3/n at 95% (the rule of three), said beside it."""
     latest = {e["spec_hash"]: e for e in entries}
     planned = sum(
         1 for e in latest.values() if not e.get("plan_code") and e.get("shapes") == [shape]
@@ -243,8 +249,9 @@ def shadow_gate(entries: list[dict[str, Any]], shape: str, at_least: int) -> tup
         if e.get("plan_code") and e.get("plan_code") != "plan.crash"
     )
     ok = planned >= at_least and not crashed
+    bound = f"; failure rate below {3 / planned:.1%} at 95%" if planned and not crashed else ""
     lines = [
-        f"{shape}: {planned} specs planned as it alone (at least {at_least})",
+        f"{shape}: {planned} specs planned as it alone (at least {at_least}){bound}",
         f"crashed (PlanBug or other, any shape): {sum(crashed.values())}"
         + "".join(f"; {k} {n}" for k, n in sorted(crashed.items())),
         "refused: " + (", ".join(f"{k} {n}" for k, n in sorted(refused.items())) or "-"),
@@ -513,7 +520,12 @@ def main() -> None:
     shadow.add_argument("--hours", type=float, default=24)
     shadow.add_argument("--since", help="ISO time to read from (a release's deploy), not --hours")
     shadow.add_argument("--gate", metavar="SHAPE", help="say whether SHAPE may be switched")
-    shadow.add_argument("--at-least", type=int, default=300, help="specs the gate needs")
+    shadow.add_argument(
+        "--at-least",
+        type=int,
+        default=100,
+        help="specs the gate needs (fewer stored anywhere: every one, replayed)",
+    )
     cost = commands.add_parser("cost")
     cost.add_argument("--days", type=int, default=7)
     index = commands.add_parser("index-pending")
