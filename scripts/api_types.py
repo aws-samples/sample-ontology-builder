@@ -29,19 +29,26 @@ def schema() -> dict[str, Any]:
     return create_app(Settings(auth_mode="dev")).openapi()
 
 
+class TypesNotMade(Exception):
+    """openapi-typescript did not run: most often the web app's dependencies are not
+    installed in this worktree."""
+
+
 def write(schema_path: Path, types_path: Path) -> None:
     schema_path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(schema(), ensure_ascii=False, indent=1) + "\n"
     schema_path.write_text(text, encoding="utf-8")
-    subprocess.run(
+    made = subprocess.run(
         [
             *("pnpm", "--filter", "@knoria/web", "exec", "openapi-typescript"),
             *(str(schema_path), "-o", str(types_path)),
         ],
         cwd=ROOT,
-        check=True,
         capture_output=True,
+        text=True,
     )
+    if made.returncode:
+        raise TypesNotMade((made.stderr or made.stdout).strip())
 
 
 def stale() -> list[str]:
@@ -56,12 +63,23 @@ def stale() -> list[str]:
         ]
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--check"]:
-        if found := stale():
-            print(f"api-types: {', '.join(found)} are not the API's; run: mise run api-types")
-            sys.exit(1)
-        print("api-types: the schema and the types are the API's")
-        sys.exit(0)
-    write(SCHEMA, TYPES)
+def main(argv: list[str]) -> int:
+    try:
+        if argv == ["--check"]:
+            if found := stale():
+                print(f"api-types: {', '.join(found)} are not the API's; run: mise run api-types")
+                return 1
+            print("api-types: the schema and the types are the API's")
+            return 0
+        write(SCHEMA, TYPES)
+    except TypesNotMade as error:
+        print("api-types: the web app's types could not be made; if its dependencies are not")
+        print("installed in this worktree, run: pnpm install --frozen-lockfile")
+        print("\n".join(str(error).splitlines()[-5:]))
+        return 1
     print(SCHEMA, TYPES)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
