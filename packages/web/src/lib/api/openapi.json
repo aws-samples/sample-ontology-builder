@@ -11186,6 +11186,11 @@
       "title": "Location",
       "default": ""
      },
+     "storage_format": {
+      "type": "string",
+      "title": "Storage Format",
+      "default": ""
+     },
      "columns": {
       "items": {
        "$ref": "#/components/schemas/Column"
@@ -11494,6 +11499,30 @@
        }
       ],
       "title": "Partition Bytes"
+     },
+     "storage_format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Format"
+     },
+     "column_bytes": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Column Bytes",
+      "default": {}
+     },
+     "column_bytes_unmeasured": {
+      "type": "string",
+      "title": "Column Bytes Unmeasured",
+      "default": ""
      },
      "sample_percent": {
       "type": "number",
