@@ -109,11 +109,19 @@ def test_the_rule_reads_the_evidence_at_95_percent_not_a_share_alone():
         "dw.charlie_user_mst": {("game", "A"): (51067, 0), ("game", "B"): (2, 0),
                                 ("vendor", "ONE"): (60000, 20000)},
     }  # fmt: skip
+    for member, found_c in (
+        ("dw.alpha_user_mst", 0),
+        ("dw.bravo_user_mst", 0),
+        ("dw.charlie_user_mst", 900),
+    ):
+        matrix[member][("game", "C")] = (900, found_c)
     found = scope_values(matrix, coded)
     # A clean value is its member's; 2 of 2 is no evidence; a value every member holds a
     # third of (a vendor) has no margin.
-    assert list(found) == ["dw.alpha_user_mst"]
-    assert (found["dw.alpha_user_mst"].column, found["dw.alpha_user_mst"].value) == ("game", "A")
+    assert {m: (v.column, v.value) for m, v in found.items()} == {
+        "dw.alpha_user_mst": ("game", "A"),
+        "dw.charlie_user_mst": ("game", "C"),
+    }
     # A value split between two members is no one's.
     split = {m: {("game", "A"): (1000, 500 if m != "dw.charlie_user_mst" else 0)} for m in matrix}
     assert scope_values(split, coded) == {}
@@ -232,3 +240,83 @@ def test_a_value_two_members_both_hold_has_no_margin_and_is_neither_s():
         "dw.charlie_user_mst": {("game", "A"): (5000, 0)},
     }
     assert scope_values(both, coded) == {}
+
+
+# The shape a warehouse showed: the game code an analysis called a dimension, and beside
+# it a server code each game has several of and a payment method one game alone used.
+CROSS = SALES.model_copy(
+    update={
+        "columns": [
+            ColumnKnowledge(name="day", type="string", role="time", partition_key=True),
+            ColumnKnowledge(name="uid", type="string", role="identifier"),
+            ColumnKnowledge(name="game", type="string", role="dimension", values=["A", "B", "C"]),
+            ColumnKnowledge(name="server", type="string", role="code",
+                            values=["S1", "S2", "S3", "S4"]),
+            ColumnKnowledge(name="method", type="string", role="code", values=["M1", "M2"]),
+        ]
+    }
+)  # fmt: skip
+OWN = {"dw.alpha_user_mst": ("A", "S1", "S2"), "dw.bravo_user_mst": ("B", "S3", "S4")}
+
+
+def _crossed(member: str) -> dict[tuple[str, str], tuple[int, int]]:
+    """A member's containment of each (column, value) of CROSS: its game's and servers'
+    entities whole, alpha's alone the method M1, charlie's game too few to tell."""
+    own = OWN.get(member, ())
+    counts = {("game", v): (5000, 5000 if v in own else 0) for v in "AB"}
+    counts[("game", "C")] = (2, 2 if member == "dw.charlie_user_mst" else 0)
+    counts |= {("server", s): (2500, 2500 if s in own else 0) for s in ("S1", "S2", "S3", "S4")}
+    counts[("method", "M1")] = (300, 300 if member == "dw.alpha_user_mst" else 0)
+    counts[("method", "M2")] = (9000, 3000)
+    return counts
+
+
+def test_a_code_column_is_a_candidate_whatever_role_the_analysis_gave_it():
+    known = knowing().model_copy(update={"tables": [*knowing().tables[:3], CROSS]})
+    family = [t for t in known.tables if t.name.endswith("_user_mst")]
+    [coded] = coded_tables(known, family)
+    assert coded.codes == ("game", "server", "method")
+
+
+def test_the_family_code_column_is_the_one_giving_most_members_one_value_each():
+    """Each member's own servers and alpha's lone payment method are measured whole too:
+    the column that is the family's code is the one that gives the most members exactly one
+    value; a member holding several of a column (its servers) is told by none of them."""
+    coded = Coded(CROSS, "uid", ("game", "server", "method"))
+    matrix = {m: _crossed(m) for m in (t.id for t in knowing().tables[:3])}
+    found = scope_values(matrix, coded)
+    assert {m: (v.column, v.value) for m, v in found.items()} == {
+        "dw.alpha_user_mst": ("game", "A"),
+        "dw.bravo_user_mst": ("game", "B"),
+    }
+    # A column telling one member apart is no code across the family: a member's own
+    # table holds every value of its columns, and gives no member a scope value.
+    alone = {m: {("game", "A"): (500, 500 if m == "dw.alpha_user_mst" else 0)} for m in matrix}
+    assert scope_values(alone, Coded(CROSS, "uid", ("game",))) == {}
+    # Two columns telling as many members apart are no one code column: none, asked back.
+    tied = {
+        m: {**c, ("method", "M1"): (300, 300 if m == "dw.alpha_user_mst" else 0),
+            ("method", "M2"): (300, 300 if m == "dw.bravo_user_mst" else 0)}
+        for m, c in matrix.items()
+    }  # fmt: skip
+    assert scope_values(tied, coded) == {}
+
+
+def test_a_term_naming_a_game_code_picks_its_member_measured_from_that_shape():
+    """End to end: the term names the game code on the table across the family, and only
+    that; measured, it picks the member the code's entities are held by."""
+    word = TermKnowledge(
+        term="별칭", meaning="한 게임",
+        refers=[TermRef(table="dw.sales", column="game", values=["B"])],
+        source="t", added_by="a", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    known = knowing(word).model_copy(update={"tables": [*knowing().tables[:3], CROSS]})
+
+    def query(sql: str) -> QueryResult:
+        member = next(t.id for t in known.tables[:3] if f'"{t.name}"' in sql)
+        rows = [[c, v, str(n), str(f)] for (c, v), (n, f) in _crossed(member).items()]
+        return QueryResult(["code_column", "code", "entities", "found"], rows, 10)
+
+    measured, _ = measure_scope_values(known, lambda cap: query, 10**12)
+    spec, asked = family_choice(measured, _au("alpha"), "별칭 AU 알려줘")
+    assert asked is None and [m.metric for m in spec.measures] == ["dw.bravo_user_mst.au"]
