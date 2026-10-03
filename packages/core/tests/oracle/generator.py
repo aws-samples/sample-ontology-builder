@@ -1623,6 +1623,20 @@ def _aim(
         elif spec.funnel is None:
             m = _typed_measure(c, w, table, feats, agg=agg, by_kind=kind)
             spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+    elif name.startswith("derive.") and spec.over is not None:
+        # A figure of two outer ones (정의 표 D20): the first, over another outer count.
+        measures = list(spec.measures)
+        base = [i for i, m in enumerate(measures) if m.derive is None]
+        rows = Measure(table="over", aggregation="count", label="전체")
+        if len(base) < 2:
+            same = [i for i in base if measures[i].model_copy(update={"label": "전체"}) == rows]
+            if same:  # the outer rows counted already: over another of their figures
+                rows = Measure(table="over", aggregation="max", column="m0", label="최대")
+            measures.append(rows)
+            base.append(len(measures) - 1)
+        op = name.split(".", 1)[1]
+        measures.append(Measure(label="o_d", derive=Derived(op=op, of=base[0], other=base[1])))
+        spec = spec.model_copy(update={"measures": measures})
     elif name == "column.named" and spec.over is not None:
         # The outer figures' table left out, or the inner one's written beside them.
         inner_table = next((m.table for m in spec.over.measures if m.table), PAY)
