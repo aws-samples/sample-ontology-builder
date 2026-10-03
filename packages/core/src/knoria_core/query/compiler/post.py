@@ -18,6 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.knowledge.sql import SpineRange, column_type, is_number, spine_range
 from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
@@ -513,10 +514,17 @@ def post_query(
     first = parts[0]
     name_columns = {d: c for *_, p in parts for d, c in p.name_columns.items()}
     code_columns = {d: c for *_, p in reversed(parts) for d, c in p.code_columns.items()}
+    kind_columns = {d: c for *_, p in parts for d, c in p.kind_columns.items()}
+
+    def group_of(i: int) -> list[exp.Expression]:
+        """A breakdown's group: its value, and which identifier it is (id.per_group)."""
+        return [col(None, f"d{i}"), *([col(None, f"d{i}_kind")] if f"d{i}" in kind_columns else [])]
 
     dims: list[str] = []
     for i in range(count):
         dims.append(f"d{i}")
+        if f"d{i}" in kind_columns:
+            dims.append(f"d{i}_kind")
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     # Shown as its column's type, a time bucket of several dates as text (B2).
@@ -641,6 +649,11 @@ def post_query(
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.
         apart = count and len(parts) > 1
+        if apart and (who := met_on_who(snapshot, spec.dimensions)) is not None:
+            raise CompileError(
+                f"[meet.row_identity] {who}: 이 컬럼은 행마다 다른 식별자로 누구인지 말해서, "
+                "기간끼리 이 컬럼의 값으로 맞추지 않습니다."
+            )
         source = meet(
             [(aliases[k], marked(p[2]) if apart else p[2]) for k, p in enumerate(parts)], count
         )
@@ -724,14 +737,14 @@ def post_query(
     ):
         """OVER the groups: along time for time-ordered figures, else the whole."""
         if along_time:
-            others = [col(None, f"d{i}") for i in range(count) if i != time_at]
+            others = [c for i in range(count) if i != time_at for c in group_of(i)]
             return {
                 "partition_by": others,
                 "order": exp.Order(expressions=[exp.Ordered(this=col(None, f"d{time_at}"))]),
                 **({"spec": frame} if frame is not None else {}),
             }
         if within is not None:
-            return {"partition_by": [col(None, f"d{within}")]}
+            return {"partition_by": group_of(within)}
         return {}
 
     def windowed(value: exp.Expression, **how) -> exp.Window:
@@ -846,7 +859,7 @@ def post_query(
         ties = [exp.Ordered(this=col(None, f"d{i}")) for i in range(count) if i != top.dimension]
         rank = exp.Window(
             this=exp.RowNumber(),
-            partition_by=[col(None, f"d{top.dimension}")],
+            partition_by=group_of(top.dimension),
             order=exp.Order(
                 expressions=[
                     exp.Ordered(this=col(None, f"m{top.measure}"), desc=True, nulls_first=False),
@@ -929,6 +942,7 @@ def post_query(
         notes=notes,
         code_columns={d: c for d, c in code_columns.items() if d not in name_columns},
         name_columns=name_columns,
+        kind_columns=kind_columns,
         lookback_only=str(read.start) if side and read else "",
         taken=taken,
         points=distinct_points(p for *_, said in parts for p in said.points),

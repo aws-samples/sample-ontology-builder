@@ -19,7 +19,13 @@ from collections.abc import Callable
 from sqlglot import exp
 
 from knoria_core.knowledge.days import earliest_day, newest_day
-from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.model import (
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    RowIdentity,
+    TableKnowledge,
+)
+from knoria_core.knowledge.row_identity import is_text, marker_literal, row_identity_of, who
 from knoria_core.knowledge.sql import (
     NUMBER_AGGREGATIONS,
     aggregate,
@@ -76,6 +82,7 @@ from knoria_core.sqltree import (
     aliased,
     all_of,
     any_of,
+    cast,
     fragment,
     number,
     render,
@@ -167,6 +174,8 @@ class OneTable:
         self.where: list[exp.Expression] = []
         self.code_columns: dict[str, str] = {}
         self.name_columns: dict[str, str] = {}
+        # 정의 표 id.per_group: d{i} -> the other identifier a breakdown's rows may be by.
+        self.kind_columns: dict[str, str] = {}
         # SELECT position of each dimension (name columns interleave).
         self.positions: list[int] = []
         self.bin_order: exp.Expression | None = None
@@ -423,6 +432,13 @@ class OneTable:
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
             ref: exp.Expression = self.rows.column(dimension.table, dimension.column)
+            table = self.snapshot.table(dimension.table)
+            found = row_identity_of(table, dimension.column)
+            if found is not None and not dimension.bins and not dimension.time_grain:
+                # 정의 표 id.per_group: by who the rows are, the identifier's own value and
+                # which identifier it is, never the placeholder as one group.
+                self._who(dimension, table, found, ref, name)
+                continue
             if dimension.bins:
                 # Ranges read in their own order, not by the label's letters.
                 self.bin_order = self.bin_order or fragment("min(:r)", r=ref)
@@ -465,6 +481,43 @@ class OneTable:
                 self._output(self.rows.column(dimension.table, own), f"{name}_name")
                 self.name_columns[name] = own
 
+    def _who(
+        self,
+        dimension: Dimension,
+        table: TableKnowledge,
+        found: RowIdentity,
+        ref: exp.Expression,
+        name: str,
+    ) -> None:
+        """A breakdown by who the rows are: the value (the other identifier's on the rows
+        where this one is its placeholder) and the kind of identifier, then the name the
+        knowledge shows beside this one, on its own rows only."""
+        other = self.rows.column(table.id, found.instead)
+        marked = exp.EQ(
+            this=ref.copy(), expression=marker_literal(found, is_text(table, dimension.column))
+        )
+        types = {c.name: c.type.lower() for c in table.columns}
+        same = types.get(dimension.column) == types.get(found.instead)
+        mine, theirs = (ref, other) if same else (cast(ref, "VARCHAR"), cast(other, "VARCHAR"))
+        self._output(exp.Case(ifs=[exp.If(this=marked, true=theirs)], default=mine), name)
+        self.positions.append(len(self.group))
+        kind = exp.Case(
+            ifs=[exp.If(this=marked.copy(), true=exp.Literal.string(found.instead))],
+            default=exp.Literal.string(dimension.column),
+        )
+        self._output(kind, f"{name}_kind")
+        self.kind_columns[name] = found.instead
+        own = own_name(self.snapshot, dimension.table, dimension.column)
+        if own:
+            shown = exp.Case(
+                ifs=[exp.If(this=marked.copy(), true=exp.Null())],
+                default=self.rows.column(dimension.table, own),
+            )
+            self._output(shown, f"{name}_name")
+            self.name_columns[name] = own
+            other = found.instead
+            self.notes.append(note("groups.other_identifier", label=dimension.label, other=other))
+
     def _timed(self, dimension: Dimension) -> None:
         """A time bucket is of a date or a time: another column has no periods to cut."""
         column = next(
@@ -499,7 +552,9 @@ class OneTable:
     ) -> tuple[exp.Expression, list[exp.Expression]]:
         """The metric's aggregate, and the conditions inside it: which rows it counts."""
         target = (
-            self.rows.column(self.base.id, metric.target_column) if metric.target_column else None
+            self.who(self.base.id, metric.target_column, metric.aggregation)
+            if metric.target_column
+            else None
         )
         conditions = [
             condition(
@@ -742,12 +797,19 @@ class OneTable:
                 found.append(condition(table, column, op, value, ref=ref))
         return found
 
+    def who(self, table_id: str, column: str, aggregation: str) -> exp.Expression:
+        """`column` as a count of distinct values reads it: who each row is where the table
+        knows another identifier says so (row_identity.person_key), else the column."""
+        if aggregation != "count_distinct":
+            return self.rows.column(table_id, column)
+        return who(self.snapshot.table(table_id), column, lambda c: self.rows.column(table_id, c))
+
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
             raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
         numbers_only(measure, self.base)
         target: exp.Expression | None = (
-            self.rows.column(self.base.id, measure.column) if measure.column else None
+            self.who(self.base.id, measure.column, measure.aggregation) if measure.column else None
         )
         if measure.gap:
             # Read from the rows below, each carrying its time since the one before.
@@ -1087,6 +1149,7 @@ class OneTable:
             base_table=self.base.id,
             notes=self.notes,
             code_columns=self.code_columns,
+            kind_columns=self.kind_columns,
             name_columns=self.name_columns,
             newest_kept=newest_kept(query),
             points=self.points,
