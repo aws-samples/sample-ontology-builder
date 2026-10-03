@@ -21,11 +21,10 @@ from hypothesis import HealthCheck, Phase, assume, given, seed, settings
 from hypothesis import strategies as st
 from hypothesis.database import DirectoryBasedExampleDatabase
 
-from knoria_core.query.compiler import CompileError
 from knoria_core.query.settle import settle
 from knoria_core.query.spec import ColumnRef, Condition, Dimension, Measure, Period, QuerySpec
 from oracle.causes import without_lookback
-from oracle.engine import Unplanned, execute, same
+from oracle.engine import Refused, Unplanned, execute, same
 from oracle.generator import (
     DAILY,
     LOGINS,
@@ -131,7 +130,7 @@ def answer(w, spec, compiler=None):
     _WORLD.append(w)
     try:
         got, sql, _ = execute(w.snapshot, spec, w.rows, compiler)
-    except CompileError, Unplanned:
+    except Refused, Unplanned:
         assume(False)
     asked.update(sql=sql, got=got, same_world=w is _WORLD[0])
     if w is not _WORLD[0]:

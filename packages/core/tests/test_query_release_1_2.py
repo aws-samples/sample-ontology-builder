@@ -475,7 +475,7 @@ def test_an_aggregate_of_a_value_without_its_column_is_refused_not_counted_as_1(
                 )
             ],
         )
-        with pytest.raises(CompileError, match="컬럼\\(column\\)이 필요합니다"):
+        with pytest.raises(CompileError, match=r"^\[measure\.needs_column\]"):
             compile_spec(snapshot([TICKETS]), spec)
 
 
@@ -559,7 +559,7 @@ def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_w
     ]
     _refused(
         QuerySpec(answerable=True, measures=[size, orders], dimensions=by_month, windows=[window]),
-        "모든 수치에 걸리는데",
+        "기간 창의 날짜",
     )
     own = QuerySpec(
         answerable=True,

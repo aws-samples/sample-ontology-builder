@@ -49,6 +49,22 @@ from knoria_core.query.terms import grounded_options
 log = logging.getLogger(__name__)
 
 
+class Refusal(BaseModel):
+    """Why a spec was not answered: a code of query/refusals.py and its values, for the
+    screen to say in the person's language (the answer's `message` is its Korean words,
+    what a release that does not know the code shows)."""
+
+    code: str
+    params: dict[str, str | int | float] = {}
+
+
+def _refusal(code: str, params: dict[str, Any]) -> Refusal:
+    return Refusal(
+        code=code,
+        params={k: v if isinstance(v, str | int | float) else str(v) for k, v in params.items()},
+    )
+
+
 class Answer(BaseModel):
     question: str
     status: str  # answered | needs_clarification | not_answerable | failed | chat | split
@@ -70,6 +86,8 @@ class Answer(BaseModel):
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
     message: str = ""
+    # The spec's refusal when it is the answer (not_answerable by a compiler's code).
+    refusal: Refusal | None = None
     knowledge_version: int
     # Asked back: a word the knowledge does not know, with candidates to choose from.
     clarification: Clarification | None = None
@@ -155,7 +173,7 @@ def _compiled(
     today: date,
     use: PlanUse,
     sense_read: tuple[int, ...] = (),
-) -> tuple[_Ready | None, str, Shadow | None]:
+) -> tuple[_Ready | None, str, Shadow | None, Refusal | None, str]:
     """The spec compiled to what runs (None, and why, when it does not compile): phase
     1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
     line saying both (Shadow). The plan failing in any way never changes the answer, but
@@ -164,18 +182,23 @@ def _compiled(
     if plan_only(spec):
         return _routed(snapshot, spec, question, today, sense_read)
     started = time.monotonic()
+    first: Compiled | None = None
+    # The model's retry is told "[code] words"; the person is shown the words alone (the
+    # code is the answer's refusal).
+    refused = said = phase1_code = ""
+    refusal: Refusal | None = None
     try:
-        first: Compiled | None = compile_spec(snapshot, spec, question)
-        refused = ""
+        first = compile_spec(snapshot, spec, question)
     except CompileError as error:
-        first, refused = None, str(error)
+        refused, said, phase1_code = str(error), error.text, error.code
+        refusal = _refusal(error.code, error.params)
     if not use.on:
-        return (_phase1(first) if first else None), refused, None
+        return (_phase1(first) if first else None), refused, None, refusal, said
     shadow = Shadow(
         spec_hash=digest(spec.model_dump_json()),
         phase1_ms=int((time.monotonic() - started) * 1000),
         phase1_sql=digest(first.sql) if first else None,
-        phase1_code="" if first else "compile.refused",
+        phase1_code=phase1_code,
     )
     started = time.monotonic()
     planned = None
@@ -195,15 +218,8 @@ def _compiled(
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
     if planned is not None and shadow.shapes and set(shadow.shapes) <= use.shapes:
         shadow.ran = "plan"
-        return _planned(planned), "", shadow
-    return (_phase1(first) if first else None), refused, shadow
-
-
-def _code_of(refused: str) -> str:
-    """A refusal's code, when it says one ([code] text), else that phase 1 refused."""
-    if refused.startswith("[") and "]" in refused:
-        return refused[1 : refused.index("]")]
-    return "compile.refused"
+        return _planned(planned), "", shadow, None, ""
+    return (_phase1(first) if first else None), refused, shadow, refusal, said
 
 
 _ROUTED_CRASH = (
@@ -217,7 +233,7 @@ def _routed(
     question: str,
     today: date,
     sense_read: tuple[int, ...],
-) -> tuple[_Ready | None, str, Shadow]:
+) -> tuple[_Ready | None, str, Shadow, Refusal | None, str]:
     """A plan-only spec: the plan's SQL, or its refusal, coded, as the reason. Phase 1 is
     its shadow where it compiles it (it refuses a construct registered plan-only)."""
     started = time.monotonic()
@@ -225,7 +241,7 @@ def _routed(
         first: Compiled | None = compile_spec(snapshot, spec, question)
         phase1_code = ""
     except CompileError as error:
-        first, phase1_code = None, _code_of(str(error))
+        first, phase1_code = None, error.code
     shadow = Shadow(
         spec_hash=digest(spec.model_dump_json()),
         phase1_ms=int((time.monotonic() - started) * 1000),
@@ -240,16 +256,16 @@ def _routed(
     except plan_compiler.PlanRefusal as error:
         shadow.plan_code = error.code
         shadow.plan_ms = int((time.monotonic() - started) * 1000)
-        return None, str(error), shadow
+        return None, str(error), shadow, _refusal(error.code, error.params), str(error)
     except Exception as error:  # the plan's mistake: refused, said, never another reading
         shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
         shadow.plan_ms = int((time.monotonic() - started) * 1000)
-        return None, _ROUTED_CRASH, shadow
+        return None, _ROUTED_CRASH, shadow, None, _ROUTED_CRASH
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
     shadow.plan_sql = digest(planned.sql)
     shadow.shapes = tuple(sorted(shapes_of(planned)))
     shadow.ran = "plan"
-    return _planned(planned), "", shadow
+    return _planned(planned), "", shadow, None, ""
 
 
 def _name_label(label: str) -> str:
@@ -317,6 +333,10 @@ def _by_spec(
         spec_engine=engine.name,
     )
     failed: tuple[QuerySpec | None, str] | None = None
+    # The compiler's refusal of the last spec and its words, when that is why it was not
+    # answered.
+    last_refusal: Refusal | None = None
+    last_said = ""
     # Why the first reading was sent back, as a kind (notes answer.retried_<kind>): the
     # reason itself is for the model, never shown (it may be the model's raw output).
     why = ""
@@ -404,13 +424,13 @@ def _by_spec(
                     "message": asked.question,
                 }
             ), None
-        compiled, refused, shadow = _compiled(
+        compiled, refused, shadow, refusal, said = _compiled(
             snapshot, spec, question, today, plan, sense_read=reading.read
         )
         if compiled is None:
             if shadow:
                 shadow.write()
-            failed, why = (spec, refused), "compile"
+            failed, why, last_refusal, last_said = (spec, refused), "compile", refusal, said
             continue
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
@@ -545,7 +565,11 @@ def _by_spec(
         return doubted
     message = failed[1] if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
-    return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
+    refusal = last_refusal if why == "compile" else None
+    message = last_said if why == "compile" else message
+    return result.model_copy(update={"message": message, "refusal": refusal}), _fell(
+        kind, message, sql=result.sql
+    )
 
 
 def _render(
@@ -902,6 +926,7 @@ def _cascade(
                 "rows": got.rows,
                 "notes": [*(Note.model_validate(n) for n in got.notes), *cut],
                 "message": "",
+                "refusal": None,
                 "clarification": None,
                 "fallthrough": passed,
                 "tokens": tokens,
