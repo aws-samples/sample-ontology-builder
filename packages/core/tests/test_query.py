@@ -15,7 +15,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.sql import LiteralError, condition
-from knoria_core.query.answer import Answer, answer
+from knoria_core.query.answer import Answer, Refusal, answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.direct import answer_directly, catalog
 from knoria_core.query.intent import to_spec
@@ -2274,6 +2274,111 @@ def test_a_later_paths_answer_is_read_too_and_a_doubted_one_stands_only_for_want
     kept = ask_with([doubt], PathAnswer(status="not_answerable", message="모름"))
     assert (kept.status, kept.engine, kept.rows) == ("answered", "ontop", [["3"]])
     assert ("ontop", "doubted") in [(f.engine, f.kind) for f in kept.fallthrough]
+
+
+def test_an_answer_doubted_in_a_difference_never_found_right_is_refused_with_its_doubt():
+    """A condition missing or extra, or another figure: no doubted answer of these was found
+    right, so the answer the cascade would serve doubted is refused with the doubt instead,
+    its SQL kept. A doubt of another kind (a period) still stands for want of another."""
+
+    class Model(FakeModel):
+        def __init__(self, verdicts):
+            super().__init__(by_country().model_dump(mode="json"))
+            self.verdicts = list(verdicts)
+
+        def converse(self, **request):
+            if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+                self.calls.append(request)
+                verdict = self.verdicts.pop(0) if self.verdicts else {"answers": True}
+                return {"output": {"message": {"content": [{"toolUse": {"input": verdict}}]}}}
+            return super().converse(**request)
+
+    none = PathAnswer(status="not_answerable", message="모름")
+    figure = {"answers": False, "problem": "건수이지 비율이 아닙니다", "kind": "figure",
+              "stated": "비율"}  # fmt: skip
+
+    def ask_with(verdicts, later):
+        return answer(
+            "국가별 매출",
+            SNAPSHOT,
+            client=Model(verdicts),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            later=later,
+            check=True,
+        )
+
+    for later in ([Path("direct", lambda *_: none)], []):
+        refused = ask_with([figure, figure], later)
+        assert (refused.status, refused.rows, refused.columns) == ("not_answerable", [], [])
+        assert refused.refusal == Refusal(
+            code="review.figure", params={"stated": "비율", "problem": "건수이지 비율이 아닙니다"}
+        )
+        assert refused.message == (
+            "답을 질문과 대조해 보니 질문이 묻는 것과 다른 수치를 계산했습니다: "
+            "건수이지 비율이 아닙니다"
+        )
+        assert refused.sql and refused.fallthrough[0].difference == "figure"
+    period = {**figure, "kind": "period", "stated": "지난달"}
+    assert ask_with([period, period], [Path("direct", lambda *_: none)]).status == "answered"
+    # A later path's answer kept doubted is refused alike.
+    shape = {"answerable": False, "reason": "못 함", "unsupported": "재집계"}
+    counts = PathAnswer(status="answered", columns=["n"], rows=[["3"]])
+    missing = {"answers": False, "problem": "첫 결제만 세지 않음", "kind": "condition_missing",
+               "stated": "처음 결제한", "column": "dw.sales.first_yn"}  # fmt: skip
+    model = Model([missing])
+    model.spec = shape
+    kept = answer(
+        "처음 결제한 유저 수",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+        later=[Path("ontop", lambda *_: counts)],
+        check=True,
+    )
+    assert (kept.status, kept.engine, kept.refusal.code) == (
+        "not_answerable",
+        "ontop",
+        "review.condition_missing",
+    )
+
+
+def test_an_extra_condition_is_refused_only_when_it_is_surely_no_rule_the_answer_applied():
+    from knoria_core.query.answer import refused_by_doubt
+    from knoria_core.query.path import Fallthrough
+    from knoria_core.query.read import Read, ReadRule
+
+    def extra(column: str) -> Fallthrough:
+        return Fallthrough(engine="queryspec", kind="doubted", reason="테스트 제외 조건",
+                           difference="condition_extra", column=column)  # fmt: skip
+
+    def read(*rules: ReadRule) -> Read:
+        return Read(knowledge_version=1, tables=[], rules=list(rules))
+
+    test_rows = ReadRule(how="excluded", table="dw.sales", column="test_yn", value="Y")
+    banned = ReadRule(how="inherited", table="dw.users", column="banned_yn", value="Y")
+    # A rule the answer applied, however much of its name the doubt writes: served.
+    for column in ("dw.sales.test_yn", "sales.test_yn", '"dw"."sales"."TEST_YN"', "test_yn"):
+        assert refused_by_doubt(extra(column), read(test_rows, banned)) is None, column
+    # Surely none of its rules: refused.
+    refusal = refused_by_doubt(extra("dw.sales.channel"), read(test_rows, banned))
+    assert refusal is not None and refusal.code == "review.condition_extra"
+    assert refused_by_doubt(extra("dw.sales.channel"), read()) is not None
+    # What the gate cannot tell from a rule is served with its doubt: no column named, a
+    # hidden rule, SQL that says nothing of its rules.
+    assert refused_by_doubt(extra(""), read(test_rows)) is None
+    assert refused_by_doubt(extra("dw.sales.channel"), read(ReadRule(how="hidden"))) is None
+    unsaid = Read(knowledge_version=1, tables=[], rules=None)
+    assert refused_by_doubt(extra("dw.sales.channel"), unsaid) is None
+    assert refused_by_doubt(extra("dw.sales.channel"), None) is None
+    # A missing condition or another figure needs no column; a period is never refused.
+    for kind, refused in (("condition_missing", True), ("figure", True), ("period", False)):
+        doubt = extra("").model_copy(update={"difference": kind})
+        assert (refused_by_doubt(doubt, None) is not None) is refused, kind
+    assert refused_by_doubt(None, None) is None
 
 
 def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kept():
