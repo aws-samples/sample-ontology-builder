@@ -1078,6 +1078,11 @@ class Presence:
         other = rows_in.table
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
+        ranged = rows_in.start_days is not None or rows_in.end_days is not None
+        if counted == other == subject and not rows_in.date and not ranged:
+            # D8: every counted row is a row of its own table: with no date to read the
+            # other rows by, whether it has one asks nothing.
+            raise Undefined("rows_in.tie", f"{counted}: its own rows, no date")
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
         for c in rows_in.filters:
@@ -1141,6 +1146,8 @@ class Presence:
         data = self.data
         if counted == other:
             mine = {j.parent_table for j in data.parents(counted)}
+            if not mine and self._own_key(counted) is not None:
+                return counted  # D8: its subject is itself, its key less its day
             if len(mine) != 1:
                 raise uncovered("rows_in.subject", f"{counted}: {sorted(mine)}")
             return next(iter(mine))
@@ -1189,10 +1196,20 @@ class Presence:
                 found.add(m.column)
         return found
 
+    def _own_key(self, table_id: str) -> str | None:
+        """A table's own subject: its verified key less its dated partition key, when one
+        column is left (a daily snapshot keyed by its day and its member)."""
+        t = self.data.table(table_id)
+        left = [k for k in t.key_columns if k not in t.temporal_partition_keys]
+        return left[0] if t.key_verified and len(left) == 1 else None
+
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
         data = self.data
         if table_id == subject:
             joins = [j for j in data.joins if j.parent_table == subject]
+            own = self._own_key(table_id)
+            if not joins and own is not None:
+                return lambda r: (r.get(own),)
             if not joins:
                 raise uncovered("rows_in.tie", subject)
             columns = [p for _, p in joins[0].pairs]

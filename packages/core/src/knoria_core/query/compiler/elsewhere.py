@@ -41,6 +41,7 @@ from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Period, RowsIn
+from knoria_core.query.subjects import own_rows_ask_nothing
 from knoria_core.sqltree import all_of, fragment, number, select, string, subquery
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
@@ -98,6 +99,12 @@ def join_elsewhere(
     tied = tie_or_refuse(
         snapshot, rows.base.id, other.id, elsewhere.subject, counted, "행이 있는지 볼"
     )
+    dated = (
+        bool(elsewhere.date) or elsewhere.start_days is not None or elsewhere.end_days is not None
+    )
+    if own_rows_ask_nothing(rows.base.id, other.id, tied.entity, dated):
+        # Refused so by both compilers (subjects.own_rows_ask_nothing): the plan's words.
+        raise CompileError("rows_in.tie", table=other.id, subject=tied.entity)
     child = tied.other
     alias = rows.names("h")
     # The other table's rows as that table counts them: its rules, its partitions.

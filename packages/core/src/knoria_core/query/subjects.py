@@ -77,6 +77,21 @@ class Tie(NamedTuple):
     entity: str
 
 
+def own_key(table: TableKnowledge) -> str | None:
+    """A table's own subject when it has no parent to be counted by: its verified key less
+    its dated partition key, when one column is left (a daily snapshot of members keyed by
+    its day and its member). None: no such key."""
+    left = [k for k in table.key_columns if k not in table.temporal_partition_keys]
+    return left[0] if table.key_verified and len(left) == 1 else None
+
+
+def own_rows_ask_nothing(counted: str, other: str, subject: str, dated: bool) -> bool:
+    """Rows in the counted table itself, of its own subject, with no date to read them by:
+    every counted row is one of them, so whether it has any asks nothing (D8). Dated, it
+    asks the subject's rows of a later period: a retention, answered."""
+    return counted == other == subject and not dated
+
+
 def tie(
     snapshot: KnowledgeSnapshot,
     base_id: str,
