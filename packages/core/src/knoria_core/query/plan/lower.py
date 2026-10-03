@@ -832,6 +832,8 @@ LOOKBACK_ONLY = ("lb0", "lb1", "lb2", "lbn")
 # Last, when groups are compared: how many had a compared figure of no value known.
 COMPARED_UNKNOWN = "cmpu"
 HAD = "had"
+# The rows' first bucket, read by a Trim of the buckets laid before them.
+ROWS_FIRST = "rows_first"
 
 
 def covered_name(figure: str) -> str:
@@ -890,13 +892,7 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
     if isinstance(node, Window):
         return _window(ctx, node)
     if isinstance(node, Trim):
-        below = _relation(ctx, node.input)
-        axis = spine_of(node).axis
-        kept = exp.or_(
-            exp.GTE(this=col(None, axis), expression=_day_literal(node.start)),
-            exp.Is(this=col(None, axis), expression=exp.Null()),
-        )
-        return _where(ctx, below, kept)
+        return _trim(ctx, node)
     if isinstance(node, Derive):
         return _derive(ctx, node)
     if isinstance(node, Rank):
@@ -973,6 +969,24 @@ def _rows_on_calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> _Rel:
     return _Rel(query, (*rows.columns, HAD))
 
 
+def _trim(ctx: _Lowering, node: Trim) -> _Rel:
+    """The calendar from the question's first bucket, or from the rows' first (carried by
+    the calendar, ROWS_FIRST) where the buckets before were laid for windows only."""
+    below = _relation(ctx, node.input)
+    axis = spine_of(node).axis
+    start = col(None, ROWS_FIRST) if node.start is None else _day_literal(node.start)
+    kept = exp.or_(
+        exp.GTE(this=col(None, axis), expression=start),
+        exp.Is(this=col(None, axis), expression=exp.Null()),
+    )
+    trimmed = _where(ctx, below, kept)
+    if node.start is not None:
+        return trimmed
+    columns = tuple(c for c in trimmed.columns if c != ROWS_FIRST)
+    _, source = _over(ctx, trimmed)
+    return _Rel(exp.Select(expressions=_named(columns)).from_(source), columns)
+
+
 def _asked(ctx: _Lowering, spine: TimeSpine, below: _Rel) -> _Rel:
     """Over a lookback, the groups the question's buckets hold (`asked`), and the first
     three the buckets read back alone hold, by name, and how many those are
@@ -1047,6 +1061,14 @@ def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple
         ]
         below = _extended(ctx, below, whole)
         low, high = col(r, "lo"), col(r, "hi")
+        if spine.back_from_rows:
+            # The buckets before the rows' first, which a window reads back (cut by Trim).
+            low = fragment(
+                "date_add(:g, :n, :d)",
+                g=string(spine.grain),
+                n=number(-spine.back_from_rows),
+                d=low,
+            )
     first = exp.Window(
         this=exp.RowNumber(),
         partition_by=_named(spine.groups),
@@ -1082,6 +1104,10 @@ def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple
         ),
         *(aliased(exp.Max(this=col(r, c)), c) for c in carried),
     ]
+    first_bucket: tuple[str, ...] = ()
+    if spine.start is None and spine.back_from_rows:
+        items.append(aliased(exp.Max(this=col(r, "lo")), ROWS_FIRST))
+        first_bucket = (ROWS_FIRST,)
     unnest = fragment(f"SELECT 1 FROM UNNEST(:a) AS {unnested}(d)", a=calendar).args["from_"].this
     query = (
         exp.Select(expressions=items)
@@ -1089,8 +1115,8 @@ def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple
         .join(unnest, join_type="CROSS")
         .group_by(*(number(p) for p in range(1, len(spine.groups) + 2)))
     )
-    columns = (axis, *spine.groups, *figures, HAD, *carried)
-    return _Rel(query, columns), carried
+    columns = (axis, *spine.groups, *figures, HAD, *carried, *first_bucket)
+    return _Rel(query, columns), (*carried, *first_bucket)
 
 
 def _taken(ctx: _Lowering, grain: str, coverage: Coverage) -> exp.Query:
@@ -1142,7 +1168,7 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
                 raise PlanBug("bug.node", node="TimeSpine", detail=f"{c} is no key and no figure")
             items.append(aliased(col(a, c), c))
             continue
-        covered = _covered(found, col(a, axis), taken, spine.grain)
+        covered = _covered_from(spine, found, col(a, axis), taken, a)
         empty: exp.Expr = exp.Null()
         if found.adds:
             empty = (
@@ -1156,7 +1182,7 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
     flags = [
         aliased(
             number(1)
-            if (covered := _covered(f, col(a, axis), taken, spine.grain)) is None
+            if (covered := _covered_from(spine, f, col(a, axis), taken, a)) is None
             else exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0)),
             covered_name(f.name),
         )
@@ -1389,6 +1415,18 @@ def _funnel(ctx: _Lowering, funnel: Funnel) -> _Rel:
         col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")
     ).from_(subquery(counts, ctx.names("c")))
     return _Rel(query, ("i", "label", "n", "share"), tuple(ctes))
+
+
+def _covered_from(
+    spine: TimeSpine, f: SpineFigure, bucket_day: exp.Expr, taken: dict[str, str], a: str
+) -> exp.Expr | None:
+    """`_covered` on the calendar; a figure whose data's first day is not known does not
+    cover the buckets laid before the rows (back_from_rows): before them is not known."""
+    covered = _covered(f, bucket_day, taken, spine.grain)
+    if not spine.back_from_rows or f.coverage.since is not None or f.coverage.taken is not None:
+        return covered
+    from_rows = exp.GTE(this=bucket_day.copy(), expression=col(a, ROWS_FIRST))
+    return from_rows if covered is None else exp.and_(covered, from_rows)
 
 
 def _covered(

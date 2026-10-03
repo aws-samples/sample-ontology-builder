@@ -76,13 +76,16 @@ class Covered:
         counted: bool = False,
         before: date | None = None,
         beside: frozenset[str] = frozenset(),
+        from_rows: exp.Expression | None = None,
     ) -> None:
         """`counted`: the periods each snapshot was taken in are counted in the query and
         said from its rows (result.Taken), not said beforehand as a snapshot's. `before`:
         the periods from that day to the question's first are read back in full, as the
         question asked of each; the question's own periods are read within its period.
         `beside`: the tables whose figures share the calendar (with no period, a table's
-        first day bounds its periods where another may start before it)."""
+        first day bounds its periods where another may start before it). `from_rows`: the
+        rows' first period, where periods were laid before it to be read back: a table of
+        no first day measured covers none before it."""
         self.snapshot = snapshot
         self.counted = counted
         self.names = names
@@ -90,6 +93,7 @@ class Covered:
         self.period = period
         self.before = before
         self.beside = beside
+        self.from_rows = from_rows
         # Table -> the alias of the periods it was taken in, joined on `bucket`.
         self.taken: dict[str, str] = {}
         self.joins: list[tuple[exp.Expression, exp.Expression]] = []
@@ -129,7 +133,9 @@ class Covered:
             beside = [self.snapshot.table(t) for t in sorted(self.beside - {table_id})]
             first = covered_from(table, beside)
             if first is None:
-                return None
+                if self.from_rows is None:
+                    return None
+                return exp.GTE(this=bucket.copy(), expression=self.from_rows.copy())
             said = note(
                 "empty.before_earliest",
                 table=table_label(self.snapshot, table_id),

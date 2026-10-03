@@ -791,7 +791,7 @@ def describe(node: Part) -> dict[str, Any]:
             ]
         )
     elif isinstance(node, Trim):
-        out.update(start=str(node.start))
+        out.update(start=str(node.start) if node.start else "the rows' first")
     elif isinstance(node, Derive):
         out.update(
             figures=[
