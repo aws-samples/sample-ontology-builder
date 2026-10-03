@@ -61,3 +61,24 @@ def test_a_group_of_several_of_a_snapshot_s_days_still_does_not_add_its_subjects
     """The definition tightened toward H4, not toward the compilers: a week holds a subject
     of each of its days, and neither compiler nor the interpreter adds it."""
     assert _both(_summed("week")) == ["refused_both", "refused_both"]
+
+
+def test_a_day_by_day_sum_across_tables_reads_each_figure_on_its_own_part():
+    """The check pass read every figure on the drill-across's first part (the payments'),
+    found no day of the snapshot there and called the plan a bug while the refusal, on the
+    snapshot's own part, planned it (oracle seed 8065, 2026-10-04): one reading, per part."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="o.pay", aggregation="count", label="결제"),
+            Measure(table="o.daily", aggregation="count_distinct", column="player_id", label="a"),
+            Measure(label="합", derive=Derived(op="sum", of=1, other=0)),
+        ],
+        dimensions=[Dimension(table="o.daily", column="base_dt", label="t", time_grain="day")],
+        period=JULY,
+    )
+    assert _both(spec) == ["match", "match"]
+    weekly = spec.model_copy(
+        update={"dimensions": [spec.dimensions[0].model_copy(update={"time_grain": "week"})]}
+    )
+    assert _both(weekly) == ["refused_both", "refused_both"]
