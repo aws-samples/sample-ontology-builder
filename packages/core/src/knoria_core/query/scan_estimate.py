@@ -26,6 +26,11 @@ from knoria_core.knowledge.days import day_of, earliest_day, newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.sqltree import DIALECT
 
+# The bytes a question's query may scan: the answer path refuses a query whose estimate is
+# surely more before it runs, and Athena stops one scanning more while it runs
+# (knoria_api.settings.question_scan_limit_bytes, the same default).
+QUESTION_SCAN_BUDGET_BYTES = 20 * 1024**3
+
 
 @dataclass(frozen=True)
 class TableRead:

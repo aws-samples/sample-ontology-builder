@@ -27,7 +27,6 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
-from knoria_core.query.plan.cost import QUESTION_SCAN_BUDGET_BYTES
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
@@ -41,7 +40,7 @@ from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.relative_days import resolved, stated_for_relative
 from knoria_core.query.review import read_of, review
-from knoria_core.query.scan_estimate import Estimate, estimate, fits
+from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec

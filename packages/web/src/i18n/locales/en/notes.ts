@@ -194,8 +194,6 @@ export default {
     all_partitions:
       'The period of {{table}} is counted by {{column}}, so its partitions ({{key}}) were all read, not pruned.',
     no_newest: 'The newest partition of {{table}} is unknown, so every partition was read.',
-    unsized:
-      'The size or the partitions to read of {{tables}} are unknown, so what it reads was not estimated beforehand (the scan limit still stops it while it runs).',
     lag: '{{table}}: {{column}} was measured {{low}} to {{high}} days from its partition ({{key}}) over the recent partitions ({{first}}–{{last}}, {{rows}} rows), so partitions {{start}}–{{end}} were read. Rows arriving later than that may be missed; the lag is measured again at every analysis.',
     lag_unmeasured:
       '{{table}}: how far {{column}} is from its partition ({{key}}) was not measured, so partitions {{start}}–{{end}}, the period itself, were read. Rows whose partition day differs from {{column}} may be missed.',

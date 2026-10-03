@@ -162,10 +162,3 @@ C	lower	_with_gaps	alias = q.names("g")	alias = q.names(None)	alias prefix: Name
 C	lower	lower	alias = ctx.names("s")	alias = ctx.names("S")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower	lower	alias = ctx.names("s")	alias = ctx.names("XXsXX")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower	lower	alias = ctx.names("s")	alias = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-V	cost	_grain	value = dict(table.latest).get(table.partition_keys[0], "") if table.partition_keys else ""	value = dict(table.latest).get(table.partition_keys[0], "XXXX") if table.partition_keys else ""	a default of no digits reads as a day, as the empty one does
-V	cost	_grain	value = dict(table.latest).get(table.partition_keys[0], "") if table.partition_keys else ""	value = dict(table.latest).get(table.partition_keys[0], "") if table.partition_keys else "XXXX"	no partition key: a value of no digits reads as a day, as the empty one does
-V	cost	_grain	return {8: "day", 6: "month", 4: "year"}.get(len(digits), "day")	return {9: "day", 6: "month", 4: "year"}.get(len(digits), "day")	eight digits read as a day by the default too
-V	cost	_partitions	return None, False	return None, True	a read of every partition has no count, so no bytes follow the period either way
-V	cost	check_i15	fits = math.floor((budget - fixed) / per_day) if budget > fixed else 0	fits = math.floor((budget - fixed) / per_day) if (budget > fixed) or True else 0	at or under the fixed reads the floor is 0 or below, which no day fits either
-V	cost	check_i15	fits = math.floor((budget - fixed) / per_day) if budget > fixed else 0	fits = math.floor((budget - fixed) / per_day) if budget >= fixed else 0	a budget equal to the fixed reads fits 0 days either way
-V	cost	check_i15	if 1 <= fits < days:	if 1 <= fits <= days:	over the budget, the days that fit are fewer than the period's: fits never equals days
