@@ -192,7 +192,7 @@ def across_query(
     and limited; otherwise left for a comparison around it to do."""
     tables = list(dict.fromkeys(t for t, _ in keys))
     if len({snapshot.table(t).source_id for t in tables}) > 1:
-        raise CompileError("서로 다른 소스의 테이블은 한 질문에서 함께 계산하지 않습니다.")
+        raise CompileError("across.sources", tables=", ".join(tables))
     notes: list[Note] = []
 
     # Each measure goes to its part; a ratio across parts is split into its two sides.
@@ -241,8 +241,10 @@ def across_query(
                 )
             if found is None:
                 raise CompileError(
-                    f"{table_label(snapshot, part)}의 수치를 {dimension.label}(으)로 나눌 방법이 "
-                    "없습니다: 이어지는 조인도, 같은 값을 가진 컬럼도 없습니다."
+                    "across.unreachable",
+                    table=part,
+                    table_label=table_label(snapshot, part),
+                    what=dimension.label,
                 )
             dimensions.append(dimension.model_copy(update={"table": found[0], "column": found[1]}))
         filters: list[Condition] = []
@@ -250,8 +252,10 @@ def across_query(
             found = _read_as(snapshot, part, c.table, c.column, notes)
             if found is None:
                 raise CompileError(
-                    f"{column_label(snapshot, c.table, c.column)} 조건을 "
-                    f"{table_label(snapshot, part)}에 걸 방법이 없습니다."
+                    "across.unreachable",
+                    table=part,
+                    table_label=table_label(snapshot, part),
+                    what=f"{c.table}.{c.column}",
                 )
             filters.append(c.model_copy(update={"table": found[0], "column": found[1]}))
         # A period relative to each row (within 90 days of signup) bounds every figure the
@@ -260,10 +264,11 @@ def across_query(
         for w in spec.windows:
             if not reaches(snapshot, part, w.column.table):
                 raise CompileError(
-                    f"질문의 창({column_label(snapshot, w.column.table, w.column.column)})은 "
-                    f"모든 수치에 걸리는데 {table_label(snapshot, part)}의 행은 그 날짜에 "
-                    "닿지 않습니다. 창은 그 날짜를 가진 측정값의 window에 적고, 창 없이 셀 "
-                    "수치(전체 대상 수 같은)는 그대로 두세요."
+                    "window.unreachable",
+                    table=part,
+                    table_label=table_label(snapshot, part),
+                    column=f"{w.column.table}.{w.column.column}",
+                    column_label=column_label(snapshot, w.column.table, w.column.column),
                 )
         windows = spec.windows
         side = spec.model_copy(

@@ -10,6 +10,7 @@ import pytest
 from sqlglot import exp
 
 from knoria_core.knowledge.model import Filter as MetricFilter
+from knoria_core.query import refusals as refusal_table
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
@@ -28,7 +29,7 @@ from knoria_core.query.plan.check import (
     project_of,
 )
 from knoria_core.query.plan.derived import plan_derived
-from knoria_core.query.plan.errors import CODES, PlanBug, PlanRefusal, ResolveError, Unsupported
+from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.lower import lower
 from knoria_core.query.plan.nodes import (
     Aggregate,
@@ -623,10 +624,16 @@ def _measured_lag(knowledge):
     )
 
 
+# Each refusal code's first spec below, with its knowledge and options: test_refusals
+# reads a shared code's plan side from here, the same spec phase 1 is held to.
+MADE_BY: dict[str, tuple] = {}
+
+
 def _refusal(spec, knowledge=SHOP, **options):
     try:
         compile_plan(knowledge, spec, today_is=T, **options)
     except PlanRefusal as error:
+        MADE_BY.setdefault(error.code, (knowledge, spec, options))
         return error.code
     raise AssertionError("compiled")
 
@@ -654,11 +661,12 @@ def _bugs() -> set[str]:
     }
 
 
-def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
+def plan_refusals() -> set[str]:
+    """Every refusal code of the plan, each made by a spec (MADE_BY: the first of each)."""
     orders = "dw.orders"
     spec = lambda **f: QuerySpec(answerable=True, **f)  # noqa: E731
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
-    made = {
+    return {
         _refusal(QuerySpec(answerable=False, reason="모름")),
         # A relative period whose days were not found yet (relative_days.resolved).
         _refusal(
@@ -925,9 +933,14 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         # A join aligned by date whose days are not written alike (test_join_days.py).
         _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
     }
-    refusals = {c for c in CODES if not c.startswith("bug.")}
+
+
+def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
+    made = plan_refusals()
+    # The plan's block (query/refusals.PLAN); phase 1's and the shared: test_refusals.
+    refusals = {c for c in refusal_table.PLAN if not c.startswith("bug.")}
     assert made == refusals, (refusals - made, made - refusals)
-    assert _bugs() == {c for c in CODES if c.startswith("bug.")} - {"bug.date_form"}
+    assert _bugs() == {c for c in refusal_table.PLAN if c.startswith("bug.")} - {"bug.date_form"}
     # bug.date_form: lower's own guard, behind I9 (a text date of no form never reaches it).
     bound, _ = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     from knoria_core.query.plan.lower import as_day
