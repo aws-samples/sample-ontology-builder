@@ -1849,6 +1849,15 @@ export interface components {
              * @default []
              */
             values: string[];
+            /**
+             * Value Dynamics
+             * @default {}
+             */
+            value_dynamics: {
+                [key: string]: components["schemas"]["ValueDynamics"];
+            };
+            /** Lifecycle */
+            lifecycle?: boolean | null;
         };
         /** ColumnProfile */
         ColumnProfile: {
@@ -1896,6 +1905,8 @@ export interface components {
             no_value_marker?: string | null;
             /** Declined No Value Marker */
             declined_no_value_marker?: string | null;
+            /** Lifecycle */
+            lifecycle?: boolean | null;
         };
         /** Compared */
         Compared: {
@@ -2133,6 +2144,11 @@ export interface components {
              * @description 이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지(op not in): 그 날의 묶음으로 본다. 이때 value는 비움
              */
             code_set?: string | null;
+            /**
+             * Reading
+             * @description dynamics가 sticky인 값에만, =·in일 때 반드시: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 그 밖의 값에는 비움
+             */
+            reading?: ("entries" | "holders") | null;
         };
         /** Conversation */
         Conversation: {
@@ -3182,6 +3198,11 @@ export interface components {
              */
             metric?: string | null;
             /**
+             * Reading
+             * @description 지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움
+             */
+            reading?: ("entries" | "holders") | null;
+            /**
              * Aggregation
              * @description 지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형)
              */
@@ -3493,6 +3514,12 @@ export interface components {
              * @default
              */
             reason: string;
+            /**
+             * Kind
+             * @default movement
+             * @enum {string}
+             */
+            kind: "movement" | "dynamics";
         };
         /** Note */
         Note: {
@@ -4984,6 +5011,29 @@ export interface components {
             value: string;
             /** Count */
             count: number;
+        };
+        /**
+         * ValueDynamics
+         * @description What holding one value of a code column of a daily snapshot is, measured over its
+         *     newest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,
+         *     the share that held it the day before. `sticky`: a state held on (a churned user stays
+         *     churned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,
+         *     held the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:
+         *     too few days, or none holding it.
+         */
+        ValueDynamics: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sticky" | "transition" | "mixed" | "unknown";
+            /** Held Share */
+            held_share?: number | null;
+            /**
+             * Pairs
+             * @default 0
+             */
+            pairs: number;
         };
         /** VerifiedList */
         VerifiedList: {

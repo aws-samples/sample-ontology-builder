@@ -55,6 +55,9 @@ class ColumnUpdate(BaseModel):
     # proposal or the marker in force, which no later analysis proposes again.
     no_value_marker: str | None = None
     declined_no_value_marker: str | None = None
+    # Whether the column is a lifecycle, its states entered by events, as a person says
+    # it: the measured rule (dynamics.lifecycle) decides only where no one has.
+    lifecycle: bool | None = None
 
 
 class ExclusionSet(BaseModel):
@@ -450,6 +453,7 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     "label": change.label,
                     "description": change.description,
                     "synonyms": change.synonyms,
+                    "lifecycle": change.lifecycle,
                 }.items()
                 if v is not None
             }

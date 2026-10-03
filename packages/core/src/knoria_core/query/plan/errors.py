@@ -28,6 +28,34 @@ _KO = {
         "세므로 규칙 아래에서는 늘 0입니다. 이 행을 세려면 지식에서 규칙의 적용 범위를 고쳐야 "
         "합니다."
     ),
+    # A condition on a value held on day after day (query/sticky.py).
+    "condition.sticky_reading": (
+        "{column}의 {values}은(는) 한 번 그 값이 되면 다음 날에도 유지되는 상태입니다. "
+        "조건의 reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 "
+        "holders(그날 그 값인 대상). 질문이 사건(이탈한, 가입한)을 묻는지 상태(~상태인, 기준, "
+        "보유)를 묻는지로 정합니다."
+    ),
+    "condition.reading_unneeded": (
+        "{column}의 조건에는 reading({reading})을 쓰지 않습니다: 그날그날 바뀌는 값이거나 "
+        "유지되는 상태가 아닌 값입니다. reading을 비우세요."
+    ),
+    "condition.entries_mixed": (
+        "{column}의 entries는 유지되는 상태인 값({values})에만 씁니다. 그 밖의 값은 조건을 "
+        "나눠 적으세요."
+    ),
+    "measure.sticky_reading": (
+        "{measure}의 지표는 한 번 그 값이 되면 이어지는 상태({values})를 셉니다. 측정값의 "
+        "reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 "
+        "그 값인 대상). 질문이 사건(이탈한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다."
+    ),
+    "measure.reading_unneeded": (
+        "{measure}에는 reading({reading})을 쓰지 않습니다: 그 지표는 이어지는 상태를 세지 "
+        "않습니다. reading을 비우세요."
+    ),
+    "condition.entries_where": (
+        "{column}의 entries(그날 새로 그 값이 된 대상)는 질문이나 측정값의 조건에서, 세는 "
+        "테이블의 자기 컬럼에만 씁니다."
+    ),
     "measure.incomplete": "{measure}: 지표도, 테이블과 집계 방법도 없습니다.",
     "measure.needs_column": "{measure}: {aggregation}에는 컬럼이 필요합니다.",
     "measure.not_number": (
