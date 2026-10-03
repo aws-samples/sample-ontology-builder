@@ -967,6 +967,15 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
         table="over", aggregation=agg, column=None if agg == "count" else "m0", label="다시"
     )
     spec: dict[str, Any] = {"over": inner, "measures": [outer]}
+    if c.chance(0.3):
+        # A share of the inner rows: those whose figure is at least k, over all of them
+        # (a ratio of two outer counts, the repeat buyers' shape).
+        at_least = Condition(table="over", column="m0", op=">=", value=c.pick(["1", "2", "3"]))
+        spec["measures"] = [
+            Measure(table="over", aggregation="count", label="k 이상", filters=[at_least]),
+            Measure(table="over", aggregation="count", label="전체"),
+            Measure(label="비율", derive=Derived(op="ratio", of=0, other=1)),
+        ]
     if len(dims) > 1 and c.chance(0.6):
         spec["dimensions"] = [Dimension(table="over", column="d1", label="플랫폼")]
     if c.chance(0.3):

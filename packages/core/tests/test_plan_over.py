@@ -5,6 +5,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.nodes import InnerRows, walk
 from knoria_core.query.spec import Condition, Dimension, InnerQuery, Measure, Period, QuerySpec
@@ -121,3 +123,34 @@ def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar(
     phase1 = compile_spec(PAYING, spec)
     got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
     assert sorted(got) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]
+
+
+def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_the_definition():
+    """over step 1 (b1, 2026-10-03; the repeat buyers' shape, 15 stored specs): the share
+    of the inner rows whose figure is at least k was plan.unplanned while phase 1 answered.
+    A figure of two outer ones in a group is planned as a table's (D20), with the
+    interpreter's own definition beside it; one read along time stays unplanned."""
+    from oracle.engine import differ
+    from oracle.generator import RandomChooser, over_example
+
+    from knoria_core.query.plan import PlanRefusal
+    from knoria_core.query.plan.shadow import shapes_of
+    from knoria_core.query.spec import Derived
+
+    ex = over_example(RandomChooser(8))
+    assert any(m.derive for m in ex.spec.measures) and ex.spec.dimensions
+    for compiler in ("phase1", "plan"):
+        assert differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler).kind == "match"
+    planned = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27))
+    assert shapes_of(planned) == {"derived", "over"}
+    along = ex.spec.model_copy(
+        update={
+            "measures": [
+                *ex.spec.measures[:2],
+                Measure(label="직전", derive=Derived(op="previous", of=0)),
+            ]
+        }
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(ex.world.snapshot, along, today_is=date(2026, 9, 27))
+    assert refused.value.code == "plan.unplanned"

@@ -88,6 +88,9 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("over", "measure.first"): (TYPES, ("inner",)),
     ("over", "measure.last"): (TYPES, ("inner",)),
     ("over", "measure.by"): (ORDERED, ("order",)),
+    # A figure made of the outer ones over an inner query (79, 2026-10-03: a share of the
+    # inner rows, plan.unplanned until then while phase 1 answered).
+    ("over", "derive.ratio"): (NUMBER, ("outer",)),
 }
 
 
@@ -192,6 +195,8 @@ def _fields(
     conditions: list[Condition] = list(getattr(spec, "filters", []))
     for m in measures:
         if m.derive is not None:
+            if getattr(spec, "over", None) is not None:
+                yield f"derive.{m.derive.op}", "number", where
             continue
         agg, table, column = m.aggregation, m.table, m.column
         if m.metric:
