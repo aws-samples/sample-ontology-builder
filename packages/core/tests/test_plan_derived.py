@@ -594,3 +594,19 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(PAYING, other, today_is=T)
     assert refused.value.code == "derive.fields"
+
+
+def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days():
+    """derived step 1 (2026-10-03, a daily figure of July on data to 07-29): the two days
+    after the newest were counted as days no snapshot was taken, beside the note that the
+    data ends there; and phase 1 said neither. Both compilers: said once, as the cover."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec([members], [by_day], period=Period(start=date(2026, 3, 2), end=date(2026, 3, 7)))
+    taken = {"x.taken": [(f"2026-03-0{d}", "p1") for d in (2, 3, 4, 5)]}
+    _, said = answer(asked, taken)
+    plan = compiled(asked)
+    assert said == [] and "empty.after_newest" in [n.code for n in plan.notes]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert phase1_said == [] and "empty.after_newest" in [n.code for n in phase1.notes]
