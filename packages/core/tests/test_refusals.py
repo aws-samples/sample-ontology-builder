@@ -324,3 +324,69 @@ def test_each_shared_code_is_made_by_both(code):
     if code in PHASE1_OF_SHARED:
         knowledge, spec = PHASE1_OF_SHARED[code]
     assert _phase1_code(knowledge, spec) == code
+
+
+def _answered(spec: QuerySpec, *, run_sql=None, later=()):
+    from knoria_core.query.answer import answer
+    from knoria_core.query.engines import ReplayEngine
+
+    def never(*_):
+        raise AssertionError("a refused spec ran")
+
+    return answer(
+        "질문",
+        SHOP,
+        client=None,
+        model_id="m",
+        run_sql=run_sql or never,
+        today=TODAY,
+        engine=ReplayEngine(spec),
+        later=list(later),
+    )
+
+
+def test_an_answer_a_compiler_refused_carries_the_code_and_its_values():
+    _, ratio = PHASE1_MADE["measure.ratio_metrics"]
+    found = _answered(ratio)
+    assert found.refusal is not None and found.refusal.code == "measure.ratio_metrics"
+    assert found.message == str(CompileError("measure.ratio_metrics"))
+    _, unknown = PHASE1_OF_SHARED["column.unknown"]
+    found = _answered(unknown)
+    assert found.refusal is not None
+    assert (found.refusal.code, found.refusal.params) == (
+        "column.unknown",
+        {"table": ORDERS, "column": "nope"},
+    )
+
+
+def test_the_plan_s_refusal_of_a_routed_spec_is_carried_alike(monkeypatch):
+    from knoria_core.query import plan as plan_compiler
+    from knoria_core.query.plan import Unsupported
+
+    def refused(*_, **__):
+        raise Unsupported("plan.unplanned", field="over")
+
+    monkeypatch.setattr(plan_compiler, "compile_plan", refused)
+    found = _answered(PER_DAY)
+    assert found.refusal is not None
+    assert (found.refusal.code, found.refusal.params) == ("plan.unplanned", {"field": "over"})
+
+
+def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
+    from knoria_core.analysis.athena import QueryFailed
+    from knoria_core.query.path import Path as LaterPath
+    from knoria_core.query.path import PathAnswer
+
+    def failing(*_):
+        raise QueryFailed("boom")
+
+    # It compiled and failed to run: no compiler refused it.
+    assert _answered(_asked(measures=[_amount()]), run_sql=failing).refusal is None
+    # Refused, then a later path answered: the answer is that path's.
+    _, ratio = PHASE1_MADE["measure.ratio_metrics"]
+    later = LaterPath(
+        "direct",
+        lambda q, s: PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]]),
+    )
+    found = _answered(ratio, later=[later])
+    assert found.status == "answered" and found.refusal is None

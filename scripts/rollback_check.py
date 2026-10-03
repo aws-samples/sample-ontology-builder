@@ -385,7 +385,7 @@ def _snapshot() -> Any:
 
 def _answer(notes: list[Any]) -> Any:
     from knoria_core.knowledge.model import TermRef
-    from knoria_core.query.answer import Answer
+    from knoria_core.query.answer import Answer, Refusal
     from knoria_core.query.path import Fallthrough
     from knoria_core.query.read import (
         Read,
@@ -449,6 +449,8 @@ def _answer(notes: list[Any]) -> Any:
         tokens={"input": 100, "output": 10},
         scanned_bytes=1024,
         fallthrough=[Fallthrough(engine="ontop", kind="not_answerable", reason="매핑에 없음")],
+        # A newer tree's field: a compiler's refusal, its code and values.
+        refusal=Refusal(code="column.unknown", params={"table": "game.users", "column": "x"}),
         # What it read (answer.read): a release before it drops it on write-back.
         read=Read(
             knowledge_version=2,
