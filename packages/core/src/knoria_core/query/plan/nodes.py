@@ -161,6 +161,8 @@ class PartitionWindow:
     start: date
     end: date
     dates: tuple[Lagged, ...]
+    # The period's last days whose rows can still arrive (knowledge.sql.late_days).
+    late: int = 0
 
 
 _Predicates = (

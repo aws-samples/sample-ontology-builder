@@ -56,10 +56,6 @@ PLAN = {
         "날짜·글자는 같은 종류의 값과 비교합니다."
     ),
     "compare.value": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
-    "cost.over_budget": (
-        "이 질문은 {tables}에서 파티션 {partitions}개, 약 {estimate}를 읽을 것으로 추정되어 "
-        "스캔 한도({budget})를 넘으므로 실행하지 않았습니다. {alternative}"
-    ),
     "date.form_unknown": "{column}의 날짜 형식을 몰라 {use}(으)로 읽을 수 없습니다.",
     "derive.fields": (
         "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
@@ -172,6 +168,8 @@ PLAN = {
         "RelativePeriod(relative='named')로 쓰세요."
     ),
     "period.relative_fields": "상대 기간 {relative}에는 {needs}을(를) 적고 {extra}은(는) 비웁니다.",
+    # A relative period not yet found on the calendar (query/relative_days.resolved).
+    "period.relative_unresolved": "상대 기간의 날짜를 아직 찾지 않았습니다.",
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
     "point.filter_table": "{table}에서 고를 행의 조건은 {table}에서 닿는 컬럼에 겁니다: {other}.",
     "point.subject": (
@@ -318,6 +316,7 @@ SHARED = frozenset(
         "period.column_unused",
         "period.key_condition",
         "period.order",
+        "period.relative_unresolved",
         "rows_in.not_yet",
         "rows_in.of",
         "rows_in.opposite",

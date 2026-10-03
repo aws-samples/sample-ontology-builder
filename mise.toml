@@ -137,6 +137,8 @@ run = [
   # refuse (pyproject [tool.mypy]).
   "uv run mypy",
   "uv run pytest -q packages/core/tests/test_plan_types.py",
+  # The web app's API types are the API's (made from its schema).
+  "uv run python scripts/api_types.py --check",
   "pnpm -r lint",
 ]
 
@@ -210,10 +212,7 @@ run = ["pnpm --filter @knoria/infra run deploy", "scripts/seed-user.sh"]
 
 [tasks.api-types]
 description = "Make the web app's API types from the API's OpenAPI schema"
-run = [
-  "uv run python scripts/api_types.py",
-  "pnpm --filter @knoria/web exec openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.gen.ts",
-]
+run = "uv run python scripts/api_types.py"
 
 [tasks.seed-user]
 description = "Create the initial login from local.env if it does not exist"

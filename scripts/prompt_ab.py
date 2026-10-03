@@ -77,12 +77,15 @@ BAD = {
     # a rise is a false split.
     "intent": ("invalid", "refused", "asked", "compile_error", "split"),
     # cumulative_dropped: a question asking a total to date answered by a query that sums
-    # over no expanding range (the total to date left out).
+    # over no expanding range (the total to date left out). firewall_refused_final: SQL the
+    # product's firewall refuses after the one rewrite an answer gets (direct.answer_directly
+    # writes it again with the refusal), what the person sees; the first SQL's refusal is a
+    # call and its time spent (info).
     "direct": (
         "invalid",
         "refused",
         "unparsed",
-        "unknown_names",
+        "firewall_refused_final",
         "newest_only",
         "cumulative_dropped",
     ),
@@ -102,8 +105,8 @@ BAD = {
     "interpret": ("invalid", "unnamed"),
 }
 INFO = {
-    "intent": ("answered", "metric_measures", "raw_measures", "derived_measures"),
-    "direct": ("answered",),
+    "intent": ("answered", "metric_measures", "raw_measures", "derived_measures", "days_written"),
+    "direct": ("answered", "firewall_refused"),
     "sparql": ("answered",),
     "review": ("doubts",),
     "interpret": ("role_changes", "issues"),
@@ -283,45 +286,31 @@ def newest_only(sql: str, partitioned: dict[str, str]) -> list[str]:
     return sorted(found)
 
 
-def unknown_names(sql: str, columns: dict[str, set[str]]) -> list[str]:
-    """Tables and columns the SQL names that the catalog (table id -> columns) does not
-    hold. Output aliases, CTEs and subqueries' own columns are the SQL's own names."""
-    tree = _parsed(sql)
-    if tree is None:
-        return []
-    known = {t.lower(): {c.lower() for c in cs} for t, cs in columns.items()}
-    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
-    said: set[str] = set()
-    aliases: dict[str, set[str]] = {}
-    for table in tree.find_all(exp.Table):
-        if not table.name:
-            continue
-        if not table.db:
-            if table.name.lower() not in ctes:
-                said.add(f"table {table.name.lower()}")
-            continue
-        table_id = f"{table.db}.{table.name}".lower()
-        if table_id not in known:
-            said.add(f"table {table_id}")
-            continue
-        aliases.setdefault(table.alias_or_name.lower(), set()).add(table_id)
-    own = {a.alias.lower() for a in tree.find_all(exp.Alias)}
-    own |= {c.name.lower() for a in tree.find_all(exp.TableAlias) for c in a.columns}
-    own |= {p.name.lower() for f in tree.find_all(exp.Lambda) for p in f.expressions}
-    anywhere = set().union(*known.values()) if known else set()
-    for column in tree.find_all(exp.Column):
-        if isinstance(column.this, exp.Star):
-            continue
-        name = column.name.lower()
-        qualifier = column.table.lower()
-        if qualifier:
-            tables = aliases.get(qualifier)
-            if tables and not any(name in known[t] for t in tables):
-                said.add(f"column {sorted(tables)[0]}.{name}")
-            continue
-        if name not in anywhere and name not in own:
-            said.add(f"column {name}")
-    return sorted(said)
+def firewall_refusal(sql: str, snapshot: Any) -> str:
+    """Why the product would not run the SQL, "" when it would: the read-only check and the
+    firewall (query/firewall.guard_sql) over its first known table's source, as
+    direct.answer_directly and the question's runner check every SQL a model writes (a
+    person's scope and the rules hidden from them aside: everything is in scope here). One
+    resolution of names, the product's: an alias is its own query level's."""
+    from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+    from knoria_core.query.firewall import Refused, guard_sql, source_columns
+
+    known = {f"{t.database}.{t.name}": t for t in snapshot.tables}
+    try:
+        tables = read_only_tables(sql)
+        base = next(known[t] for t in sorted(tables) if t in known)
+        guard_sql(sql, source_columns(snapshot, base.source_id))
+    except (NotReadOnly, StopIteration) as error:
+        return f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
+    except Refused as error:
+        return str(error)
+    return ""
+
+
+# What direct.answer_directly tells the model of SQL that did not run, before it writes it
+# again (test_prompt_ab holds the two to one text).
+def run_failed(error: str) -> str:
+    return f"실행 실패: {error}"
 
 
 def tables_read(sql: str) -> list[str]:
@@ -766,6 +755,24 @@ def request(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
     return recorder.calls[0]
 
 
+def rewrite_request(case: dict[str, Any], inputs: Inputs, sql: str, refusal: str) -> dict[str, Any]:
+    """The request direct.answer_directly sends after the SQL it wrote did not run: the same
+    question, with that SQL and why, to write again once."""
+    from knoria_core.query import direct
+
+    recorder = Recorder()
+    with contextlib.suppress(Exception):
+        direct.write_sql(
+            case["question"],
+            inputs.snapshot,
+            recorder,
+            "prompt-ab",
+            inputs.today,
+            failed=(sql, run_failed(refusal)),
+        )
+    return recorder.calls[0]
+
+
 def requests(inputs: Inputs, paths: tuple[str, ...] | list[str]) -> dict[str, list[dict[str, Any]]]:
     return {p: [request(p, c, inputs) for c in inputs.cases(p)] for p in paths}
 
@@ -836,6 +843,17 @@ def _read_intent(
             return spec
 
     try:
+        from knoria_core.query.relative_days import resolved, stated_for_relative
+    except ImportError:  # a base from before relative periods were found by code
+        resolved = stated_for_relative = None  # type: ignore[assignment]
+
+    if stated_for_relative is not None and stated_for_relative(case["question"], spec):
+        # Days the model wrote for a period the question says relative to now: the answer
+        # path reads it once more (relative_days).
+        out["days_written"] = 1
+    try:
+        if resolved is not None:
+            spec, _ = resolved(inputs.snapshot, spec, inputs.today)
         compile_spec(inputs.snapshot, settle(inputs.snapshot, spec))
     except Exception as error:
         out["compile_error"] = 1
@@ -867,16 +885,12 @@ def _read_direct(
         return
     read = tables_read(sql)
     out["detail"]["choice"], out["detail"]["choice_tables"] = read, read
-    catalog = {
-        t["table"]: {c["name"] for c in t["columns"]}
-        for t in direct.catalog(inputs.snapshot)["tables"]
-    }
     out["cumulative_dropped"] = int(asks_to_date(case["question"]) and not expanding_sql(sql))
     pinned = newest_only(sql, _partitioned(inputs.snapshot))
-    unknown = unknown_names(sql, catalog)
+    refusal = firewall_refusal(sql, inputs.snapshot)
     out["newest_only"] = int(bool(pinned))
-    out["unknown_names"] = int(bool(unknown))
-    out["detail"] |= {"newest_only": pinned, "unknown_names": unknown}
+    out["firewall_refused"] = out["firewall_refused_final"] = int(bool(refusal))
+    out["detail"] |= {"newest_only": pinned, "firewall_refusal": refusal}
 
 
 def _read_sparql(
@@ -1045,11 +1059,36 @@ def measure(
         except Exception as error:
             out = dict.fromkeys(BAD[path] + INFO[path], 0) | {"invalid": 1}
             return head | out | {"detail": {"error": str(error)[:400]}}
-        return head | read_answer(path, case, response, inputs, model)
+        read = read_answer(path, case, response, inputs, model)
+        if path == "direct" and read["firewall_refused"]:
+            read = rewritten(case, read, client, model, inputs)
+        return head | read
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         answers = list(pool.map(one, jobs))
     return answers, budgeted.spent if budgeted is not None else None
+
+
+def rewritten(
+    case: dict[str, Any], first: dict[str, Any], client: Any, model: str, inputs: Inputs
+) -> dict[str, Any]:
+    """A direct answer the firewall refused, written again once as the product writes it:
+    firewall_refused_final is the second SQL's refusal (or that it was not written)."""
+    detail = first["detail"]
+    sent = rewrite_request(case, inputs, detail["sql"], detail["firewall_refusal"])
+    try:
+        response = client.converse(**(sent | {"modelId": model}))
+    except BudgetSpent:
+        return first | {"detail": detail | {"rewrite": "unasked"}}
+    except Exception as error:
+        return first | {"detail": detail | {"rewrite": f"failed: {str(error)[:200]}"}}
+    again = read_answer("direct", case, response, inputs, model)
+    final = int(not again["answered"] or bool(again["firewall_refused"]))
+    said = again["detail"].get("firewall_refusal") or again["detail"].get("reason", "")
+    return first | {
+        "firewall_refused_final": final,
+        "detail": detail | {"rewrite_sql": again["detail"].get("sql", ""), "rewrite": said},
+    }
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -1382,6 +1421,8 @@ def main() -> int:
                 f"prompt-ab: stopped at the cost ceiling (${args.max_usd:.2f}):"
                 f" {stopped} calls not made, no verdict"
             )
+            kept = write(partial(report, measured_runs, stopped, runs))
+            print(f"report (partial, no verdict): {kept.relative_to(ROOT)}")
             return 2
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
@@ -1420,6 +1461,22 @@ def main() -> int:
     )
     print(f"report: {written.relative_to(ROOT)}")
     return 1 if bad else 0
+
+
+def partial(
+    report: dict[str, Any], measured_runs: dict[str, Any], stopped: int, runs: int
+) -> dict[str, Any]:
+    """A run the ceiling stopped, kept for what it paid for: its answers and its spend,
+    marked partial with no verdict and no digests, so it never stands for a measurement
+    (the commit hook's warning reads digests) and its answers are read, never totalled."""
+    return {k: v for k, v in report.items() if k != "digests"} | {
+        "verdict": "partial",
+        "partial": True,
+        "unasked": stopped,
+        "runs_per_case": runs,
+        "spent": {side: measured_runs[side].get("spent") for side in measured_runs},
+        "answers": {side: measured_runs[side]["runs"] for side in measured_runs},
+    }
 
 
 def write(report: dict[str, Any]) -> Path:

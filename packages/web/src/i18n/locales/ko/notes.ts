@@ -122,6 +122,7 @@ export default {
       '요청 기간({{start}}~{{end}})에는 데이터가 없습니다. 최신 데이터는 {{newest}}까지입니다.',
     whole: '기간을 지정하지 않아 전체 기간을 읽었습니다.',
     latest: '기간을 지정하지 않아 최신 데이터({{latest}}) 기준입니다.',
+    late_rows: '{{table}}: 최근 {{n}}일은 늦게 들어오는 행이 더 있을 수 있습니다.',
     partition_lag:
       '{{table}}: 날짜가 적재된 파티션과 떨어진 만큼(측정: 기간 앞 {{before}}일, 뒤 {{after}}일) 파티션을 넓혀 읽었습니다. 측정은 최신 파티션들에서 했습니다.',
     spine_from_rows:
@@ -194,6 +195,7 @@ export default {
     this_year: '올해',
     last_year: '작년',
     last_n_days: '최근 {{n}}일',
+    last_n_months: '최근 {{n}}개월',
     named_month: '{{month}}월',
     named_day: '{{month}}월 {{day}}일',
   },
@@ -201,8 +203,6 @@ export default {
     all_partitions:
       '{{table}}은(는) 기간을 {{column}} 기준으로 세어, 파티션({{key}})으로 거르지 않고 모두 읽었습니다.',
     no_newest: '{{table}}의 최신 파티션을 몰라 모든 파티션을 읽었습니다.',
-    unsized:
-      '{{tables}}은(는) 파티션 크기나 읽을 파티션 수를 몰라, 읽을 양을 미리 재지 않고 실행합니다(실행 중 스캔 한도는 그대로 겁니다).',
     lag: '{{table}}: 최근 파티션({{first}}~{{last}}, {{rows}}행) 기준 {{column}}과(와) 파티션({{key}})의 시차 {{low}}~{{high}}일로 파티션 {{start}}~{{end}}를 읽었습니다. 그보다 늦게 도착한 행은 빠질 수 있으며, 시차는 분석할 때마다 다시 잽니다.',
     lag_unmeasured:
       '{{table}}: {{column}}과(와) 파티션({{key}})의 시차를 재지 않아 파티션을 기간과 같은 {{start}}~{{end}}로 읽었습니다. 파티션 날짜와 {{column}}이(가) 다른 행은 빠질 수 있습니다.',
@@ -211,9 +211,20 @@ export default {
     form_unmeasured:
       '{{column}}의 날짜 형식을 재지 않아 YYYY-MM-DD와 YYYYMMDD 두 형식으로 읽었습니다.',
   },
+  cost: {
+    estimate:
+      '이 질문은 실행 전에 약 {{size}}를 읽는 것으로 재어져 한도({{limit}})를 넘습니다. 기간을 좁히거나 조건을 더해 다시 물어 주세요.',
+    estimate_fits:
+      '이 질문은 실행 전에 약 {{size}}를 읽는 것으로 재어져 한도({{limit}})를 넘습니다. 기간을 {{n}}일로 좁히면 한도 안에 듭니다.',
+    cap: '{{start}}~{{end}}을(를) 읽다가 스캔 상한에 닿아 멈췄습니다({{spent}} 읽음). 기간을 좁히거나 조건을 더해 다시 물어 주세요.',
+    cap_whole:
+      '기간 없이 읽다가 스캔 상한에 닿아 멈췄습니다({{spent}} 읽음). 기간을 정하거나 조건을 더해 다시 물어 주세요.',
+  },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
     retried_unreadable: '첫 해석이 형식에 맞지 않아 다시 해석했습니다.',
+    retried_relative_days:
+      '첫 해석이 상대로 말한 기간의 날짜를 직접 적어, 그 종류로 다시 해석했습니다.',
     retried_compile: '첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.',
     retried_run: '첫 쿼리가 실행되지 않아 다시 해석했습니다.',
     retried_picked_none: '첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.',

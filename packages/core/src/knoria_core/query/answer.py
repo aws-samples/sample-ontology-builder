@@ -12,7 +12,7 @@ from typing import Any, Self
 import sqlglot
 from pydantic import BaseModel, model_validator
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
@@ -27,6 +27,7 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
+from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
     PlanUse,
@@ -37,7 +38,9 @@ from knoria_core.query.plan.shadow import (
 )
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
+from knoria_core.query.relative_days import resolved, stated_for_relative
 from knoria_core.query.review import read_of, review
+from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
@@ -126,6 +129,8 @@ class _Ready:
     labels: list[str] = field(default_factory=list)
     newest_kept: bool = False
     points: list[Point] = field(default_factory=list)
+    # How it was computed (the plan's basis notes): said in the answer's read, not its notes.
+    basis: list[Note] = field(default_factory=list)
 
 
 def _phase1(compiled: Compiled) -> _Ready:
@@ -151,6 +156,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         checked_sql=compiled.checked_sql,
         base_table=compiled.base_table,
         notes=[*compiled.head, *compiled.notes],
+        basis=list(compiled.basis),
         rows=lambda rows: plan_compiler.answer_rows(compiled, rows),
         carried=len(compiled.carried),
         name_columns=compiled.name_columns,
@@ -359,7 +365,18 @@ def _by_spec(
             # An answer out of shape is sent back once, as a spec that does not compile is.
             failed, why = (None, error.raw), "unreadable"
             continue
-        spec = settle(snapshot, authored.spec)
+        spec = authored.spec
+        if not attempt and stated_for_relative(question, spec):
+            # The question says a relative period; its days are code's to find, never
+            # the model's (relative_days): read once more, naming its kind.
+            failed, why = (spec, _RELATIVE_DAYS), "relative_days"
+            continue
+        try:
+            spec, period_said = resolved(snapshot, spec, today)
+        except ResolveError as error:
+            failed, why = (spec, str(error)), "relative_days"
+            continue
+        spec = settle(snapshot, spec)
         # Each metric among its namesakes as the question's sense of time says (events,
         # a day's state, a total to date); a sense no metric has is the answer itself,
         # not passed on: another path would read another figure for it.
@@ -424,15 +441,31 @@ def _by_spec(
         )
         result.notes = [
             *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
+            *period_said,
             *reading.notes,
             *compiled.notes,
         ]
         on_step("query")
+        sized = estimate(snapshot, compiled.sql)
+        if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
+            # Measured by the columns it reads (scan_estimate): over the question's budget
+            # before it runs; the answer, said with what fits, not a scan to stop.
+            if shadow:
+                shadow.run_code = "cost.estimate"
+                shadow.write()
+            return _over_budget(result, spec, sized)
         started = time.monotonic()
         try:
             # A query applying rules the person may not see comes with the one they may.
             checked = [compiled.checked_sql] if compiled.checked_sql else []
             rows = run_sql(compiled.base_table, compiled.sql, *checked)
+        except ScanStopped as error:
+            # Stopped by the scan cap: not a failure to read again or pass on (a later
+            # path scans as much), but the answer, said with what it read and spent.
+            if shadow:
+                shadow.run_code = "cost.cap"
+                shadow.write()
+            return _capped(result, spec, error)
         except QueryFailed as error:
             if shadow:
                 shadow.run_code = "run.failed"
@@ -482,7 +515,7 @@ def _by_spec(
                 "column_types": column_types,
                 "rows": rendered,
                 "scanned_bytes": rows.scanned_bytes,
-                "read": answer_read(snapshot, shown, result.notes),
+                "read": answer_read(snapshot, shown, [*result.notes, *compiled.basis]),
             }
         )
         if rendered and _all_empty(rendered, len(spec.measures)):
@@ -613,9 +646,42 @@ _DOUBTED = (
 # would write SQL for what the knowledge does not hold.
 # A spec routed to the plan that the plan refuses (shadow.routed): a later path would
 # answer it by the reading ruled wrong, so the plan's refusal is the answer.
-_FINAL = {"not_answerable", "plan_refused"}
+_FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
+
+
+def _over_budget(result: Answer, spec: QuerySpec, sized: Estimate) -> tuple[Answer, Fallthrough]:
+    """A question measured to scan past its budget before it runs (cost.estimate)."""
+    size = f"{sized.refusing_bytes / 1024**3:.1f}GB"
+    limit = f"{QUESTION_SCAN_BUDGET_BYTES / 1024**3:.0f}GB"
+    days = fits(sized, QUESTION_SCAN_BUDGET_BYTES)
+    said = (
+        note("cost.estimate_fits", size=size, limit=limit, n=days)
+        if days is not None
+        else note("cost.estimate", size=size, limit=limit)
+    )
+    refused = result.model_copy(
+        update={"status": "not_answerable", "message": said.text, "notes": [*result.notes, said]}
+    )
+    return refused, _fell("cost.estimate", said.text, sql=result.sql)
+
+
+def _capped(result: Answer, spec: QuerySpec, error: ScanStopped) -> tuple[Answer, Fallthrough]:
+    """A question the workgroup's scan cap stopped: the period it read, the bytes spent,
+    and that a narrower period is the way (cost.cap; final, no later path)."""
+    spent = f"{error.scanned_bytes / 1024**3:.1f}GB"
+    period = spec.period
+    said = (
+        note("cost.cap", spent=spent, start=str(period.start), end=str(period.end))
+        if period is not None
+        else note("cost.cap_whole", spent=spent)
+    )
+    message = said.text
+    stopped = result.model_copy(
+        update={"status": "not_answerable", "message": message, "notes": [*result.notes, said]}
+    )
+    return stopped, _fell("cost.cap", message, sql=result.sql)
 
 
 def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough | None]:
@@ -639,6 +705,10 @@ _CONSTANT = (
     "{measure}의 값이 모든 그룹({groups}개)에서 {value}(으)로 같은데, 다른 수치는 그룹마다 "
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
+)
+_RELATIVE_DAYS = (
+    "질문이 상대로 말한 기간(어제, 지난주, 최근 N일·N주·N개월, 올해 같은)의 날짜를 period에 직접 "
+    "적었습니다. 날짜는 쓰지 말고 period_relative에 그 종류만 적으세요(period는 null)."
 )
 _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "

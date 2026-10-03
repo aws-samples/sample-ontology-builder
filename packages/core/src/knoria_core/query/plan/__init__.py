@@ -7,7 +7,7 @@ Not on the answer path yet: the phase 1 compiler (query/compiler) answers, and t
 is compiled beside it in tests and the oracle until the shadow run (M4).
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from typing import Any
@@ -29,7 +29,6 @@ from knoria_core.query.plan.check import (
     check_plan,
     project_of,
 )
-from knoria_core.query.plan.cost import QUESTION_SCAN_BUDGET_BYTES, Cost, check_i15, estimate
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
@@ -45,7 +44,6 @@ from knoria_core.sqltree import render
 
 __all__ = [
     "LOCAL_ZONE",
-    "QUESTION_SCAN_BUDGET_BYTES",
     "PlanBug",
     "PlanCompiled",
     "PlanRefusal",
@@ -63,7 +61,8 @@ class PlanCompiled:
     checked_sql: str
     explain: str
     explain_json: dict[str, Any]
-    # The head of the answer (the days counted, their coverage, the clock) and the notes.
+    # The head of the answer (the days counted, their coverage, the clock) and the notes:
+    # the reader's. The basis: how it was computed, said in the answer's read (render.Said).
     head: tuple[Note, ...]
     notes: tuple[Note, ...]
     reads: frozenset[str]
@@ -77,8 +76,7 @@ class PlanCompiled:
     # read back when they name the groups only the buckets read back hold.
     carried: tuple[str, ...] = ()
     lookback_only: str = ""
-    # What the plan reads, estimated before it runs (I15).
-    cost: Cost | None = field(default=None, compare=False, repr=False)
+    basis: tuple[Note, ...] = ()
     plan: Plan | None = field(default=None, compare=False, repr=False)
     bound: BoundSpec | None = field(default=None, compare=False, repr=False)
 
@@ -126,20 +124,20 @@ def compile_plan(
     today_is: date | None = None,
     question: str | None = None,
     rewrite: bool = True,
-    scan_sizes: Mapping[str, int] | None = None,
-    budget_bytes: int = QUESTION_SCAN_BUDGET_BYTES,
     sense_read: Sequence[int] = (),
 ) -> PlanCompiled:
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
     words a stated period's quote must be in; `rewrite`: off, the plan as it was made
-    (every rewrite is checked with it on and off); `scan_sizes`: the bytes of one
-    partition of each table (of the table when it has none), the profiles', which the
-    reads are estimated with and refused over `budget_bytes` (I15)."""
+    (every rewrite is checked with it on and off). What the SQL will scan is estimated
+    on the answer path, of either compiler's SQL (query/scan_estimate)."""
     try:
         ignored = misnamed_over_columns(spec)
         unnamed = unchecked_values(snapshot, spec, question)
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
+    if getattr(spec, "period_relative", None) is not None:
+        # Its days are found once, on the answer path (relative_days.resolved).
+        raise Unsupported("period.relative_unresolved")
     try:
         # A dated partition key's day written as a condition is its period (key_days).
         spec = as_period(snapshot, spec)
@@ -159,8 +157,6 @@ def compile_plan(
     if rewrite:
         plan = share_scans(plan)
         check_plan(plan, bound, rewritten=True)
-    cost = estimate(plan, scan_sizes or {})
-    check_i15(cost, bound.period, budget_bytes)
     lowered = lower(plan)
     hidden = any(f.hidden for f in _filters(plan))
     checked = lower(plan, drop_hidden=True) if hidden else None
@@ -173,8 +169,6 @@ def compile_plan(
     check_i12(plan, said.noted)
     said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)
-    if scan_sizes is not None and cost.unsized:
-        said.notes.append(note("scan.unsized", tables=", ".join(cost.unsized)))
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
     spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
@@ -185,6 +179,7 @@ def compile_plan(
         explain_json=tree,
         head=tuple(said.head),
         notes=tuple(said.notes),
+        basis=tuple(said.basis),
         reads=lowered.reads,
         base_table=bound.tables[0].id,
         labels=tuple(o.label for o in shown.outputs),
@@ -193,7 +188,6 @@ def compile_plan(
         newest_kept=_newest_kept(plan),
         carried=shown.carried,
         lookback_only=str(spine.start) if spine and spine.read_back and shown.carried else "",
-        cost=cost,
         plan=plan,
         bound=bound,
     )

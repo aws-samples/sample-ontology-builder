@@ -111,6 +111,7 @@ export default {
     no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
     whole: '期間の指定がないため全期間を読みました。',
     latest: '期間の指定がないため最新データ（{{latest}}）基準です。',
+    late_rows: '{{table}}: 直近 {{n}} 日は遅れて入る行がまだあるかもしれません。',
     partition_lag:
       '{{table}}: 日付が取り込まれたパーティションから離れている分（測定: 期間の前 {{before}} 日、後 {{after}} 日）パーティションを広げて読みました。測定は最新のパーティションで行いました。',
     spine_from_rows:
@@ -181,6 +182,7 @@ export default {
     this_year: '今年',
     last_year: '昨年',
     last_n_days: '直近{{n}}日',
+    last_n_months: '直近 {{n}} か月',
     named_month: '{{month}}月',
     named_day: '{{month}}月{{day}}日',
   },
@@ -188,8 +190,6 @@ export default {
     all_partitions:
       '{{table}}は期間を{{column}}で数えるため、パーティション（{{key}}）で絞らずすべて読みました。',
     no_newest: '{{table}}の最新パーティションが不明なため、すべてのパーティションを読みました。',
-    unsized:
-      '{{tables}}はパーティションのサイズや読むパーティション数が不明なため、読む量を事前に見積もらずに実行します（実行中のスキャン上限はそのまま適用されます）。',
     lag: '{{table}}：直近のパーティション（{{first}}〜{{last}}、{{rows}}行）で測った{{column}}とパーティション（{{key}}）の差{{low}}〜{{high}}日で、パーティション{{start}}〜{{end}}を読みました。それより遅れて届いた行は漏れることがあり、差は分析のたびに測り直します。',
     lag_unmeasured:
       '{{table}}：{{column}}とパーティション（{{key}}）の差を測っていないため、期間と同じ{{start}}〜{{end}}のパーティションを読みました。パーティションの日付と{{column}}が異なる行は漏れることがあります。',
@@ -198,9 +198,20 @@ export default {
     form_unmeasured:
       '{{column}}の日付形式を測っていないため、YYYY-MM-DDとYYYYMMDDの両方で読みました。',
   },
+  cost: {
+    estimate:
+      '実行前の見積もりでは約 {{size}} を読み、上限（{{limit}}）を超えます。期間を狭めるか条件を加えて聞き直してください。',
+    estimate_fits:
+      '実行前の見積もりでは約 {{size}} を読み、上限（{{limit}}）を超えます。期間を {{n}} 日に狭めれば上限内に収まります。',
+    cap: '{{start}}~{{end}}を読む途中でスキャン上限に達して止まりました（{{spent}} 読込）。期間を狭めるか条件を加えて聞き直してください。',
+    cap_whole:
+      '期間なしで読む途中でスキャン上限に達して止まりました（{{spent}} 読込）。期間を決めるか条件を加えて聞き直してください。',
+  },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',
+    retried_relative_days:
+      '最初の解釈が相対的な期間の日付を直接書いたため、その種類で解釈し直しました。',
     retried_compile: '最初の解釈をクエリにできなかったため、解釈し直しました。',
     retried_run: '最初のクエリが実行できなかったため、解釈し直しました。',
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',
