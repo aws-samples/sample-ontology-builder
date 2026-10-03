@@ -1558,6 +1558,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
     shape, field, kind, _ = targets[0]
     if field == "rows_in.choice":
         return two_subjects_example(c, kind)
+    if field == "rows_in.own":
+        return own_retention_example(c, kind == "dated")
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -1852,14 +1854,15 @@ def own_subject_world(c: Chooser) -> World:
     return w
 
 
-def own_retention_example(c: Chooser) -> Example:
+def own_retention_example(c: Chooser, dated: bool | None = None) -> Example:
     """Of a month's members (active, or all), how many have rows of the same table the
     next month (or not): rows_in on the counted table itself, its subject its own key less
-    its day. With no date to read the rows by, it asks nothing (refused by both)."""
+    its day. With no date to read the rows by (`dated` False), it asks nothing (refused by
+    both)."""
     w = own_subject_world(c)
     feats = set(w.features) | {"shape.rows_in", "rows_in.own_subject"}
     active = Condition(table=MEMBERS, column="active", op="=", value="1")
-    dated = c.chance(0.85)
+    dated = c.chance(0.85) if dated is None else dated
     ri = RowsIn(
         table=MEMBERS,
         present=c.chance(0.7),
