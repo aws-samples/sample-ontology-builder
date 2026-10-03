@@ -1,0 +1,426 @@
+{
+ "phase1:derive.no_base": {
+  "after": "파생 값은 집계한 측정값에서 만듭니다: 집계할 측정값이 없습니다.",
+  "before": "파생 값은 집계한 측정값에서 만듭니다: 집계할 측정값이 없습니다."
+ },
+ "phase1:dimension.no_column": {
+  "after": "x: 나눌 컬럼이 없습니다.",
+  "before": "x: 나눌 컬럼이 없습니다."
+ },
+ "phase1:filter.literal_empty": {
+  "after": "조건에 값이 없습니다(빈 목록): in status needs a value. 값을 하나 이상 주세요.",
+  "before": "조건에 값이 없습니다(빈 목록): in status needs a value. 값을 하나 이상 주세요."
+ },
+ "phase1:filter.literal_many": {
+  "after": "패턴(like)이나 크기 비교는 값 하나만 받습니다: > amt: 1, 2. 값 하나로 적거나, 값 목록이면 in을 쓰세요.",
+  "before": "패턴(like)이나 크기 비교는 값 하나만 받습니다: > amt: 1, 2. 값 하나로 적거나, 값 목록이면 in을 쓰세요."
+ },
+ "phase1:filter.literal_type": {
+  "after": "조건 값이 컬럼의 타입에 맞지 않습니다: '많이' is not a number for a double column",
+  "before": "조건 값이 컬럼의 타입에 맞지 않습니다: '많이' is not a number for a double column"
+ },
+ "phase1:filter.other_table": {
+  "after": "logs의 조건은 그 테이블의 컬럼이어야 합니다.",
+  "before": "logs의 조건은 그 테이블의 컬럼이어야 합니다."
+ },
+ "phase1:gap.with_during_window": {
+  "after": "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다.",
+  "before": "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
+ },
+ "phase1:measure.ratio_metrics": {
+  "after": "비율은 등록된 지표끼리만 계산합니다.",
+  "before": "비율은 등록된 지표끼리만 계산합니다."
+ },
+ "phase1:over.fields_unsupported": {
+  "after": "안쪽 질의 위의 상대 기간은(는) 아직 지원하지 않습니다.",
+  "before": "안쪽 질의 위의 상대 기간은(는) 아직 지원하지 않습니다."
+ },
+ "phase1:over.rows_unsupported": {
+  "after": "안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.",
+  "before": "안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다."
+ },
+ "phase1:rows_in.no_key": {
+  "after": "notes의 행을 세는 대상과 이을 키가 없습니다.",
+  "before": "notes의 행을 세는 대상과 이을 키가 없습니다."
+ },
+ "phase1:shift.over_unsupported": {
+  "after": "안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다.",
+  "before": "안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다."
+ },
+ "phase1:spec.clarify_answerable": {
+  "after": "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요.",
+  "before": "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
+ },
+ "phase1:spec.plan_only": {
+  "after": "over.inner_calendar: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] over.inner_calendar: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+ },
+ "phase1:subject.untied": {
+  "after": "logins의 행이 있는지 볼 대상이 여럿입니다(games, players). 어느 대상 기준인지 정해 주세요.",
+  "before": "logins의 행이 있는지 볼 대상이 여럿입니다(games, players). 어느 대상 기준인지 정해 주세요."
+ },
+ "phase1:time.ambiguous_grain": {
+  "after": "orders을(를) 두 날짜로 나누어 기간을 어느 날짜로 셀지 정해 주세요(ordered_on=ordered_on, shipped_on=shipped_on): period.column에 적습니다.",
+  "before": "orders을(를) 두 날짜로 나누어 기간을 어느 날짜로 셀지 정해 주세요(ordered_on=ordered_on, shipped_on=shipped_on): period.column에 적습니다."
+ },
+ "plan:across.sources": {
+  "after": "서로 다른 소스의 테이블(dw.orders, dw.logs)은 한 질문에서 함께 계산하지 않습니다.",
+  "before": "서로 다른 소스의 테이블은 한 질문에서 함께 계산하지 않습니다."
+ },
+ "plan:across.unreachable": {
+  "after": "logs의 수치를 상태(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 가진 컬럼도 없습니다.",
+  "before": "logs의 수치를 상태(으)로 나눌 방법이 없습니다: 이어지는 조인도, 같은 값을 가진 컬럼도 없습니다."
+ },
+ "plan:answer.nothing": {
+  "after": "무엇을 계산할지 정하지 못했습니다.",
+  "before": "무엇을 계산할지 정하지 못했습니다."
+ },
+ "plan:answer.unanswerable": {
+  "after": "모름",
+  "before": "모름"
+ },
+ "plan:between.column": {
+  "after": null,
+  "before": null
+ },
+ "plan:between.metric": {
+  "after": "사이: 사이(between)는 지표가 아닌 측정값에 씁니다.",
+  "before": "사이: 지표에는 간격(gap)이나 사이(between)를 붙이지 않습니다. 임시 집계로 table·column·aggregation을 적으세요."
+ },
+ "plan:column.unknown": {
+  "after": "x: sum은(는) 숫자에만 쓸 수 있는데 nope은(는) 숫자가 아닙니다.",
+  "before": "x: sum은(는) 숫자에만 쓸 수 있는데 nope은(는) 숫자가 아닙니다."
+ },
+ "plan:compare.index": {
+  "after": "비교 조건이 없는 측정값(4)을 가리킵니다.",
+  "before": "비교 조건이 없는 측정값을 가리킵니다."
+ },
+ "plan:compare.unlike": {
+  "after": "x은(는) string 값이라 숫자와(과) 비교할 수 없습니다: 숫자는 숫자와, 날짜·글자는 같은 종류의 값과 비교합니다.",
+  "before": "x은(는) string 값이라 비교할 수 없습니다: 숫자는 숫자와, 날짜·글자는 같은 종류의 값과 비교합니다."
+ },
+ "plan:compare.value": {
+  "after": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
+  "before": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다."
+ },
+ "plan:date.form_unknown": {
+  "after": null,
+  "before": null
+ },
+ "plan:derive.fields": {
+  "after": "x: 파생 값에는 filters을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요.",
+  "before": "x: 파생 값에는 filters을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
+ },
+ "plan:derive.no_time": {
+  "after": "x: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다.",
+  "before": "x: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
+ },
+ "plan:derive.not_additive": {
+  "after": "x: 평균은(는) 기준마다 더할 수 없는 값이라 비중을(를) 구하지 않습니다. 고유 대상의 누적은 대상마다 첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 나눕니다.",
+  "before": "x: 평균은(는) 기준마다 더할 수 없는 값이라 비중을(를) 구하지 않습니다. 고유 대상의 누적은 대상마다 첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 나눕니다."
+ },
+ "plan:derive.of": {
+  "after": "x: 파생 값은 집계한 측정값에서만 만듭니다(없는 순서 5).",
+  "before": "x: 파생 값은 집계한 측정값에서만 만듭니다."
+ },
+ "plan:derive.periods": {
+  "after": "x: 이동 평균에는 1 이상의 행 수(periods)가 필요합니다.",
+  "before": "x: 이동 평균에는 행 수(periods)가 필요합니다."
+ },
+ "plan:derive.snapshot_days": {
+  "after": "x: daily은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. 여러 날의 유저을(를) 더하면 같은 대상을 날마다 다시 세니 비중을(를) 구하지 않습니다. 대신 (1) 기간의 마지막 날(2026-07-31) 하루로 물어 그날의 전체별 비중을 구하거나, (2) base_dt을(를) 일 단위 기준으로도 넣어 날마다 그날 안의 비중(within)을 구하세요.",
+  "before": "x: daily은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. 여러 날의 유저을(를) 더하면 같은 대상을 날마다 다시 세니 비중을(를) 구하지 않습니다. 대신 (1) 기간의 마지막 날(2026-07-31) 하루로 물어 그날의 전체별 비중을 구하거나, (2) base_dt을(를) 일 단위 기준으로도 넣어 날마다 그날 안의 비중(within)을 구하세요."
+ },
+ "plan:derive.two": {
+  "after": "x: difference에는 두 측정값(of, other)이 필요합니다.",
+  "before": "x: 두 측정값이 필요합니다."
+ },
+ "plan:derive.within": {
+  "after": "x: 비중을 셀 그룹 3은(는) 없는 기준입니다.",
+  "before": "x: 비중을 셀 그룹이 없는 기준입니다."
+ },
+ "plan:derive.within_whole": {
+  "after": "x: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 비중이면 within을 비우세요.",
+  "before": "x: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 비중이면 within을 비우세요."
+ },
+ "plan:dimension.bins": {
+  "after": null,
+  "before": null
+ },
+ "plan:fill.no_time": {
+  "after": null,
+  "before": null
+ },
+ "plan:filter.between": {
+  "after": "조건 값이 컬럼의 타입에 맞지 않습니다: between needs two values, low and high",
+  "before": "조건 값이 컬럼의 타입에 맞지 않습니다: between needs two values, low and high"
+ },
+ "plan:filter.empty_list": {
+  "after": "조건에 값이 없습니다(빈 목록): in amt needs a value. 값을 하나 이상 주세요.",
+  "before": "조건에 값이 없습니다(빈 목록): in amt needs a value. 값을 하나 이상 주세요."
+ },
+ "plan:filter.no_value": {
+  "after": null,
+  "before": null
+ },
+ "plan:filter.one_value": {
+  "after": "패턴(like)이나 크기 비교는 값 하나만 받습니다: > amt: 1, 2. 값 하나로 적거나, 값 목록이면 in을 쓰세요.",
+  "before": "패턴(like)이나 크기 비교는 값 하나만 받습니다: > amt: 1, 2. 값 하나로 적거나, 값 목록이면 in을 쓰세요."
+ },
+ "plan:filter.value_type": {
+  "after": "조건 값이 컬럼의 타입에 맞지 않습니다: 'many' is not a number for a double column",
+  "before": "조건 값이 컬럼의 타입에 맞지 않습니다: 'many' is not a number for a double column"
+ },
+ "plan:filter.value_unchecked": {
+  "after": "조건 dw.orders.user_id = 'u1': 이 값이 무엇의 코드인지 지식이 확인하지 못했습니다(코드 목록에도, 용어에도, 질문에도 없습니다). user_id이(가) 가리키는 것의 이름은 dw.users의 user_nm에 있습니다. 질문이 이름으로 말한 것이면 추측한 코드 대신 이름 컬럼(table dw.users, column user_nm)을 그 이름으로 거르세요.",
+  "before": "[filter.value_unchecked] 조건 dw.orders.user_id = 'u1': 이 값이 무엇의 코드인지 지식이 확인하지 못했습니다(코드 목록에도, 용어에도, 질문에도 없습니다). user_id이(가) 가리키는 것의 이름은 dw.users의 user_nm에 있습니다. 질문이 이름으로 말한 것이면 추측한 코드 대신 이름 컬럼(table dw.users, column user_nm)을 그 이름으로 거르세요."
+ },
+ "plan:funnel.fields": {
+  "after": "퍼널에는 measures을(를) 함께 쓰지 않습니다.",
+  "before": "퍼널은 단계마다 도달한 대상 수를 셉니다: measures을(를) 비우세요."
+ },
+ "plan:funnel.filter_table": {
+  "after": "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: dw.users.",
+  "before": "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: dw.users.guild_id"
+ },
+ "plan:funnel.step_filter": {
+  "after": "b: 단계의 조건은 그 단계 테이블(dw.orders)의 컬럼에 겁니다.",
+  "before": "b: 단계의 조건은 그 단계 테이블의 컬럼이어야 합니다."
+ },
+ "plan:funnel.step_time": {
+  "after": "b: 다른 테이블의 단계에는 그 테이블의 시간 컬럼(time)이 필요합니다.",
+  "before": "b: 다른 테이블의 단계에는 그 테이블의 시간 컬럼이 필요합니다."
+ },
+ "plan:gap.between": {
+  "after": "x: 간격(gap)과 사이(between)는 한 측정값에 하나만 씁니다.",
+  "before": "x: 간격(gap)과 사이(between)는 한 측정값에 하나만 씁니다."
+ },
+ "plan:gap.column": {
+  "after": null,
+  "before": null
+ },
+ "plan:gap.metric": {
+  "after": "x: 지표에는 간격(gap)을 붙이지 않습니다. 임시 집계로 table·aggregation을 적으세요.",
+  "before": "x: 지표에는 간격(gap)이나 사이(between)를 붙이지 않습니다. 임시 집계로 table·column·aggregation을 적으세요."
+ },
+ "plan:join.day_form": {
+  "after": "dw.sales->dw.daily_users: 자식 날짜(iso_date)와 부모 날짜(compact_date)의 형식이 달라 같은 날로 맞출 수 없습니다.",
+  "before": "[join.day_form] dw.sales->dw.daily_users: 자식 날짜(iso_date)와 부모 날짜(compact_date)의 형식이 달라 같은 날로 맞출 수 없습니다."
+ },
+ "plan:measure.by": {
+  "after": "처음: first에는 값의 컬럼(column)과 순서의 컬럼(by)이 필요합니다.",
+  "before": "처음: first·last에는 column과 by가 필요합니다."
+ },
+ "plan:measure.duplicate": {
+  "after": "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요.",
+  "before": "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
+ },
+ "plan:measure.incomplete": {
+  "after": "x: 지표도, 테이블과 집계 방법도 없습니다. 등록된 지표면 metric에, 집계할 컬럼이면 그 테이블을 table에 적으세요.",
+  "before": "x: 측정값에 지표(metric)도 테이블(table)도 없습니다. 등록된 지표면 metric에, 집계할 컬럼이면 그 테이블을 table에 적으세요."
+ },
+ "plan:measure.needs_column": {
+  "after": "x: sum에는 컬럼이 필요합니다. 행 수를 세려면 count를 쓰세요.",
+  "before": "x: sum에는 값을 읽을 컬럼(column)이 필요합니다. 행 수를 세려면 count를 쓰세요."
+ },
+ "plan:measure.not_number": {
+  "after": "x: avg은(는) 숫자에만 쓸 수 있는데 status은(는) 숫자가 아닙니다.",
+  "before": "x: avg은(는) 숫자에만 쓸 수 있는데 status은(는) 숫자가 아닙니다."
+ },
+ "plan:metric.denominator_missing": {
+  "after": "지표 dw.orders.ordered의 분모 지표 dw.gone가 지식에 없습니다.",
+  "before": "[metric.denominator_missing] 지표 dw.orders.ordered의 분모 지표 dw.gone가 지식에 없습니다."
+ },
+ "plan:metric.invalid": {
+  "after": "지표 주문액은(는) 검증되지 않았습니다: ",
+  "before": "지표 주문액은(는) 검증되지 않았습니다: []"
+ },
+ "plan:metric.rule_only": {
+  "after": "지표 주문액은(는) 규칙(status = 'CANCEL'인 행을 모든 수치에서 뺌)이 빼는 행만 세므로 규칙 아래에서는 늘 0입니다. 이 행을 세려면 지식에서 규칙의 적용 범위를 고쳐야 합니다.",
+  "before": "[metric.rule_only] 지표 주문액은(는) 규칙(status = 'CANCEL'인 행을 모든 수치에서 뺌)이 빼는 행만 세므로 규칙 아래에서는 늘 0입니다. 이 행을 세려면 지식에서 규칙의 적용 범위를 고쳐야 합니다."
+ },
+ "plan:metric.unknown": {
+  "after": "없는 지표 nope",
+  "before": "없는 지표 nope"
+ },
+ "plan:over.aggregation": {
+  "after": "평균: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
+  "before": "평균: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다."
+ },
+ "plan:over.measures": {
+  "after": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
+  "before": "안쪽 질의에 집계할 측정값이 없습니다."
+ },
+ "plan:over.period": {
+  "after": "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다.",
+  "before": "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."
+ },
+ "plan:path.ambiguous": {
+  "after": "dw.orders에서 dw.guilds(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id). 어느 쪽인지 dw.users, dw.users2의 컬럼으로 나누거나 조건을 걸어 정해 주세요.",
+  "before": "dw.orders에서 dw.guilds(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id). 어느 쪽인지 dw.users, dw.users2의 컬럼으로 나누거나 조건을 걸어 정해 주세요."
+ },
+ "plan:path.none": {
+  "after": "dw.logs에서 dw.guilds(으)로 이어지는 확인된 조인이 없습니다.",
+  "before": "dw.logs에서 dw.guilds(으)로 이어지는 확인된 조인이 없습니다."
+ },
+ "plan:period.column_elsewhere": {
+  "after": "기간을 거는 날짜 users.signup_on은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요.",
+  "before": "기간을 거는 날짜 users.signup_on은(는) 세는 행(orders)의 날짜가 아닙니다. 그 날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요."
+ },
+ "plan:period.column_not_time": {
+  "after": "기간을 거는 컬럼 orders.amt은(는) 날짜가 아닙니다. 날짜 컬럼(ordered_on, shipped_on, base_dt) 중에서 적어 주세요.",
+  "before": "기간을 거는 컬럼 orders.amt은(는) 날짜가 아닙니다. 날짜 컬럼(ordered_on, shipped_on, base_dt) 중에서 period.column에 적어 주세요."
+ },
+ "plan:period.column_unused": {
+  "after": "x은(는) 제 날짜 orders.ordered_on(으)로 기간을 세어, 기간을 건 orders.shipped_on은(는) 쓰이지 않습니다. orders.ordered_on(으)로 세려면 period.column을 비우고, orders.shipped_on(으)로 거르려면 조건에 between으로 적으세요.",
+  "before": "x: 지표 주문액은(는) 제 날짜 orders.ordered_on(으)로 기간을 세어, 기간을 건 orders.shipped_on은(는) 쓰이지 않습니다. orders.ordered_on(으)로 세려면 period.column을 비우고, orders.shipped_on(으)로 거르려면 조건(filters)에 orders.shipped_on between을 적으세요(기간이 있으면 orders.ordered_on의 기간도 함께 걸립니다)."
+ },
+ "plan:period.key_condition": {
+  "after": "dw.daily.base_dt은(는) 날짜로 나뉜 파티션의 기준일입니다: 하루(=) 또는 이어진 날들(between)이 아닙니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.",
+  "before": "[period.key_condition] dw.daily.base_dt은(는) 날짜로 나뉜 파티션의 기준일입니다: 하루(=) 또는 이어진 날들(between)이 아닙니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요."
+ },
+ "plan:period.no_such_day": {
+  "after": "<AttributeError>",
+  "before": null
+ },
+ "plan:period.no_time": {
+  "after": null,
+  "before": null
+ },
+ "plan:period.order": {
+  "after": "기간의 시작(2026-08-01)이 끝(2026-07-01)보다 늦습니다. start와 end를 바로 적으세요.",
+  "before": "기간의 시작(2026-08-01)이 끝(2026-07-01)보다 늦습니다. start와 end를 바로 적으세요."
+ },
+ "plan:period.quote_not_asked": {
+  "after": null,
+  "before": null
+ },
+ "plan:period.quote_without_year": {
+  "after": null,
+  "before": null
+ },
+ "plan:period.relative_fields": {
+  "after": "<AttributeError>",
+  "before": null
+ },
+ "plan:period.relative_unresolved": {
+  "after": "상대 기간의 날짜를 아직 찾지 않았습니다.",
+  "before": null
+ },
+ "plan:plan.unplanned": {
+  "after": null,
+  "before": null
+ },
+ "plan:point.filter_table": {
+  "after": "orders의 조건은 그 테이블의 컬럼이어야 합니다.",
+  "before": "orders의 조건은 그 테이블의 컬럼이어야 합니다."
+ },
+ "plan:point.subject": {
+  "after": null,
+  "before": null
+ },
+ "plan:point.tie": {
+  "after": null,
+  "before": null
+ },
+ "plan:rows_in.dimension_fields": {
+  "after": null,
+  "before": null
+ },
+ "plan:rows_in.filter_table": {
+  "after": "logs의 조건은 그 테이블의 컬럼이어야 합니다.",
+  "before": "logs의 조건은 그 테이블의 컬럼이어야 합니다."
+ },
+ "plan:rows_in.not_yet": {
+  "after": "logs의 데이터가 2026-07-29까지라, 2026-07-01~2026-07-31의 1달 뒤(2026-08-01~)는 아직 없습니다. 끝난 기간으로 답하고 그렇다고 말하세요.",
+  "before": "logs의 데이터가 2026-07-29까지라, 2026-07-01~2026-07-31의 1달 뒤(2026-08-01~)는 아직 없습니다. 끝난 기간으로 답하고 그렇다고 말하세요."
+ },
+ "plan:rows_in.of": {
+  "after": "logs에서 다음 기간이나 날짜 범위를 보려면 date와 이 행의 날짜(of)가 필요합니다.",
+  "before": "다음 기간을 보려면 이 행의 날짜(of)가 필요합니다."
+ },
+ "plan:rows_in.opposite": {
+  "after": "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 그 테이블의 rows_in으로 나누는 기준(dimension)을 쓰세요.",
+  "before": "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 그 테이블의 rows_in으로 나누는 기준(dimension)을 쓰세요."
+ },
+ "plan:rows_in.range": {
+  "after": null,
+  "before": null
+ },
+ "plan:rows_in.subject": {
+  "after": "guilds의 행을 세는 대상과 이을 키가 없습니다. 이을 수 있는 테이블: dw.users(조인).",
+  "before": "guilds의 행을 세는 대상과 이을 키가 없습니다. 이을 수 있는 테이블: dw.users(조인)."
+ },
+ "plan:rows_in.tie": {
+  "after": "logs의 행을 세는 대상과 이을 키가 없습니다. 이을 수 있는 테이블: dw.orders(user_id), dw.users(조인), dw.daily(user_id).",
+  "before": "logs의 행을 세는 대상과 이을 키가 없습니다. 이을 수 있는 테이블: dw.orders(user_id), dw.users(조인), dw.daily(user_id)."
+ },
+ "plan:shift.period": {
+  "after": "옮길 기간이 없습니다: 직전·1년 전 기간(period_shift)은 기간(period)과 함께 씁니다.",
+  "before": "이전 기간과 비교하려면 질문의 기간이 필요합니다."
+ },
+ "plan:shift.time_dimension": {
+  "after": "옮긴 기간의 측정값(period_shift)은 시간 단위로 나눈 기준과 함께 쓰지 않습니다.",
+  "before": "시간 기준으로 나눈 추이에서는 기간을 옮기지 않고 직전 값(previous)으로 비교합니다."
+ },
+ "plan:spec.contradiction": {
+  "after": "dw.orders.status이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다. 조건 하나로 적으세요.",
+  "before": "[spec.contradiction] dw.orders.status이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다. 조건 하나로 적으세요."
+ },
+ "plan:spec.over_dimension": {
+  "after": "대상: 안쪽 질의(over) 위의 기준은(는) 안쪽 결과의 컬럼으로 씁니다: table \"over\", column \"d0\"…(안쪽 dimensions의 순서) 또는 \"m0\"…(안쪽 measures의 순서). 지금은 table 'dw.orders', column 'user_id'입니다. 대상은(는) 안쪽 d0입니다: table \"over\", column \"d0\".",
+  "before": "[spec.over_dimension] 대상: 안쪽 질의(over) 위의 기준은(는) 안쪽 결과의 컬럼으로 씁니다: table \"over\", column \"d0\"…(안쪽 dimensions의 순서) 또는 \"m0\"…(안쪽 measures의 순서). 지금은 table 'dw.orders', column 'user_id'입니다. 대상은(는) 안쪽 d0입니다: table \"over\", column \"d0\"."
+ },
+ "plan:spec.over_measure": {
+  "after": "평균: 안쪽 질의(over) 위의 측정값은(는) 안쪽 결과의 컬럼으로 씁니다: table \"over\", column \"d0\"…(안쪽 dimensions의 순서) 또는 \"m0\"…(안쪽 measures의 순서). 지금은 table 'over', column 'm7'입니다.",
+  "before": "[spec.over_measure] 평균: 안쪽 질의(over) 위의 측정값은(는) 안쪽 결과의 컬럼으로 씁니다: table \"over\", column \"d0\"…(안쪽 dimensions의 순서) 또는 \"m0\"…(안쪽 measures의 순서). 지금은 table 'over', column 'm7'입니다."
+ },
+ "plan:table.unknown": {
+  "after": "없는 테이블 dw.nothing입니다. 카탈로그의 테이블(database.table)만 씁니다.",
+  "before": "없는 테이블 dw.nothing입니다. 카탈로그의 테이블(database.table)만 씁니다."
+ },
+ "plan:time.ambiguous": {
+  "after": "orders에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요(ordered_on=ordered_on, shipped_on=shipped_on): period.column에 적습니다.",
+  "before": "orders에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요(ordered_on=ordered_on, shipped_on=shipped_on): period.column에 적습니다."
+ },
+ "plan:time.not_time": {
+  "after": "amt은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요.",
+  "before": "x: amt은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요."
+ },
+ "plan:top.no_measure": {
+  "after": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
+  "before": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다."
+ },
+ "plan:top_per_group.index": {
+  "after": "그룹별 상위 조건이 없는 기준(3)이나 측정값(0)을 가리킵니다.",
+  "before": "그룹별 상위 조건이 없는 기준이나 측정값을 가리킵니다."
+ },
+ "plan:window.anchor_self": {
+  "after": "질문의 창: 창의 기준일(anchor)이 세는 행의 날짜 자신(ordered_on)이라 행마다 늘 창 안이거나 늘 밖입니다. 특정 날짜의 앞뒤 며칠이면 창 대신 그 측정값의 조건(filters)에 날짜 범위를 between으로 적으세요(예: 3월 10일 전 3일은 between [3월 7일, 3월 9일]). 대상마다의 가장 이른·늦은 날 기준이면 anchor_pick을 적으세요.",
+  "before": "질문의 창: 창의 기준일(anchor)이 세는 행의 날짜 자신(ordered_on)이라 행마다 늘 창 안이거나 늘 밖입니다. 특정 날짜의 앞뒤 며칠이면 창 대신 그 측정값의 조건(filters)에 날짜 범위를 between으로 적으세요(예: 3월 10일 전 3일은 between [3월 7일, 3월 9일]). 대상마다의 가장 이른·늦은 날 기준이면 anchor_pick을 적으세요."
+ },
+ "plan:window.empty": {
+  "after": "질문의 창: 창의 시작(start_days=0)은 끝(end_days=0)보다 앞이어야 합니다. 끝은 포함하지 않으니, 기준일 전 7일은 -7과 0입니다.",
+  "before": "질문의 창: 창의 시작(start_days=0)은 끝(end_days=0)보다 앞이어야 합니다. 끝은 포함하지 않으니, 기준일 전 7일은 -7과 0입니다."
+ },
+ "plan:window.unreachable": {
+  "after": "dw.orders에서 dw.logs(으)로 이어지는 확인된 조인이 없습니다.",
+  "before": "dw.orders에서 dw.logs(으)로 이어지는 확인된 조인이 없습니다."
+ },
+ "shared-p1:column.unknown": {
+  "after": "dw.orders에 없는 컬럼 nope",
+  "before": "dw.orders에 없는 컬럼 nope"
+ },
+ "shared-p1:dimension.bins": {
+  "after": "일: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 쓰지 않습니다.",
+  "before": "일: 구간(bins)과 시간 단위(time_grain)는 한 기준에 하나만 씁니다."
+ },
+ "shared-p1:rows_in.tie": {
+  "after": "club.masters의 행을 대상 club.regions에 이을 조인이 하나로 정해지지 않습니다.",
+  "before": null
+ },
+ "shared-p1:window.unreachable": {
+  "after": "logs의 행에서 기간 창의 날짜(orders.ordered_on)에 닿지 않습니다. 창은 그 날짜를 가진 측정값의 window에 적고, 창 없이 셀 수치(전체 대상 수 같은)는 그대로 두세요.",
+  "before": "질문의 창(orders.ordered_on)은 모든 수치에 걸리는데 logs의 행은 그 날짜에 닿지 않습니다. 창은 그 날짜를 가진 측정값의 window에 적고, 창 없이 셀 수치(전체 대상 수 같은)는 그대로 두세요."
+ }
+}
