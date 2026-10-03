@@ -269,6 +269,28 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
     ]
 
 
+def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
+    client, source, as_user, monkeypatch
+):
+    from knoria_api import analysis
+
+    # The fake's labels are names: none noted.
+    assert analyses(client, source, as_user).json()["analyses"][0]["label_notes"] == []
+    seen = []
+
+    def notes(interpretations):
+        seen.append(sorted(interpretations))
+        return ["[label.not_a_name] table game_dw.sales_txn"]
+
+    monkeypatch.setattr(analysis, "label_notes", notes)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    # Read from every table's interpretation of the run.
+    assert seen == [["game_dw.sales_txn", "game_dw.user_mst"]]
+    assert latest["label_notes"] == ["[label.not_a_name] table game_dw.sales_txn"]
+
+
 def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_run(
     client, source, as_user, monkeypatch
 ):
