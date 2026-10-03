@@ -30,7 +30,13 @@ const column = (name: string, label: string, role: string, type = 'varchar') => 
   excluded_rows: null,
 });
 
-const table = (id: string, label: string, role: string, rows: number, columns: unknown[]) => {
+const table = (
+  id: string,
+  label: string,
+  role: string,
+  rows: number,
+  columns: ReturnType<typeof column>[],
+) => {
   const [database, name] = id.split('.');
   return {
     id,
