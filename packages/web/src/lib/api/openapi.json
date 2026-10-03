@@ -3571,6 +3571,16 @@
       "title": "Message",
       "default": ""
      },
+     "refusal": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Refusal"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "knowledge_version": {
       "type": "integer",
       "title": "Knowledge Version"
@@ -10109,6 +10119,38 @@
     ],
     "title": "Recent",
     "description": "What the knowledge gained lately: since the version active `days` ago."
+   },
+   "Refusal": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "params": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "number"
+        }
+       ]
+      },
+      "type": "object",
+      "title": "Params",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "code"
+    ],
+    "title": "Refusal",
+    "description": "Why a spec was not answered: a code of query/refusals.py and its values, for the\nscreen to say in the person's language (the answer's `message` is its Korean words,\nwhat a release that does not know the code shows)."
    },
    "RelationProposal": {
     "properties": {
