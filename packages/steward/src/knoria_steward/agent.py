@@ -27,7 +27,8 @@ def tools_for(desk: Desk, source: str) -> list[Any]:
     @tool
     def look_up(kind: str, id: str) -> dict[str, Any]:
         """Read one thing in full. kind: table (database.table), metric (id), term,
-        concept (name), code_list (id), document (id) or change (a waiting change set id).
+        concept (name), code_list (id), code_set (id), document (id) or change (a waiting
+        change set id).
         """
         return desk.look_up(LookUp(kind=kind, id=id))
 
