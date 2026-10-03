@@ -8,13 +8,14 @@ be: when unsure, it answers. It never blocks an answer by failing itself.
 
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from knoria_core.query.compiler.order import groups_said, rank_window, ranks_said
+from knoria_core.query.read import Read
 from knoria_core.query.spec import Measure, QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
@@ -43,12 +44,18 @@ reverse), a condition the question states that the SQL does not hold (or one it 
 another period, another figure (a count or total where a ratio, share or rate was
 asked, or the reverse; a count where a sum was asked), a breakdown missing or extra, other
 ranks than the question asks (ranks 6 to 15 kept where 6 to 10 were asked).
-An answer whose notes say the reader must still compute the figure asked from it does
-not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
-difference, and a measure that names a published metric computes it as the project
-defined it: do not doubt the column or filters it uses. Do not judge the data's values,
-naming, rounding, ordering or style; a reasonable reading of an open question answers
-it. When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
+When it does not answer, say which difference it is (kind) and quote the question's own
+words for it (stated): condition_missing, a condition or population the question states
+that the SQL does not hold; condition_extra, one the SQL holds that the question does
+not state; figure, another figure or grain; breakdown, one missing or extra; period;
+ranks; other. An answer whose notes say the reader must still compute the figure asked
+from it does not answer. The rules the project applies (read_as.rules_applied: rows a
+rule excludes, a parent's rule a table inherits) are the project's own definition, never
+a condition the SQL adds, and rows they leave out are not a difference; a measure that
+names a published metric computes it as the project defined it: do not doubt the column
+or filters it uses. Do not judge the data's values, naming, rounding, ordering or style;
+a reasonable reading of an open question answers it.
+When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
 compiler cut them ("매출 높은 순 3~5위": by the first figure, highest first): take it as
 given and judge only whether those are the ranks the question asks; do not work the ranks
 out again from the SQL. With no `shown`, LIMIT counts the rows after OFFSET: OFFSET 2
@@ -59,10 +66,30 @@ reading finds the result computes what was asked, it answers; when unsure, it an
 """
 
 
+# What a doubt names, said by the reviewer (answer.py decides what each one does).
+Difference = Literal[
+    "condition_missing", "condition_extra", "figure", "breakdown", "period", "ranks", "other"
+]
+
+
+# The doubts an answer is not served under (answer.py's review gate): a condition the
+# question states and the SQL lacks or adds, another figure; others are said beside it.
+REFUSED_KINDS = frozenset({"condition_missing", "condition_extra", "figure"})
+
+
 class Review(BaseModel):
     answers: bool = Field(description="SQL이 질문이 묻는 것을 계산하면 true")
     problem: str = Field(
         default="", description="답하지 않을 때: SQL이 계산하는 것과 질문이 묻는 것의 차이 (한국어)"
+    )
+    kind: Difference | None = Field(
+        default=None,
+        description="답하지 않을 때 그 차이의 종류: condition_missing(질문의 조건·대상이 SQL에 "
+        "없음), condition_extra(질문에 없는 조건이 SQL에 있음), figure(다른 수치·단위), "
+        "breakdown(기준이 없거나 더 있음), period, ranks, other",
+    )
+    stated: str = Field(
+        default="", description="그 차이가 질문의 어느 말인지: 질문의 표현 그대로 (없으면 비움)"
     )
 
 
@@ -101,10 +128,26 @@ def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     return "; ".join(said)
 
 
-def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+def rules_applied(read: Read | None) -> list[dict[str, str]]:
+    """The rules an answer applied, as the reviewer is told them: a table's rows a rule
+    excludes, a parent's rule a table inherits, and one the person may not see, unnamed."""
+    if read is None or read.rules is None:  # the path said nothing of its rules
+        return []
+    said = []
+    for r in read.rules:
+        if r.how == "hidden":
+            said.append({"how": "a rule the person may not see"})
+        else:
+            said.append({"how": r.how, "table": r.table, "column": r.column, "value": r.value})
+    return said
+
+
+def read_of(
+    spec: QuerySpec, snapshot: KnowledgeSnapshot, read_by: Read | None = None
+) -> dict[str, Any]:
     """How a QuerySpec read the question, for the reader, with the definitions of the
     published metrics it names: a metric id is not a column, and what it sums is the
-    project's own definition."""
+    project's own definition; and the rules the answer applied (read_by)."""
     read = spec.model_dump(
         mode="json",
         exclude_defaults=True,
@@ -140,6 +183,8 @@ def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             }
             for m in named
         ]
+    if rules := rules_applied(read_by):
+        read["rules_applied"] = rules
     return read
 
 

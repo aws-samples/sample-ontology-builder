@@ -3210,3 +3210,38 @@ def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read
         by_country().model_copy(update={"top_per_group": TopPerGroup(dimension=0, n=3)}), SNAPSHOT
     )
     assert per["shown"] == "국가마다 매출 높은 순 1~3위" and "top_per_group" not in per
+
+
+def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s_kind():
+    """A rule the answer applied (rows excluded, a parent's rule inherited) is the project's
+    definition, never a condition the SQL adds: the reviewer reads them beside the reading,
+    a hidden one unnamed; and a doubt says its kind and the question's words for it."""
+    from knoria_core.query.read import Read, ReadRule
+    from knoria_core.query.review import SYSTEM, Review, read_of
+
+    applied = Read(
+        knowledge_version=1,
+        tables=[],
+        rules=[
+            ReadRule(how="excluded", table="dw.sales", column="test_yn", value="Y"),
+            ReadRule(how="inherited", table="dw.users", column="banned_yn", value="Y"),
+            ReadRule(how="hidden"),
+        ],
+    )
+    read = read_of(by_country(), SNAPSHOT, applied)
+    assert read["rules_applied"] == [
+        {"how": "excluded", "table": "dw.sales", "column": "test_yn", "value": "Y"},
+        {"how": "inherited", "table": "dw.users", "column": "banned_yn", "value": "Y"},
+        {"how": "a rule the person may not see"},
+    ]
+    assert "rules_applied" not in read_of(by_country(), SNAPSHOT)
+    # SQL a model wrote says nothing of its rules: none told, never a guess.
+    unsaid = Read(knowledge_version=1, tables=[], rules=None)
+    assert "rules_applied" not in read_of(by_country(), SNAPSHOT, unsaid)
+    assert "rules_applied" in SYSTEM and "condition_missing" in SYSTEM
+    doubt = Review.model_validate(
+        {"answers": False, "problem": "어제 첫 결제 유저만 세지 않음", "kind": "condition_missing",
+         "stated": "어제 처음 결제한 유저"}
+    )  # fmt: skip
+    assert (doubt.kind, doubt.stated) == ("condition_missing", "어제 처음 결제한 유저")
+    assert Review.model_validate({"answers": True}).kind is None

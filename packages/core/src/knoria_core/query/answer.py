@@ -39,7 +39,7 @@ from knoria_core.query.plan.shadow import (
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.relative_days import resolved, stated_for_relative
-from knoria_core.query.review import read_of, review
+from knoria_core.query.review import read_of, review, rules_applied
 from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -539,7 +539,7 @@ def _by_spec(
         started = time.monotonic()
         verdict, used = review(
             question,
-            read_of(spec, snapshot),
+            read_of(spec, snapshot, found.read),
             result.sql,
             texts(result.notes),
             columns,
@@ -971,7 +971,11 @@ def _cascade(
                 step("review")
                 verdict, used = review(
                     question,
-                    {"path": path.engine, **({"sparql": got.source} if got.source else {})},
+                    {
+                        "path": path.engine,
+                        **({"sparql": got.source} if got.source else {}),
+                        **({"rules_applied": r} if (r := rules_applied(got.read)) else {}),
+                    },
                     got.sql,
                     [*got.notes, *texts(cut)],
                     got.columns,

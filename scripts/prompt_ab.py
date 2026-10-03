@@ -111,7 +111,9 @@ BAD = {
         "contradictory",
         "cumulative_dropped",
     ),
-    "review": ("invalid", "doubted", "missed"),
+    # false_refusal: a right answer doubted of a kind the answer path refuses on
+    # (REFUSED_KINDS): what that gate would wrongly turn away.
+    "review": ("invalid", "doubted", "missed", "false_refusal"),
     "interpret": ("invalid", "unnamed"),
 }
 INFO = {
@@ -126,7 +128,7 @@ INFO = {
     ),
     "direct": ("answered", "firewall_refused"),
     "sparql": ("answered",),
-    "review": ("doubts",),
+    "review": ("doubts", "kind_missing"),
     "interpret": ("role_changes", "issues"),
 }
 SHARE = 0.1
@@ -794,7 +796,15 @@ def _review_read(case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
 
     if not case.get("spec"):
         return {}
-    return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
+    read_by = None
+    if case.get("read"):
+        from knoria_core.query.read import Read
+
+        read_by = Read.model_validate(case["read"])
+    try:
+        return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot, read_by)
+    except TypeError:  # a base from before the read's rules were told
+        return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
 
 
 def _interpreted(case: dict[str, Any]) -> tuple[Any, Any]:
@@ -1053,10 +1063,18 @@ def _read_review(
         model_id=model,
     )
     doubt = not found.answers
+    kind = getattr(found, "kind", None)  # a base from before the doubt's kind was said
     out["doubts"] = int(doubt)
     out["doubted"] = int(doubt and case["answers"])
     out["missed"] = int(not doubt and not case["answers"])
-    out["detail"]["problem"] = found.problem
+    refused: frozenset[str] = getattr(review, "REFUSED_KINDS", frozenset())
+    out["false_refusal"] = int(doubt and case["answers"] and kind in refused)
+    out["kind_missing"] = int(doubt and kind is None)
+    out["detail"] |= {
+        "problem": found.problem,
+        "kind": kind,
+        "stated": getattr(found, "stated", ""),
+    }
 
 
 def _read_interpret(
