@@ -600,6 +600,27 @@ def test_a_sum_of_no_column_is_refused_as_the_plan_s_bug_not_typed():
     assert refused.value.code == "bug.no_target" and "금액" in refused.value.text
 
 
+def test_a_group_of_no_date_is_empty_for_a_figure_of_none_of_its_rows_not_0():
+    """A row of no order date is in no day, and a user of no signup in no month: a figure
+    with none of its rows there is not 0 of any period, but empty (§2.3, Empty.dated)."""
+    undated = {**ROWS, "dw.orders": [*ROWS["dw.orders"], ("20260729", None, None, "u1", "OK", 4.0)]}
+    big = amount(filters=[NONE_PAID]).model_copy(update={"label": "큰 금액"})
+    by_day = [Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")]
+    days = answer(spec(measures=[amount(), big], dimensions=by_day), rows=undated)
+    assert days[-2:] == [(date(2026, 7, 29), 3.0, 0.0), (None, 4.0, None)]
+    by_signup = [
+        Dimension(table="dw.users", column="signup_on", label="가입월", time_grain="month")
+    ]
+    july = JULY.model_copy(update={"column": ORDERED_ON})
+    months = answer(spec(measures=[amount(), big], dimensions=by_signup, period=july), rows=undated)
+    # The order of no user is of no signup month.
+    assert months == [
+        (date(2026, 1, 1), 10.0, 0.0),
+        (date(2026, 6, 1), 6.0, 0.0),
+        (None, 2.0, None),
+    ]
+
+
 SCORES = table(
     "x.scores",
     [
