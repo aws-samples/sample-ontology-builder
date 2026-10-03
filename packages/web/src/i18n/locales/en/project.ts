@@ -406,6 +406,7 @@ export default {
     tables: 'Tables read',
     noTables: 'No table of the knowledge was found',
     ratio: '{{column}}: what was divided by what',
+    ratioPlain: 'What was divided by what',
     only: 'only where {{condition}}',
     aggregation: {
       count: 'rows',

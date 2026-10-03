@@ -46,6 +46,9 @@ class Ratio(BaseModel):
     """An output column that is a division."""
 
     column: str
+    # Its place among the SQL's output columns: the answer's column of that place is how
+    # the reader knows it (its label), never this alias.
+    position: int
     numerator: Counted
     denominator: Counted
 
@@ -61,7 +64,7 @@ def ratios(sql: str) -> list[Ratio]:
     if root is None or not isinstance(root.expression, exp.Select):
         return []
     found = []
-    for projection in root.expression.expressions:
+    for position, projection in enumerate(root.expression.expressions):
         at = _divided(projection, root)
         if at is None:
             continue
@@ -69,6 +72,7 @@ def ratios(sql: str) -> list[Ratio]:
         found.append(
             Ratio(
                 column=projection.alias_or_name,
+                position=position,
                 numerator=_counted(divided.this, scope),
                 denominator=_counted(divided.expression, scope),
             )

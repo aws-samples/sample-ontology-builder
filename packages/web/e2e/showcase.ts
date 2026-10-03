@@ -347,7 +347,9 @@ export const showcaseQuestions = [
         } as SpecLike),
         ratios: [
           {
-            column: 'Share',
+            // As an answer records it: the SQL's alias and its place among the columns.
+            column: 'm1',
+            position: 2,
             numerator: {
               aggregation: 'count',
               column: '',

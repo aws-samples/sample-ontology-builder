@@ -108,7 +108,10 @@ class ReadRatio(BaseModel):
     """An answer column that is a division, and what it divides by: "X인 Y의 비율" over
     every Y or over a part of them is said here, whatever the question's words."""
 
+    # The SQL's alias (m0): for matching, never shown. `position`: its place among the
+    # answer's columns, whose label the reader sees (None: recorded before it was kept).
     column: str
+    position: int | None = None
     numerator: ReadCounted
     denominator: ReadCounted
 
@@ -152,6 +155,7 @@ def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | N
         ratios=[
             ReadRatio(
                 column=r.column,
+                position=r.position,
                 numerator=_counted(snapshot, r.numerator),
                 denominator=_counted(snapshot, r.denominator),
             )
