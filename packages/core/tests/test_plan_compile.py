@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
-from knoria_core.query.plan import PlanCompiled, compile_plan
+from knoria_core.query.plan import PlanCompiled, answer_rows, compile_plan
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -60,8 +60,12 @@ def compiled(spec, knowledge=SHOP, **options) -> PlanCompiled:
 
 
 def answer(spec, knowledge=SHOP, rows=ROWS, **options) -> list[tuple]:
-    sql = compiled(spec, knowledge, **options).sql
-    return [tuple(_plain(v) for v in r) for r in _ran(loaded(knowledge, rows), sql)]
+    """The rows the answer shows: what the columns carried after them say taken off, as
+    the answer path does (answer_rows)."""
+    c = compiled(spec, knowledge, **options)
+    ran = [list(r) for r in _ran(loaded(knowledge, rows), c.sql)]
+    own, _ = answer_rows(c, ran)
+    return [tuple(_plain(v) for v in r) for r in own]
 
 
 def amount(**extra):
