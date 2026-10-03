@@ -42,7 +42,7 @@ from knoria_core.query.plan.bound import (
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
-from knoria_core.query.plan.lower import LOOKBACK_ONLY
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
     AggMeasure,
     Aggregate,
@@ -207,7 +207,9 @@ def _meet(
         for m in spec.measures
         if any(x.name == f"m{m.index}_below" for b, _ in parts for x in b.measures)
     )
-    tables = tuple(dict.fromkeys(t.label or t.name for t in spec.tables))
+    # The tables of the parts met, a ratio's other table too (not only the question's own):
+    # two are a meeting of tables (across.met), one a meeting of its own dates.
+    tables = tuple(dict.fromkeys(t.label or t.name for t in met.values()))
     return Meet(
         parts=tuple(rows for _, rows in parts),
         on=tuple(k.name for k in keys),
@@ -320,13 +322,17 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
             bound, keys = base.part_of(m.index)
             day_keys = [k for k in keys if k.grain and k.column.name == day and not k.column.via]
             axis = next((k for k in keys if base.axis and k.name == base.axis.name), None)
-            table = m.table.label or m.table.name
+            where = {
+                "table": m.table.id,
+                "table_label": m.table.label or m.table.name,
+                "hint": " 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.",
+            }
             if m.agg == "count_distinct" and not _one_day_each(bound, day_keys):
-                raise Unsupported("derive.snapshot_days", table=table, **said)
+                raise Unsupported("derive.snapshot_days", **where, **said)
             if d.op == "running_total" and axis is not None and axis in day_keys:
-                raise Unsupported("derive.snapshot_days", table=table, **said)
+                raise Unsupported("derive.snapshot_days", **where, **said)
             if d.op == "share" and any(k.dimension != d.within for k in day_keys):
-                raise Unsupported("derive.snapshot_days", table=table, **said)
+                raise Unsupported("derive.snapshot_days", **where, **said)
 
 
 # ======================================================================================
@@ -615,6 +621,9 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
                 source=frozenset({found.source if found else _base(spec)[i].source}),
             )
         )
+    if spec.compare:
+        # How many groups had a compared figure of no value known, carried last.
+        carried = (*carried, COMPARED_UNKNOWN)
     return Project(input=rel, outputs=tuple(outputs), carried=carried), keys
 
 
