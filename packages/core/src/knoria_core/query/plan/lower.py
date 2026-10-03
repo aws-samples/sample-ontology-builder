@@ -8,6 +8,7 @@ spec interpreter does: the complements (`!=`, `not in`, `not like`) keep NULL ro
 
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
 from sqlglot import exp
 
@@ -59,6 +60,7 @@ from knoria_core.query.plan.nodes import (
     spine_of,
 )
 from knoria_core.query.plan.periods import bucket_start
+from knoria_core.query.snapshot_taken import taken_columns
 from knoria_core.sqltree import (
     Key,
     Names,
@@ -1154,8 +1156,42 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
         for f in spine.figures
     ]
     items += [*flags, aliased(col(a, HAD), HAD), *(aliased(col(a, c), c) for c in carried)]
-    columns = (*rows.columns, *(covered_name(f.name) for f in spine.figures), HAD, *carried)
+    counted = taken_columns(len(taken))
+    items += _taken_counts(spine, a, list(taken.values()), counted)
+    columns = (
+        *rows.columns,
+        *(covered_name(f.name) for f in spine.figures),
+        HAD,
+        *carried,
+        *counted,
+    )
     return _Rel(source.select(*items), columns)
+
+
+def _taken_counts(
+    spine: TimeSpine, a: str, aliases: list[str], names: tuple[str, ...]
+) -> list[exp.Expr]:
+    """Over every bucket read (those read back too) of each group: how many each snapshot
+    was taken in, how many there are, the first and the last (snapshot_taken). A row of no
+    date is no bucket."""
+    if not aliases:
+        return []
+    whole: dict[str, Any] = {"partition_by": [col(a, g) for g in spine.groups]}
+    day = col(a, spine.axis)
+    on_calendar = exp.not_(exp.Is(this=day.copy(), expression=exp.Null()))
+    counts: list[exp.Expr] = []
+    for k in aliases:
+        held = exp.and_(
+            on_calendar.copy(), exp.not_(exp.Is(this=col(k, "d"), expression=exp.Null()))
+        )
+        was = exp.Case(ifs=[exp.If(this=held, true=number(1))], default=number(0))
+        counts.append(exp.Window(this=exp.Sum(this=was), **whole))
+    counts += [
+        exp.Window(this=exp.Count(this=day.copy()), **whole),
+        exp.Window(this=exp.Min(this=day.copy()), **whole),
+        exp.Window(this=exp.Max(this=day.copy()), **whole),
+    ]
+    return [aliased(c, n) for c, n in zip(counts, names, strict=True)]
 
 
 PRESENT = "present"
