@@ -55,35 +55,28 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     funnel = spec.funnel
     assert funnel is not None
     if spec.dimensions:
-        raise CompileError("퍼널을 다른 기준으로 나누는 것은 아직 지원하지 않습니다.")
+        raise CompileError("funnel.fields", fields="dimensions")
     if spec.rows_in:
-        raise CompileError("퍼널의 대상을 다른 테이블의 행으로 거르는 것은 아직 지원하지 않습니다.")
+        raise CompileError("funnel.fields", fields="rows_in")
     step_tables = {(s.table or funnel.table) for s in funnel.steps}
     stray = [f for f in spec.filters if f.table not in step_tables]
     if stray:
-        raise CompileError(
-            "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: "
-            + ", ".join(f"{f.table}.{f.column}" for f in stray)
-        )
+        raise CompileError("funnel.filter_table", table=stray[0].table)
     read: list[tuple[Step, TableKnowledge, str, str]] = []
     for step in funnel.steps:
         table = snapshot.table(step.table or funnel.table)
         subject = step.subject or funnel.subject
         time = step.time or (funnel.time if table.id == funnel.table else None)
         if time is None:
-            raise CompileError(
-                f"{step.label}: 다른 테이블의 단계에는 그 테이블의 시간 컬럼이 필요합니다."
-            )
+            raise CompileError("funnel.step_time", step=step.label)
         for c in (subject, time):
             try:
                 has_column(snapshot, table.id, c)
             except CompileError:
-                raise CompileError(f"{step.label}: {table.id}에 없는 컬럼 {c}") from None
+                raise CompileError("column.unknown", table=table.id, column=c) from None
         for c in step.filters:
             if c.table != table.id:
-                raise CompileError(
-                    f"{step.label}: 단계의 조건은 그 단계 테이블의 컬럼이어야 합니다."
-                )
+                raise CompileError("funnel.step_filter", step=step.label, table=table.id)
         read.append((step, table, subject, time))
     ctes: list[tuple[str, exp.Select]] = []
     # Each table's rows, numbered once for every step that reads them.
