@@ -3,24 +3,72 @@ taken in, said from the counts the query carries after the answer's columns, nev
 caveat said whether or not a period is missing. One reading for both compilers: phase 1
 (compiler/post.py) and the plan (plan/lower.py) count the periods; each answer_rows reads
 the counts here (derived step 1, 2026-10-03: said up front, the plan's caveat told of a
-gap there was none of in 21 of 21 specs).
+gap there was none of in 21 of 21 specs). A period before the snapshot's first day or
+after its newest is no period it missed: those are said as the data's cover (empty.
+before_earliest, empty.after_newest), not counted here.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
-from knoria_core.query.notes import Note, note
+from sqlglot import exp
 
-# After the answer's own columns (and the groups read back alone), for the snapshots read
-# along their days: how many of the calendar's periods each was taken in (sd0..), how
-# many periods there are, the first and the last.
-PERIODS_READ = ("sdn", "sdf", "sdl")
+from knoria_core.knowledge.days import earliest_day, newest_day
+from knoria_core.knowledge.model import TableKnowledge
+from knoria_core.query.notes import Note, note
+from knoria_core.sqltree import cast, number, string
+
+# After the answer's own columns (and the groups read back alone), for each snapshot read
+# along its days: of the calendar's periods within its data (its first day to its
+# newest), how many it was taken in (sd), how many there are (sn), the first (sf) and
+# the last (sl).
+_COUNTS = ("sd", "sn", "sf", "sl")
 
 
 def taken_columns(count: int) -> tuple[str, ...]:
     """The columns carried for `count` snapshots read along their days."""
-    return (*(f"sd{j}" for j in range(count)), *PERIODS_READ) if count else ()
+    return tuple(f"{c}{j}" for j in range(count) for c in _COUNTS)
+
+
+def held_days(table: TableKnowledge) -> tuple[date | None, date | None]:
+    """The first and the newest day the snapshot holds (None: not known, no bound)."""
+    return earliest_day(table), newest_day(table)
+
+
+def taken_flag(
+    bucket: exp.Expression, held: exp.Expression, first: date | None, last: date | None
+) -> exp.Expression:
+    """Per period of the calendar (`bucket`, a DATE): 1 taken, 0 not, NULL outside the
+    snapshot's data (`first`, `last`: the periods its first and newest days are in, each
+    compiler's bucket of held_days). `held`: the taken period joined on the bucket, NULL
+    where it was not taken."""
+    outside = [
+        exp.LT(this=bucket.copy(), expression=cast(string(str(first)), "DATE")) if first else None,
+        exp.GT(this=bucket.copy(), expression=cast(string(str(last)), "DATE")) if last else None,
+    ]
+    ifs = [exp.If(this=o, true=exp.Null()) for o in outside if o is not None]
+    missing = exp.Is(this=held.copy(), expression=exp.Null())
+    return exp.Case(ifs=[*ifs, exp.If(this=missing, true=number(0))], default=number(1))
+
+
+def taken_counts(flag: exp.Expression, bucket: exp.Expression) -> list[exp.Expression]:
+    """The aggregates (each windowed by its compiler over every period read) of a
+    snapshot's flags: sd, sn, sf, sl."""
+    within = exp.Case(
+        ifs=[
+            exp.If(
+                this=exp.not_(exp.Is(this=flag.copy(), expression=exp.Null())), true=bucket.copy()
+            )
+        ]
+    )
+    return [
+        exp.Sum(this=flag.copy()),
+        exp.Count(this=flag.copy()),
+        exp.Min(this=within),
+        exp.Max(this=within.copy()),
+    ]
 
 
 @dataclass(frozen=True)
@@ -33,16 +81,16 @@ class Taken:
     averages: tuple[tuple[int, str, int], ...] = ()
 
 
-def not_taken(taken: Taken, own: list[list[Any]], side: dict[str, Any], column: str) -> list[Note]:
+def not_taken(taken: Taken, own: list[list[Any]], side: dict[str, Any], j: int) -> list[Note]:
     """What a snapshot's periods without one leave empty: every moving average of it that
     has no window of periods all taken, else that its periods without one are empty."""
-    total, days = int(float(side["sdn"] or 0)), int(float(side[column] or 0))
+    total, days = int(float(side[f"sn{j}"] or 0)), int(float(side[f"sd{j}"] or 0))
     if days >= total:
         return []
     read = {
         "table": taken.table,
-        "start": str(side["sdf"])[:10],
-        "end": str(side["sdl"])[:10],
+        "start": str(side[f"sf{j}"])[:10],
+        "end": str(side[f"sl{j}"])[:10],
         "all": note(f"periods.{taken.grain}", n=total),
         "taken": note(f"periods.{taken.grain}", n=days),
     }
@@ -61,4 +109,4 @@ def not_taken(taken: Taken, own: list[list[Any]], side: dict[str, Any], column: 
 
 def said_of(taken: Sequence[Taken], own: list[list[Any]], side: dict[str, Any]) -> list[Note]:
     """What every snapshot read along its days says, from one row's carried counts."""
-    return [n for j, t in enumerate(taken) for n in not_taken(t, own, side, f"sd{j}")]
+    return [n for j, t in enumerate(taken) for n in not_taken(t, own, side, j)]

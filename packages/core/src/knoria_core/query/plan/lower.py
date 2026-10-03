@@ -60,7 +60,7 @@ from knoria_core.query.plan.nodes import (
     spine_of,
 )
 from knoria_core.query.plan.periods import bucket_start
-from knoria_core.query.snapshot_taken import taken_columns
+from knoria_core.query.snapshot_taken import held_days, taken_columns, taken_counts, taken_flag
 from knoria_core.sqltree import (
     Key,
     Names,
@@ -1171,26 +1171,25 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
 def _taken_counts(
     spine: TimeSpine, a: str, aliases: list[str], names: tuple[str, ...]
 ) -> list[exp.Expr]:
-    """Over every bucket read (those read back too) of each group: how many each snapshot
-    was taken in, how many there are, the first and the last (snapshot_taken). A row of no
-    date is no bucket."""
-    if not aliases:
-        return []
+    """Over every bucket read (those read back too) of each group, for each snapshot: of
+    the buckets within its data, how many it was taken in, how many there are, the first
+    and the last (snapshot_taken). A row of no date is no bucket."""
     whole: dict[str, Any] = {"partition_by": [col(a, g) for g in spine.groups]}
     day = col(a, spine.axis)
-    on_calendar = exp.not_(exp.Is(this=day.copy(), expression=exp.Null()))
     counts: list[exp.Expr] = []
-    for k in aliases:
-        held = exp.and_(
-            on_calendar.copy(), exp.not_(exp.Is(this=col(k, "d"), expression=exp.Null()))
+    for table, k in zip(spine.taken, aliases, strict=True):
+        first, last = held_days(table.knowledge)
+        flag: exp.Expr = taken_flag(
+            day,
+            col(k, "d"),
+            bucket_start(first, spine.grain) if first else None,
+            bucket_start(last, spine.grain) if last else None,
         )
-        was = exp.Case(ifs=[exp.If(this=held, true=number(1))], default=number(0))
-        counts.append(exp.Window(this=exp.Sum(this=was), **whole))
-    counts += [
-        exp.Window(this=exp.Count(this=day.copy()), **whole),
-        exp.Window(this=exp.Min(this=day.copy()), **whole),
-        exp.Window(this=exp.Max(this=day.copy()), **whole),
-    ]
+        flag = exp.Case(
+            ifs=[exp.If(this=exp.Is(this=day.copy(), expression=exp.Null()), true=exp.Null())],
+            default=flag,
+        )
+        counts += [exp.Window(this=c, **whole) for c in taken_counts(flag, day)]
     return [aliased(c, n) for c, n in zip(counts, names, strict=True)]
 
 
