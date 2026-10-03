@@ -130,7 +130,6 @@ PLAN = {
     ),
     "metric.unknown": "없는 지표 {metric}",
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
-    "over.column": "안쪽 결과에 없는 컬럼 {column}입니다(over의 d0…, m0…만 씁니다).",
     "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
     "over.period": (
         "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."

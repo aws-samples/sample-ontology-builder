@@ -207,7 +207,9 @@ def _meet(
         for m in spec.measures
         if any(x.name == f"m{m.index}_below" for b, _ in parts for x in b.measures)
     )
-    tables = tuple(dict.fromkeys(t.label or t.name for t in spec.tables))
+    # The tables of the parts met, a ratio's other table too (not only the question's own):
+    # two are a meeting of tables (across.met), one a meeting of its own dates.
+    tables = tuple(dict.fromkeys(t.label or t.name for t in met.values()))
     return Meet(
         parts=tuple(rows for _, rows in parts),
         on=tuple(k.name for k in keys),

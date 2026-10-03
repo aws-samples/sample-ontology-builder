@@ -38,6 +38,7 @@ from knoria_core.knowledge.sql import (
     row_rules,
     rule_only,
 )
+from knoria_core.query.over_columns import as_inner_columns
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -1264,6 +1265,8 @@ def _over(
     assert over is not None
     if not over.measures or any(m.derive for m in over.measures):
         raise ResolveError("over.measures")
+    # Its outer columns read by their inner position, as phase 1 reads them (one function).
+    spec = as_inner_columns(spec)
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
@@ -1286,15 +1289,8 @@ def _over(
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
-    written = [
-        *((m.table, m.column) for m in spec.measures if m.column),
-        *((c.table, c.column) for m in spec.measures for c in m.filters),
-        *((d.table, d.column) for d in spec.dimensions),
-        *((c.table, c.column) for c in spec.filters),
-    ]
-    for table, column in written:
-        if table != "over" or column not in names:
-            raise ResolveError("over.column", column=f"{table}.{column}")
+    # Every outer column is an inner position on "over" by now: misnamed_over_columns
+    # refused any other name before planning, and as_inner_columns put them there.
     rows = TableKnowledge(
         id="over",
         source_id="",
