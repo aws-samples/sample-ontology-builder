@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from knoria_api.questions import Pins, QuestionRunner, tables_read, today_here
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.answer import goes_on
+from knoria_core.query.answer import Refusal, goes_on
 from knoria_core.query.evaluate import (
     NotReadOnly,
     Verdict,
@@ -199,6 +199,8 @@ class CaseResult(BaseModel):
     cascade_match: bool = False
     # Whether that path answered (a refusal is the QuerySpec's last word, not an answer).
     cascade_answered: bool = False
+    # A compiler's refusal when it is the answer: its code and values (Answer.refusal).
+    refusal: Refusal | None = None
     # Whether the gold was run (no stored result for its SQL and day), not read.
     gold_rerun: bool = False
     # An answer asking back: the tables its options name. None: not asked back, or kept
@@ -552,6 +554,7 @@ def _case(
             "answer_digest": result_digest(rows) if answer.status == "answered" else "",
             "gold_digest": result_digest(gold.rows),
             "message": answer.message,
+            "refusal": answer.refusal,
             # Why the first reading was sent back: its kind (answer.retried_<kind>).
             "retried": next(
                 (
