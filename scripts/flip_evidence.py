@@ -12,6 +12,11 @@ were asked of, as the answer path reads them (settle, then the sense of time).
 
     uv run python scripts/flip_evidence.py --shape single --today 2026-10-01 \\
         --project SNAPSHOT.json 'REPORTS-GLOB' [--project SNAPSHOT.json 'GLOB' ...]
+
+A flip carries this table with the shadow gate (knoria_ops shadow-report --gate: 100 specs
+of the shape on the build to be switched, or every stored one replayed when fewer exist,
+with the failure rate's 95% bound, 3/n), the golden corpus's rows of the shape on both
+compilers, and the mutation gate on the switching commit (scripts/mutation_gate.py).
 """
 
 import argparse
