@@ -35,7 +35,8 @@ export type AnswerBasis = {
      * Each answer column that is a division, read off the SQL it ran: what its numerator
      * and its denominator count ("X인 Y의 비율" over every Y, or over a part of them).
      */
-    ratios: { column: string; numerator: string; denominator: string }[];
+    /** `label`: the answer's column it is, as the reader sees it (none: not resolved). */
+    ratios: { label?: string; numerator: string; denominator: string }[];
     version: number;
   } | null;
 };
@@ -133,7 +134,8 @@ export function answerBasis(answer: Answer, snapshot: KnowledgeSnapshot | undefi
             return `${table} · ${span}`;
           }),
           ratios: (read.ratios ?? []).map((r) => ({
-            column: r.column,
+            // The SQL's alias (m0) is never shown: the answer's column at its place is.
+            label: r.position != null ? answer.columns?.[r.position] : undefined,
             numerator: countedText(r.numerator),
             denominator: countedText(r.denominator),
           })),
