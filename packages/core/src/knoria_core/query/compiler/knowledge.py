@@ -428,7 +428,7 @@ def tie(
     try:
         return subjects.tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
     except Untied as error:
-        raise CompileError(str(error)) from error
+        raise CompileError(f"[{error.code}] {error}" if error.code else str(error)) from error
 
 
 def tie_or_refuse(

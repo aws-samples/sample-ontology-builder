@@ -814,3 +814,60 @@ def test_each_path_s_prefix_is_written_once_its_first_call_alone_then_the_rest_f
     assert len(answers) == 2 * (len(inputs.cases("direct")) + len(inputs.cases("sparql")))
     assert all(answers)
     assert sorted(written.values()) == [1, 1]
+
+
+@pytest.mark.parametrize(
+    ("sql", "by_time"),
+    [
+        ("SELECT t.load_dt, SUM(t.amount) FROM shop.orders t GROUP BY t.load_dt", True),
+        ("SELECT SUBSTR(t.order_dtm, 1, 7), SUM(t.amount) FROM shop.orders t GROUP BY 1", True),
+        # Traced through the CTE that makes the day.
+        (
+            "WITH d AS (SELECT SUBSTR(order_dtm, 1, 10) AS day, amount FROM shop.orders)"
+            " SELECT day, SUM(amount) FROM d GROUP BY day",
+            True,
+        ),
+        ("SELECT COUNT(DISTINCT t.customer_id) FROM shop.orders t", False),
+        ("SELECT t.channel_cd, SUM(t.amount) FROM shop.orders t GROUP BY 1", False),
+        # A split into named parts by a day is not a grain.
+        (
+            "SELECT CASE WHEN t.load_dt < '2026-07-15' THEN 'before' ELSE 'after' END,"
+            " SUM(t.amount) FROM shop.orders t GROUP BY 1",
+            False,
+        ),
+        ("not sql", None),
+    ],
+)
+def test_a_gold_is_broken_down_over_time_when_a_group_of_its_answer_is_a_time(sql, by_time):
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    assert prompt_ab.gold_by_time(sql, inputs.snapshot) is by_time
+
+
+def test_an_intent_answer_s_time_breakdown_is_judged_by_the_gold_s_shape_not_its_words():
+    """customer-004/005 (2026-10-03): two figures over last week read as a figure per day,
+    7 rows for the gold's 1. Judged by the gold's shape: a breakdown phrased outside the rule's
+    examples is still one, and a question with no gold is not judged."""
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    cases = {c["id"]: c for c in inputs.questions}
+    daily = {
+        "answerable": True,
+        "measures": [
+            {"table": "shop.orders", "aggregation": "sum", "column": "amount", "label": "매출"}
+        ],
+        "dimensions": [
+            {"table": "shop.orders", "column": "load_dt", "time_grain": "day", "label": "일"}
+        ],
+        "period": {"start": "2026-07-01", "end": "2026-07-31"},
+    }
+    whole = {**daily, "dimensions": []}
+
+    def read(case_id, spec):
+        found = prompt_ab.read_answer("intent", cases[case_id], _tool(spec), inputs, "m")
+        return found["time_unasked"], found["time_dropped"], found["time_unjudged"]
+
+    assert read("period_only_week", daily) == (1, 0, 0)
+    assert read("period_only_week", whole) == (0, 0, 0)
+    assert read("each_day_unlisted", whole) == (0, 1, 0)
+    assert read("date_by_date_en", daily) == (0, 0, 0)
+    assert read("total_month", daily) == (0, 0, 1)
+    assert {"time_unasked", "time_dropped"} <= set(prompt_ab.BAD["intent"])
