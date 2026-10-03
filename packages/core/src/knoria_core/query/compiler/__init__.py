@@ -37,7 +37,7 @@ from knoria_core.query.contradiction import contradiction, in_spec
 from knoria_core.query.key_days import KeyConditionRefused, as_period
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan_only import plan_only
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import QuerySpec, RelativePeriod
 from knoria_core.sqltree import Names, render
 
 __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tables"]
@@ -49,8 +49,9 @@ def compile_spec(
     """`question`: the words asked, which check a value a condition compares a named
     code with when they say it (code_values.py); none, only the knowledge does. A
     construct only the plan answers (plan_only.py) is refused, never read past."""
-    if spec.period_relative is not None:
-        # Its days are found once, on the answer path (relative_days.resolved).
+    if spec.period_relative is not None or isinstance(spec.period, RelativePeriod):
+        # Its days are found once, on the answer path (relative_days.resolved); a period
+        # given as a relative one (the plan's PlanSpec) is no days phase 1 can read.
         raise CompileError("[period.relative_unresolved] 상대 기간의 날짜를 아직 찾지 않았습니다.")
     try:
         # A dated partition key's day written as a condition is its period (key_days).
