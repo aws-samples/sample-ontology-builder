@@ -230,6 +230,45 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     assert [r["outcome"] for r in latest["semantics"]] == ["measured"]
 
 
+def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_share(
+    client, source, as_user, monkeypatch, source_queries
+):
+    from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.discriminator import ScopeRead
+    from knoria_core.knowledge.semantics import MovementRead
+
+    def moved(snapshot, query_within, budget, profiles):
+        read = MovementRead(
+            table="dw.t", columns=1, bound_bytes=8, scanned_bytes=30, probe_bytes=10,
+            outcome="measured",
+        )  # fmt: skip
+        return snapshot, [read]
+
+    caps = []
+
+    def scoped(snapshot, query_within, budget):
+        caps.append(budget)
+        source_queries.result = QueryResult([], [], 5)
+        query_within(budget)("SELECT 2")
+        source_queries.result = QueryResult([], [], 0)
+        read = ScopeRead(member="dw.a", coded="dw.c", scanned_bytes=5, outcome="measured")
+        return snapshot, [read]
+
+    monkeypatch.setattr(analysis, "measure_semantics", moved)
+    monkeypatch.setattr(analysis, "measure_scope_values", scoped)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    left = latest["semantics_budget_bytes"] - 40
+    assert caps == [left]
+    assert source_queries.limits[source_queries.sql.index("SELECT 2")] == left
+    assert latest["scanned_by_stage"]["semantics"] == 5
+    assert latest["scopes"] == [
+        {"member": "dw.a", "coded": "dw.c", "scanned_bytes": 5, "outcome": "measured", "reason": ""}
+    ]
+
+
 def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_run(
     client, source, as_user, monkeypatch
 ):

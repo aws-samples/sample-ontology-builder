@@ -1,0 +1,234 @@
+"""Which code value a family member's rows are of, measured (knowledge/discriminator.py),
+and a term or condition naming the value picking that member (query/alike_tables).
+The rule at 95% (Wilson): the lower bound of a value's containment in a member is at
+least 0.90 and above the next member's upper bound by 0.50. Synthetic knowledge."""
+
+from datetime import UTC, datetime
+
+import sqlglot
+
+from knoria_core.analysis.athena import QueryResult
+from knoria_core.knowledge.discriminator import (
+    CONTAINED,
+    Coded,
+    coded_tables,
+    containment_query,
+    measure_scope_values,
+    scope_values,
+)
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    ScopeValue,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+)
+from knoria_core.query.alike_tables import family_choice, family_gate
+from knoria_core.query.evaluate import wilson
+from knoria_core.query.firewall import guard_sql, source_columns
+from knoria_core.query.spec import Condition, Measure, QuerySpec
+
+GAMES = ("alpha", "bravo", "charlie")
+
+
+def master(game: str) -> TableKnowledge:
+    return TableKnowledge(
+        id=f"dw.{game}_user_mst", source_id="s", database="dw", name=f"{game}_user_mst",
+        role="snapshot", label=f"{game} 유저 마스터",
+        columns=[
+            ColumnKnowledge(name="day", type="string", role="time", partition_key=True),
+            ColumnKnowledge(name="uid", type="string", role="identifier"),
+            *(ColumnKnowledge(name=f"c{i}", type="string", role="other") for i in range(6)),
+        ],
+        temporal_partition_keys=["day"], latest_partition={"day": "2026-07-29"},
+        key_columns=["day", "uid"], key_verified=True,
+    )  # fmt: skip
+
+
+SALES = TableKnowledge(
+    id="dw.sales", source_id="s", database="dw", name="sales", role="event", label="결제",
+    columns=[
+        ColumnKnowledge(name="day", type="string", role="time", partition_key=True),
+        ColumnKnowledge(name="uid", type="string", role="identifier"),
+        ColumnKnowledge(name="game", type="string", role="code", values=["A", "B", "C"]),
+        ColumnKnowledge(name="vendor", type="string", role="code", values=["ONE", "TWO"]),
+        ColumnKnowledge(name="only", type="string", role="code", values=["X"]),
+    ],
+    temporal_partition_keys=["day"], latest_partition={"day": "2026-07-29"},
+)  # fmt: skip
+
+
+def knowing(*terms: TermKnowledge, scoped: bool = False) -> KnowledgeSnapshot:
+    tables = [master(g) for g in GAMES]
+    if scoped:
+        held = [
+            ScopeValue(
+                table="dw.sales",
+                column="game",
+                value=v,
+                containment=1.0,
+                margin=1.0,
+                entities=500,
+            )
+            for v in ["A", "B", "C"]
+        ]
+        tables = [
+            t.model_copy(update={"scope_values": [v]}) for t, v in zip(tables, held, strict=True)
+        ]
+    metrics = [
+        MetricKnowledge(
+            id=f"dw.{g}_user_mst.au",
+            name="au",
+            label="AU",
+            table=f"dw.{g}_user_mst",
+            aggregation="count",
+            target_column=None,
+            filters=[],
+            time_column=None,
+        )
+        for g in GAMES
+    ]
+    return KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime.now(UTC), analysis_runs=[],
+        tables=[*tables, SALES], joins=[], code_domains=[], concepts=[], metrics=metrics,
+        terms=list(terms),
+    )  # fmt: skip
+
+
+def test_the_rule_reads_the_evidence_at_95_percent_not_a_share_alone():
+    assert wilson(2, 2)[0] < 0.40 and wilson(51067, 51067)[0] > 0.999
+    assert wilson(35, 35)[0] >= CONTAINED > wilson(34, 34)[0] - 0.01  # passes from about 35
+    coded = Coded(SALES, "uid", ("game", "vendor"))
+    matrix = {
+        "dw.alpha_user_mst": {("game", "A"): (51067, 51067), ("game", "B"): (2, 2),
+                              ("vendor", "ONE"): (60000, 20000)},
+        "dw.bravo_user_mst": {("game", "A"): (51067, 0), ("game", "B"): (2, 0),
+                              ("vendor", "ONE"): (60000, 20000)},
+        "dw.charlie_user_mst": {("game", "A"): (51067, 0), ("game", "B"): (2, 0),
+                                ("vendor", "ONE"): (60000, 20000)},
+    }  # fmt: skip
+    found = scope_values(matrix, coded)
+    # A clean value is its member's; 2 of 2 is no evidence; a value every member holds a
+    # third of (a vendor) has no margin.
+    assert list(found) == ["dw.alpha_user_mst"]
+    assert (found["dw.alpha_user_mst"].column, found["dw.alpha_user_mst"].value) == ("game", "A")
+    # A value split between two members is no one's.
+    split = {m: {("game", "A"): (1000, 500 if m != "dw.charlie_user_mst" else 0)} for m in matrix}
+    assert scope_values(split, coded) == {}
+
+
+def test_a_member_holding_two_values_gets_neither():
+    coded = Coded(SALES, "uid", ("game",))
+    matrix = {
+        "dw.alpha_user_mst": {("game", "A"): (500, 500), ("game", "B"): (500, 500)},
+        "dw.bravo_user_mst": {("game", "A"): (500, 0), ("game", "B"): (500, 0)},
+    }
+    assert scope_values(matrix, coded) == {}
+
+
+def test_the_tables_across_a_family_and_the_query_it_is_measured_by():
+    known = knowing()
+    family = [t for t in known.tables if t.name.endswith("_user_mst")]
+    [coded] = coded_tables(known, family)
+    # A code of one value (`only`) is not a candidate; the members are not either.
+    assert (coded.table.id, coded.entity, coded.codes) == ("dw.sales", "uid", ("game", "vendor"))
+    sql = containment_query(family[0], coded)
+    tree = sqlglot.parse_one(sql, read="trino")
+    assert {t.name for t in tree.find_all(sqlglot.exp.Table) if t.db} == {"sales", "alpha_user_mst"}
+    assert "'2026-06-30' AND '2026-07-29'" in sql and "= '2026-07-29'" in sql
+    # It passes the firewall the worker's source query runs it through.
+    assert guard_sql(sql, source_columns(known, "s")) == {"dw.sales", "dw.alpha_user_mst"}
+
+
+def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
+    from knoria_core.analysis.athena import QueryFailed
+
+    def query(sql: str) -> QueryResult:
+        own = next(g for g in GAMES if f"{g}_user_mst" in sql)
+        rows = [["game", v, "400", "400" if v == own[0].upper() else "0"] for v in "ABC"]
+        return QueryResult(["code_column", "code", "entities", "found"], rows, 10)
+
+    measured, reads = measure_scope_values(knowing(), lambda cap: query, 10**12)
+    held = {t.id: [(v.column, v.value) for v in t.scope_values] for t in measured.tables}
+    assert held["dw.alpha_user_mst"] == [("game", "A")] and held["dw.charlie_user_mst"] == [
+        ("game", "C")
+    ]
+    assert {r.outcome for r in reads} == {"measured"}
+
+    def failing(sql: str) -> QueryResult:
+        if "bravo" in sql:
+            raise QueryFailed("stopped")
+        return query(sql)
+
+    measured, reads = measure_scope_values(knowing(), lambda cap: failing, 10**12)
+    assert all(not t.scope_values for t in measured.tables)  # a margin needs every member
+    assert [r.outcome for r in reads].count("scope.failed") == 1
+
+
+def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
+    from knoria_core.analysis.athena import ScanStopped
+
+    caps: list[int] = []
+
+    def within(cap: int):
+        caps.append(cap)
+
+        def query(sql: str) -> QueryResult:
+            if "bravo" in sql:
+                raise ScanStopped("past its cap", 70)
+            rows = [["game", v, "400", "400"] for v in "ABC"]
+            return QueryResult(["code_column", "code", "entities", "found"], rows, 25)
+
+        return query
+
+    measured, reads = measure_scope_values(knowing(), within, 100)
+    # alpha scans 25, bravo is stopped at 70, charlie gets the 5 left.
+    assert caps == [100, 75, 5]
+    assert [(r.outcome, r.scanned_bytes) for r in reads] == [
+        ("measured", 25), ("scope.failed", 70), ("measured", 25),
+    ]  # fmt: skip
+    assert all(not t.scope_values for t in measured.tables)
+
+    measured, reads = measure_scope_values(knowing(), within, 0)
+    assert {r.outcome for r in reads} == {"scope.over_budget"}
+    assert all(not t.scope_values for t in measured.tables)
+
+
+def _au(game: str, *conditions: Condition) -> QuerySpec:
+    return QuerySpec(
+        answerable=True, measures=[Measure(metric=f"dw.{game}_user_mst.au", label="AU")],
+        filters=list(conditions),
+    )  # fmt: skip
+
+
+def test_a_term_or_a_condition_naming_a_measured_value_picks_its_member():
+    word = TermKnowledge(
+        term="별칭", meaning="한 게임",
+        refers=[TermRef(table="dw.sales", column="game", values=["B"])],
+        source="t", added_by="a", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    known = knowing(word, scoped=True)
+    spec, asked = family_choice(known, _au("alpha"), "별칭 AU 알려줘")
+    assert asked is None and [m.metric for m in spec.measures] == ["dw.bravo_user_mst.au"]
+    asked, _ = family_gate(known, "별칭 AU", {"dw.bravo_user_mst"})
+    assert asked is None
+    # Unmeasured, the same term picks nothing: asked back.
+    _, asked = family_choice(knowing(word), _au("alpha"), "별칭 AU 알려줘")
+    assert asked is not None
+    # The question's own words win over a measured value.
+    spec, asked = family_choice(known, _au("alpha"), "charlie 별칭 AU")
+    assert asked is None and [m.metric for m in spec.measures] == ["dw.charlie_user_mst.au"]
+
+
+def test_a_value_two_members_both_hold_has_no_margin_and_is_neither_s():
+    """Players of one game in another's master too (an id across games): both hold the
+    value whole, and the margin over the next member's upper bound is what refuses it."""
+    coded = Coded(SALES, "uid", ("game",))
+    both = {
+        "dw.alpha_user_mst": {("game", "A"): (5000, 5000)},
+        "dw.bravo_user_mst": {("game", "A"): (5000, 4990)},
+        "dw.charlie_user_mst": {("game", "A"): (5000, 0)},
+    }
+    assert scope_values(both, coded) == {}

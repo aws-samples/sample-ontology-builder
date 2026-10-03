@@ -1141,6 +1141,11 @@ export interface components {
              * @default []
              */
             semantics: components["schemas"]["MovementRead"][];
+            /**
+             * Scopes
+             * @default []
+             */
+            scopes: components["schemas"]["ScopeRead"][];
             /** Semantics Budget Bytes */
             semantics_budget_bytes?: number | null;
             /**
@@ -4223,6 +4228,51 @@ export interface components {
              */
             denied_columns: string[];
         };
+        /**
+         * ScopeRead
+         * @description One containment query of an analysis: the member, the table across its family, what
+         *     it scanned, and how it ended (`measured`, or why the family stays unmeasured).
+         */
+        ScopeRead: {
+            /** Member */
+            member: string;
+            /** Coded */
+            coded: string;
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "scope.over_budget" | "scope.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /**
+         * ScopeValue
+         * @description What a table's rows are of, measured: a value of another table's code column whose
+         *     entities it holds (a game's user master and the game code its users' payments
+         *     carry), its containment (the share of that value's entities this table holds), the
+         *     margin over the next table of its family, and the entities it was measured on
+         *     (knowledge/discriminator.py).
+         */
+        ScopeValue: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Value */
+            value: string;
+            /** Containment */
+            containment: number;
+            /** Margin */
+            margin: number;
+            /** Entities */
+            entities: number;
+        };
         /** Segment */
         Segment: {
             /** Index */
@@ -4511,6 +4561,11 @@ export interface components {
             partition_lag: {
                 [key: string]: components["schemas"]["PartitionLag"];
             };
+            /**
+             * Scope Values
+             * @default []
+             */
+            scope_values: components["schemas"]["ScopeValue"][];
             /**
              * Unverified
              * @default {}

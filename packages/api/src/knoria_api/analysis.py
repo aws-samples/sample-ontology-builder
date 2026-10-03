@@ -57,6 +57,7 @@ from knoria_core.analysis.link import Axis, Markers, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble
+from knoria_core.knowledge.discriminator import measure_scope_values
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
@@ -511,6 +512,17 @@ class Pipeline:
             semantics_budget,
             profiles,
         )
+        # Which code value each table of a family (one per game) holds the rows of, from
+        # what the time semantics left of their share: a term naming the code then picks
+        # the table (knowledge/discriminator.py).
+        left = semantics_budget - sum(
+            (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
+        )
+        fresh, scopes = measure_scope_values(
+            fresh,
+            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            left,
+        )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
@@ -581,6 +593,7 @@ class Pipeline:
                     "unverified": unverified,
                     "failed_tables": failed,
                     "semantics": movements,
+                    "scopes": scopes,
                     "semantics_budget_bytes": semantics_budget,
                     # Tables still sharing a label in what was published: shown apart by
                     # their names, theirs to relabel (labels.py).
