@@ -271,7 +271,8 @@ def _empty(
     past = until if period is not None and until is not None and until < period.end else None
     before = since if period is not None and since is not None and period.start < since else None
     if m.agg not in _ADDING:
-        return Empty(covered=False, past_data=past, before_data=before)
+        # Empty in a group of none of its rows whatever covers it: only its notes.
+        return Empty(past_data=past, before_data=before)
     if axis is not None:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
         assert axis.grain is not None
