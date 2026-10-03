@@ -10,6 +10,7 @@ import pytest
 
 from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
 from knoria_core.query.plan import PlanCompiled, PlanRefusal, Unsupported, answer_rows, compile_plan
+from knoria_core.query.plan.errors import PlanBug
 from knoria_core.query.plan.lower import LOOKBACK_ONLY
 from knoria_core.query.spec import (
     ColumnRef,
@@ -283,6 +284,23 @@ def test_a_member_s_query_is_checked_without_the_rule_they_may_not_see_and_only_
         guard_sql(member.checked_sql, source_columns(seen), scope)
         with pytest.raises(Refused):
             guard_sql(member.sql, source_columns(seen), scope)
+
+
+def test_a_member_s_checked_query_keeping_a_rule_they_may_not_see_is_refused_as_a_bug(
+    monkeypatch,
+):
+    """I11: were the query checked for a member not the plan without its hidden rules
+    (here the rules left in), the plan is refused, never run."""
+    from test_scope_rules import KEPT, REVENUE, WHOLE
+
+    import knoria_core.query.plan as plan
+
+    monkeypatch.setattr(plan, "_without_hidden", lambda p: p)
+    seen = visible(WHOLE, next(iter(KEPT.values())))
+    with pytest.raises(PlanBug) as refused:
+        compile_plan(seen, REVENUE, today_is=T)
+    assert refused.value.code == "bug.scope"
+    compile_plan(WHOLE, REVENUE, today_is=T)  # nothing hidden: nothing to compare
 
 
 # The migration item (COMPILER-DESIGN.md §6.7): the data ends on 2026-07-29, today is

@@ -114,7 +114,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.between is not None:
         return "BIGINT"  # whole days, hours or minutes
-    target = sql_type(m.target.type) if m.target else "BIGINT"
+    assert m.target is not None  # every other figure reads a column (measure.needs_column)
+    target = sql_type(m.target.type)
     if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
         return "BIGINT"
     return target
