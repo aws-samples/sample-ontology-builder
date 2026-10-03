@@ -4,6 +4,7 @@ Each of phase 1's own codes is made by a spec through compile_spec, and each sha
 by a spec both compilers refuse with it (the plan's block: test_plan_check)."""
 
 import ast
+import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -349,7 +350,7 @@ def test_an_answer_a_compiler_refused_carries_the_code_and_its_values():
     _, ratio = PHASE1_MADE["measure.ratio_metrics"]
     found = _answered(ratio)
     assert found.refusal is not None and found.refusal.code == "measure.ratio_metrics"
-    assert found.message == str(CompileError("measure.ratio_metrics"))
+    assert found.message == CompileError("measure.ratio_metrics").text
     _, unknown = PHASE1_OF_SHARED["column.unknown"]
     found = _answered(unknown)
     assert found.refusal is not None
@@ -390,3 +391,35 @@ def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
     )
     found = _answered(ratio, later=[later])
     assert found.status == "answered" and found.refusal is None
+
+
+# What phase 1 says of every spec above and of the plan's coverage specs, recorded: before
+# its refusals were codes (744c21bf) and now. A change of its words is a change of this
+# file, seen in review.
+WORDS = json.loads((Path(__file__).parent / "golden" / "refusal_words.json").read_text())
+
+
+def _every_spec() -> dict[str, tuple[KnowledgeSnapshot, QuerySpec]]:
+    plan = {f"plan:{c}": (k, s) for c, (k, s, _) in _plan_made().items()}
+    return {
+        **{f"phase1:{c}": v for c, v in PHASE1_MADE.items()},
+        **{f"shared-p1:{c}": v for c, v in PHASE1_OF_SHARED.items()},
+        **plan,
+    }
+
+
+def test_the_recorded_words_are_of_every_spec():
+    assert set(WORDS) == set(_every_spec())
+
+
+@pytest.mark.parametrize("key", sorted(WORDS))
+def test_phase_1_says_the_words_recorded(key):
+    knowledge, spec = _every_spec()[key]
+    try:
+        compile_spec(knowledge, spec)
+        said = None
+    except CompileError as error:
+        said = error.text
+    except Exception as error:  # phase 1 not refusing it: recorded as what it raised
+        said = f"<{type(error).__name__}>"
+    assert said == WORDS[key]["after"]
