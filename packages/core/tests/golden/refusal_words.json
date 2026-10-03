@@ -320,7 +320,7 @@
   "before": null
  },
  "plan:point.tie": {
-  "after": null,
+  "after": "dw.users의 행을 대상 dw.users에 이을 조인이 하나로 정해지지 않습니다.",
   "before": null
  },
  "plan:rows_in.dimension_fields": {
