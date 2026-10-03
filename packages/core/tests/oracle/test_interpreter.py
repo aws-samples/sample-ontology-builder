@@ -1006,3 +1006,47 @@ def test_a_window_of_each_row_against_itself_is_undefined():
         )
         with pytest.raises(Undefined, match="window"):
             interpret(S.PAYING, spec, S.PAY_ROWS)
+
+
+def test_a_compare_reads_a_covered_empty_count_as_zero_and_an_unknown_value_as_nothing():
+    """Ruled 2026-10-03 (D6): an additive figure of a group with no rows, where coverage is
+    known, is 0 for certain, compared as 0 (its row kept, required); a figure whose value is
+    unknown (a sum of values all NULL) satisfies no compare, so its row is never kept."""
+    from knoria_core.query.spec import MeasureCompare
+
+    clubs = S.table(
+        "x.clubs",
+        [S.column("club_id", "string", "identifier"), S.column("stored", "bigint", "measure")],
+        role="dimension",
+        grain_columns=["club_id"],
+        key_columns=["club_id"],
+        key_verified=True,
+    )
+    members = S.table(
+        "x.members",
+        [
+            S.column("member_id", "string", "identifier"),
+            S.column("club_id", "string", "identifier"),
+        ],
+        grain_columns=["member_id"],
+        key_columns=["member_id"],
+        key_verified=True,
+    )
+    known = S.snapshot([clubs, members], [S.join("x.members", "x.clubs", ("club_id", "club_id"))])
+    rows = {
+        "x.clubs": [("c1", 2), ("c2", None), ("c3", 3)],
+        "x.members": [("m1", "c1"), ("m2", "c1"), ("m3", "c2")],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="x.clubs", column="stored", aggregation="sum", label="저장"),
+            Measure(
+                table="x.members", column="member_id", aggregation="count_distinct", label="셈"
+            ),
+        ],
+        dimensions=[Dimension(table="x.clubs", column="club_id", label="클럽")],
+        compare=[MeasureCompare(measure=0, op="!=", other=1)],
+    )
+    answer = interpret(known, spec, rows)
+    assert [(r.values, r.required) for r in answer.rows] == [(("c3", 3, 0), True)]

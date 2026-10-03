@@ -19,7 +19,7 @@ from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.contradiction import SPEC_CODE, in_spec
 from knoria_core.query.key_days import CODE as KEY_CONDITION
 from knoria_core.query.key_days import KeyConditionRefused, as_period
-from knoria_core.query.notes import Note, note
+from knoria_core.query.notes import Note, compared_unknown, note
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan.bound import BoundMeasure, BoundSpec
 from knoria_core.query.plan.check import (
@@ -33,7 +33,7 @@ from knoria_core.query.plan.check import (
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
-from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY, lower
 from knoria_core.query.plan.nodes import Filter, Part, Plan, Project, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
@@ -77,6 +77,9 @@ class PlanCompiled:
     # The columns after the answer's own (answer_rows takes them off), and the first day
     # read back when they name the groups only the buckets read back hold.
     carried: tuple[str, ...] = ()
+    # The measures compares read, by label: how many groups were not compared is carried
+    # last (lower.COMPARED_UNKNOWN), said by answer_rows.
+    compared: tuple[str, ...] = ()
     lookback_only: str = ""
     basis: tuple[Note, ...] = ()
     # The snapshots read along their days over the calendar: how many buckets each was
@@ -192,6 +195,15 @@ def compile_plan(
         name_columns={f"d{i}": d.name.name for i, d in dims.items() if d.name},
         newest_kept=_newest_kept(plan),
         carried=shown.carried,
+        compared=tuple(
+            spec.measures[i].label
+            for i in sorted(
+                {c.measure for c in spec.compare}
+                | {c.other for c in spec.compare if c.other is not None}
+            )
+        ),
+        # The groups only the lookback holds are carried when LOOKBACK_ONLY is, not when
+        # anything is (a compare's count of groups not compared is too).
         lookback_only=(
             str(spine.start)
             if spine and spine.read_back and set(LOOKBACK_ONLY) <= set(shown.carried)
@@ -252,4 +264,7 @@ def answer_rows(
             said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
     if side is not None:
         said += said_of(compiled.taken, own, side)
+    if compiled.compared:
+        unknown = side[COMPARED_UNKNOWN] if side is not None else None
+        said += compared_unknown(list(compiled.compared), unknown)
     return own, said

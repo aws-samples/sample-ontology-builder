@@ -164,6 +164,8 @@ export default {
   },
   compare: {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
+    unknown: '{{n}}개 그룹은 {{measures}} 값이 없어 비교하지 않았습니다.',
+    none_kept: '조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.',
   },
   over: {
     population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
