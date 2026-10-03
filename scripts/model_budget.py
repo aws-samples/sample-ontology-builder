@@ -2,7 +2,10 @@
 
 A bench's model client is wrapped: each call's cost is added from its usage at the proxy
 prices (input, cache write, cache read, output), and the call that would pass the
-ceiling is not made: BudgetSpent is raised before it, with what was spent. The next
+ceiling is not made: BudgetSpent is raised before it, with what was spent. A call made
+holds its bound against the ceiling until it returns (then its cost), so calls in
+parallel cannot pass it together, whatever the workers (2026-10-04: $4.69 against $1.80
+on six cold writes a side at once, the bound of each counted only on return). The next
 call's cost is bounded from its prompt: the part before its cache point read (a prefix
 this client sent within the cache's five minutes) or written (one it did not), the rest
 at the input price, a fifth again for the estimate's error, and every answer token.
@@ -47,6 +50,9 @@ class Budgeted:
     def __init__(self, client: Any, max_usd: float) -> None:
         self.client, self.max_usd = client, max_usd
         self.spent = 0.0
+        # The bounds of the calls made and not yet returned: counted against the ceiling
+        # until each is settled to its cost, so calls in parallel cannot pass it together.
+        self.held = 0.0
         self.calls = 0
         # Each prefix sent (the request up to its cache point), by when.
         self.sent: dict[int, float] = {}
@@ -74,15 +80,24 @@ class Budgeted:
 
     def converse(self, **request: Any) -> Any:
         with self._lock:
-            if self.spent + self.bound(request) > self.max_usd:
+            most = self.bound(request)
+            if self.spent + self.held + most > self.max_usd:
                 raise BudgetSpent(
                     f"stopped before call {self.calls + 1}: ${self.spent:.2f} spent of "
                     f"${self.max_usd:.2f}"
+                    + (f", ${self.held:.2f} held by calls not returned" if self.held else "")
                 )
+            self.held += most
             self.calls += 1
-        response = self.client.converse(**request)
+        try:
+            response = self.client.converse(**request)
+        except BaseException:
+            with self._lock:
+                self.held -= most  # a call that failed is charged nothing here
+            raise
         spent = cost(response.get("usage", {}))
         with self._lock:
+            self.held -= most
             self.spent += spent
             self._sent(request)
         return response
