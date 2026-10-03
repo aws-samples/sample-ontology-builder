@@ -38,43 +38,48 @@ def _report(folder: Path, head: str, digests: dict[str, str]) -> None:
 
 
 def test_a_changed_request_with_no_report_warns(tmp_path):
-    said = precommit.warning_for({"direct": "d1"}, tmp_path / "none", {"h1", "h0"})
+    said = precommit.warning_for({"direct": "d1"}, tmp_path / "none")
     assert said.startswith("WARNING")
     assert "prompt changed (direct)" in said and "mise run prompt-ab" in said
 
 
-def test_a_report_of_head_or_its_parent_that_measured_the_same_request_silences_it(tmp_path):
-    _report(tmp_path, "h0", {"direct": "d1", "intent": "i1"})
-    assert precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path, {"h1", "h0"}) == ""
+def test_a_report_that_measured_the_same_requests_silences_it_from_whichever_commit(tmp_path):
+    # The branch's commit, measured, then merged or rewritten: the requests are the same.
+    _report(tmp_path, "branch", {"direct": "d1", "intent": "i1"})
+    assert precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path) == ""
 
 
-def test_a_report_of_an_older_commit_or_of_another_request_does_not(tmp_path):
-    _report(tmp_path, "older", {"direct": "d1"})
+def test_a_report_of_other_requests_does_not(tmp_path):
     _report(tmp_path, "h1", {"direct": "d0", "intent": "i1"})
-    said = precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path, {"h1", "h0"})
-    assert "prompt changed (direct)" in said
+    said = precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path)
+    assert "prompt changed (direct)" in said and "intent" not in said
+
+
+def test_the_reports_are_ones_every_worktree_shares_and_git_never_holds():
+    common = Path(_git(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    assert precommit.reports(ROOT) == common / "knoria" / "prompt-ab"
 
 
 def test_a_partial_report_a_ceiling_stopped_does_not_silence_it(tmp_path):
     tmp_path.mkdir(exist_ok=True)
     stopped = {"head": "h1", "digests": {"direct": "d1"}, "partial": True}
     (tmp_path / "stopped.json").write_text(json.dumps(stopped), encoding="utf-8")
-    assert "prompt changed (direct)" in precommit.warning_for({"direct": "d1"}, tmp_path, {"h1"})
+    assert "prompt changed (direct)" in precommit.warning_for({"direct": "d1"}, tmp_path)
 
 
 def test_no_changed_request_says_nothing(tmp_path):
-    assert precommit.warning_for({}, tmp_path, set()) == ""
+    assert precommit.warning_for({}, tmp_path) == ""
 
 
 def test_an_unreadable_report_is_passed_over(tmp_path):
     tmp_path.mkdir(exist_ok=True)
     (tmp_path / "broken.json").write_text("{", encoding="utf-8")
     _report(tmp_path, "h1", {"direct": "d1"})
-    assert precommit.warning_for({"direct": "d1"}, tmp_path, {"h1"}) == ""
+    assert precommit.warning_for({"direct": "d1"}, tmp_path) == ""
 
 
 def test_a_staged_change_outside_the_core_package_asks_nothing(tmp_path):
-    assert precommit.prompt_warning(["scripts/x.py"], tmp_path, set(), tmp_path) == ""
+    assert precommit.prompt_warning(["scripts/x.py"], tmp_path, tmp_path) == ""
 
 
 @pytest.fixture(autouse=True)
@@ -120,14 +125,14 @@ def test_a_staged_change_outside_the_prompt_modules_that_reshapes_the_direct_cat
 ):
     root = _repo(tmp_path)
     _staged(root, RESHAPED)
-    said = precommit.prompt_warning([SQL], tmp_path / "none", set(), root)
+    said = precommit.prompt_warning([SQL], tmp_path / "none", root)
     assert "prompt changed (direct)" in said
 
 
 def test_a_staged_change_that_alters_no_request_says_nothing(tmp_path):
     root = _repo(tmp_path)
     _staged(root, "\n# A comment changes no request.\n")
-    assert precommit.prompt_warning([SQL], tmp_path / "none", set(), root) == ""
+    assert precommit.prompt_warning([SQL], tmp_path / "none", root) == ""
 
 
 def _bare(tmp_path: Path) -> Path:
