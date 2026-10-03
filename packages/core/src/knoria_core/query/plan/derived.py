@@ -469,6 +469,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         if conditioned is not None:
             raise Unsupported("plan.unplanned", field=f"{conditioned.measure.source}.filters")
     groups = tuple(k.name for k in base.keys if k is not axis)
+    # A calendar of the rows (no first day measured, or none asked): a figure read back
+    # from its first bucket reads the buckets before it, which no row holds and its data
+    # may cover (§2.3 rule 3), laid first and cut away.
+    before_rows = back if start is None else 0
     spine = TimeSpine(
         input=rows,
         axis=axis.name,
@@ -479,6 +483,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         figures=_spine_figures(base, days_of),
         question_start=question_start,
         unmeasured=unmeasured,
+        back_from_rows=before_rows,
         source=reading | filled,
     )
     rel: Window | TimeSpine | Trim = spine
@@ -489,7 +494,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             figures=tuple(back_figures),
             source=frozenset(d.source for d in along if d.reads_back),
         )
-    if question_start is not None:
+    if question_start is not None or before_rows:
         rel = Trim(input=rel, start=question_start)
     running = [_window_figure(d) for d in along if d.op == "running_total"]
     if running:
