@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import knoria_core.query.spec as contract
 from knoria_core.analysis.interpret import Filter
@@ -184,6 +184,11 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # partition's, else its one time column's, else the dictionary's newest day. Not in the
 # set: no such row, a row of no code included (D2). Only `in` and `not in`, of no value,
 # on a column the set is of.
+# D22 (정의 표 id.per_group) Who a row is: where its table knows another identifier for a
+# column (row_identities) and the column holds that identity's marker, the row is the
+# other column's value, kept apart from the column's own values ("other|value"); a count of
+# distinct values of the column, a breakdown by it (an over's inner one too) and a tie of a
+# subject's rows elsewhere read who the row is. A condition on the column reads it as is.
 # D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
 # these definitions (its rules, conditions and period: over.period, else the question's;
 # two different periods are refused), its rows a table of columns d0… (its dimensions)
@@ -726,6 +731,7 @@ class Figure:
     divide_by: Figure | None = None
     gap: contract.Gap | None = None
     key_target: bool = False  # count_distinct over a verified one-column key
+    who: Any = None  # D22: the table's row identity of `column`, if it has one
     own_date: str | None = None  # the metric's time_column (D12)
     by: str | None = None  # first/last: the column rows are ordered by (D22)
     between: contract.Between | None = None  # D24
@@ -937,6 +943,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         time_ambiguous=candidates,
         gap=m.gap,
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
+        who=row_identity(data.table(table), column),
         own_date=metric_time,
         by=m.by if agg in ("first", "last") else None,
         between=m.between,
@@ -1282,12 +1289,14 @@ class Presence:
             if not joins:
                 raise uncovered("rows_in.tie", subject)
             columns = [p for _, p in joins[0].pairs]
-            return lambda r: tuple(r.get(c) for c in columns)
+            mine = data.table(table_id)
+            return lambda r: tuple(who_is(row_identity(mine, c), r, c) for c in columns)
         found = [j for j in data.parents(table_id) if j.parent_table == subject]
         if len(found) != 1:
             raise uncovered("rows_in.tie", f"{table_id} -> {subject}")
         pairs = sorted(found[0].pairs, key=lambda p: p[1])
-        return lambda r: tuple(r.get(c) for c, _ in pairs)
+        here = data.table(table_id)
+        return lambda r: tuple(who_is(row_identity(here, c), r, c) for c, _ in pairs)
 
     def _target_rows(self, ctx: Context, other: str) -> list[dict]:
         """within='ever': every row of every day. 'question': the question's period on the
@@ -1499,6 +1508,46 @@ def select_days(
     return [c for c in inside if c.day == newest]
 
 
+class Who(NamedTuple):
+    """D22: a key of who the rows are, the identifier's value and which identifier."""
+
+    value: Any
+    kind: str
+
+
+def _shown(answer: Answer) -> Answer:
+    """D22: a Who key shown as two columns, its value and then which identifier it is."""
+    if not answer.rows or not any(isinstance(v, Who) for v in answer.rows[0].values[: answer.keys]):
+        return answer
+    at = [i for i, v in enumerate(answer.rows[0].values[: answer.keys]) if isinstance(v, Who)]
+
+    def flat(values: tuple) -> tuple:
+        out: list[Any] = []
+        for i, v in enumerate(values):
+            out += [v.value, v.kind] if i in at else [v]
+        return tuple(out)
+
+    labels = []
+    for i, label in enumerate(answer.labels):
+        labels += [label, f"{label} 식별자"] if i in at else [label]
+    rows = [replace(r, values=flat(r.values)) for r in answer.rows]
+    return replace(answer, labels=labels, keys=answer.keys + len(at), rows=rows)
+
+
+def row_identity(table: TableKnowledge, column: str | None) -> Any:
+    """D22: the table's row identity of `column`, if it has one."""
+    return next((r for r in table.row_identities if r.column == column), None)
+
+
+def who_is(identity: Any, row: dict, column: str) -> Any:
+    """D22: who the row is by `column`."""
+    value = row.get(column)
+    if identity is None or value != identity.marker:
+        return value
+    other = row.get(identity.instead)
+    return None if other is None else f"{identity.instead}|{other}"
+
+
 def aggregate(f: Figure, counted: list[Counted]) -> Any:
     """The figure over its rows. D6 for the empty cases."""
     if f.agg in ("first", "last"):
@@ -1508,7 +1557,9 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     elif f.column is None:
         values = [1 for _ in counted]
     else:
-        values = [c.row.get(f.column) for c in counted if c.row.get(f.column) is not None]
+        read = (lambda r: who_is(f.who, r, f.column)) if f.agg == "count_distinct" else None
+        read = read or (lambda r: r.get(f.column))
+        values = [v for v in (read(c.row) for c in counted) if v is not None]
     agg = f.agg
     if not counted:
         return EMPTY if agg in ("count", "count_distinct", "sum") else None
@@ -1615,6 +1666,13 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
+    found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
+    if dr.kind not in ("bins", "bucket") and found is not None:
+        # D22: by who the rows are, shown as the identifier's value and which one it is.
+        marked = c.row.get(d.column) == found.marker
+        return Who(
+            c.row.get(found.instead) if marked else raw, found.instead if marked else d.column
+        )
     if dr.kind == "bins":
         return bin_label(raw, d.bins or [])
     if dr.kind == "bucket":
@@ -1677,16 +1735,18 @@ def interpret(
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
     readings: frozenset[str] = NO_READINGS,
+    shown: bool = True,
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
-    A gap over rows of one subject at one moment is read in both orders: either answer."""
+    A gap over rows of one subject at one moment is read in both orders: either answer.
+    `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
     answer = _interpret(snapshot, spec, rows, readings)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
         other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
         if other.rows != answer.rows:
-            answer = replace(answer, either=[other])
-    return answer
+            answer = replace(answer, either=[_shown(other) if shown else other])
+    return _shown(answer) if shown else answer
 
 
 def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
@@ -1912,7 +1972,7 @@ def over_answer(ctx: Context) -> Answer:
         windows=over.windows,
         rows_in=over.rows_in,
     )
-    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings, shown=False)
     if inner.truncated:
         # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
         # shown, which an inner query has none of). Not covered beyond (draw 4207: an

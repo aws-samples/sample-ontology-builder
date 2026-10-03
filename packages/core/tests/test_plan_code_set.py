@@ -21,7 +21,7 @@ USERS = table(
     "dw.users",
     [
         column("base_dt", "string", "time", partition_key=True),
-        column("guid", "string", "identifier"),
+        column("account_ref", "string", "identifier"),
         column("country_cd", "string", "code"),
     ],
     role="snapshot",
@@ -31,12 +31,12 @@ USERS = table(
 CODES = table(
     "meta.code_bas",
     [
-        column("grp_id", "string", "code"),
-        column("svc", "string", "code"),
+        column("set_id", "string", "code"),
+        column("scope", "string", "code"),
         column("cd", "string", "code"),
         column("use_yn", "string", "code", excludes_rows_when="N"),
-        column("valid_from_dt", "string", "time"),
-        column("end_dt", "string", "time"),
+        column("valid_from", "string", "time"),
+        column("valid_to", "string", "time"),
         column("dt", "string", "time", partition_key=True),
     ],
     role="dimension",
@@ -44,20 +44,20 @@ CODES = table(
     latest_partition={"dt": "2026-06-18"},
 )
 SET = CodeSet(
-    id="meta.code_bas#grp_id=G1,svc=GAME_A",
+    id="meta.code_bas#set_id=G1,scope=GAME_A",
     name="상위 지역",
     table="meta.code_bas",
     code_column="cd",
-    key=[("grp_id", "G1"), ("svc", "GAME_A")],
-    valid=("valid_from_dt", "end_dt"),
+    key=[("set_id", "G1"), ("scope", "GAME_A")],
+    valid=("valid_from", "valid_to"),
     codes=["JP", "KR", "TW", "US"],
     columns=["dw.users.country_cd"],
 )
 KNOWN = snapshot([USERS, CODES], code_sets=[SET])
 
 
-def _code(cd, start="0001-01-01", end="9999-12-31", use="Y", svc="GAME_A", dt="2026-06-18"):
-    return ("G1", svc, cd, use, start, end, dt)
+def _code(cd, start="0001-01-01", end="9999-12-31", use="Y", scope="GAME_A", dt="2026-06-18"):
+    return ("G1", scope, cd, use, start, end, dt)
 
 
 ROWS = {
@@ -66,7 +66,7 @@ ROWS = {
         _code("JP", end="2026-06-17"),  # a member until the 17th
         _code("TW", start="2026-06-18"),  # from the 18th
         _code("US", use="N"),  # its row left out by the dictionary's rule
-        _code("TH", svc="GAME_B"),  # another set's
+        _code("TH", scope="GAME_B"),  # another set's
         _code("VN", dt="2026-06-17"),  # an older partition's statement
     ],
     "dw.users": [
@@ -81,7 +81,9 @@ def _users(op: str) -> QuerySpec:
     return QuerySpec(
         answerable=True,
         measures=[
-            Measure(table="dw.users", column="guid", aggregation="count_distinct", label="users")
+            Measure(
+                table="dw.users", column="account_ref", aggregation="count_distinct", label="users"
+            )
         ],
         dimensions=[Dimension(table="dw.users", column="base_dt", label="day")],
         filters=[Condition(table="dw.users", column="country_cd", op=op, code_set=SET.id)],
@@ -129,7 +131,7 @@ def test_the_direct_catalogs_member_sql_keeps_the_rows_the_plan_keeps():
     )
     for op, kept in (("in", member), ("not in", f't."country_cd" IS NULL OR NOT {member}')):
         sql = (
-            'SELECT t."base_dt", COUNT(DISTINCT t."guid") FROM dw.users AS t WHERE '
+            'SELECT t."base_dt", COUNT(DISTINCT t."account_ref") FROM dw.users AS t WHERE '
             f"t.\"base_dt\" BETWEEN '2026-06-17' AND '2026-06-18' AND ({kept}) "
             "GROUP BY 1 ORDER BY 1"
         )

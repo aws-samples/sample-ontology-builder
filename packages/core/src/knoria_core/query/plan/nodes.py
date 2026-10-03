@@ -376,6 +376,11 @@ class GrainKey(Part):
     presence: SemiJoin | None = None
     # A number's range among these edges (정의 표 dim.bins).
     bins: tuple[float, ...] = ()
+    # 정의 표 id.per_group: who the row is, shown as two keys, the identifier's value
+    # (`who`: "value") and which identifier it is (`who`: "kind"); `unless`: the column
+    # whose marker leaves this key (a name of that identifier's) empty on the other's rows.
+    who: Literal["value", "kind"] | None = None
+    unless: BoundColumn | None = None
 
 
 @dataclass(frozen=True)
@@ -809,6 +814,8 @@ class Rank(Part):
     per: str
     n: int
     grain: tuple[str, ...]
+    # 정의 표 id.per_group: which identifier `per` is, a group of its own with it.
+    per_kind: str | None = None
 
     def __post_init__(self) -> None:
         _answers_only(self.input, self)
