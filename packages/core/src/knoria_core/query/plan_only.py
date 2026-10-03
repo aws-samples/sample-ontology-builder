@@ -15,7 +15,9 @@ A spec field phase 1 reads nowhere is registered here or is said to carry no fig
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from knoria_core.query.spec import QuerySpec
+from pydantic import BaseModel
+
+from knoria_core.query.spec import Condition, QuerySpec
 
 
 @dataclass(frozen=True)
@@ -67,3 +69,30 @@ def _anchor_joined(spec: QuerySpec) -> bool:
 # own table only (customer eval patch_before_after, 6.1: refused 3 of 3, then answered
 # wrong by Direct); the plan reads it through the join.
 register(PlanOnly("window.anchor_joined", (), _anchor_joined))
+
+
+def _names_a_code_set(spec: QuerySpec) -> bool:
+    return any(c.code_set is not None for c in _conditions(spec))
+
+
+def _conditions(spec: QuerySpec) -> list[Condition]:
+    """Every condition of the spec, wherever it is written."""
+    found: list[Condition] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, Condition):
+            found.append(value)
+        elif isinstance(value, BaseModel):
+            for name in type(value).model_fields:
+                walk(getattr(value, name))
+        elif isinstance(value, list | tuple):
+            for item in value:
+                walk(item)
+
+    walk(spec)
+    return found
+
+
+# cond.code_set: a code's membership of a set a dictionary lists, on the row's own day;
+# phase 1 reads no code set, and a path after it would read the codes as of today.
+register(PlanOnly("code_set", ("Condition.code_set",), _names_a_code_set))

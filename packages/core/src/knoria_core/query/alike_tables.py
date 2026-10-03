@@ -76,7 +76,7 @@ def _words_of(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
     return {w for w in [*name_words(table.name), *name_words(table.label)] if len(w) > 2}
 
 
-def _scope_refs(
+def named_values(
     snapshot: KnowledgeSnapshot, words: str, spec: QuerySpec | None = None
 ) -> set[tuple[str, str, str]]:
     """(table, column, value) the question names a value by: the refers of the project's
@@ -266,7 +266,7 @@ def family_choice(
         return spec, None
     words = (question or "").lower()
     termed = _termed(snapshot, spec)
-    refs = _scope_refs(snapshot, words, spec)
+    refs = named_values(snapshot, words, spec)
     defaults = _defaults(snapshot)
     shown = note_names(snapshot)
     for table_id in _read(snapshot, spec):
@@ -318,7 +318,7 @@ def family_gate(
         for ref in term.refers
         if ref.table
     }
-    refs = _scope_refs(snapshot, words)
+    refs = named_values(snapshot, words)
     defaults = _defaults(snapshot)
     shown = note_names(snapshot)
     said: Note | None = None
