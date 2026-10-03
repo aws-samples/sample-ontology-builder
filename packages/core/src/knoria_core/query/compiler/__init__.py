@@ -51,35 +51,30 @@ def compile_spec(
     construct only the plan answers (plan_only.py) is refused, never read past."""
     if spec.period_relative is not None:
         # Its days are found once, on the answer path (relative_days.resolved).
-        raise CompileError("[period.relative_unresolved] 상대 기간의 날짜를 아직 찾지 않았습니다.")
+        raise CompileError("period.relative_unresolved")
     try:
         # A dated partition key's day written as a condition is its period (key_days).
         spec = as_period(snapshot, spec)
     except KeyConditionRefused as error:
-        raise CompileError(str(error)) from error
+        raise CompileError(error.code, said=str(error)) from error
     asked = in_spec(snapshot, spec)
     if asked is not None:
-        raise CompileError(
-            f"[spec.contradiction] {asked}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다."
-            " 조건 하나로 적으세요."
-        )
+        raise CompileError("spec.contradiction", column=asked)
     key = plan_only(spec)
     if key is not None:
-        raise CompileError(
-            f"[spec.plan_only] {key}: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
-        )
+        raise CompileError("spec.plan_only", field=key)
     refuse_left_out(spec)
     try:
         ignored = misnamed_over_columns(spec)
     except OverColumnMisnamed as error:
         # A query over another names the inner rows' columns: the right form, said.
-        raise CompileError(f"[{error.code}] {error}") from error
+        raise CompileError(error.code, **error.params) from error
     refuse_unknown_tables(snapshot, spec)
     try:
         unnamed = unchecked_values(snapshot, spec, question)
     except ValueUnchecked as error:
         # A code compared with a value guessed for a name: another thing's figures.
-        raise CompileError(f"[{error.code}] {error}") from error
+        raise CompileError(error.code, **error.params) from error
     try:
         compiled = _compile(snapshot, spec, Names())
         if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
@@ -97,7 +92,12 @@ def compile_spec(
         raise refused_value(error) from error
     except JoinDayMismatch as error:
         # Two days not written alike meet no row: refused, never joined to nothing.
-        raise CompileError(f"[{error.code}] {error}") from error
+        raise CompileError(
+            error.code,
+            join=error.join.id,
+            child=error.child or "형식 모름",
+            parent=error.parent or "형식 모름",
+        ) from error
     notes = one_partition_note(
         [
             *compiled.notes,
@@ -111,10 +111,9 @@ def compile_spec(
     if column is not None:
         # Two values one column cannot hold at once: no row answers it, and a figure would
         # be 0 with no word of why (contradiction.py).
-        raise CompileError(
-            f"[sql.contradiction] {column}에 서로 다른 두 값을 동시에 요구해"
-            " 어떤 행도 맞지 않습니다."
-        )
+        # contradiction.in_spec refused it before SQL (the plan's I17 alike): two values the
+        # SQL requires of one column at once are the compiler's mistake, never a refusal.
+        raise AssertionError(f"{column}: two values required at once")
     return replace(compiled, notes=notes)
 
 
@@ -156,20 +155,19 @@ def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Comp
     if spec.answerable and spec.funnel is not None:
         return compile_funnel(snapshot, spec, names)
     if not spec.answerable or not (spec.measures or spec.dimensions):
-        raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
+        if spec.reason:
+            raise CompileError("answer.unanswerable", reason=spec.reason)
+        raise CompileError("answer.nothing")
     if not spec.measures:
         # Which ones, not how many: the breakdown's own values, listed.
         if spec.over is not None:
-            raise CompileError("안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.")
+            raise CompileError("over.rows_unsupported")
         named_period(snapshot, spec, [spec.dimensions[0].table])
         table = OneTable(snapshot, spec, spec.dimensions[0].table, names)
         return table.compiled(table.build())
     computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
     if any(m in computed[:i] for i, m in enumerate(computed)):
-        raise CompileError(
-            "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 "
-            "나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
-        )
+        raise CompileError("measure.duplicate")
     if needs_post(spec):
         # Figures made after aggregating: derived, moved in time, compared, n per group.
         return _finished(
