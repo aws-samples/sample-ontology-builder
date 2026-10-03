@@ -4527,6 +4527,11 @@ export interface components {
              * @default
              */
             location: string;
+            /**
+             * Storage Format
+             * @default
+             */
+            storage_format: string;
             /** Columns */
             columns: components["schemas"]["Column"][];
             /**
@@ -4674,6 +4679,20 @@ export interface components {
             partition_rows?: number | null;
             /** Partition Bytes */
             partition_bytes?: number | null;
+            /** Storage Format */
+            storage_format?: string | null;
+            /**
+             * Column Bytes
+             * @default {}
+             */
+            column_bytes: {
+                [key: string]: number;
+            };
+            /**
+             * Column Bytes Unmeasured
+             * @default
+             */
+            column_bytes_unmeasured: string;
             /**
              * Sample Percent
              * @default 100
