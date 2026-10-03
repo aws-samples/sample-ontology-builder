@@ -2,28 +2,35 @@
 it reads, what it says, and how it explains itself (COMPILER-DESIGN.md §2.2-§2.6)."""
 
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import pytest
 
 from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
-from knoria_core.query.plan import PlanCompiled, compile_plan
+from knoria_core.query.plan import PlanCompiled, PlanRefusal, Unsupported, answer_rows, compile_plan
+from knoria_core.query.plan.lower import LOOKBACK_ONLY
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
+    Derived,
     Dimension,
     Measure,
     Period,
     PlanSpec,
     QuerySpec,
     RelativePeriod,
+    RowsIn,
     Top,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_compare_unknown import COUNTED
+from test_compare_unknown import KNOWN as CLUBS
+from test_compare_unknown import ROWS as CLUB_ROWS
 from test_plan_resolve import SHOP, T
-from test_query_semantics import _plain, _ran, loaded
+from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 ROWS = {
@@ -330,3 +337,243 @@ def test_a_value_past_the_data_s_newest_day_is_empty_and_said_to_be():
     assert (
         after.text == "orders의 데이터는 2026-07-29까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
     )
+
+
+def test_the_groups_only_the_lookback_holds_are_named_and_counted_and_none_said_without_any():
+    """answer_rows: the columns carried after the answer's own say which groups the periods
+    read back alone hold (the first three by name, how many); none counted, no row, nothing."""
+    back = replace(
+        compiled(spec(measures=[amount()])), carried=LOOKBACK_ONLY, lookback_only="2026-06-01"
+    )
+
+    def told(side):
+        return [n.text for n in answer_rows(back, [[10, *side]])[1]]
+
+    assert told(["a", "b", "c", "5"]) == [
+        "a, b, c 등 5개 그룹은 질문 기간에 행이 없어 뺐습니다. "
+        "기간을 2026-06-01부터로 잡으면 보입니다."
+    ]
+    assert told(["a", "b", None, "2"]) == [
+        "a, b은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 2026-06-01부터로 잡으면 보입니다."
+    ]
+    assert told(["a", None, None, None]) == []
+    assert answer_rows(back, []) == ([], [])
+
+
+def test_a_compiled_plan_names_its_base_table_and_labels_its_outputs():
+    c = compiled(
+        spec(
+            measures=[amount()],
+            dimensions=[Dimension(table="dw.orders", column="status", label="상태")],
+        )
+    )
+    assert c.base_table == "dw.orders" and c.labels == ("상태", "금액")
+
+
+def test_a_column_asked_to_be_two_values_is_refused_naming_it():
+    both = [
+        Condition(table="dw.orders", column="status", op="=", value="OK"),
+        Condition(table="dw.orders", column="status", op="=", value="CANCEL"),
+    ]
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(spec(measures=[amount()], filters=both))
+    assert refused.value.code == "spec.contradiction"
+    assert "status" in str(refused.value.params.get("column"))
+
+
+def test_a_partition_key_s_days_no_period_can_say_are_refused_saying_how_to_write_them():
+    days = Condition(table="dw.orders", column="base_dt", op="in", value=["20260701", "20260729"])
+    with pytest.raises(Unsupported) as refused:
+        compiled(spec(measures=[amount(filters=[days])]))
+    assert refused.value.code == "period.key_condition"
+    # Said back to the writer of the spec: which column, and to write it as the period.
+    assert refused.value.text.startswith("dw.orders.base_dt") and "period(" in refused.value.text
+
+
+# The orders' data from 2026-07-02 (its first partition) to 2026-07-29 (its newest).
+FROM_JULY_2 = SHOP.model_copy(
+    update={
+        "tables": [
+            t.model_copy(update={"earliest_partition": {"base_dt": "20260702"}})
+            if t.id == "dw.orders"
+            else t
+            for t in SHOP.tables
+        ]
+    }
+)
+ROWS_FROM_JULY_2 = {**ROWS, "dw.orders": [r for r in ROWS["dw.orders"] if r[0] >= "20260702"]}
+ON_KEY = ColumnRef(table="dw.orders", column="base_dt")
+NONE_PAID = Condition(table="dw.orders", column="amt", op=">", value="1000")
+
+
+def _on_key(start, end, **fields):
+    return spec(period=Period(start=start, end=end, column=ON_KEY), **fields)
+
+
+def _by_key(grain):
+    return [Dimension(table="dw.orders", column="base_dt", label="기준", time_grain=grain)]
+
+
+def _empties(c: PlanCompiled) -> list[str]:
+    return [n.code for n in c.notes if n.code.startswith("empty.")]
+
+
+def test_a_day_before_the_data_s_first_is_empty_and_said_from_the_first_on_0():
+    july = _on_key(
+        date(2026, 7, 1), date(2026, 7, 29), measures=[amount()], dimensions=_by_key("day")
+    )
+    days = answer(july, FROM_JULY_2, ROWS_FROM_JULY_2)
+    # 07-02's rows are a banned guild's and a cancelled one: 0, as each day up to the last.
+    assert days[:2] == [(date(2026, 7, 1), None), (date(2026, 7, 2), 0.0)]
+    assert days[-1] == (date(2026, 7, 29), 3.0) and len(days) == 29
+    # Up to the newest day itself: nothing after the data is asked.
+    [before] = [n for n in compiled(july, FROM_JULY_2).notes if n.code.startswith("empty.")]
+    assert (
+        before.text
+        == "orders의 데이터는 2026-07-02부터라, 그 앞 기간의 값은 0이 아니라 빈칸입니다."
+    )
+    # From the first day itself, nothing before it either.
+    from_first = july.model_copy(
+        update={"period": july.period.model_copy(update={"start": date(2026, 7, 2)})}
+    )
+    assert None not in [v for _, v in answer(from_first, FROM_JULY_2, ROWS_FROM_JULY_2)]
+    assert _empties(compiled(from_first, FROM_JULY_2)) == []
+
+
+def test_the_bucket_the_data_starts_in_is_covered_the_one_before_it_not():
+    months = _on_key(
+        date(2026, 6, 1),
+        date(2026, 7, 29),
+        measures=[amount(filters=[NONE_PAID])],
+        dimensions=_by_key("month"),
+    )
+    # July holds the data from its second day: a July of no such order is 0, June empty.
+    assert answer(months, FROM_JULY_2, ROWS_FROM_JULY_2) == [
+        (date(2026, 6, 1), None),
+        (date(2026, 7, 1), 0.0),
+    ]
+
+
+def test_an_average_says_the_days_asked_before_and_after_the_data_hold_none():
+    average = Measure(table="dw.orders", aggregation="avg", column="amt", label="평균")
+    asked = _on_key(date(2026, 7, 1), date(2026, 8, 31), measures=[average])
+    assert answer(asked, FROM_JULY_2, ROWS_FROM_JULY_2) == [(1.5,)]
+    assert set(_empties(compiled(asked, FROM_JULY_2))) == {
+        "empty.after_newest",
+        "empty.before_earliest",
+    }
+
+
+def test_a_total_is_0_where_the_period_meets_the_data_by_a_day_and_empty_where_it_misses_it():
+    none_paid = [amount(filters=[NONE_PAID])]
+    # From the newest day on, or up to the first day: covered by one day of data, 0.
+    assert answer(_on_key(date(2026, 7, 29), date(2026, 8, 5), measures=none_paid)) == [(0.0,)]
+    up_to_first = _on_key(date(2026, 6, 1), date(2026, 7, 2), measures=none_paid)
+    assert answer(up_to_first, FROM_JULY_2, ROWS_FROM_JULY_2) == [(0.0,)]
+    # All of it before the first day: no data to be 0 of, though its newest day is not known.
+    unknown_newest = FROM_JULY_2.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"latest_partition": {}}) if t.id == "dw.orders" else t
+                for t in FROM_JULY_2.tables
+            ]
+        }
+    )
+    june = _on_key(date(2026, 6, 1), date(2026, 6, 30), measures=none_paid)
+    assert answer(june, unknown_newest, ROWS_FROM_JULY_2) == [(None,)]
+
+
+def test_a_snapshot_count_reads_the_newest_day_taken_within_the_period_or_of_all_its_days():
+    users = Measure(table="dw.daily", aggregation="count", label="유저")
+    monthly = [Dimension(table="dw.daily", column="base_dt", label="월", time_grain="month")]
+    # 07-02's three, u3 of a banned guild: two. Not 07-29's, a day after the period.
+    two_days = spec(
+        measures=[users],
+        dimensions=monthly,
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 2)),
+    )
+    assert answer(two_days) == [(date(2026, 7, 1), 2)]
+    # No period: the newest day of each month, 07-29's one.
+    assert answer(spec(measures=[users], dimensions=monthly)) == [(date(2026, 7, 1), 1)]
+
+
+def test_a_figure_of_a_table_of_no_date_keeps_its_own_conditions_and_rows_elsewhere():
+    """Clubs and members, neither dated: two figures of one table, one of them conditioned
+    on its own, its rows or the rows the clubs keep."""
+    in_c1 = Condition(table="x.members", column="club_id", op="=", value="c1")
+    big = RowsIn(
+        table="x.clubs",
+        subject="x.clubs",
+        filters=[Condition(table="x.clubs", column="quota", op=">=", value="4")],
+    )
+    of_c1 = COUNTED.model_copy(update={"filters": [in_c1], "label": "c1 회원"})
+    of_big = COUNTED.model_copy(update={"rows_in": [big], "label": "큰 클럽 회원"})
+    # Three members, two of c1; of the clubs of a quota of 4 or more (c2, c3), m3 alone.
+    for second, want in ((of_c1, (3, 2)), (of_big, (3, 1))):
+        c = compile_plan(CLUBS, spec(measures=[COUNTED, second]), today_is=T)
+        assert [tuple(r) for r in _ran(loaded(CLUBS, CLUB_ROWS), c.sql)] == [want]
+
+
+def test_beside_a_figure_of_another_table_a_day_before_the_data_s_first_is_empty_not_0():
+    """Met along the day: the logs hold 07-01, the orders start on 07-02."""
+    logs = Measure(table="dw.logs", aggregation="count", label="로그")
+    rows = {
+        **ROWS_FROM_JULY_2,
+        "dw.logs": [("2026-07-01", "2026-07-01", "u1"), ("2026-07-02", "2026-07-02", "u2")],
+    }
+    asked = spec(
+        measures=[amount(), logs],
+        dimensions=_by_key("day"),
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 3)),
+    )
+    assert answer(asked, FROM_JULY_2, rows) == [
+        (date(2026, 7, 1), None, 1),
+        (date(2026, 7, 2), 0.0, 1),
+        (date(2026, 7, 3), 0.0, 0),
+    ]
+    assert "empty.before_earliest" in said(compiled(asked, FROM_JULY_2))
+
+
+def test_the_day_read_back_before_the_data_s_first_is_empty_and_said():
+    before = Measure(label="전일", derive=Derived(op="previous", of=0))
+    asked = _on_key(
+        date(2026, 7, 2), date(2026, 7, 4), measures=[amount(), before], dimensions=_by_key("day")
+    )
+    assert answer(asked, FROM_JULY_2, ROWS_FROM_JULY_2) == [
+        (date(2026, 7, 2), 0.0, None),
+        (date(2026, 7, 3), 0.0, 0.0),
+        (date(2026, 7, 4), 0.0, 0.0),
+    ]
+    assert _empties(compiled(asked, FROM_JULY_2)) == ["empty.before_earliest"]
+
+
+SCORES = table(
+    "x.scores",
+    [
+        column("player_id", "string", "identifier"),
+        column("big", "int", "measure"),
+        column("mid", "smallint", "measure"),
+        column("small", "tinyint", "measure"),
+    ],
+    grain_columns=["player_id"],
+    key_columns=["player_id"],
+    key_verified=True,
+)
+
+
+def test_a_sum_of_small_integers_is_whole_and_past_their_range_an_average_not_whole():
+    scored = snapshot([SCORES], [])
+    rows = {"x.scores": [("p1", 2_000_000_000, 30_000, 100), ("p2", 2_000_000_001, 30_000, 101)]}
+    figures = [
+        *(
+            Measure(table="x.scores", aggregation="sum", column=c, label=c)
+            for c in ("big", "mid", "small")
+        ),
+        Measure(table="x.scores", aggregation="avg", column="small", label="평균"),
+        Measure(table="x.scores", aggregation="count", column="player_id", label="수"),
+    ]
+    c = compiled(spec(measures=figures), scored)
+    # Each sum past what its column's type holds; the average of 100 and 101 is 100.5.
+    assert answer(spec(measures=figures), scored, rows) == [(4_000_000_001, 60_000, 201, 100.5, 2)]
+    [shown] = [n for n in _nodes(c.explain_json) if n["node"] == "Project"]
+    assert [o["type"] for o in shown["outputs"]] == ["BIGINT"] * 3 + ["DOUBLE", "BIGINT"]
