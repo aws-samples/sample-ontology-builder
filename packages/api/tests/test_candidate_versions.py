@@ -609,6 +609,17 @@ def test_a_commit_runs_the_tests_of_the_modules_it_changes(tmp_path):
     assert tests_for(["packages/core/tests/test_plain.py", "scripts/x.py"], tmp_path) == [
         "packages/core/tests/test_plain.py"
     ]
+    # A module imported by name from its package is imported too (intent.py's prompt pin
+    # in a test reading `from knoria_core.query import intent, sparql` went unrun).
+    (tests / "test_by_name.py").write_text("from knoria_core.analysis import link, other\n")
+    wrapped = "from knoria_core.analysis import (\n    other,\n    link,\n)\n"
+    (tests / "test_wrapped.py").write_text(wrapped)
+    (tests / "test_near.py").write_text("from knoria_core.analysis import linkage\n")
+    assert tests_for(["packages/core/src/knoria_core/analysis/link.py"], tmp_path) == [
+        "packages/core/tests/test_by_name.py",
+        "packages/core/tests/test_link.py",
+        "packages/core/tests/test_wrapped.py",
+    ]
 
 
 def test_a_candidate_is_compared_with_ontop_in_both_when_both_ran_it():
