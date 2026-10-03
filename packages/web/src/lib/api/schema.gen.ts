@@ -4018,6 +4018,8 @@ export interface components {
         ReadRatio: {
             /** Column */
             column: string;
+            /** Position */
+            position?: number | null;
             numerator: components["schemas"]["ReadCounted"];
             denominator: components["schemas"]["ReadCounted"];
         };

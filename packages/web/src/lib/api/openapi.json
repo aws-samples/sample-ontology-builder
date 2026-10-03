@@ -10104,6 +10104,17 @@
       "type": "string",
       "title": "Column"
      },
+     "position": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position"
+     },
      "numerator": {
       "$ref": "#/components/schemas/ReadCounted"
      },

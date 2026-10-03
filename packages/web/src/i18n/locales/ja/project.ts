@@ -391,6 +391,7 @@ export default {
     tables: '読んだテーブル',
     noTables: 'ナレッジのテーブルが見つかりませんでした',
     ratio: '{{column}}: 何を何で割ったか',
+    ratioPlain: '何を何で割ったか',
     only: '{{condition}} のものだけ',
     aggregation: {
       count: '行数',

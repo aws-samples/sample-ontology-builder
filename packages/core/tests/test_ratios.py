@@ -8,7 +8,7 @@ from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.ratios import ratios
 from knoria_core.query.read import answer_read
-from knoria_core.query.spec import Measure, QuerySpec
+from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
 VISITS = table(
     "club.visits",
@@ -183,3 +183,21 @@ def test_a_population_joined_onto_the_events_still_counts_the_events_rows():
         "FROM club.members AS m LEFT JOIN club.visits AS v",
     )
     assert ratios(driven)[0].denominator.rows_from == "club.members"
+
+
+def test_a_ratio_s_place_among_the_outputs_is_where_the_reader_s_label_is():
+    """The SQL names the figure by its alias (m0); the answer's column at its place is how
+    the reader knows it, its measure's label (a card titled "m0" leaked the alias)."""
+    from knoria_core.query.plan import compile_plan
+
+    known = SNAPSHOT.model_copy(update={"metrics": [VISITORS, PER_VISITOR]})
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=PER_VISITOR.id, label="방문자당 요금")],
+        dimensions=[Dimension(table="club.visits", column="site_cd", label="지점")],
+    )
+    planned = compile_plan(known, asked)
+    [ratio] = ratios(planned.sql)
+    assert ratio.column == "m0" and planned.labels[ratio.position] == "방문자당 요금"
+    read = answer_read(known, planned.sql, None)
+    assert read is not None and read.ratios[0].position == ratio.position

@@ -126,10 +126,10 @@ export function AnswerBasisDialog({
             ) : (
               <Card title={t('basis.bySql')} detail={answer.columns.join(', ')} />
             )}
-            {read?.ratios.map((r) => (
+            {read?.ratios.map((r, i) => (
               <Card
-                key={r.column}
-                title={t('basis.ratio', { column: r.column })}
+                key={`${r.label ?? ''}:${i}`}
+                title={r.label ? t('basis.ratio', { column: r.label }) : t('basis.ratioPlain')}
                 detail={`${r.numerator} ÷ ${r.denominator}`}
               />
             ))}

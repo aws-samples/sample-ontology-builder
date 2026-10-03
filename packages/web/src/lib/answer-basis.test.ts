@@ -113,7 +113,9 @@ test('a ratio the answer computed says what it divided by, read off its SQL', ()
     filters: [],
     ratios: [
       {
-        column: 'share',
+        // The stored shape: the SQL's alias, and its place among the answer's columns.
+        column: 'm0',
+        position: 1,
         numerator: side({
           aggregation: 'count',
           column: '',
@@ -129,18 +131,27 @@ test('a ratio the answer computed says what it divided by, read off its SQL', ()
           rows_from: { id: 'club.visits', label: '방문' },
         }),
       },
-      { column: 'lift', numerator: side({}), denominator: side({ aggregation: '', sql: 'a - b' }) },
+      // Recorded before positions were kept: no label, and never the alias.
+      { column: 'm1', numerator: side({}), denominator: side({ aggregation: '', sql: 'a - b' }) },
     ],
   };
-  const basis = answerBasis({ sql: 'SELECT 1', spec: null, read } as unknown as Answer, undefined);
+  const basis = answerBasis(
+    {
+      sql: 'SELECT 1',
+      spec: null,
+      read,
+      columns: ['클럽', '재방문 비율(share)'],
+    } as unknown as Answer,
+    undefined,
+  );
   expect(basis.read!.ratios).toEqual([
     {
-      column: 'share',
+      label: '재방문 비율(share)',
       numerator: '행 수 · 방문 · COUNT(*) >= 2인 것만',
       // Driven from the visits: the members who visited, whatever it joins.
       denominator: '고유 수 회원 ID · 방문',
     },
-    { column: 'lift', numerator: '고유 수 회원 ID · 회원', denominator: 'a - b' },
+    { label: undefined, numerator: '고유 수 회원 ID · 회원', denominator: 'a - b' },
   ]);
   // An answer recorded before ratios were: none said.
   const before = { ...read, ratios: undefined };

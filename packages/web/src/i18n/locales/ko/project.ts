@@ -386,6 +386,7 @@ export default {
     tables: '읽은 테이블',
     noTables: '지식에 있는 테이블을 찾지 못했습니다',
     ratio: '{{column}}: 무엇을 무엇으로 나눴나',
+    ratioPlain: '무엇을 무엇으로 나눴나',
     only: '{{condition}}인 것만',
     aggregation: {
       count: '행 수',
