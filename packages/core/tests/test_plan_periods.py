@@ -2,12 +2,13 @@
 each row of the definition table, today = T, a week starting on Monday."""
 
 import calendar
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
 
 from knoria_core.knowledge.model import MODEL
+from knoria_core.query.plan import periods
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.periods import (
     bucket_start,
@@ -102,6 +103,19 @@ def test_a_relative_period_missing_or_holding_the_wrong_fields_is_refused(
         days(relative, **fields)
     assert refused.value.code == "period.relative_fields"
     assert refused.value.params == {"relative": relative, "needs": needs, "extra": extra}
+
+
+def test_today_is_seoul_s_day_whatever_the_machine_s_zone(monkeypatch):
+    """One clock for every project (LOCAL_ZONE): 16:00 UTC is the next day in Seoul."""
+    instant = datetime(2026, 9, 27, 16, 0, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(periods, "datetime", Clock)
+    assert periods.today() == date(2026, 9, 28)
 
 
 def test_a_month_ends_on_its_last_day_in_every_month_of_a_leap_year_and_another():

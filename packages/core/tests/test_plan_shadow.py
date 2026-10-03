@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from knoria_core.query import plan as plan_compiler
 from knoria_core.query.answer import answer
 from knoria_core.query.engines import ReplayEngine
 from knoria_core.query.plan import Unsupported, compile_plan
+from knoria_core.query.plan.nodes import Meet, walk
 from knoria_core.query.plan.shadow import (
     SHAPES,
     PlanUse,
@@ -316,6 +318,32 @@ def test_a_spec_s_shapes_are_read_from_its_plan(shape):
     (a top n per group is ranked after it is derived)."""
     found = shapes_of(compile_plan(SHOP, SHAPED[shape], today_is=T))
     assert found == ({"derived", "rank"} if shape == "rank" else {shape})
+
+
+def test_a_last_value_is_of_first_last_and_figures_met_unmoved_are_across():
+    """A last value is a first_last shape as a first is; a Meet that names no part's move
+    (shifts left empty) meets figures of several tables, unmoved."""
+    last = SHAPED["first_last"].measures[0].model_copy(update={"aggregation": "last"})
+    spec = SHAPED["first_last"].model_copy(update={"measures": [last]})
+    assert shapes_of(compile_plan(SHOP, spec, today_is=T)) == {"first_last"}
+    compiled = compile_plan(SHOP, SHAPED["across"], today_is=T)
+    [meet] = [n for n in walk(compiled.plan) if isinstance(n, Meet)]
+    unnamed = _within(compiled.plan, meet, replace(meet, shifts=()))
+    assert shapes_of(replace(compiled, plan=unnamed)) == {"across"}
+
+
+def test_the_shapes_are_read_of_a_planned_spec_only():
+    compiled = compile_plan(SHOP, SHAPED["single"], today_is=T)
+    with pytest.raises(AssertionError):
+        shapes_of(replace(compiled, bound=None))
+
+
+def _within(plan, old, new):
+    """`plan` with the node `old` replaced by `new` along its inputs."""
+    if plan is old:
+        return new
+    inner = getattr(plan, "input", None)
+    return replace(plan, input=_within(inner, old, new)) if inner is not None else plan
 
 
 def test_every_shape_the_switch_names_is_read_from_some_plan():
