@@ -280,8 +280,11 @@ def upper_bound(
 ) -> int | None:
     """What a table's movement query of `columns` reads at most: its newest partitions,
     and of them only the columns it reads (the files are read by column; a partition's
-    own value is in no file). Rows of a partition times the widths of those columns, or the
-    partitions whole when that is smaller or a width is not known."""
+    own value is in no file). Each column's measured compressed bytes in one partition
+    (the profile's column_bytes) where every one read is measured, else rows of a
+    partition times the widths of those columns, or the partitions whole when that is
+    smaller or a width is not known. A bound only decides whether a read is tried: each
+    read is stopped past what the budget has left (measure_semantics), whatever it said."""
     whole = None if table.partition_bytes is None else (PAIRS + 1) * table.partition_bytes
     key, entity = _followed(table)
     sampled = {c.name: [v.value for v in c.values] for c in profile.columns} if profile else {}
@@ -291,6 +294,9 @@ def upper_bound(
         for c in dict.fromkeys([*([key] if key else []), *entity, *columns])
         if not (c in stored and stored[c].partition_key)
     ]
+    measured = profile.column_bytes if profile else {}
+    if read and all(c.lower() in measured for c in read):
+        return (PAIRS + 1) * sum(measured[c.lower()] for c in read)
     widths = [_width(column_type(table, c), sampled.get(c, [])) for c in read]
     if table.rows is None or any(w is None for w in widths):
         return whole
