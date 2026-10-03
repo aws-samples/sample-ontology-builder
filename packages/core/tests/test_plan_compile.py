@@ -565,6 +565,20 @@ def test_the_day_read_back_before_the_data_s_first_is_empty_and_said():
     assert _empties(compiled(asked, FROM_JULY_2)) == ["empty.before_earliest"]
 
 
+def test_a_sum_of_no_column_is_refused_as_the_plan_s_bug_not_typed():
+    """resolve refuses a sum, an average, a min or a max of no column
+    (measure.needs_column); one reaching the plan anyway is its bug, in every runtime."""
+    from test_plan_resolve import bound
+
+    from knoria_core.query.plan.single import plan_single
+
+    asked = bound(spec(measures=[amount()]))
+    lost = replace(asked, measures=tuple(replace(m, target=None) for m in asked.measures))
+    with pytest.raises(PlanBug) as refused:
+        plan_single(lost)
+    assert refused.value.code == "bug.no_target" and "금액" in refused.value.text
+
+
 SCORES = table(
     "x.scores",
     [
