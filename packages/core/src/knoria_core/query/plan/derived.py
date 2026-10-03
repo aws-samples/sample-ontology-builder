@@ -42,7 +42,7 @@ from knoria_core.query.plan.bound import (
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
-from knoria_core.query.plan.lower import LOOKBACK_ONLY
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
     AggMeasure,
     Aggregate,
@@ -625,6 +625,9 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
                 source=frozenset({found.source if found else _base(spec)[i].source}),
             )
         )
+    if spec.compare:
+        # How many groups had a compared figure of no value known, carried last.
+        carried = (*carried, COMPARED_UNKNOWN)
     return Project(input=rel, outputs=tuple(outputs), carried=carried), keys
 
 

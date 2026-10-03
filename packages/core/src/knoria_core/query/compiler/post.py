@@ -40,6 +40,7 @@ from knoria_core.query.compiler.knowledge import (
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import (
+    COMPARED_UNKNOWN,
     LOOKBACK_ONLY,
     Compiled,
     CompileError,
@@ -66,9 +67,12 @@ _STEPS = {
     "month": "INTERVAL '1' MONTH",
     "year": "INTERVAL '1' YEAR",
 }
+# A compare is over values known (ruled 2026-10-03): an unknown figure (a sum of values all
+# NULL) is compared with nothing, so `=` and `<>` as SQL has them, never IS [NOT] DISTINCT
+# FROM; a group's additive figure with no rows is 0 already (D6), compared as 0.
 _COMPARE = {
-    "=": exp.NullSafeEQ,
-    "!=": exp.NullSafeNEQ,
+    "=": exp.EQ,
+    "!=": exp.NEQ,
     ">": exp.GT,
     ">=": exp.GTE,
     "<": exp.LT,
@@ -907,10 +911,30 @@ def post_query(
         cut.append(exp.EQ(this=col(None, "had"), expression=number(1)))
     if cut:
         level3_query = level3_query.where(exp.and_(*cut))
+    compared: list[str] = []
+    after: list[str] = []
+    if kept:
+        # How many groups have a compared figure of no value known, counted over every
+        # group before the compare keeps any (its WHERE), carried last.
+        asked = sorted(
+            {c.measure for c in spec.compare}
+            | {c.other for c in spec.compare if c.other is not None}
+        )
+        unknown = exp.or_(*(exp.Is(this=col(None, f"m{i}"), expression=exp.Null()) for i in asked))
+        counted = exp.Window(this=exp.func("count_if", unknown), over="OVER")
+        level3_query = exp.Select(
+            expressions=[
+                *(col(None, o) for o in [*outputs, *side, *days]),
+                aliased(counted, COMPARED_UNKNOWN),
+            ]
+        ).from_(subquery(level3_query, names("u")))
+        level4.append(col(None, COMPARED_UNKNOWN))
+        compared = [measures[i].label for i in asked]
+        after = [COMPARED_UNKNOWN]
     level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
     if kept:
         level4_query = level4_query.where(exp.and_(*kept))
-    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days]]).from_(
+    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days, *after]]).from_(
         subquery(level4_query, names("w"))
     )
     if top:
@@ -940,6 +964,7 @@ def post_query(
         lookback_only=str(read.start) if side and read else "",
         taken=taken,
         points=distinct_points(p for *_, said in parts for p in said.points),
+        compared=compared,
     )
 
 
