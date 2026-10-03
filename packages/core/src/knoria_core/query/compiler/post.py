@@ -61,9 +61,12 @@ _STEPS = {
     "month": "INTERVAL '1' MONTH",
     "year": "INTERVAL '1' YEAR",
 }
+# A compare is over values known (ruled 2026-10-03): an unknown figure (a sum of values all
+# NULL) is compared with nothing, so `=` and `<>` as SQL has them, never IS [NOT] DISTINCT
+# FROM; a group's additive figure with no rows is 0 already (D6), compared as 0.
 _COMPARE = {
-    "=": exp.NullSafeEQ,
-    "!=": exp.NullSafeNEQ,
+    "=": exp.EQ,
+    "!=": exp.NEQ,
     ">": exp.GT,
     ">=": exp.GTE,
     "<": exp.LT,
