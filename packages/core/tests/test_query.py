@@ -3245,3 +3245,11 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
     )  # fmt: skip
     assert (doubt.kind, doubt.stated) == ("condition_missing", "어제 처음 결제한 유저")
     assert Review.model_validate({"answers": True}).kind is None
+    # A condition's doubt names its column, so the gate can tell an applied rule from an
+    # extra condition by the column, not by the model's words.
+    extra = Review.model_validate(
+        {"answers": False, "problem": "테스트 계정 제외 조건 추가", "kind": "condition_extra",
+         "column": "dw.sales.test_yn"}
+    )  # fmt: skip
+    assert extra.column == "dw.sales.test_yn" and doubt.column == ""
+    assert "database.table.column" in SYSTEM

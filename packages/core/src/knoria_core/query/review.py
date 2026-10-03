@@ -45,16 +45,18 @@ another period, another figure (a count or total where a ratio, share or rate wa
 asked, or the reverse; a count where a sum was asked), a breakdown missing or extra, other
 ranks than the question asks (ranks 6 to 15 kept where 6 to 10 were asked).
 When it does not answer, say which difference it is (kind) and quote the question's own
-words for it (stated): condition_missing, a condition or population the question states
-that the SQL does not hold; condition_extra, one the SQL holds that the question does
-not state; figure, another figure or grain; breakdown, one missing or extra; period;
-ranks; other. An answer whose notes say the reader must still compute the figure asked
-from it does not answer. The rules the project applies (read_as.rules_applied: rows a
-rule excludes, a parent's rule a table inherits) are the project's own definition, never
-a condition the SQL adds, and rows they leave out are not a difference; a measure that
-names a published metric computes it as the project defined it: do not doubt the column
-or filters it uses. Do not judge the data's values, naming, rounding, ordering or style;
-a reasonable reading of an open question answers it.
+words for it (stated), and for a condition the column it is on (column,
+database.table.column as the SQL or read_as writes it): condition_missing, a condition
+or population the question states that the SQL does not hold; condition_extra, one the
+SQL holds that the question does not state; figure, another figure or grain; breakdown,
+one missing or extra; period; ranks; other. An answer whose notes say the reader must
+still compute the figure asked from it does not answer. The rules the project applies
+(read_as.rules_applied: rows a rule excludes, a parent's rule a table inherits) are the
+project's own definition, never a condition the SQL adds, and rows they leave out are
+not a difference; a measure that names a published metric computes it as the project
+defined it: do not doubt the column or filters it uses. Do not judge the data's values,
+naming, rounding, ordering or style; a reasonable reading of an open question answers
+it.
 When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
 compiler cut them ("매출 높은 순 3~5위": by the first figure, highest first): take it as
 given and judge only whether those are the ranks the question asks; do not work the ranks
@@ -90,6 +92,11 @@ class Review(BaseModel):
     )
     stated: str = Field(
         default="", description="그 차이가 질문의 어느 말인지: 질문의 표현 그대로 (없으면 비움)"
+    )
+    column: str = Field(
+        default="",
+        description="condition_missing·condition_extra일 때 그 조건의 컬럼 (database.table.column, "
+        "SQL이나 read_as가 쓴 그대로; 없으면 비움)",
     )
 
 
