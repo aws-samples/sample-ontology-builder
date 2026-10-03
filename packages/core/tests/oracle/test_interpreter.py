@@ -193,11 +193,13 @@ def test_a_date_of_no_time_role_is_no_candidate_for_a_period_with_no_column():
 
 def test_a_period_is_on_the_table_s_own_time_bucket_whatever_its_column_s_role():
     """§2.1 "같은 테이블의 시간 차원": broken down by the month of a timestamp of no time
-    role, the period is on that timestamp (2026-10-04, seed 7001 of the base world)."""
+    role, the period is on that timestamp, and the breakdown by it is along the figures'
+    own time (2026-10-04, seed 7001 of the base world)."""
     knowledge, rows = _people("joined_txt")
     by_seen = Dimension(table="dw.people", column="seen_at", label="월", time_grain="month")
     spec = q(measures=[PEOPLE], dimensions=[by_seen], period=SUMMER)
-    assert values(knowledge, spec, rows) == []  # seen in August: none in July
+    # The figures' own time: every bucket of the period is a row, July's of none (§2.3).
+    assert values(knowledge, spec, rows) == [(date(2026, 7, 1), 0)]
     august = SUMMER.model_copy(update={"start": date(2026, 8, 1), "end": date(2026, 8, 31)})
     spec = spec.model_copy(update={"period": august})
     assert values(knowledge, spec, rows) == [(date(2026, 8, 1), 1)]

@@ -10,7 +10,7 @@ import hashlib
 import json
 
 from oracle.causes import without_lookback
-from oracle.engine import Outcome, compare, differ
+from oracle.engine import Outcome, differ
 from oracle.generator import Example
 
 
@@ -24,31 +24,6 @@ def lookback_from_rows(ex: Example, out: Outcome, compiler: str) -> bool:
     return plain is not None and differ(ex.world.snapshot, plain, ex.world.rows, compiler).kind == (
         "match"
     )
-
-
-def other_date_calendar(ex: Example, out: Outcome, compiler: str) -> bool:
-    """K-other-date-calendar (the plan; fix unit 79): buckets by a date that is not an
-    event table's own time span only the rows' first to last bucket (§2.3); the plan fills
-    the question's period, 0 in the buckets outside it. The interpreter's rows are all in
-    the plan's, and every other row is of figures 0."""
-    if compiler != "plan" or out.kind != "mismatch" or out.expected is None or not out.actual:
-        return False
-    snapshot = ex.world.snapshot
-    other = [
-        d
-        for d in ex.spec.dimensions
-        if d.time_grain
-        and d.column
-        and (
-            snapshot.table(d.table).role != "event"
-            or next(c for c in snapshot.table(d.table).columns if c.name == d.column).role != "time"
-        )
-    ]
-    if not other:
-        return False
-    zero = [r for r in out.actual if all(v in (0, 0.0) for v in r[len(ex.spec.dimensions) :])]
-    rest = [r for r in out.actual if r not in zero]
-    return bool(zero) and compare(out.expected, rest) is None
 
 
 def drawn(ex: Example) -> str:
@@ -97,7 +72,6 @@ def phase1_metric_rows_in_top(ex: Example, out: Outcome, compiler: str) -> bool:
 
 CLASSES = {
     "K-lookback-from-rows": lookback_from_rows,
-    "K-other-date-calendar": other_date_calendar,
     "K-funnel-one-moment": funnel_one_moment,
     "K-phase1-metric-rows_in-top": phase1_metric_rows_in_top,
 }

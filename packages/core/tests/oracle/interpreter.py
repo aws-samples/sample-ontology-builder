@@ -1534,7 +1534,7 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             is_time = col.role == "time" or col.type in ("date", "timestamp")
             if not is_time:
                 raise Undefined("time.not_time", f"{d.table}.{d.column}")
-            if d.table in tables and d.column in time_columns(data.table(d.table)):
+            if d.table in tables and d.column in dated_columns(data.table(d.table)):
                 out.append(DimRead(d, "own_time", d.time_grain))
             else:
                 out.append(DimRead(d, "bucket", d.time_grain))
