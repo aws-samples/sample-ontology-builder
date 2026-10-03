@@ -1,6 +1,7 @@
 """Relative periods on the calendar and a stated period's quote (COMPILER-DESIGN.md §2.1):
 each row of the definition table, today = T, a week starting on Monday."""
 
+import calendar
 from datetime import date
 
 import pytest
@@ -8,7 +9,15 @@ from pydantic import ValidationError
 
 from knoria_core.knowledge.model import MODEL
 from knoria_core.query.plan.errors import ResolveError
-from knoria_core.query.plan.periods import check_quote, relative_days, states_year
+from knoria_core.query.plan.periods import (
+    bucket_start,
+    check_quote,
+    month_end,
+    relative_days,
+    shifted_bucket,
+    shifted_period,
+    states_year,
+)
 from knoria_core.query.spec import Measure, Period, PlanSpec, QuerySpec, RelativePeriod
 
 T = date(2026, 9, 27)  # a Sunday
@@ -30,6 +39,7 @@ def days(relative, today=T, **fields):
         ("this_year", {}, date(2026, 1, 1), T),
         ("last_year", {}, date(2025, 1, 1), date(2025, 12, 31)),
         ("last_n_days", {"n": 7}, date(2026, 9, 20), date(2026, 9, 26)),
+        ("last_n_months", {"n": 3}, date(2026, 6, 27), date(2026, 9, 26)),
         ("named", {"month": 7}, date(2026, 7, 1), date(2026, 7, 31)),
         ("named", {"month": 9}, date(2026, 9, 1), T),
         ("named", {"month": 7, "day": 3}, date(2026, 7, 3), date(2026, 7, 3)),
@@ -53,6 +63,7 @@ def test_a_day_named_without_its_year_is_the_latest_one_on_or_before_today():
     with pytest.raises(ResolveError) as refused:
         days("named", month=4, day=31)
     assert refused.value.code == "period.no_such_day"
+    assert refused.value.params == {"month": 4, "day": 31}
 
 
 def test_a_week_starts_on_monday_and_the_last_n_days_leave_today_out():
@@ -62,14 +73,78 @@ def test_a_week_starts_on_monday_and_the_last_n_days_leave_today_out():
     assert days("last_n_days", monday, n=1) == (date(2026, 9, 20), date(2026, 9, 20))
 
 
+def test_the_last_n_months_reach_back_across_years_from_a_day_clamped_to_its_month():
+    january_31 = date(2026, 1, 31)
+    # 31 November is its last day; 13 months back is a December two years before.
+    assert days("last_n_months", january_31, n=2) == (date(2025, 11, 30), date(2026, 1, 30))
+    assert days("last_n_months", january_31, n=13) == (date(2024, 12, 31), date(2026, 1, 30))
+
+
+def test_a_relative_period_of_no_kind_the_table_has_is_a_bug_naming_it():
+    with pytest.raises(AssertionError) as bug:
+        relative_days(RelativePeriod.model_construct(relative="fortnight"), T)
+    assert str(bug.value) == "fortnight"
+
+
 @pytest.mark.parametrize(
-    "relative, fields",
-    [("last_n_days", {}), ("named", {}), ("named", {"day": 3}), ("today", {"n": 3})],
+    "relative, fields, needs, extra",
+    [
+        ("last_n_days", {}, "n", "day, month"),
+        ("named", {}, "month", "n"),
+        ("named", {"day": 3}, "month", "n"),
+        ("today", {"n": 3}, "없음", "day, month, n"),
+    ],
 )
-def test_a_relative_period_missing_or_holding_the_wrong_fields_is_refused(relative, fields):
+def test_a_relative_period_missing_or_holding_the_wrong_fields_is_refused(
+    relative, fields, needs, extra
+):
     with pytest.raises(ResolveError) as refused:
         days(relative, **fields)
     assert refused.value.code == "period.relative_fields"
+    assert refused.value.params == {"relative": relative, "needs": needs, "extra": extra}
+
+
+def test_a_month_ends_on_its_last_day_in_every_month_of_a_leap_year_and_another():
+    for year in (2024, 2026):
+        for month in range(1, 13):
+            last = calendar.monthrange(year, month)[1]
+            assert month_end(date(year, month, 1)) == date(year, month, last)
+
+
+@pytest.mark.parametrize(
+    "grain, start, n, shifted",
+    [
+        ("day", date(2026, 9, 27), -2, date(2026, 9, 25)),
+        ("week", date(2026, 9, 21), -2, date(2026, 9, 7)),
+        ("month", date(2026, 9, 1), -9, date(2025, 12, 1)),
+        ("year", date(2026, 1, 1), -2, date(2024, 1, 1)),
+    ],
+)
+def test_a_bucket_starts_on_its_grain_s_first_day_and_shifts_by_whole_buckets(
+    grain, start, n, shifted
+):
+    assert bucket_start(date(2026, 9, 27), grain) == start  # a Sunday
+    assert shifted_bucket(start, grain, n) == shifted
+
+
+@pytest.mark.parametrize(
+    "start, end, shift, before",
+    [
+        # A year before: a leap day's month ends on its last day.
+        (date(2024, 2, 1), date(2024, 2, 29), "year_ago", (date(2023, 2, 1), date(2023, 2, 28))),
+        # From a month's first day: as many months before, across a year.
+        (
+            date(2025, 11, 1),
+            date(2026, 1, 31),
+            "previous",
+            (date(2025, 8, 1), date(2025, 10, 31)),
+        ),
+        # Any other: as many days just before.
+        (date(2026, 7, 10), date(2026, 7, 16), "previous", (date(2026, 7, 3), date(2026, 7, 9))),
+    ],
+)
+def test_a_shifted_period_is_the_one_just_before_or_a_year_before(start, end, shift, before):
+    assert shifted_period(start, end, shift) == before
 
 
 @pytest.mark.parametrize(
@@ -96,9 +171,11 @@ def test_a_stated_period_is_the_question_s_own_words_naming_a_year():
     with pytest.raises(ResolveError) as not_asked:
         check_quote("2026년 7월", "지난달 매출")
     assert not_asked.value.code == "period.quote_not_asked"
+    assert not_asked.value.params == {"quote": "2026년 7월"}
     with pytest.raises(ResolveError) as without_year:
         check_quote("7월", "7월 매출")
     assert without_year.value.code == "period.quote_without_year"
+    assert without_year.value.params == {"quote": "7월"}
 
 
 def test_the_model_names_a_relative_period_s_kind_apart_and_its_period_is_stated_days():
