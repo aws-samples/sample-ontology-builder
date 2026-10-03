@@ -1154,6 +1154,11 @@ export interface components {
              */
             label_collisions: string[][];
             /**
+             * Label Notes
+             * @default []
+             */
+            label_notes: string[];
+            /**
              * Candidate
              * @default false
              */

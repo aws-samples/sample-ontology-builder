@@ -83,6 +83,9 @@ class AnalysisRun(BaseModel):
     # Groups of table ids sharing one label in the version published (knowledge.labels):
     # nothing structural told them apart, or another source's table has it.
     label_collisions: list[list[str]] = []
+    # Each label the model gave that names nothing (labels.a_name), coded, by where: the
+    # knowledge holds its description or its derived name instead (assemble.label_notes).
+    label_notes: list[str] = []
     # Its knowledge is published as a candidate, not made active (knowledge_store).
     candidate: bool = False
     started_at: datetime
