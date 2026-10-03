@@ -666,6 +666,16 @@ def time_columns(t: TableKnowledge) -> list[str]:
     return [c.name for c in t.columns if c.role == "time"]
 
 
+def dated_columns(t: TableKnowledge) -> list[str]:
+    """§2.1's time dimension of a table: a column of the time role, or one typed as a date
+    or a time whatever its role (a breakdown by its month is along time)."""
+    return [
+        c.name
+        for c in t.columns
+        if c.role == "time" or c.type.lower().startswith(("date", "timestamp"))
+    ]
+
+
 def _partition_range(data: Data, f: Figure) -> list[Condition]:
     """A figure's own conditions on a partition key: its period (§2.3 rule 1's exception)."""
     found = []
@@ -701,9 +711,11 @@ def resolve_time(
     period = spec.period
     if period is not None and period.column is not None and period.column.table == table_id:
         return period.column.column, []
+    # A time bucket of the table's own is the period's time, whatever its column's role
+    # (§2.1 "같은 테이블의 시간 차원"); with none, the table's one date is of the time role.
     own = sorted(
         {d.column for d in spec.dimensions if d.time_grain and d.table == table_id and d.column}
-        & set(time_columns(t))
+        & set(dated_columns(t))
     )
     if len(own) == 1:
         return own[0], []
