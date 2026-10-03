@@ -668,7 +668,10 @@ def time_columns(t: TableKnowledge) -> list[str]:
 
 def dated_columns(t: TableKnowledge) -> list[str]:
     """§2.1's time dimension of a table: a column of the time role, or one typed as a date
-    or a time whatever its role (a breakdown by its month is along time)."""
+    or a time whatever its role (a breakdown by its month is along time). An inner
+    query's result has none: a bucket of its values is a breakdown of its rows (D9)."""
+    if t.id == "over":
+        return []
     return [
         c.name
         for c in t.columns
@@ -1534,7 +1537,11 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             is_time = col.role == "time" or col.type in ("date", "timestamp")
             if not is_time:
                 raise Undefined("time.not_time", f"{d.table}.{d.column}")
-            if d.table in tables and d.column in dated_columns(data.table(d.table)):
+            # Along the figures' own time: a date of their table of the time role, each
+            # figure on its own (D12), or the date a figure is counted on (§2.1: the period
+            # on a bucketed date of another role). Any other date is a plain bucket.
+            counted_on = any(f.table == d.table and f.time == d.column for f in figures)
+            if d.table in tables and (d.column in time_columns(data.table(d.table)) or counted_on):
                 out.append(DimRead(d, "own_time", d.time_grain))
             else:
                 out.append(DimRead(d, "bucket", d.time_grain))
