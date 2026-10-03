@@ -893,12 +893,6 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         *_funnel_refusals(),
         *_shape_refusals(),
         _refusal(
-            spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
-            _measured_lag(SHOP),
-            scan_sizes={"dw.orders": 1024**3},
-            budget_bytes=1024**2,
-        ),
-        _refusal(
             spec(
                 measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")],
                 dimensions=[Dimension(table=orders, column="status", label="상태")],

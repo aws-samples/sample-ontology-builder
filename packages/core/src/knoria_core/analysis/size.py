@@ -1,15 +1,15 @@
 """How many bytes one partition of a table holds, read from metadata: no data is scanned.
 
-The plan's cost check (I15) multiplies the partitions a question reads by it. A partition
-is one value of the first dated key (a day, with every hour or group under it), as the
-plan counts them; a table with no dated partition is read whole, so its one partition is
-the whole table. Each part's size is what the catalog already holds (its totalSize), else
-the objects under its location listed from S3, less those the engine does not read. A
-dated table's is the average over its newest RECENT_PARTITIONS partitions, the window its
-partition lags are measured over.
+The scan estimate (query/scan_estimate) multiplies the partitions a question's SQL reads
+by it, when the columns read were not measured (column_bytes). A partition is one value
+of the first dated key (a day, with every hour or group under it); a table with no dated
+partition is read whole, so its one partition is the whole table. Each part's size is what
+the catalog already holds (its totalSize), else the objects under its location listed from
+S3, less those the engine does not read. A dated table's is the average over its newest
+RECENT_PARTITIONS partitions, the window its partition lags are measured over.
 
 Any failure (a location the role may not list, a part with no location, no partitions)
-leaves the table unsized: the cost check reads it without a size and says so.
+leaves the table unsized: the estimate reads it without a size and refuses nothing on it.
 """
 
 import logging

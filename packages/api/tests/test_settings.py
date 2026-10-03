@@ -32,8 +32,8 @@ def test_a_trusted_role_is_admitted_for_one_project(monkeypatch):
         Settings()
 
 
-def test_the_plan_refuses_a_question_over_the_scan_limit_the_answer_path_stops_it_at():
-    from knoria_core.query.plan import QUESTION_SCAN_BUDGET_BYTES
+def test_the_estimate_refuses_a_question_over_the_scan_limit_athena_stops_it_at():
+    from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES
 
     assert Settings(auth_mode="dev").question_scan_limit_bytes == QUESTION_SCAN_BUDGET_BYTES
 
