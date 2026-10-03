@@ -184,6 +184,32 @@ def test_a_question_s_condition_against_its_metric_s_own_is_refused_by_both():
         assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
 
 
+def test_one_figure_s_own_conditions_asking_one_column_two_values_are_refused_by_both():
+    """4f, refusal-codes step 4 (2026-10-03): two conditions of one measure on one column
+    (= one value and = another) meet no row; the figure was 0, or a PlanBug (I17) in the
+    plan. Refused before SQL like any other contradiction, beside a figure that has none;
+    and a figure's CASE asking it is never run."""
+    pay = "o.pay"
+    two = [
+        Condition(table=pay, column="platform", op="=", value="aos"),
+        Condition(table=pay, column="platform", op="in", value=["ios"]),
+    ]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table=pay, aggregation="count", label="n", filters=two),
+            Measure(table=pay, aggregation="count", label="all"),
+        ],
+    )
+    for compiler in ("phase1", "plan"):
+        assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
+    with pytest.raises(Unsupported) as refused:
+        compile_plan(SNAPSHOT, spec, today_is=TODAY)
+    assert refused.value.code == "spec.contradiction"
+    cased = "SELECT COUNT(CASE WHEN t.p = 'a' AND t.p = 'b' THEN 1 END), COUNT(*) FROM d AS t"
+    assert contradiction(cased) == "t.p"
+
+
 def test_an_inner_query_s_key_day_is_its_own_period():
     # The oracle's draw 8513: the inner query fixes the partition key to a day, no period.
     from knoria_core.query.key_days import as_period

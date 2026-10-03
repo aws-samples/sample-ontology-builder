@@ -23,9 +23,10 @@ counted per answer:
 - interpret: invalid, a name left empty or its description again; role changes.
 
 WORSE when a bad count rises by more than max(1, 10% of a path's runs); the exit is then
-1. A JSON report goes to docs/local/prompt-ab/<UTC>-<HEAD>.json (gitignored), with a digest
-of each path's requests on the fixture: the commit hook runs the same comparison with no
-model call (HEAD against the staged tree) and is silent on a request a report measured.
+1. A JSON report goes to <git common dir>/knoria/prompt-ab/<UTC>-<HEAD>.json (shared by every
+worktree, never in git), with a digest of each path's requests on the fixture: the commit
+hook runs the same comparison with no model call (HEAD against the staged tree) and is
+silent on a request a report measured, whichever commit or worktree it was run on.
 
     mise run prompt-ab [-- --runs 3 --paths direct --snapshot S.json --cases Q.jsonl]
     mise run prompt-ab -- --detect-only      (which paths' requests changed; no model call)
@@ -67,7 +68,22 @@ CORE = "packages/core/src"
 FIXTURES = ROOT / "packages" / "api" / "tests" / "fixtures" / "prompt_ab"
 FIXTURE_SNAPSHOT = FIXTURES / "snapshot.json"
 FIXTURE_CASES = FIXTURES / "cases.json"
-REPORTS = ROOT / "docs" / "local" / "prompt-ab"
+
+
+def reports(root: Path = ROOT) -> Path:
+    """<git common dir>/knoria/prompt-ab: the reports every worktree reads and writes,
+    beside the identifier list, never in git (one worktree's run measures the requests
+    another commits or merges)."""
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(common) / "knoria" / "prompt-ab"
+
+
 MODEL = "global.anthropic.claude-sonnet-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
@@ -75,7 +91,17 @@ PATHS = ("intent", "direct", "sparql", "review", "interpret")
 BAD = {
     # split: a question read as independent computations; on a set of single questions
     # a rise is a false split.
-    "intent": ("invalid", "refused", "asked", "compile_error", "split"),
+    # time_unasked / time_dropped: a time breakdown the gold's answer has not / has, judged
+    # by the gold's own shape (never by the words the intent's rule gives as examples).
+    "intent": (
+        "invalid",
+        "refused",
+        "asked",
+        "compile_error",
+        "split",
+        "time_unasked",
+        "time_dropped",
+    ),
     # cumulative_dropped: a question asking a total to date answered by a query that sums
     # over no expanding range (the total to date left out). firewall_refused_final: SQL the
     # product's firewall refuses after the one rewrite an answer gets (direct.answer_directly
@@ -101,14 +127,24 @@ BAD = {
         "contradictory",
         "cumulative_dropped",
     ),
-    "review": ("invalid", "doubted", "missed"),
+    # false_refusal: a right answer doubted of a kind the answer path refuses on
+    # (REFUSED_KINDS): what that gate would wrongly turn away.
+    "review": ("invalid", "doubted", "missed", "false_refusal"),
     "interpret": ("invalid", "unnamed"),
 }
 INFO = {
-    "intent": ("answered", "metric_measures", "raw_measures", "derived_measures", "days_written"),
+    # time_unjudged: an answer of a question with no gold shape to judge its time by.
+    "intent": (
+        "answered",
+        "metric_measures",
+        "raw_measures",
+        "derived_measures",
+        "days_written",
+        "time_unjudged",
+    ),
     "direct": ("answered", "firewall_refused"),
     "sparql": ("answered",),
-    "review": ("doubts",),
+    "review": ("doubts", "kind_missing", "column_missing"),
     "interpret": ("role_changes", "issues"),
 }
 SHARE = 0.1
@@ -322,6 +358,72 @@ def tables_read(sql: str) -> list[str]:
     return sorted(
         {f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.db and t.name not in ctes}
     )
+
+
+def gold_by_time(sql: str, snapshot: Any) -> bool | None:
+    """Whether a gold's answer is broken down over time: a column of its outermost select,
+    or a group of it, is a time (a time column, or a day or month made of one), traced
+    through the CTEs, subqueries and UNNESTs it reads. A figure that is a date (MIN of a
+    day) is no breakdown, nor a CASE over a day (a split into named parts, not a grain).
+    None: it does not parse."""
+    from knoria_core.knowledge.sql import is_time
+
+    tree = _parsed(sql)
+    if tree is None:
+        return None
+    outer = tree if isinstance(tree, exp.Select) else tree.find(exp.Select)
+    if outer is None:
+        return None
+    times = {c.name.lower() for t in snapshot.tables for c in t.columns if is_time(c)}
+    times |= {k.lower() for t in snapshot.tables for k in t.temporal_partition_keys}
+    # What each name a query makes is made of: a projection's alias, or a column of an
+    # UNNEST (a calendar's days, unnested from a sequence of them).
+    made: dict[str, exp.Expr] = {}
+    for select in tree.find_all(exp.Select):
+        for e in select.expressions:
+            if isinstance(e, exp.Alias):
+                made.setdefault(e.alias.lower(), e.this)
+    for unnest in tree.find_all(exp.Unnest):
+        alias = unnest.args.get("alias")
+        for name in alias.columns if alias else []:
+            made.setdefault(name.name.lower(), unnest)
+    days = (exp.DateTrunc, exp.TimestampTrunc, exp.Date, exp.TsOrDsToDate, exp.StrToDate)
+
+    def timed(e: exp.Expr, seen: frozenset[str]) -> bool:
+        if isinstance(e, exp.AggFunc) and not isinstance(e, exp.Min | exp.Max):
+            return False
+        # A calendar's bounds are the MIN and MAX of its days; a figure is any other one.
+        held = {
+            id(n)
+            for inner in e.find_all(exp.Case, exp.AggFunc)
+            if isinstance(inner, exp.Case) or not isinstance(inner, exp.Min | exp.Max)
+            for n in inner.walk()
+        }
+        # A subquery's conditions keep its rows; they are not its value.
+        held |= {id(n) for kept in e.find_all(exp.Where, exp.Having, exp.Join) for n in kept.walk()}
+        if any(id(n) not in held for n in e.find_all(*days)):
+            return True
+        for c in e.find_all(exp.Column):
+            name = c.name.lower()
+            if id(c) in held:
+                continue
+            if name in times:
+                return True
+            if name in made and name not in seen and timed(made[name], seen | {name}):
+                return True
+        return False
+
+    def column(e: exp.Expr) -> bool:
+        """A column of the answer that is a time, never a figure (an aggregate) that is."""
+        e = e.this if isinstance(e, exp.Alias) else e
+        return not isinstance(e, exp.AggFunc) and timed(e, frozenset())
+
+    group = outer.args.get("group")
+    keys = list(group.expressions) if group else []
+    for i, g in enumerate(keys):
+        if isinstance(g, exp.Literal) and g.is_int and 0 < int(g.this) <= len(outer.expressions):
+            keys[i] = outer.expressions[int(g.this) - 1]
+    return any(column(e) for e in [*outer.expressions, *keys])
 
 
 def intent_choice(spec: Any) -> tuple[list[str], list[str]]:
@@ -642,8 +744,13 @@ def read_cases(
             {
                 "id": q.get("id") or f"q{i}",
                 "question": q["question"],
-                # The tables a right answer reads: the choice a moved answer is judged by.
-                **({"expected_tables": tables_read(q["gold_sql"])} if q.get("gold_sql") else {}),
+                # The tables a right answer reads: the choice a moved answer is judged by;
+                # its SQL, the shape an answer's time is judged by.
+                **(
+                    {"expected_tables": tables_read(q["gold_sql"]), "gold_sql": q["gold_sql"]}
+                    if q.get("gold_sql")
+                    else {}
+                ),
             }
             for i, q in enumerate(lines)
             if q.get("question")
@@ -705,7 +812,15 @@ def _review_read(case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
 
     if not case.get("spec"):
         return {}
-    return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
+    read_by = None
+    if case.get("read"):
+        from knoria_core.query.read import Read
+
+        read_by = Read.model_validate(case["read"])
+    try:
+        return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot, read_by)
+    except TypeError:  # a base from before the read's rules were told
+        return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
 
 
 def _interpreted(case: dict[str, Any]) -> tuple[Any, Any]:
@@ -835,6 +950,13 @@ def _read_intent(
         f"{d.table}.{d.column}" + (f"/{d.time_grain}" if d.time_grain else "")
         for d in spec.dimensions
     ]
+    by_time = gold_by_time(case["gold_sql"], inputs.snapshot) if case.get("gold_sql") else None
+    broken = any(d.time_grain for d in spec.dimensions)
+    if by_time is None:
+        out["time_unjudged"] = 1
+    else:
+        out["time_unasked"] = int(broken and not by_time)
+        out["time_dropped"] = int(by_time and not broken)
     try:
         from knoria_core.query.settle import settle
     except ImportError:  # a base from before specs were settled
@@ -957,10 +1079,22 @@ def _read_review(
         model_id=model,
     )
     doubt = not found.answers
+    kind = getattr(found, "kind", None)  # a base from before the doubt's kind was said
     out["doubts"] = int(doubt)
     out["doubted"] = int(doubt and case["answers"])
     out["missed"] = int(not doubt and not case["answers"])
-    out["detail"]["problem"] = found.problem
+    refused: frozenset[str] = getattr(review, "REFUSED_KINDS", frozenset())
+    out["false_refusal"] = int(doubt and case["answers"] and kind in refused)
+    out["kind_missing"] = int(doubt and kind is None)
+    column = getattr(found, "column", "")
+    on_condition = kind in ("condition_missing", "condition_extra")
+    out["column_missing"] = int(doubt and on_condition and not column)
+    out["detail"] |= {
+        "problem": found.problem,
+        "kind": kind,
+        "stated": getattr(found, "stated", ""),
+        "column": column,
+    }
 
 
 def _read_interpret(
@@ -1480,9 +1614,10 @@ def partial(
 
 
 def write(report: dict[str, Any]) -> Path:
-    REPORTS.mkdir(parents=True, exist_ok=True)
+    folder = reports()
+    folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = REPORTS / f"{stamp}-{report['head'][:12]}.json"
+    path = folder / f"{stamp}-{report['head'][:12]}.json"
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     return path
 

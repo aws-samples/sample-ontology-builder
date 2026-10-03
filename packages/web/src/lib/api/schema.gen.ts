@@ -1218,6 +1218,7 @@ export interface components {
              * @default
              */
             message: string;
+            refusal?: components["schemas"]["Refusal"] | null;
             /** Knowledge Version */
             knowledge_version: number;
             clarification?: components["schemas"]["Clarification"] | null;
@@ -2660,6 +2661,21 @@ export interface components {
              * @default
              */
             sql: string;
+            /**
+             * Difference
+             * @default
+             */
+            difference: string;
+            /**
+             * Stated
+             * @default
+             */
+            stated: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
         };
         /** FallthroughReport */
         FallthroughReport: {
@@ -3905,6 +3921,50 @@ export interface components {
              * @default []
              */
             filters: components["schemas"]["ReadFilter"][];
+            /**
+             * Ratios
+             * @default []
+             */
+            ratios: components["schemas"]["ReadRatio"][];
+        };
+        /**
+         * ReadCounted
+         * @description One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's
+         *     labels: the aggregate, the column, the tables its rows are read from, the rows it alone
+         *     keeps (as the SQL writes them), or the SQL itself when it is none of these.
+         */
+        ReadCounted: {
+            /**
+             * Aggregation
+             * @default
+             */
+            aggregation: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /**
+             * Column Label
+             * @default
+             */
+            column_label: string;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["ReadTable"][];
+            rows_from?: components["schemas"]["ReadTable"] | null;
+            /**
+             * Condition
+             * @default
+             */
+            condition: string;
+            /**
+             * Sql
+             * @default
+             */
+            sql: string;
         };
         /**
          * ReadFilter
@@ -3966,6 +4026,19 @@ export interface components {
             how: string;
         };
         /**
+         * ReadRatio
+         * @description An answer column that is a division, and what it divides by: "X인 Y의 비율" over
+         *     every Y or over a part of them is said here, whatever the question's words.
+         */
+        ReadRatio: {
+            /** Column */
+            column: string;
+            /** Position */
+            position?: number | null;
+            numerator: components["schemas"]["ReadCounted"];
+            denominator: components["schemas"]["ReadCounted"];
+        };
+        /**
          * ReadRule
          * @description A rule that left rows out. `hidden`: one the person may not see, applied and not
          *     named (no table, column or value).
@@ -4018,6 +4091,23 @@ export interface components {
             since: number | null;
             /** Reached */
             reached: components["schemas"]["Reached"][];
+        };
+        /**
+         * Refusal
+         * @description Why a spec was not answered: a code of query/refusals.py and its values, for the
+         *     screen to say in the person's language (the answer's `message` is its Korean words,
+         *     what a release that does not know the code shows).
+         */
+        Refusal: {
+            /** Code */
+            code: string;
+            /**
+             * Params
+             * @default {}
+             */
+            params: {
+                [key: string]: string | number;
+            };
         };
         /** RelationProposal */
         RelationProposal: {

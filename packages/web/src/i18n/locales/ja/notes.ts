@@ -51,6 +51,7 @@ export default {
     sense_missing: '{{metric}}: {{sense}}の基準で数えた指標がありません（{{have}}の基準のみ）。',
   },
   sense: {
+    no_time: '{{measure}}には期間を読む時間がありません。',
     event_period:
       '{{measure}}：出来事を持つ表の値なので、期間中に起きたこととしてのみ数えます。{{sense}}の基準で数えた指標はありません。',
     snapshot_state:
@@ -149,7 +150,11 @@ export default {
     year_ago: '1年前は{{start}}〜{{end}}で計算しました。',
   },
   top: { per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。' },
-  compare: { kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。' },
+  compare: {
+    kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。',
+    unknown: '{{n}}個のグループは{{measures}}の値がないため比較していません。',
+    none_kept: '条件を満たすグループはありません。値のないグループは比較していません。',
+  },
   over: {
     twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
     population: '対象は{{measures}}がある{{by}}のみです。',

@@ -159,8 +159,11 @@ Rules:
 """
     + COVERED
     + """
-- A breakdown over time (daily, monthly) is a dimension on the time column with
-  time_grain.
+- A breakdown over time is a dimension on the time column with time_grain, only when the
+  question asks for one: a figure for each day, week or month, or how it moved over time
+  (일별, 주별, 월별, 추이; daily, by month, over time; 日別, 月別, 推移, among other ways to
+  say it). A period alone ("지난주 구매자 수", "7월 매출") asks one figure over the whole
+  period.
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`;
   ask back only when the choice would change the number and nothing favors one table.
