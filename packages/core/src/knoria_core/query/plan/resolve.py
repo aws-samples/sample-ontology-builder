@@ -1116,6 +1116,7 @@ def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
             table=p.other.id,
             table_label=p.other.label or p.other.id,
             newest=str(p.other.newest),
+            hint=" 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요.",
         )
 
 

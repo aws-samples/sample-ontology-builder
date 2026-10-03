@@ -45,6 +45,9 @@ from knoria_core.sqltree import all_of, fragment, number, select, string, subque
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
+# The grain of the period after, as phase 1 tells the model of it.
+_GRAIN_WORD = {"day": "일", "week": "주", "month": "달"}
+
 
 @dataclass(frozen=True)
 class Found:
@@ -82,11 +85,15 @@ def join_elsewhere(
         # The period after the question's has no rows yet: nothing could come back.
         after = grain_start(period.start, elsewhere.grain, elsewhere.after)
         if after > newest:
+            # Said to the model's retry: answer the period that has ended, and say so.
             raise CompileError(
                 "rows_in.not_yet",
                 table=other.id,
                 table_label=table_label(snapshot, other.id),
                 newest=str(newest),
+                hint=f", {period.start}~{period.end}의 {elsewhere.after}"
+                f"{_GRAIN_WORD[elsewhere.grain]} 뒤({after}~)는 아직 없습니다. 끝난 기간으로 "
+                "답하고 그렇다고 말하세요.",
             )
     tied = tie_or_refuse(
         snapshot, rows.base.id, other.id, elsewhere.subject, counted, "행이 있는지 볼"

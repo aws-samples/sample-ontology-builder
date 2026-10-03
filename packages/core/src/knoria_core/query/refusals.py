@@ -77,7 +77,7 @@ PLAN = {
     "derive.snapshot_days": (
         "{measure}: {table_label}은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 "
         "행입니다. 여러 날의 {of}을(를) 더하면 같은 대상을 날마다 다시 세니 {what}을(를) 구하지 "
-        "않습니다. 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.{hint}"
+        "않습니다.{hint}"
     ),
     "derive.two": "{measure}: {op}에는 두 측정값(of, other)이 필요합니다.",
     "derive.within": "{measure}: 비중을 셀 그룹 {within}은(는) 없는 기준입니다.",
@@ -183,10 +183,7 @@ PLAN = {
         "{dimension}: 다른 테이블 유무로 나누는 기준에는 시간 단위·구간·fill을 쓰지 않습니다."
     ),
     "rows_in.filter_table": "rows_in의 조건은 그 테이블({other})의 컬럼에만 겁니다: {table}.",
-    "rows_in.not_yet": (
-        "{table_label}의 데이터가 {newest}까지라 그 다음 기간은 아직 없습니다. 끝난 기간으로 "
-        "물어 주세요."
-    ),
+    "rows_in.not_yet": "{table_label}의 데이터가 {newest}까지라{hint}",
     "rows_in.of": (
         "{table_label}에서 다음 기간이나 날짜 범위를 보려면 date와 이 행의 날짜(of)가 필요합니다."
     ),
