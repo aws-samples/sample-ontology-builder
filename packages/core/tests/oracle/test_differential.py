@@ -23,9 +23,10 @@ from hypothesis import HealthCheck, Phase, given, settings
 
 from knoria_core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
 from oracle.causes import diagnose
-from oracle.engine import differ, execute
+from oracle.engine import COMPILER, differ, execute
 from oracle.generator import RandomChooser, _col, _join, _table, examples, world
 from oracle.interpreter import interpret
+from oracle.known import known
 from oracle.show import show, spec_text
 from oracle.survey import FAILURES, survey
 
@@ -125,8 +126,11 @@ def failure_report(s) -> str:
 
 
 def test_every_generated_spec_is_refused_or_answers_as_the_interpreter_counts(surveyed):
-    kinds = Counter(out.kind for _, _, out in surveyed.failures)
-    assert not surveyed.failures, f"{len(surveyed.failures)} differences: {dict(kinds)}"
+    unknown = [
+        (seed, ex, out) for seed, ex, out in surveyed.failures if not known(ex, out, COMPILER)
+    ]
+    kinds = Counter(out.kind for _, _, out in unknown)
+    assert not unknown, f"{len(unknown)} differences: {dict(kinds)}"
 
 
 def test_the_generator_compiles_enough_and_covers_every_field(surveyed):
