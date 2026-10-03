@@ -30,6 +30,9 @@ ci=$(gh run list --branch main --workflow ci --status completed --limit 1 \
 # The branch's commits pass the hooks, whatever made them: refused before the merge.
 uv run python scripts/precommit.py --range "HEAD..$sha" || fail "a commit of $ref fails the hooks"
 
+# An accepted unit waiting its turn is not made to conflict by this merge (merge_queue.sh).
+scripts/merge_queue.sh "$sha" || fail "it would make an accepted unit conflict: merge that first, or its author re-merges"
+
 before=$(git rev-parse HEAD)
 abort() { [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && git merge --abort; }
 trap 'abort' ERR
@@ -45,4 +48,6 @@ trap - ERR
 
 [ "$(git rev-parse HEAD^1)" = "$before" ] || fail "main moved during the merge"
 git push origin main
+queue=${KNORIA_MERGE_QUEUE:-$(git rev-parse --git-common-dir)/knoria/merge-queue}
+if [ -f "$queue" ]; then grep -v "^${sha:0:8}" "$queue" >"$queue.tmp" || true; mv "$queue.tmp" "$queue"; fi
 echo "merge-one: $(git rev-parse --short HEAD) pushed; CI runs the full suite on it"
