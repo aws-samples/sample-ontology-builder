@@ -3420,6 +3420,14 @@
       "title": "Semantics",
       "default": []
      },
+     "scopes": {
+      "items": {
+       "$ref": "#/components/schemas/ScopeRead"
+      },
+      "type": "array",
+      "title": "Scopes",
+      "default": []
+     },
      "semantics_budget_bytes": {
       "anyOf": [
        {
@@ -10523,6 +10531,91 @@
     "title": "ScopeInput",
     "description": "What of the data a member may read. `tables` None: every table; else only these."
    },
+   "ScopeRead": {
+    "properties": {
+     "member": {
+      "type": "string",
+      "title": "Member"
+     },
+     "coded": {
+      "type": "string",
+      "title": "Coded"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "scope.over_budget",
+       "scope.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "member",
+     "coded",
+     "outcome"
+    ],
+    "title": "ScopeRead",
+    "description": "One containment query of an analysis: the member, the table across its family, what\nit scanned, and how it ended (`measured`, or why the family stays unmeasured)."
+   },
+   "ScopeValue": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "value": {
+      "type": "string",
+      "title": "Value"
+     },
+     "containment": {
+      "type": "number",
+      "title": "Containment"
+     },
+     "margin": {
+      "type": "number",
+      "title": "Margin"
+     },
+     "entities": {
+      "type": "integer",
+      "title": "Entities"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "value",
+     "containment",
+     "margin",
+     "entities"
+    ],
+    "title": "ScopeValue",
+    "description": "What a table's rows are of, measured: a value of another table's code column whose\nentities it holds (a game's user master and the game code its users' payments\ncarry), its containment (the share of that value's entities this table holds), the\nmargin over the next table of its family, and the entities it was measured on\n(knowledge/discriminator.py)."
+   },
    "Segment": {
     "properties": {
      "index": {
@@ -11135,6 +11228,14 @@
       "type": "object",
       "title": "Partition Lag",
       "default": {}
+     },
+     "scope_values": {
+      "items": {
+       "$ref": "#/components/schemas/ScopeValue"
+      },
+      "type": "array",
+      "title": "Scope Values",
+      "default": []
      },
      "unverified": {
       "additionalProperties": {
