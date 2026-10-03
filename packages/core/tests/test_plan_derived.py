@@ -569,3 +569,48 @@ def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_n
     assert "cmpu" in c.carried and c.lookback_only == ""
     found, _ = answer(asked)
     assert found
+
+
+def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
+    """A figure of one table divided by another table's (a revenue per spend of another
+    table): two parts met, said as across.met (across.met_along along time) naming both
+    tables, as phase 1 says it. The plan named the numerator's table alone and said
+    across.dates, a time alignment that did not happen (csv roas_by_game, 19 specs)."""
+    from knoria_core.knowledge.model import MetricKnowledge
+
+    total = MetricKnowledge(
+        id="x.events.total",
+        name="total",
+        label="합계",
+        table="x.events",
+        aggregation="sum",
+        target_column="amount",
+        time_column="day",
+    )
+    visits = MetricKnowledge(
+        id="x.visits.visits",
+        name="visits",
+        label="방문",
+        table="x.visits",
+        aggregation="count",
+        target_column="who",
+        time_column="day",
+    )
+    per_visit = MetricKnowledge(
+        id="x.events.per_visit",
+        name="per_visit",
+        label="방문당 합계",
+        table="x.events",
+        aggregation="sum",
+        target_column="amount",
+        time_column="day",
+        divide_by=visits.id,
+    )
+    known = BESIDE.model_copy(update={"metrics": [total, visits, per_visit]})
+    ratio = Measure(metric=per_visit.id, label="방문당 합계")
+    for dimensions, code in (([], "across.met"), ([month()], "across.met_along")):
+        c = compiled(spec([ratio], dimensions), known)
+        said = {n.code: n for n in c.notes}
+        assert code in said and "across.dates" not in said, sorted(said)
+        named = str(said[code].params["tables"])
+        assert "events" in named and "visits" in named

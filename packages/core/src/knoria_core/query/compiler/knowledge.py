@@ -47,9 +47,7 @@ def refuse_unknown_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             for name in type(value).model_fields:
                 inner = getattr(value, name)
                 if name in names and isinstance(inner, str) and inner and inner not in known:
-                    raise CompileError(
-                        f"없는 테이블 {inner}입니다. 카탈로그의 테이블(database.table)만 씁니다."
-                    )
+                    raise CompileError("table.unknown", table=inner)
                 walk(inner)
         elif isinstance(value, list):
             for inner in value:
@@ -69,12 +67,14 @@ def metric_by_id(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge
         if metric.id == metric_id:
             if metric.status != "valid":
                 raise CompileError(
-                    f"지표 {metric.label}은(는) 검증되지 않았습니다: {metric.problems}"
+                    "metric.invalid", metric=metric.label, problems="; ".join(metric.problems)
                 )
             if (only := rule_only(snapshot, metric)) is not None:
-                raise CompileError(f"[{only.code}] {only}")
+                raise CompileError(
+                    only.code, metric=metric.label, column=only.column, value=only.value
+                )
             return metric
-    raise CompileError(f"없는 지표 {metric_id}")
+    raise CompileError("metric.unknown", metric=metric_id)
 
 
 def denominator_metric(
@@ -90,7 +90,9 @@ def denominator_metric(
         try:
             denominator_of(snapshot, metric)
         except DenominatorMissing as error:
-            raise CompileError(f"[{error.code}] {error}") from error
+            raise CompileError(
+                error.code, metric=error.metric, denominator=error.denominator
+            ) from error
     return metric_by_id(snapshot, below)
 
 
@@ -129,15 +131,12 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
             hint = (
                 f" column {measure.column}이(가) 있는 테이블: {', '.join(found)}." if found else ""
             )
-            raise CompileError(
-                f"{measure.label}: 측정값에 지표(metric)도 테이블(table)도 없습니다. 등록된 "
-                f"지표면 metric에, 집계할 컬럼이면 그 테이블을 table에 적으세요.{hint}"
-            )
+            raise CompileError("measure.incomplete", measure=measure.label, hint=hint)
         tables.append(table)
         below = denominator(measure, metric)
         if below:
             if metric is None:
-                raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
+                raise CompileError("measure.ratio_metrics")
             below_metric = denominator_metric(snapshot, measure, metric)
             if below_metric is not None:  # denominator() named one: metric_by_id raised if not
                 tables.append(below_metric.table)
@@ -166,26 +165,26 @@ def named_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str
                     column_label(snapshot, own.table, c) for c in (own.time_column, named.column)
                 )
                 raise CompileError(
-                    f"{measure.label}: 지표 {own.label}은(는) 제 날짜 {its}(으)로 기간을 세어, "
-                    f"기간을 건 {asked}은(는) 쓰이지 않습니다. {its}(으)로 세려면 period.column을 "
-                    f"비우고, {asked}(으)로 거르려면 조건(filters)에 {asked} between을 적으세요"
-                    f"(기간이 있으면 {its}의 기간도 함께 걸립니다)."
+                    "period.column_unused",
+                    measure=measure.label,
+                    own=its,
+                    column=named.column,
+                    column_label=asked,
                 )
     if named.table not in counted:
         raise CompileError(
-            f"기간을 거는 날짜 {column_label(snapshot, named.table, named.column)}은(는) 세는 "
-            f"행({', '.join(table_label(snapshot, t) for t in counted)})의 날짜가 아닙니다. 그 "
-            "날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 "
-            "있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요."
+            "period.column_elsewhere",
+            column=f"{named.table}.{named.column}",
+            column_label=column_label(snapshot, named.table, named.column),
         )
     has_column(snapshot, named.table, named.column)
     table = snapshot.table(named.table)
     if named.column not in _dates(table) + table.temporal_partition_keys:
         raise CompileError(
-            f"기간을 거는 컬럼 {column_label(snapshot, table.id, named.column)}은(는) 날짜가 "
-            "아닙니다. 날짜 컬럼("
-            + ", ".join(_dates(table) + table.temporal_partition_keys)
-            + ") 중에서 period.column에 적어 주세요."
+            "period.column_not_time",
+            column=named.column,
+            column_label=column_label(snapshot, table.id, named.column),
+            dates=", ".join(_dates(table) + table.temporal_partition_keys),
         )
 
 
@@ -221,7 +220,7 @@ def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> list[JoinKn
                     arriving.setdefault(parent, []).append(join)
         frontier = reached
     if goal not in distance:
-        raise CompileError(f"{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.")
+        raise CompileError("path.none", start=start, goal=goal)
 
     def chains(table: str) -> list[list[JoinKnowledge]]:
         if table == start:
@@ -252,10 +251,7 @@ def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> list[JoinKn
             if through
             else " 지식에서 맞지 않는 조인을 빼 주세요."
         )
-        raise AmbiguousPath(
-            f"{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 "
-            f"않습니다: {said}.{choose}"
-        )
+        raise AmbiguousPath("path.ambiguous", start=start, goal=goal, chains=said, hint=choose)
     return best[0]
 
 
@@ -291,10 +287,10 @@ def period_column(
         # Buckets of two of its dates and no date of its own: which one the period is on
         # is not guessed from the order of the breakdown.
         raise CompileError(
-            f"{table_label(snapshot, table.id)}을(를) 두 날짜로 나누어 기간을 어느 날짜로 "
-            "셀지 정해 주세요("
-            + ", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in grained)
-            + "): period.column에 적습니다."
+            "time.ambiguous_grain",
+            table=table.id,
+            table_label=table_label(snapshot, table.id),
+            candidates=", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in grained),
         )
     return date_of(snapshot, table, spec.period, grained[0] if grained else None)
 
@@ -321,10 +317,10 @@ def date_of(
     if not dates:
         return (table.temporal_partition_keys or [None])[0]
     raise CompileError(
-        f"{table_label(snapshot, table.id)}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 "
-        "정해 주세요("
-        + ", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in dates)
-        + "): period.column에 적습니다."
+        "time.ambiguous",
+        table=table.id,
+        table_label=table_label(snapshot, table.id),
+        candidates=", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in dates),
     )
 
 
@@ -371,7 +367,7 @@ def column_label(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str
 
 def has_column(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> None:
     if not any(c.name == column for c in snapshot.table(table_id).columns):
-        raise CompileError(f"{table_id}에 없는 컬럼 {column}")
+        raise CompileError("column.unknown", table=table_id, column=column)
 
 
 def own_conditions(
@@ -386,7 +382,7 @@ def own_conditions(
     for c in conditions:
         if c.table != table_id:
             raise CompileError(
-                f"{table_label(snapshot, table_id)}의 조건은 그 테이블의 컬럼이어야 합니다."
+                "filter.other_table", table=table_id, table_label=table_label(snapshot, table_id)
             )
         found.append(condition(table, c.column, c.op, c.value, ref=col(alias, c.column)))
     return found
@@ -428,7 +424,12 @@ def tie(
     try:
         return subjects.tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
     except Untied as error:
-        raise CompileError(f"[{error.code}] {error}" if error.code else str(error)) from error
+        if error.code in ("rows_in.tie", "point.tie"):
+            # Refused so by both compilers: the plan's words and values.
+            raise CompileError(
+                error.code, table=other_id, subject=", ".join(error.entities)
+            ) from error
+        raise CompileError("subject.untied", said=str(error)) from error
 
 
 def tie_or_refuse(
@@ -442,9 +443,10 @@ def tie_or_refuse(
     found = tie(snapshot, base_id, other_id, subject, counted, purpose)
     if found is None:
         raise CompileError(
-            f"{table_label(snapshot, other_id)}의 행을 세는 대상과 이을 키가 없습니다."
-            + unconfirmed_hint(snapshot, base_id, other_id)
-            + tie_hint(snapshot, other_id)
+            "rows_in.no_key",
+            table=other_id,
+            table_label=table_label(snapshot, other_id),
+            hint=unconfirmed_hint(snapshot, base_id, other_id) + tie_hint(snapshot, other_id),
         )
     return found
 
