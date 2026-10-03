@@ -20,6 +20,7 @@ from knoria_core.query.evaluate import (
     NotReadOnly,
     Verdict,
     compare_results,
+    fixed_days,
     read_only_tables,
     result_digest,
     same_result,
@@ -714,7 +715,8 @@ def _judge(
 ) -> Callable[[QueryResult], Verdict]:
     """How an answer is compared with this case's gold by type: in order for a gold that
     ends in ORDER BY and LIMIT, with its ranked rows when its last places can tie (one
-    more gold query, run once for every path)."""
+    more gold query, run once for every path), and a gold column of the one day its own
+    conditions fix left to the answer (fixed_days)."""
     ranked = tie_query(gold_sql)
     ties = None
     if ranked is not None:
@@ -726,8 +728,9 @@ def _judge(
     at = {name: i for i, name in enumerate(gold.columns)}
     alternatives = [[at[n] for n in group if n in at] for group in keys or []]
     alternatives = [group for group in alternatives if len(group) > 1]
+    days = fixed_days(gold_sql)
     return lambda answer: compare_results(
-        gold, answer, ordered=ordered, ties=ties, alternatives=alternatives or None
+        gold, answer, ordered=ordered, ties=ties, alternatives=alternatives or None, days=days
     )
 
 

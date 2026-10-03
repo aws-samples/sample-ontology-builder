@@ -647,10 +647,11 @@ def rescore(args: argparse.Namespace) -> int:
     file: for the cases asked (all when none), the gold and each path's SQL as the report
     kept it are run once more, where the data lives, and compared (with the gold's key
     alternatives). The answers are the SQL's rows as they ran, before the product adds
-    code names to them. Writes the report with each case's match_v2 and verdict_v2 read
+    code names to them; the days the gold's conditions fix as the evaluation reads them
+    (fixed_days). Writes the report with each case's match_v2 and verdict_v2 read
     again, and `rescored` saying which."""
     from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.evaluate import compare_results, tie_query
+    from knoria_core.query.evaluate import compare_results, fixed_days, tie_query
 
     report = json.loads(Path(args.report).read_text())
     gold = {
@@ -688,6 +689,7 @@ def rescore(args: argparse.Namespace) -> int:
                 ordered=ranked is not None,
                 ties=ties if isinstance(ties, QueryResult) else None,
                 alternatives=alternatives,
+                days=fixed_days(found["gold_sql"]),
             )
             part["match_v2"], part["verdict_v2"] = said.match, said.reason
         case["gold_sql"], case["gold_by"] = found["gold_sql"], found.get("gold_by", "")

@@ -18,7 +18,7 @@ gate until it is removed.
                                        or above its baseline (mutation_baseline.json)
     mise run mutation --full           every module (3 h 26 min on 12 cores): before any
                                        shape is switched to the plan (KNORIA_PLAN_SHAPES)
-    ... --modules cost,resolve         these modules, changed or not (tests added for them)
+    ... --modules lower,resolve        these modules, changed or not (tests added for them)
     ... --raise-baseline               the modules run written as the new baseline, where
                                        they rose (a reviewed change of the JSON)
     ... --report                       the last run's results, nothing run
@@ -78,7 +78,7 @@ class Mutant:
 
 
 def module_of(name: str) -> str:
-    """knoria_core.query.plan.cost.x_estimate__mutmut_3 -> cost (the package's own
+    """knoria_core.query.plan.lower.x_lower__mutmut_3 -> lower (the package's own
     functions: __init__)."""
     rest = name.removeprefix(_PACKAGE)
     head, dot, _ = rest.partition(".")
@@ -196,7 +196,7 @@ _CARDINALITY = re.compile(r'"(N:1|1:1|1:N|N:N)"')
 _REFUSAL = re.compile(r"\b(ResolveError|Unsupported)\(")
 _NOTE = re.compile(r"\bnote\(")
 _EXPLAIN = frozenset({"describe", "explain_text", "_agg", "_predicate", "_days", "_point_text"})
-GROUPS = ("joins_cost", "refusals", "notes", "explain")
+GROUPS = ("joins", "refusals", "notes", "explain")
 
 
 def _within(m: Mutant, call: re.Pattern[str]) -> bool:
@@ -217,10 +217,10 @@ def _within(m: Mutant, call: re.Pattern[str]) -> bool:
 
 
 def group_of(m: Mutant) -> str | None:
-    """1 a join's cardinality and the cost of reads; 2 a refusal's code and values (they
-    are the fallthrough counts); 3 a note's values; 4 the plan as the web draws it."""
-    if m.module == "cost" or any(_CARDINALITY.search(line) for line in m.before):
-        return "joins_cost"
+    """1 a join's cardinality; 2 a refusal's code and values (they are the fallthrough
+    counts); 3 a note's values; 4 the plan as the web draws it."""
+    if any(_CARDINALITY.search(line) for line in m.before):
+        return "joins"
     if _within(m, _REFUSAL):
         return "refusals"
     if _within(m, _NOTE):
