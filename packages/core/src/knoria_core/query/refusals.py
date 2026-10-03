@@ -37,6 +37,7 @@ PLAN = {
     "bug.contradiction": "SQL이 {column}에 서로 다른 두 값을 동시에 요구합니다(I17).",
     "bug.date_form": "날짜 형식을 모르는 {column}이(가) {use}에 쓰였습니다.",
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
+    "bug.no_target": "{measure}: 읽을 열이 없는 값이라 SQL 타입을 정할 수 없습니다.",
     "bug.node": "{node}: {detail}",
     "bug.note": "의미를 바꾼 노드 {node}에 노트가 없습니다.",
     "bug.order": "집계 뒤의 순서(D11)에서 {above}이(가) {below} 위에 놓였습니다.",

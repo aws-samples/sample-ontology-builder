@@ -33,7 +33,7 @@ from knoria_core.query.plan.bound import (
     SpecPath,
     TimedMeasure,
 )
-from knoria_core.query.plan.errors import Unsupported
+from knoria_core.query.plan.errors import PlanBug, Unsupported
 from knoria_core.query.plan.nodes import (
     NOT_SNAPSHOT,
     AggMeasure,
@@ -114,7 +114,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.between is not None:
         return "BIGINT"  # whole days, hours or minutes
-    assert m.target is not None  # every other figure reads a column (measure.needs_column)
+    if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
+        raise PlanBug("bug.no_target", measure=m.label)
     target = sql_type(m.target.type)
     if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
         return "BIGINT"
