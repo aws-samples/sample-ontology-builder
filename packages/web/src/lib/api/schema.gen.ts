@@ -3906,6 +3906,50 @@ export interface components {
              * @default []
              */
             filters: components["schemas"]["ReadFilter"][];
+            /**
+             * Ratios
+             * @default []
+             */
+            ratios: components["schemas"]["ReadRatio"][];
+        };
+        /**
+         * ReadCounted
+         * @description One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's
+         *     labels: the aggregate, the column, the tables its rows are read from, the rows it alone
+         *     keeps (as the SQL writes them), or the SQL itself when it is none of these.
+         */
+        ReadCounted: {
+            /**
+             * Aggregation
+             * @default
+             */
+            aggregation: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /**
+             * Column Label
+             * @default
+             */
+            column_label: string;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["ReadTable"][];
+            rows_from?: components["schemas"]["ReadTable"] | null;
+            /**
+             * Condition
+             * @default
+             */
+            condition: string;
+            /**
+             * Sql
+             * @default
+             */
+            sql: string;
         };
         /**
          * ReadFilter
@@ -3965,6 +4009,17 @@ export interface components {
              * @default
              */
             how: string;
+        };
+        /**
+         * ReadRatio
+         * @description An answer column that is a division, and what it divides by: "X인 Y의 비율" over
+         *     every Y or over a part of them is said here, whatever the question's words.
+         */
+        ReadRatio: {
+            /** Column */
+            column: string;
+            numerator: components["schemas"]["ReadCounted"];
+            denominator: components["schemas"]["ReadCounted"];
         };
         /**
          * ReadRule

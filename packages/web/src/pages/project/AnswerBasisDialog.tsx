@@ -126,6 +126,13 @@ export function AnswerBasisDialog({
             ) : (
               <Card title={t('basis.bySql')} detail={answer.columns.join(', ')} />
             )}
+            {read?.ratios.map((r) => (
+              <Card
+                key={r.column}
+                title={t('basis.ratio', { column: r.column })}
+                detail={`${r.numerator} ÷ ${r.denominator}`}
+              />
+            ))}
           </Lane>
           <Lane icon={Table2} title={t('basis.tables')} step={step++}>
             {!read ? (

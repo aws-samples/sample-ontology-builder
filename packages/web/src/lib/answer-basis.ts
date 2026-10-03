@@ -31,9 +31,32 @@ export type AnswerBasis = {
     /** Rules that left rows out; null when the path does not record them (SQL a model wrote). */
     rules: string[] | null;
     periods: string[];
+    /**
+     * Each answer column that is a division, read off the SQL it ran: what its numerator
+     * and its denominator count ("X인 Y의 비율" over every Y, or over a part of them).
+     */
+    ratios: { column: string; numerator: string; denominator: string }[];
     version: number;
   } | null;
 };
+
+type ReadCounted = components['schemas']['ReadCounted'];
+
+/** One side of a ratio in words: what it counts, of which column, over which tables. */
+function countedText(side: ReadCounted): string {
+  const t = i18n.t.bind(i18n);
+  if (!side.aggregation) return side.sql || side.column_label || side.column;
+  const what = t(`project:basis.aggregation.${side.aggregation}` as never, {
+    defaultValue: side.aggregation,
+  });
+  const of = side.column_label || '';
+  // Over the table its rows are driven from (a population joined onto events is not it).
+  const over = side.rows_from
+    ? side.rows_from.label || side.rows_from.id
+    : side.tables.map((x) => x.label || x.id).join(', ');
+  const kept = side.condition ? ` · ${t('project:basis.only', { condition: side.condition })}` : '';
+  return `${[what, of].filter(Boolean).join(' ')}${over ? ` · ${over}` : ''}${kept}`;
+}
 
 const tableOf = (column: string) => column.split('.').slice(0, 2).join('.');
 
@@ -109,6 +132,11 @@ export function answerBasis(answer: Answer, snapshot: KnowledgeSnapshot | undefi
                   });
             return `${table} · ${span}`;
           }),
+          ratios: (read.ratios ?? []).map((r) => ({
+            column: r.column,
+            numerator: countedText(r.numerator),
+            denominator: countedText(r.denominator),
+          })),
           version: read.knowledge_version,
         }
       : null,

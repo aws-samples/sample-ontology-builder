@@ -17,6 +17,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler.knowledge import labelled, table_label
 from knoria_core.query.firewall import Refused, reads, source_columns
 from knoria_core.query.notes import Note
+from knoria_core.query.ratios import Counted, ratios
 from knoria_core.query.sql_reads import Condition
 
 log = logging.getLogger(__name__)
@@ -88,6 +89,30 @@ class ReadFilter(BaseModel):
     values: list[str] = []
 
 
+class ReadCounted(BaseModel):
+    """One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's
+    labels: the aggregate, the column, the tables its rows are read from, the rows it alone
+    keeps (as the SQL writes them), or the SQL itself when it is none of these."""
+
+    aggregation: str = ""
+    column: str = ""
+    column_label: str = ""
+    tables: list[ReadTable] = []
+    # The table its rows are driven from: "every Y" is counted only when it is Y's table.
+    rows_from: ReadTable | None = None
+    condition: str = ""
+    sql: str = ""
+
+
+class ReadRatio(BaseModel):
+    """An answer column that is a division, and what it divides by: "X인 Y의 비율" over
+    every Y or over a part of them is said here, whatever the question's words."""
+
+    column: str
+    numerator: ReadCounted
+    denominator: ReadCounted
+
+
 class Read(BaseModel):
     knowledge_version: int
     tables: list[ReadTable]
@@ -99,6 +124,7 @@ class Read(BaseModel):
     rules: list[ReadRule] | None = None
     periods: list[ReadPeriod] = []
     filters: list[ReadFilter] = []
+    ratios: list[ReadRatio] = []
 
 
 def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | None) -> Read | None:
@@ -123,6 +149,40 @@ def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | N
             for column, (start, end) in sorted(found.ranges.items())
         ],
         filters=_filters(snapshot, found.conditions, keys),
+        ratios=[
+            ReadRatio(
+                column=r.column,
+                numerator=_counted(snapshot, r.numerator),
+                denominator=_counted(snapshot, r.denominator),
+            )
+            for r in ratios(sql)
+        ],
+    )
+
+
+def _counted(snapshot: KnowledgeSnapshot, counted: Counted) -> ReadCounted:
+    """With the knowledge's labels, for the tables it holds (a name the SQL makes up, a
+    CTE's, is said as it is)."""
+    known = {t.id.lower(): t.id for t in snapshot.tables}
+    table, _, name = counted.column.rpartition(".")
+    held = known.get(table.lower())
+
+    def table_of(name: str) -> ReadTable:
+        found = known.get(name.lower())
+        return (
+            ReadTable(id=found, label=table_label(snapshot, found))
+            if found
+            else ReadTable(id=name, label=name)
+        )
+
+    return ReadCounted(
+        aggregation=counted.aggregation,
+        column=f"{held}.{name}" if held else counted.column,
+        column_label=labelled(snapshot, held, name) if held else name,
+        tables=[table_of(t) for t in counted.tables],
+        rows_from=table_of(counted.rows_from) if counted.rows_from else None,
+        condition=counted.condition,
+        sql=counted.sql,
     )
 
 
