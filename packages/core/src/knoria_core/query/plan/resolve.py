@@ -1345,6 +1345,10 @@ def _subject_of(
     try:
         found = tie(snapshot, counted, other, None, set(named), "행이 있는지 볼", distance)
     except Untied as error:
+        if error.code == "rows_in.tie":
+            raise ResolveError(
+                "rows_in.tie", table=other, subject=", ".join(error.entities)
+            ) from error
         raise ResolveError(
             "rows_in.subject", table=other, candidates=", ".join(error.entities) or "-"
         ) from error

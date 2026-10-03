@@ -37,6 +37,7 @@ from test_plan_check import MADE_BY, plan_refusals
 from test_plan_resolve import SHOP
 from test_plan_routed import PER_DAY
 from test_query_semantics import column, join, snapshot, table
+from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
 BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1")
 TODAY = date(2026, 7, 30)
@@ -202,10 +203,6 @@ PHASE1_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
         ),
     ),
     "spec.plan_only": (SHOP, PER_DAY),
-    "sql.contradiction": (
-        SHOP,
-        _asked(measures=[_count(filters=[_status("=", "OK"), _status("=", "NO")])]),
-    ),
     "subject.untied": (
         _two_ways(),
         _asked(
@@ -229,6 +226,17 @@ PHASE1_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
 # The shared codes whose plan spec (test_plan_check) phase 1 does not refuse alike: its
 # own spec of the code, by name. Every other shared code: the one plan spec, both held to.
 PHASE1_OF_SHARED: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
+    # A member count tied through a region code both tables join (test_tie_counted_subject).
+    "rows_in.tie": (
+        snapshot(
+            [VISITS, MASTERS, REGIONS],
+            [
+                join("club.visits", "club.regions", ("region_cd", "region_cd")),
+                join("club.masters", "club.regions", ("home_region_cd", "region_cd")),
+            ],
+        ),
+        _members(),
+    ),
     "column.unknown": (
         SHOP,
         _asked(

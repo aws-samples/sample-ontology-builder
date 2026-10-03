@@ -55,10 +55,6 @@
   "after": "over.inner_calendar: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
   "before": "[spec.plan_only] over.inner_calendar: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
  },
- "phase1:sql.contradiction": {
-  "after": "t0.\"status\"에 서로 다른 두 값을 동시에 요구해 어떤 행도 맞지 않습니다.",
-  "before": "[sql.contradiction] t0.\"status\"에 서로 다른 두 값을 동시에 요구해 어떤 행도 맞지 않습니다."
- },
  "phase1:subject.untied": {
   "after": "logins의 행이 있는지 볼 대상이 여럿입니다(games, players). 어느 대상 기준인지 정해 주세요.",
   "before": "logins의 행이 있는지 볼 대상이 여럿입니다(games, players). 어느 대상 기준인지 정해 주세요."
@@ -422,6 +418,10 @@
  "shared-p1:dimension.bins": {
   "after": "일: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 쓰지 않습니다.",
   "before": "일: 구간(bins)과 시간 단위(time_grain)는 한 기준에 하나만 씁니다."
+ },
+ "shared-p1:rows_in.tie": {
+  "after": "club.masters의 행을 대상 club.regions에 이을 조인이 하나로 정해지지 않습니다.",
+  "before": null
  },
  "shared-p1:window.unreachable": {
   "after": "logs의 행에서 기간 창의 날짜(orders.ordered_on)에 닿지 않습니다. 창은 그 날짜를 가진 측정값의 window에 적고, 창 없이 셀 수치(전체 대상 수 같은)는 그대로 두세요.",

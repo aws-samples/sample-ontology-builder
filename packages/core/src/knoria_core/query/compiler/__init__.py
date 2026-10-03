@@ -111,7 +111,9 @@ def compile_spec(
     if column is not None:
         # Two values one column cannot hold at once: no row answers it, and a figure would
         # be 0 with no word of why (contradiction.py).
-        raise CompileError("sql.contradiction", column=column)
+        # contradiction.in_spec refused it before SQL (the plan's I17 alike): two values the
+        # SQL requires of one column at once are the compiler's mistake, never a refusal.
+        raise AssertionError(f"{column}: two values required at once")
     return replace(compiled, notes=notes)
 
 

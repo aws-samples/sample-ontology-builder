@@ -1,9 +1,9 @@
 """A query no row can answer, refused before it runs (e5, 2026-10-02; customer adv-008).
 
-Two equalities that no value meets at once, on one column of one select: in its WHERE, or
-in its WHERE and a figure's own condition (an aggregate's CASE WHEN). Such a query
-returns no rows, or a figure that is 0 or empty everywhere, and says nothing of why: a
-silent wrong number. Both compilers ask it of what they wrote (compile_spec refuses,
+Two equalities that no value meets at once, on one column of one select: in its WHERE, in
+a figure's own condition (an aggregate's CASE WHEN), or in its WHERE and a figure's own.
+Such a query returns no rows, or a figure that is 0 or empty everywhere, and says nothing
+of why: a silent wrong number. Both compilers ask it of what they wrote (compile_spec refuses,
 compile_plan raises PlanBug: I17).
 
 A literal is compared as the day it names when it names one (2026-07-05 and 20260705
@@ -74,6 +74,8 @@ def contradiction(sql: str) -> str | None:
                 return column
         for condition in _cases(select):
             for column, values in _equalities(condition).items():
+                if len(values) > 1:
+                    return column
                 if column in kept and not values <= kept[column] and len(kept[column]) == 1:
                     return column
     return None
@@ -99,8 +101,9 @@ def _asked_equal(conditions) -> dict[tuple[str, str], set[str]]:
 
 
 def in_spec(snapshot, spec) -> str | None:
-    """The column a question requires to equal two values: by two of its conditions, or by
-    one of them and a figure's own (its conditions, or its metric's). No row meets it;
+    """The column a question requires to equal two values: by two of its conditions, by two
+    of a figure's own (its conditions, and its metric's), or by one of the question's and
+    one of a figure's. No row meets it;
     refused before either compiler writes SQL (the plan's I17 then holds of what it
     writes itself)."""
     asked = _asked_equal(spec.filters)
@@ -117,6 +120,6 @@ def in_spec(snapshot, spec) -> str | None:
                 for f in metric.filters
             ]
         for key, values in _asked_equal(own).items():
-            if key in asked and not values <= asked[key]:
+            if len(values) > 1 or (key in asked and not values <= asked[key]):
                 return f"{key[0]}.{key[1]}"
     return None

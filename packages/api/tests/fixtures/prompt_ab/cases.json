@@ -56,6 +56,21 @@
   {
    "id": "running_day",
    "question": "7월 일별 주문 건수와 7월 1일부터의 누적 주문 건수"
+  },
+  {
+   "id": "each_day_unlisted",
+   "question": "7월 한 달 동안 날마다 매출이 어땠는지 보여줘",
+   "gold_sql": "SELECT t.load_dt, SUM(t.amount) AS revenue FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1 ORDER BY 1"
+  },
+  {
+   "id": "date_by_date_en",
+   "question": "July revenue, date by date",
+   "gold_sql": "SELECT t.load_dt, SUM(t.amount) AS revenue FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1 ORDER BY 1"
+  },
+  {
+   "id": "period_only_week",
+   "question": "지난주 구매 고객 수",
+   "gold_sql": "SELECT COUNT(DISTINCT t.customer_id) AS buyers FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26'"
   }
  ],
  "reviews": [

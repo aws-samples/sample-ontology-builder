@@ -259,7 +259,6 @@ PHASE1 = {
         "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
     ),
     "spec.plan_only": "{field}: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
-    "sql.contradiction": "{column}에 서로 다른 두 값을 동시에 요구해 어떤 행도 맞지 않습니다.",
     "subject.untied": "{said}",
     "time.ambiguous_grain": (
         "{table_label}을(를) 두 날짜로 나누어 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
@@ -320,6 +319,7 @@ SHARED = frozenset(
         "rows_in.not_yet",
         "rows_in.of",
         "rows_in.opposite",
+        "rows_in.tie",
         "shift.period",
         "shift.time_dimension",
         "spec.contradiction",
