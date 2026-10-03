@@ -1,6 +1,7 @@
 """The plan compiler beside phase 1 on the answer path (query/plan/shadow.py): the shadow
 line written without changing the answer, and the shapes switched to the plan's SQL."""
 
+import hashlib
 import json
 import logging
 import sys
@@ -14,8 +15,34 @@ from knoria_core.query import plan as plan_compiler
 from knoria_core.query.answer import answer
 from knoria_core.query.engines import ReplayEngine
 from knoria_core.query.plan import Unsupported, compile_plan
-from knoria_core.query.plan.shadow import PlanUse, digest, unplanned_field
-from knoria_core.query.spec import ColumnRef, Dimension, Gap, Measure, Period, QuerySpec
+from knoria_core.query.plan.shadow import (
+    SHAPES,
+    PlanUse,
+    Shadow,
+    digest,
+    named_shapes,
+    shapes_of,
+    unplanned_field,
+)
+from knoria_core.query.spec import (
+    Between,
+    ColumnRef,
+    Condition,
+    DatePoint,
+    Derived,
+    Dimension,
+    Funnel,
+    Gap,
+    InnerQuery,
+    Measure,
+    MeasureCompare,
+    Period,
+    QuerySpec,
+    RowsIn,
+    Step,
+    TopPerGroup,
+    Window,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T
@@ -186,3 +213,149 @@ def test_a_field_the_plan_does_not_plan_names_no_column_of_the_data():
         compile_plan(snapshot, spec, today_is=T)
     assert refused.value.params["field"] == "time.text_form"
     assert unplanned_field(refused.value.params["field"]) == "time.text_form"
+
+
+COUNT = Measure(table="dw.orders", aggregation="count", label="건수")
+BY_DAY = Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+BY_USER = Dimension(table="dw.orders", column="user_id", label="사용자")
+ORDERED = ColumnRef(table="dw.orders", column="ordered_on")
+
+
+def _of(**fields) -> QuerySpec:
+    return QuerySpec(answerable=True, **{"measures": [COUNT], "period": JULY, **fields})
+
+
+SHAPED = {
+    "single": _of(),
+    "derived": _of(
+        measures=[COUNT, Measure(label="누적", derive=Derived(op="running_total", of=0))],
+        dimensions=[BY_DAY],
+    ),
+    "shift": _of(
+        measures=[COUNT, COUNT.model_copy(update={"period_shift": "previous", "label": "전월"})],
+        dimensions=[BY_USER],
+    ),
+    "across": _of(
+        measures=[COUNT, Measure(table="dw.logs", aggregation="count", label="로그")],
+        dimensions=[Dimension(table="dw.users", column="guild_id", label="길드")],
+        period=None,
+    ),
+    "first_last": _of(
+        measures=[
+            Measure(
+                table="dw.orders",
+                aggregation="first",
+                column="shipped_on",
+                by="ordered_on",
+                label="처음",
+            )
+        ],
+        dimensions=[BY_USER],
+        period=None,
+    ),
+    "bins": _of(
+        dimensions=[Dimension(table="dw.orders", column="amt", label="금액", bins=[1, 10])]
+    ),
+    "between": _of(
+        measures=[
+            Measure(
+                table="dw.users",
+                aggregation="avg",
+                label="첫 주문까지",
+                between=Between(
+                    start=DatePoint(table="dw.users", column="signup_on"),
+                    end=DatePoint(table="dw.orders", column="ordered_on", pick="earliest"),
+                ),
+            )
+        ],
+        period=None,
+    ),
+    "window": _of(
+        windows=[Window(column=ORDERED, anchor=ORDERED, anchor_pick="earliest", end_days=7)]
+    ),
+    "gap": _of(
+        measures=[
+            Measure(
+                table="dw.orders",
+                aggregation="avg",
+                label="간격",
+                gap=Gap(by="ordered_on", per="user_id"),
+            )
+        ]
+    ),
+    "rank": _of(
+        dimensions=[BY_USER, BY_DAY], top_per_group=TopPerGroup(dimension=0, n=1, measure=0)
+    ),
+    "compare": _of(dimensions=[BY_USER], compare=[MeasureCompare(measure=0, op=">", value=1)]),
+    "rows_in": _of(measures=[COUNT.model_copy(update={"rows_in": [RowsIn(table="dw.logs")]})]),
+    "over": _of(
+        over=InnerQuery(measures=[COUNT], dimensions=[BY_USER], period=JULY),
+        measures=[Measure(table="over", aggregation="avg", column="m0", label="평균")],
+    ),
+    "funnel": _of(
+        measures=[],
+        funnel=Funnel(
+            table="dw.orders",
+            subject="user_id",
+            time="ordered_on",
+            steps=[
+                Step(label="a"),
+                Step(
+                    label="b",
+                    filters=[Condition(table="dw.orders", column="status", op="=", value="OK")],
+                ),
+            ],
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPED))
+def test_a_spec_s_shapes_are_read_from_its_plan(shape):
+    """Each of the switch's shapes, named exactly as the switch lists it, from a spec of it
+    (a top n per group is ranked after it is derived)."""
+    found = shapes_of(compile_plan(SHOP, SHAPED[shape], today_is=T))
+    assert found == ({"derived", "rank"} if shape == "rank" else {shape})
+
+
+def test_every_shape_the_switch_names_is_read_from_some_plan():
+    assert set(SHAPED) == SHAPES
+
+
+def test_the_switch_names_only_its_shapes():
+    assert named_shapes(" single, bins ,,") == {"single", "bins"}
+    assert named_shapes("") == frozenset()
+    with pytest.raises(ValueError) as unknown:
+        named_shapes("single,binz")
+    assert str(unknown.value) == (
+        f"unknown plan shapes ['binz']; known: {', '.join(sorted(SHAPES))}"
+    )
+
+
+def test_a_value_s_digest_is_of_its_json_as_written_unescaped():
+    """Text is digested as it is; anything else as its JSON, a value JSON cannot say as its
+    text, a letter outside ASCII as itself (the digest a log line is compared by)."""
+
+    def sha(text: str) -> str:
+        return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+    assert digest("금액") == sha("금액")
+    assert digest({"상태": [1, date(2026, 7, 1)]}) == sha('{"상태": [1, "2026-07-01"]}')
+
+
+@pytest.mark.parametrize(
+    ("phase1", "plan", "equal"),
+    [("a", "a", True), ("a", "b", False), (None, None, False), (None, "a", False)],
+)
+def test_the_two_sqls_are_equal_only_when_phase_1_compiled_one(phase1, plan, equal):
+    assert Shadow("h", phase1_sql=phase1, plan_sql=plan).line()["sql_equal"] is equal
+
+
+def test_the_shadow_line_carries_the_run_s_code_and_is_logged_with_its_keys_sorted(caplog):
+    assert Shadow("h").line()["run_code"] is None
+    assert Shadow("h", run_code="run.timeout").line()["run_code"] == "run.timeout"
+    with caplog.at_level(logging.INFO, logger="knoria_core.query.plan.shadow"):
+        Shadow("h", run_code="run.timeout").write()
+    [record] = [r.getMessage() for r in caplog.records]
+    written = record.removeprefix("plan.shadow ")
+    assert list(json.loads(written)) == sorted(Shadow("h").line())
