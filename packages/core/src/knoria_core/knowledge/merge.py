@@ -143,6 +143,7 @@ def replace_source(
             ]
             + fresh.unconfirmed_pairs,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
+            "code_sets": [s for s in active.code_sets if keeps(s.table)] + fresh.code_sets,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
             # Terms belong to the project's users, not to an analysis: they stay.
@@ -175,6 +176,7 @@ def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapsho
                 if d.table not in held and d.other_table not in held
             ],
             "code_domains": [d for d in fresh.code_domains if d.table not in held],
+            "code_sets": [s for s in fresh.code_sets if s.table not in held],
         }
     )
 

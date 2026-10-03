@@ -263,6 +263,24 @@ class CodeDomain(Persisted):
     values: dict[str, str] = {}
 
 
+class CodeSet(Persisted):
+    """A named set of codes a dictionary table lists: its rows under one key (a group id,
+    and the service it is of), each code a member on the days between the row's `valid`
+    columns (its first and last), and the columns of other tables whose values are those
+    codes, so a question may count the rows whose code is in it, or is not
+    (knowledge/code_sets.py). Not a CodeDomain: that names each code of a column; this
+    says which codes belong together."""
+
+    id: str
+    name: str
+    table: str
+    code_column: str
+    key: list[tuple[str, str]]
+    valid: tuple[str, str] | None = None
+    codes: list[str]
+    columns: list[str] = []
+
+
 class ConceptBinding(Persisted):
     """Where a concept appears: columns of a table that hold one instance's key."""
 
@@ -420,6 +438,7 @@ class KnowledgeSnapshot(Persisted):
     # Pairs of shared values not published: why each is not (UnconfirmedPair.reason).
     unconfirmed_pairs: list[UnconfirmedPair] = []
     code_domains: list[CodeDomain]
+    code_sets: list[CodeSet] = []
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []
     relation_types: list[RelationType] = []
