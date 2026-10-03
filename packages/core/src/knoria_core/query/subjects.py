@@ -15,9 +15,11 @@ from knoria_core.query.spec import QuerySpec
 class Untied(ValueError):
     """No one subject: the words said, and the subjects left equally near."""
 
-    def __init__(self, message: str, entities: list[str]) -> None:
+    def __init__(self, message: str, entities: list[str], code: str = "") -> None:
         super().__init__(message)
         self.entities = entities
+        # Its code where every compiler refuses it so (rows_in.tie), else "".
+        self.code = code
 
 
 def counted_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec, base_id: str) -> set[str]:
@@ -76,6 +78,36 @@ class Tie(NamedTuple):
 
 
 def tie(
+    snapshot: KnowledgeSnapshot,
+    base_id: str,
+    other_id: str,
+    subject: str | None,
+    counted: set[str],
+    purpose: str,
+    distance: Callable[[str, str], int | None],
+) -> Tie | None:
+    """`_tie`'s decision, never one through another subject's column: a count of an
+    identifier (members) tied through a code or a date both tables hold (a region both
+    join, a day of the same values) counts every member of that region or day, a silent
+    wrong number (sg advanced-011, 6.1). Refused, coded rows_in.tie, as the plan's own
+    tie refuses it; a tie through an identifier stays."""
+    found = _tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
+    if found is None or found.table != base_id:
+        return found
+    ids = _identifiers(snapshot.table(base_id))
+    if counted & ids and found.column not in ids:
+        named = ", ".join(sorted(counted & ids))
+        raise Untied(
+            f"{table_label(snapshot, other_id)}의 행을 세는 대상({named})"
+            f"과 이을 키가 없습니다: {found.column}은(는) 대상의 키가 아니라, 그것으로 이으면 같은"
+            f" {found.column}의 모든 대상이 세어집니다.",
+            [found.entity],
+            code="rows_in.tie",
+        )
+    return found
+
+
+def _tie(
     snapshot: KnowledgeSnapshot,
     base_id: str,
     other_id: str,
