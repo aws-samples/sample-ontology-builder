@@ -84,7 +84,7 @@ def finished(
     )
     if spec.top or spec.offset:
         if by_rank is None:
-            raise CompileError("상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.")
+            raise CompileError("top.no_measure")
         # Ties are broken by every column before the measure, in order (the plan's
         # TotalOrder over the grain): the same rows are cut every time, of any breakdown.
         ties = [exp.Ordered(this=number(p)) for p in range(1, rank)] or [

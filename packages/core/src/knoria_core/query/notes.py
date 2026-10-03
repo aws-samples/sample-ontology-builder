@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, computed_field, model_validator
 
-_KO = {
+KO = {
     "text": "{text}",
     # Phrases said inside other notes.
     "unit.day": "일",
@@ -299,7 +299,7 @@ _KO = {
     ),
 }
 
-CODES = frozenset(_KO)
+CODES = frozenset(KO)
 # The notes of an answer whose rows are the first of more than it shows.
 TRUNCATED = frozenset({"answer.truncated", "answer.truncated_newest"})
 
@@ -318,7 +318,7 @@ class Note(BaseModel):
             return {"code": "text", "params": {"text": value}}
         if (
             isinstance(value, dict)
-            and value.get("code") not in _KO
+            and value.get("code") not in KO
             and isinstance(value.get("text"), str)
         ):
             return {"code": "text", "params": {"text": value["text"]}}
@@ -326,7 +326,7 @@ class Note(BaseModel):
 
     @model_validator(mode="after")
     def _known(self) -> Note:
-        if self.code not in _KO:
+        if self.code not in KO:
             raise ValueError(f"unknown note {self.code!r}")
         return self
 
@@ -335,7 +335,7 @@ class Note(BaseModel):
     def text(self) -> str:
         """The note in Korean."""
         said = {k: v.text if isinstance(v, Note) else v for k, v in self.params.items()}
-        return _KO[self.code].format(**said)
+        return KO[self.code].format(**said)
 
 
 _MARKUP = re.compile(r"</?[A-Za-z][\w:.-]*(?:\s[^<>]*)?/?>")

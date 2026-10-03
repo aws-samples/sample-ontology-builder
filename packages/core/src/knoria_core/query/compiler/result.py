@@ -2,8 +2,10 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from knoria_core.knowledge.sql import LiteralError, ManyValuesError, NoValueError
+from knoria_core.query import refusals
 from knoria_core.query.notes import Note, note
 
 # The columns after an answer's own when it reads periods back (post.py): the first three
@@ -16,7 +18,16 @@ PERIODS_READ = ["sdn", "sdf", "sdl"]
 
 
 class CompileError(ValueError):
-    """The spec cannot be compiled; the message says why, for the user."""
+    """The spec cannot be compiled: a code of query/refusals.py and its values. Said as
+    "[code] text", to the person and to a model's retry; `text` the words alone."""
+
+    def __init__(self, code: str, **params: Any) -> None:
+        if code not in refusals.KO:
+            raise ValueError(f"unknown refusal {code!r}")
+        self.code = code
+        self.params = params
+        self.text = refusals.KO[code].format(**params)
+        super().__init__(f"[{code}] {self.text}")
 
 
 class AmbiguousPath(CompileError):
@@ -27,13 +38,10 @@ class AmbiguousPath(CompileError):
 def refused_value(error: LiteralError) -> CompileError:
     """A condition's value that cannot be compared: sent back, not run."""
     if isinstance(error, NoValueError):
-        return CompileError(f"조건에 값이 없습니다(빈 목록): {error}. 값을 하나 이상 주세요.")
+        return CompileError("filter.literal_empty", said=str(error))
     if isinstance(error, ManyValuesError):
-        return CompileError(
-            f"패턴(like)이나 크기 비교는 값 하나만 받습니다: {error}. 값 하나로 적거나, 값 "
-            "목록이면 in을 쓰세요."
-        )
-    return CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}")
+        return CompileError("filter.literal_many", said=str(error))
+    return CompileError("filter.literal_type", said=str(error))
 
 
 @dataclass
