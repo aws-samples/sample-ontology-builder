@@ -370,7 +370,7 @@ check가 하는 것(노드를 가로지른다):
 |---|---|---|
 | I1 `consumed(plan) ⊇ set_fields(spec)`. 출처에서 계산한다 | 필드 무시, 퍼널·over의 조건 탈락 (exp3, exp5) | `test_a_measure_whose_fields_would_be_left_out_is_refused`, `test_a_funnel_refuses_what_it_would_leave_out` |
 | I3 `Combine` 입력은 grain과 조건 집합(기간, 창, 규칙 외 행 조건)이 같다 | drill-across에서 한쪽만 기간·창이 걸림 | `test_figures_of_two_tables_are_ranked_and_read_along_time_like_one` |
-| I5 `non_additive` 측정값은 `Window(sum)`·`share`·`sum` 파생의 입력이 되지 않는다. `semi_additive(time)`은 시간 방향으로만 막는다 | 고유 수 누적·비중 (a_running_distinct, m_share) | `test_a_figure_that_does_not_add_up_is_not_added_up_again` |
+| I5 더하는 파생(`sum`·`share`·`Window(running_total)`)은 그것이 더하는 축을 따라 더해지는 값만 읽는다. `non_additive`는 어디서도, `semi_additive(time)`(스냅샷의 건수·고유 수)는 자기 날을 따라 더할 때와, 고유 수는 한 그룹이 그 날 여러 개일 때(H4: 날마다 나눈 그룹만 하루) 막는다. 규칙 하나(`query/readding.py`)를 계획의 거절·검사(I5)와 1단계가 같이 쓴다 | 고유 수 누적·비중 (a_running_distinct, m_share) | `test_a_figure_that_does_not_add_up_is_not_added_up_again` |
 | I6 목표 테이블로 가는 조인 경로가 유일하다 | 거짓 조인 경로 선택 (TPC-H 문자열 키) | p1-link의 `AmbiguousPath` 테스트(병합 후), 계획 수준 테스트는 새로 추가 |
 | I9 날짜 형식을 모르는 텍스트 컬럼은 `Filter`·`bucket`의 입력이 되지 않는다 | yyyymmdd NULL (g_compact, g2_compact) | `test_days_written_without_dashes_are_read_as_days_in_a_period_and_a_trend` |
 | I10 `SemiJoin(other)`의 `other` 계획은 그 테이블의 규칙 `Filter`를 가진다 | rows_in 대상의 제외 규칙 누락 (b_rows_in_excl) | `test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period` |

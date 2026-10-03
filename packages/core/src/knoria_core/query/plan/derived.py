@@ -76,6 +76,7 @@ from knoria_core.query.plan.nodes import (
 )
 from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 from knoria_core.query.plan.single import axis_of, ordered, part
+from knoria_core.query.readding import readds_snapshot_days
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
 _INTEGERS = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
@@ -327,11 +328,11 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
                 "table_label": m.table.label or m.table.name,
                 "hint": " 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.",
             }
-            if m.agg == "count_distinct" and not _one_day_each(bound, day_keys):
-                raise Unsupported("derive.snapshot_days", **where, **said)
-            if d.op == "running_total" and axis is not None and axis in day_keys:
-                raise Unsupported("derive.snapshot_days", **where, **said)
-            if d.op == "share" and any(k.dimension != d.within for k in day_keys):
+            sums = (d.op == "running_total" and axis is not None and axis in day_keys) or (
+                d.op == "share" and any(k.dimension != d.within for k in day_keys)
+            )
+            one_day = _one_day_each(bound, day_keys)
+            if readds_snapshot_days(m.agg, one_day_each=one_day, sums_its_day=sums):
                 raise Unsupported("derive.snapshot_days", **where, **said)
 
 

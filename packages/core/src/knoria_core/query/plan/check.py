@@ -88,6 +88,7 @@ from knoria_core.query.plan.nodes import (
     walk_own,
 )
 from knoria_core.query.plan.periods import shifted_period
+from knoria_core.query.readding import readds_snapshot_days
 from knoria_core.sqltree import DIALECT
 
 
@@ -401,9 +402,9 @@ def check_i5(plan: Part) -> None:
         if additivity.kind != "semi_additive":
             return
         day = additivity.along
-        if m.measure.agg == "count_distinct" and not _one_day_each(plan, grouped, day):
-            raise PlanBug("bug.additive", measure=m.measure.label, what=what)
-        if any(k.grain and k.column.name == day and not k.column.via for k in summed):
+        sums = any(k.grain and k.column.name == day and not k.column.via for k in summed)
+        one_day = _one_day_each(plan, grouped, day)
+        if readds_snapshot_days(m.measure.agg, one_day_each=one_day, sums_its_day=sums):
             raise PlanBug("bug.additive", measure=m.measure.label, what=what)
 
     keys = {k.name: k for k in grouped.grain}

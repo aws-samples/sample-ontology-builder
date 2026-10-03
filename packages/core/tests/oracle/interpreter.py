@@ -2411,8 +2411,18 @@ def _check_derived(
         raise uncovered("derive.of_derived")
     if op in ("difference", "sum", "ratio") and other is None:
         raise Undefined("derive.other", op)
-    # D16: a period of one day is one day.
+    # D16: a period of one day is one day. H4 (D9): a snapshot's groups are each of one of
+    # its days when it is broken down by its day, day by day; else a group of a period of
+    # several days holds a subject of each of them (several groups at once).
     periodised = spec.period is not None and spec.period.start != spec.period.end
+
+    def several_days(g) -> bool:
+        day_col = snapshot_day(data.table(g.table))
+        daily = day_col is not None and any(
+            dr.grain == "day" and _bucket_column(dr, g, data.readings) == day_col for dr in dims
+        )
+        return periodised and not daily
+
     f = resolved[of]
     if op == "share":
         within = d.derive.within
@@ -2420,17 +2430,17 @@ def _check_derived(
             raise Undefined("derive.within", str(within))
         summed = [i for i in range(len(dims)) if i != within]
         along = _along_days(data, dims, summed, f)
-        if not additive(data, f, along_time=along, periodised=periodised):
+        if not additive(data, f, along_time=along, periodised=several_days(f)):
             raise Undefined("derive.not_additive", f"share of {f.label}")
     if op == "running_total":
         if t_i is None:
             raise uncovered("running_total.no_time")
         along = _along_days(data, dims, [t_i], f)
-        if not additive(data, f, along_time=along, periodised=periodised):
+        if not additive(data, f, along_time=along, periodised=several_days(f)):
             raise Undefined("derive.not_additive", f"running total of {f.label}")
     if op == "sum":
         for g in (f, resolved[other]):
-            if not additive(data, g, along_time=False, periodised=periodised):
+            if not additive(data, g, along_time=False, periodised=several_days(g)):
                 raise Undefined("derive.not_additive", f"sum of {g.label}")
     if op in ("previous", "moving_average") or (op == "change_rate" and other is None):
         if t_i is None:
