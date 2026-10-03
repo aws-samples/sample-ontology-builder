@@ -11,12 +11,13 @@ import json
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from itertools import product
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 from knoria_core.analysis.athena import QueryResult
 
@@ -318,6 +319,48 @@ def _project(result: QueryResult, keep: list[int], width: int) -> QueryResult:
     )
 
 
+def fixed_days(gold_sql: str) -> frozenset[str]:
+    """The days the gold's own conditions fix a column to, one day each (`= '2026-07-28'`,
+    `= DATE '2026-07-28'`, a BETWEEN of one day): a one-day question's day, as the gold
+    reads it. Empty for a range, or for a gold that does not parse."""
+    try:
+        tree = sqlglot.parse_one(gold_sql, dialect="trino")
+    except SqlglotError:
+        return frozenset()
+
+    def day(node: exp.Expression) -> str | None:
+        if isinstance(node, exp.Cast):
+            node = node.this
+        if isinstance(node, exp.Literal) and node.is_string:
+            found = _DAY.fullmatch(node.name)
+            return "-".join(found.groups()) if found else None
+        return None
+
+    days: set[str] = set()
+    for condition in tree.find_all(exp.EQ, exp.Between):
+        if isinstance(condition, exp.Between):
+            low, high = day(condition.args["low"]), day(condition.args["high"])
+            if low is not None and low == high:
+                days.add(low)
+            continue
+        one, two = condition.this, condition.expression
+        for column, value in ((one, two), (two, one)):
+            if isinstance(column, exp.Column) and (found := day(value)) is not None:
+                days.add(found)
+    return frozenset(days)
+
+
+def _one_day(values: list[str | None]) -> str | None:
+    """The one day every value is (none NULL), else None."""
+    found = set()
+    for value in values:
+        day = _DAY.fullmatch(value) if value is not None else None
+        if day is None:
+            return None
+        found.add("-".join(day.groups()))
+    return found.pop() if len(found) == 1 else None
+
+
 def compare_results(
     gold: QueryResult,
     answer: QueryResult,
@@ -325,11 +368,54 @@ def compare_results(
     ordered: bool = False,
     ties: QueryResult | None = None,
     alternatives: list[list[int]] | None = None,
+    days: frozenset[str] = frozenset(),
 ) -> Verdict:
     """`alternatives`: groups of the gold's columns that key one entity, its code first
     and then its names. The answer holds one of each group: the code, or a name that is
     one to one with the code in the gold's rows (a name two codes share would merge
-    them). Without them every gold column is wanted."""
+    them). Without them every gold column is wanted.
+
+    `days`: the days the gold's conditions fix (fixed_days). A gold column that is one of
+    them on every row is the question's own day: the answer may leave it out, unless it
+    states another day in a column of one day of its own."""
+    verdict = _keyed(gold, answer, ordered=ordered, ties=ties, alternatives=alternatives)
+    if verdict.match or not days or not gold.rows:
+        return verdict
+    width = len(gold.rows[0])
+    fixed = {g: d for g in range(width) if (d := _one_day([r[g] for r in gold.rows])) in days}
+    if not fixed or len(fixed) == width:
+        return verdict
+    stated = {
+        d
+        for a in range(len(answer.rows[0]) if answer.rows else 0)
+        if (d := _one_day([r[a] for r in answer.rows])) is not None
+    }
+    if stated - set(fixed.values()):
+        return verdict
+    keep = [g for g in range(width) if g not in fixed]
+    at = {g: i for i, g in enumerate(keep)}
+    kept = [[at[g] for g in group if g in at] for group in alternatives or []]
+    without = _keyed(
+        _project(gold, keep, width),
+        answer,
+        ordered=ordered,
+        ties=_project(ties, keep, width) if ties is not None else None,
+        alternatives=[group for group in kept if len(group) > 1] or None,
+    )
+    if not without.match:
+        return verdict
+    said = ", ".join(sorted(set(fixed.values())))
+    return replace(without, reason=f"without the gold's column of the question's day {said}")
+
+
+def _keyed(
+    gold: QueryResult,
+    answer: QueryResult,
+    *,
+    ordered: bool,
+    ties: QueryResult | None,
+    alternatives: list[list[int]] | None,
+) -> Verdict:
     if alternatives:
         width = len(gold.rows[0]) if gold.rows else len(gold.types)
         grouped = {i for group in alternatives for i in group}
