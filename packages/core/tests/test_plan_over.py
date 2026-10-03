@@ -121,3 +121,33 @@ def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar(
     phase1 = compile_spec(PAYING, spec)
     got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
     assert sorted(got) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]
+
+
+def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written():
+    """정의 표 over.inner: d1 with no table, or with the inner one's written beside it, is
+    the inner result's d1, as phase 1 reads it (over_columns); a table written is said
+    not read (over.table_ignored), the same note on both compilers. The plan refused it
+    (over.column) where phase 1 answered right (csv player_total_bins, 6.2)."""
+    from knoria_core.query.compiler import compile_spec
+
+    expected = [("aos", 1), ("ios", 2)]
+    for written in (None, "dw.pay"):
+        spec = QuerySpec(
+            answerable=True,
+            over=PER_PAYER,
+            measures=[Measure(table=written, aggregation="count", label="행")],
+            dimensions=[Dimension(table=written or "over", column="d1", label="플랫폼")],
+        )
+        rows, c = answer(spec)
+        assert sorted(rows) == expected
+        phase1 = compile_spec(PAYING, spec)
+        assert (
+            sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql))
+            == expected
+        )
+        ignored = "over.table_ignored" in [n.code for n in c.notes]
+        assert (
+            ignored
+            == (written is not None)
+            == ("over.table_ignored" in [n.code for n in phase1.notes])
+        )
