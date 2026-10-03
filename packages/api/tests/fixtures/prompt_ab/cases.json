@@ -71,6 +71,11 @@
    "id": "period_only_week",
    "question": "지난주 구매 고객 수",
    "gold_sql": "SELECT COUNT(DISTINCT t.customer_id) AS buyers FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26'"
+  },
+  {
+   "id": "highest_day_week",
+   "question": "지난주 매출이 가장 높은 날",
+   "gold_sql": "SELECT t.load_dt, SUM(t.amount) AS revenue FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26' GROUP BY 1 ORDER BY 2 DESC LIMIT 1"
   }
  ],
  "reviews": [
