@@ -29,6 +29,7 @@ from knoria_core.knowledge.ontop_rows import (
     mapped_tables,
     met_on_newest,
     newest_relation_name,
+    read_as,
     relation_name,
     relation_schema,
     via_day,
@@ -307,11 +308,13 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
             row_map = maps.get(binding.table)
             if not binding.aligned or row_map is None:
                 continue
-            template = entity_template(project, concept.name, binding.columns)
+            table = snapshot.table(binding.table)
+            # The instance a row names is who the row is (ontop_rows.who_columns).
+            reads = [read_as(table, c) for c in binding.columns]
+            template = entity_template(project, concept.name, reads)
             _template_map(g, row_map, mention_property(snapshot, binding), template)
             if not binding.identity:
                 continue
-            table = snapshot.table(binding.table)
             entity_map = ns[f"map/entity/{_segment(concept.name)}/{_local(table.id)}"]
             g.add((entity_map, RDF.type, RR.TriplesMap))
             _logical(g, entity_map, snapshot, table)
@@ -325,7 +328,9 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
                         g,
                         entity_map,
                         relation_property(snapshot, relation.id),
-                        entity_template(project, relation.object, relation.columns),
+                        entity_template(
+                            project, relation.object, [read_as(table, c) for c in relation.columns]
+                        ),
                     )
 
 
@@ -350,7 +355,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((triples_map, RR.predicateObjectMap, pom))
             g.add((pom, RR.predicate, column_property(snapshot, table.id, column.name)))
             g.add((pom, RR.objectMap, obj))
-            g.add((obj, RR.column, Literal(_quoted(column.name))))
+            g.add((obj, RR.column, Literal(_quoted(read_as(table, column.name)))))
     _entity_maps(g, snapshot, maps)
     for join in mapped_joins(snapshot):
         parent_map = maps.get(join.parent_table)
@@ -396,11 +401,13 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
                     day_column(snapshot, parent, parent_day),
                 )
             )
+        child_table = snapshot.table(join.child_table)
         for child, parent_column in pairs:
+            # A tie of rows meets on who each row is, on both sides (D22 id.per_group).
             condition = BNode()
             g.add((ref, RR.joinCondition, condition))
-            g.add((condition, RR.child, Literal(_quoted(child))))
-            g.add((condition, RR.parent, Literal(_quoted(parent_column))))
+            g.add((condition, RR.child, Literal(_quoted(read_as(child_table, child)))))
+            g.add((condition, RR.parent, Literal(_quoted(read_as(parent, parent_column)))))
     # A parent the mapping cannot hold (no counted key), reached through each join that
     # measured its key unique where it reads it: a subject of that join alone, never a
     # row of the parent's class (knowledge/ontop_rows.py via_joins).

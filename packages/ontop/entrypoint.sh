@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deployed (KNORIA_TABLE_NAME set): the router serves every project, one Ontop process
 # per project's active knowledge version, started on demand (router.py). Local runs:
-# one version mounted at /knowledge.
+# one version mounted at /knowledge, with ONTOP_DEV_MODE=true (as the stack sets it), or
+# /ontop/reformulate is not served (404).
 set -euo pipefail
 if [[ -n "${KNORIA_TABLE_NAME:-}" ]]; then
   exec python3 /opt/ontop/router.py
