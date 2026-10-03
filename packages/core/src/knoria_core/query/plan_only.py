@@ -96,3 +96,18 @@ def _conditions(spec: QuerySpec) -> list[Condition]:
 # cond.code_set: a code's membership of a set a dictionary lists, on the row's own day;
 # phase 1 reads no code set, and a path after it would read the codes as of today.
 register(PlanOnly("code_set", ("Condition.code_set",), _names_a_code_set))
+
+
+def _entered(spec: QuerySpec) -> bool:
+    from knoria_core.query.sticky import conditions
+
+    measures = [*spec.measures, *(spec.over.measures if spec.over else [])]
+    return any(c.reading == "entries" for c in conditions(spec)) or any(
+        m.reading == "entries" for m in measures
+    )
+
+
+# C1 (customer-012, ruled 2026-10-02): those who entered a value held on day after day
+# that day, its holders on the day before left out (query/sticky.py); phase 1 has no
+# reading of the day before.
+register(PlanOnly("entered", ("Condition.reading", "Measure.reading"), _entered))

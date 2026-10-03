@@ -5282,6 +5282,25 @@
       "type": "array",
       "title": "Values",
       "default": []
+     },
+     "value_dynamics": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ValueDynamics"
+      },
+      "type": "object",
+      "title": "Value Dynamics",
+      "default": {}
+     },
+     "lifecycle": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lifecycle"
      }
     },
     "additionalProperties": false,
@@ -5425,6 +5444,17 @@
        }
       ],
       "title": "Declined No Value Marker"
+     },
+     "lifecycle": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lifecycle"
      }
     },
     "type": "object",
@@ -5940,6 +5970,22 @@
       ],
       "title": "Code Set",
       "description": "이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지(op not in): 그 날의 묶음으로 본다. 이때 value는 비움"
+     },
+     "reading": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entries",
+         "holders"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reading",
+      "description": "dynamics가 sticky인 값에만, =·in일 때 반드시: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 그 밖의 값에는 비움"
      }
     },
     "type": "object",
@@ -8236,6 +8282,22 @@
       "title": "Metric",
       "description": "지표 id. 등록된 지표가 맞으면 이것을 쓴다"
      },
+     "reading": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entries",
+         "holders"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reading",
+      "description": "지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움"
+     },
      "aggregation": {
       "anyOf": [
        {
@@ -9104,6 +9166,15 @@
       "type": "string",
       "title": "Reason",
       "default": ""
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "movement",
+       "dynamics"
+      ],
+      "title": "Kind",
+      "default": "movement"
      }
     },
     "type": "object",
@@ -12157,6 +12228,43 @@
      "count"
     ],
     "title": "ValueCount"
+   },
+   "ValueDynamics": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "sticky",
+       "transition",
+       "mixed",
+       "unknown"
+      ],
+      "title": "Kind"
+     },
+     "held_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Held Share"
+     },
+     "pairs": {
+      "type": "integer",
+      "title": "Pairs",
+      "default": 0
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "ValueDynamics",
+    "description": "What holding one value of a code column of a daily snapshot is, measured over its\nnewest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,\nthe share that held it the day before. `sticky`: a state held on (a churned user stays\nchurned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,\nheld the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:\ntoo few days, or none holding it."
    },
    "VerifiedList": {
     "properties": {

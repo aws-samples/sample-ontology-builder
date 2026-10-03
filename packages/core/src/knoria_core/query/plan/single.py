@@ -14,6 +14,7 @@ shown. What the rows are read over is decided here once:
 """
 
 from dataclasses import replace
+from datetime import timedelta
 from itertools import pairwise
 from typing import Literal
 
@@ -33,7 +34,7 @@ from knoria_core.query.plan.bound import (
     SpecPath,
     TimedMeasure,
 )
-from knoria_core.query.plan.errors import Unsupported
+from knoria_core.query.plan.errors import ResolveError, Unsupported
 from knoria_core.query.plan.nodes import (
     NOT_SNAPSHOT,
     AggMeasure,
@@ -612,7 +613,25 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
     table)."""
     other = r.other
     period = None
-    if spec.period is not None and r.time is not None and not r.every_row:
+    if r.day_before and r.time is not None:
+        # The counted rows' days, each moved one back: the question's period, or with
+        # none the day before the newest it reads (entries, query/sticky.py).
+        back = timedelta(days=1)
+        if spec.period is not None:
+            start, end = spec.period.start - back, spec.period.end - back
+        elif other.newest is not None:
+            start = end = other.newest - back
+        else:
+            raise ResolveError("condition.entries_where", column=r.time.name)
+        period = BoundPeriod(
+            start=start,
+            end=end,
+            asked=None,
+            clock=end,
+            covered_until=other.newest,
+            column=r.time,
+        )
+    elif spec.period is not None and r.time is not None and not r.every_row:
         period = replace(spec.period, column=r.time, covered_until=other.newest)
     own = BoundSpec(
         tables=(other,),

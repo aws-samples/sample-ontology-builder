@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
-from knoria_core.knowledge.semantics import COVERED, catalog_counts
+from knoria_core.knowledge.semantics import COVERED, STICKY, catalog_counts, dynamics_shown
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.trim import Fitted, fit
@@ -117,6 +117,9 @@ Rules:
   a count of all, and a ratio `derive` between them (by a group's dimension, within it).
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
+"""
+    + STICKY
+    + """
 - A figure made from the others after they are aggregated is a measure with `derive`
   (no metric, no aggregation) over the aggregated measures' positions: a difference,
   a share of the total (`within` a dimension for a share inside each group), a running
@@ -255,6 +258,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                     if c.values and not c.code_domain and c.role not in VALUELESS_ROLES
                     else {}
                 ),
+                **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
             }
             for c in table.columns
             if c.role in {"dimension", "code", "time", "identifier", "attribute", "measure"}

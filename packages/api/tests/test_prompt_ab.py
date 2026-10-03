@@ -766,3 +766,51 @@ def test_the_rewrite_request_is_the_one_the_product_sends():
         case, inputs, bad["sql"], prompt_ab.firewall_refusal(bad["sql"], inputs.snapshot)
     )
     assert client.calls[1]["messages"] == sent["messages"]
+
+
+def test_an_intent_answer_only_the_plan_answers_is_compiled_by_the_plan_not_refused():
+    """Phase 1 refuses a plan-only construct by its key, by design: the A/B compiles it
+    as an answer would, so a right reading is never counted a compile error."""
+    sys.path.insert(0, str(Path(__file__).parents[3] / "packages/core/tests"))
+    try:
+        from test_plan_entered import churned, spec
+    finally:
+        sys.path.pop(0)
+    from knoria_core.query.plan_only import plan_only
+
+    # The A/B compiles by the plan what the registry calls plan-only (the test above).
+    assert plan_only(spec(churned("entries"))) == "entered"
+    assert plan_only(spec(churned("holders"))) is None
+
+
+def test_each_path_s_prefix_is_written_once_its_first_call_alone_then_the_rest_fanned_out(
+    monkeypatch,
+):
+    """A cache is written by a call no earlier call of its prefix has finished before:
+    fanned out cold, every worker's first call wrote it again (2026-10-02, a run paying
+    twice). The first call of each path is made alone, so each prefix is written once."""
+    import threading
+    import time
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    written: dict[str, int] = {}
+    done: set[str] = set()
+    lock = threading.Lock()
+
+    class Cache:
+        def converse(self, **request):
+            prefix = json.dumps([request.get("system"), request.get("toolConfig")], sort_keys=True)
+            with lock:
+                cold = prefix not in done
+                if cold:
+                    written[prefix] = written.get(prefix, 0) + 1
+            time.sleep(0.02)
+            with lock:
+                done.add(prefix)
+            return {"output": {"message": {"content": []}}, "usage": {}, "stopReason": "end_turn"}
+
+    monkeypatch.setattr(prompt_ab, "_client", lambda workers: Cache())
+    answers, _ = prompt_ab.measure(inputs, ["direct", "sparql"], 2, "m", 6)
+    assert len(answers) == 2 * (len(inputs.cases("direct")) + len(inputs.cases("sparql")))
+    assert all(answers)
+    assert sorted(written.values()) == [1, 1]
