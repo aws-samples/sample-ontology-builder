@@ -2027,6 +2027,8 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
                 Condition(table=x.table, column=f.column, op=f.op, value=f.value) for f in x.filters
             ]
         for column, values in equals(own).items():
+            if len(values) > 1:
+                raise Undefined("spec.contradiction", f"{m.label}: two values of {column}")
             if column in asked and not values <= asked[column]:
                 raise Undefined("spec.contradiction", f"{m.label}: another value of {column}")
 
