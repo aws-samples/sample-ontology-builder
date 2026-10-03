@@ -49,6 +49,9 @@ def compile_spec(
     """`question`: the words asked, which check a value a condition compares a named
     code with when they say it (code_values.py); none, only the knowledge does. A
     construct only the plan answers (plan_only.py) is refused, never read past."""
+    if spec.period_relative is not None:
+        # Its days are found once, on the answer path (relative_days.resolved).
+        raise CompileError("period.relative_unresolved")
     try:
         # A dated partition key's day written as a condition is its period (key_days).
         spec = as_period(snapshot, spec)

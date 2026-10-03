@@ -112,6 +112,7 @@ export default {
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
+    late_rows: '{{table}}: the last {{n}} days may still gain rows that arrive late.',
     partition_lag:
       '{{table}}: partitions read wider by how far its dates were measured from their partitions ({{before}} days before the period, {{after}} after), measured on the newest partitions.',
     spine_from_rows:
@@ -185,6 +186,7 @@ export default {
     this_year: 'this year',
     last_year: 'last year',
     last_n_days: 'the last {{n}} days',
+    last_n_months: 'the last {{n}} months',
     named_month: 'month {{month}}',
     named_day: '{{month}}/{{day}}',
   },
@@ -192,8 +194,6 @@ export default {
     all_partitions:
       'The period of {{table}} is counted by {{column}}, so its partitions ({{key}}) were all read, not pruned.',
     no_newest: 'The newest partition of {{table}} is unknown, so every partition was read.',
-    unsized:
-      'The size or the partitions to read of {{tables}} are unknown, so what it reads was not estimated beforehand (the scan limit still stops it while it runs).',
     lag: '{{table}}: {{column}} was measured {{low}} to {{high}} days from its partition ({{key}}) over the recent partitions ({{first}}–{{last}}, {{rows}} rows), so partitions {{start}}–{{end}} were read. Rows arriving later than that may be missed; the lag is measured again at every analysis.',
     lag_unmeasured:
       '{{table}}: how far {{column}} is from its partition ({{key}}) was not measured, so partitions {{start}}–{{end}}, the period itself, were read. Rows whose partition day differs from {{column}} may be missed.',
@@ -202,10 +202,21 @@ export default {
     form_unmeasured:
       'How {{column}} writes days was not measured: it was read both as YYYY-MM-DD and as YYYYMMDD.',
   },
+  cost: {
+    estimate:
+      'Measured before running, this question would read about {{size}}, over the {{limit}} limit. Ask again with a narrower period or another condition.',
+    estimate_fits:
+      'Measured before running, this question would read about {{size}}, over the {{limit}} limit. A period of {{n}} days fits.',
+    cap: 'Stopped at the scan limit reading {{start}}–{{end}} ({{spent}} read). Ask again with a narrower period or another condition.',
+    cap_whole:
+      'Stopped at the scan limit reading with no period ({{spent}} read). Ask again with a period or another condition.',
+  },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:
       'The first reading was not in the expected form, so the question was read again.',
+    retried_relative_days:
+      'The first reading wrote the days of a period said relative to now; read again naming its kind.',
     retried_compile:
       'The first reading could not be made into a query, so the question was read again.',
     retried_run: 'The first query did not run, so the question was read again.',

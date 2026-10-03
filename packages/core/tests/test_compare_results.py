@@ -8,7 +8,7 @@ import pytest
 import sqlglot
 
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.evaluate import compare_results, same_result, tie_query
+from knoria_core.query.evaluate import compare_results, fixed_days, same_result, tie_query
 
 
 def result(rows, types=(), columns=None):
@@ -249,3 +249,62 @@ def test_a_month_written_as_text_is_a_timestamp_at_its_first_midnight_too():
     assert compare_results(gold, as_text).match
     mid = result([["2026-07-15 00:00:00.000", "10"]], ["timestamp(3)", "double"])
     assert not compare_results(mid, as_text).match
+
+
+# A gold that also selects the day its own condition fixes it to (the question's one day):
+# the answer may leave that column out, and may hold it (an answer's extra columns are its
+# own); any other column, or a day column of more than one value, is still wanted.
+DAY = frozenset({"2026-07-28"})
+
+
+def test_a_gold_column_of_the_one_day_its_condition_fixes_may_be_left_out():
+    gold = result([["2026-07-28", "417932", "280562"]], ["varchar", "bigint", "bigint"])
+    answer = result([["417932", "280562"]], ["bigint", "bigint"])
+    assert not compare_results(gold, answer).match
+    verdict = compare_results(gold, answer, days=DAY)
+    assert verdict.match and "2026-07-28" in verdict.reason
+    # Held, it is read as any other column.
+    held = result([["2026-07-28", "417932", "280562"]], ["date", "bigint", "bigint"])
+    assert compare_results(gold, held, days=DAY).match
+
+
+def test_the_days_column_is_optional_on_every_row_of_a_grouped_gold():
+    types = ["date", "varchar", "bigint"]
+    gold = result([["2026-07-28", "kr", "10"], ["2026-07-28", "jp", "4"]], types)
+    answer = result([["kr", "10"], ["jp", "4"]], ["varchar", "bigint"])
+    assert compare_results(gold, answer, days=DAY).match
+    assert not compare_results(gold, result([["kr", "10"], ["jp", "5"]]), days=DAY).match
+
+
+def test_a_day_other_than_the_fixed_one_or_two_days_are_still_wanted():
+    answer = result([["417932"]], ["bigint"])
+    other = result([["2026-07-27", "417932"]], ["date", "bigint"])
+    assert not compare_results(other, answer, days=DAY).match
+    two = result([["2026-07-27", "1"], ["2026-07-28", "1"]], ["date", "bigint"])
+    assert not compare_results(two, result([["1"], ["1"]], ["bigint"]), days=DAY).match
+
+
+def test_a_constant_column_that_is_no_day_is_still_wanted():
+    gold = result([["game_a", "417932"]], ["varchar", "bigint"])
+    assert not compare_results(gold, result([["417932"]], ["bigint"]), days=DAY).match
+
+
+def test_an_answer_stating_another_day_does_not_pass_by_the_left_out_column():
+    gold = result([["2026-07-28", "417932"]], ["date", "bigint"])
+    wrong = result([["2026-07-27", "417932"]], ["date", "bigint"])
+    verdict = compare_results(gold, wrong, days=DAY)
+    assert not verdict.match
+
+
+def test_the_days_a_golds_conditions_fix_are_its_one_day_conditions():
+    one = """SELECT '2026-07-28' AS base_dt,
+             (SELECT COUNT(*) FROM t WHERE t."base_dt" = '2026-07-28'
+              AND NOT EXISTS (SELECT 1 FROM u WHERE u.base_dt = t.base_dt)) AS n"""
+    assert fixed_days(one) == {"2026-07-28"}
+    assert fixed_days("SELECT 1 FROM t WHERE d = DATE '2026-07-28'") == {"2026-07-28"}
+    same = "SELECT 1 FROM t WHERE d BETWEEN '2026-07-28' AND '2026-07-28'"
+    assert fixed_days(same) == {"2026-07-28"}
+    week = "SELECT 1 FROM t WHERE d BETWEEN '2026-07-20' AND '2026-07-26'"
+    assert fixed_days(week) == set()
+    assert fixed_days("SELECT 1 FROM t WHERE d >= '2026-07-28'") == set()
+    assert fixed_days("not sql at all (") == set()

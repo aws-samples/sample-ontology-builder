@@ -670,6 +670,13 @@ def plan_refusals() -> set[str]:
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
     return {
         _refusal(QuerySpec(answerable=False, reason="모름")),
+        # A relative period whose days were not found yet (relative_days.resolved).
+        _refusal(
+            spec(
+                measures=[amount()],
+                period_relative=RelativePeriod(relative="last_week"),
+            )
+        ),
         # One column asked to be two values (contradiction.in_spec).
         _refusal(
             spec(
@@ -893,12 +900,6 @@ def plan_refusals() -> set[str]:
         *_over_refusals(),
         *_funnel_refusals(),
         *_shape_refusals(),
-        _refusal(
-            spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
-            _measured_lag(SHOP),
-            scan_sizes={"dw.orders": 1024**3},
-            budget_bytes=1024**2,
-        ),
         _refusal(
             spec(
                 measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")],

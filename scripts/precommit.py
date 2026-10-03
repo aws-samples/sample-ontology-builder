@@ -254,6 +254,18 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
     return sorted(chosen)
 
 
+# What the web app's API types are made from: the API's models and the core's they serve.
+_API_TYPES_FROM = re.compile(
+    r"^(packages/(api|core)/src/|scripts/api_types\.py$|packages/web/src/lib/api/)"
+)
+
+
+def api_types_due(paths: list[str]) -> bool:
+    """A staged change the committed API types are made from: they are checked (no test
+    module imports what the schema reads)."""
+    return any(_API_TYPES_FROM.match(p) for p in paths)
+
+
 def heads(root: Path = ROOT) -> set[str]:
     """HEAD and its parent: a report over either is over the change being committed."""
     found = set()
@@ -275,7 +287,8 @@ def warning_for(changed: dict[str, str], reports: Path, commits: set[str]) -> st
             read = json.loads(report.read_text(encoding="utf-8"))
         except ValueError:
             continue
-        if isinstance(read, dict) and read.get("head") in commits:
+        # A run its cost ceiling stopped measured nothing (prompt_ab.partial).
+        if isinstance(read, dict) and read.get("head") in commits and not read.get("partial"):
             measured.update((read.get("digests") or {}).items())
     missing = [p for p, d in changed.items() if (p, d) not in measured]
     if not missing:
@@ -351,6 +364,10 @@ def main(argv: list[str]) -> int:
         print(warning)
     for command in (["ruff", "check", *paths], ["ruff", "format", "--check", *paths]):
         if subprocess.run(["uv", "run", *command], cwd=ROOT).returncode:
+            return 1
+    if api_types_due(paths):
+        check = ["uv", "run", "python", "scripts/api_types.py", "--check"]
+        if subprocess.run(check, cwd=ROOT).returncode:
             return 1
     tests = tests_for(paths)
     if not tests:

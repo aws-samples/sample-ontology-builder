@@ -40,8 +40,8 @@ def _previous_month(day: date) -> date:
     return (day.replace(day=1) - timedelta(days=1)).replace(day=1)
 
 
-_NEEDS = {"last_n_days": ("n",), "named": ("month",)}
-_TAKES = {"last_n_days": {"n"}, "named": {"month", "day"}}
+_NEEDS = {"last_n_days": ("n",), "last_n_months": ("n",), "named": ("month",)}
+_TAKES = {"last_n_days": {"n"}, "last_n_months": {"n"}, "named": {"month", "day"}}
 
 
 def _fields_as_asked(period: RelativePeriod) -> None:
@@ -84,6 +84,14 @@ def relative_days(period: RelativePeriod, clock: date) -> tuple[date, date]:
         case "last_n_days":
             assert period.n is not None
             return t - timedelta(days=period.n), t - timedelta(days=1)
+        case "last_n_months":
+            # From today shifted back n months (its day clamped to that month's last) to
+            # the day before today (decided 2026-10-02).
+            assert period.n is not None
+            back = t.month - 1 - period.n
+            year, month = t.year + back // 12, back % 12 + 1
+            start = _month_start(year, month)
+            return start.replace(day=min(t.day, month_end(start).day)), t - timedelta(days=1)
         case "named":
             assert period.month is not None
             if period.day is None:

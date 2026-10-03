@@ -116,7 +116,10 @@ def test_a_sum_of_no_rows_is_0_where_the_data_covers_the_period_and_empty_after_
         update={"period": Period(start=date(2026, 8, 1), end=date(2026, 8, 31), column=ORDERED_ON)}
     )
     assert answer(after) == [(None,)]
-    assert said(compiled(after))[:2] == ["period.range", "period.no_data"]
+    # The days asked are the basis's (the answer's read says them); that none hold data is
+    # the reader's.
+    assert said(compiled(after))[0] == "period.no_data"
+    assert "period.range" in [n.code for n in compiled(after).basis]
 
 
 def test_the_partitions_read_are_pinned_ranged_or_said_to_be_read_in_full():

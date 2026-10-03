@@ -215,13 +215,15 @@ def pruned_by(
     row loaded late can be missed. Said once for the whole answer (compile_spec gathers
     them)."""
     named = table_label(snapshot, table.id)
+    # The figure of the period's last days may still change (knowledge.sql.late_days).
+    late = [note("period.late_rows", table=named, n=read.late)] if read.late else []
     if read.note == "period.partition_lag":
-        return [note(read.note, table=named, before=read.before, after=read.after)]
+        return [note(read.note, table=named, before=read.before, after=read.after), *late]
     if read.note == "period.lag_unmeasured":
         return [note(read.note, table=named)]
     if read.note == "period.partition_other":
         return [note(read.note, tables=named)]
-    return []
+    return late
 
 
 def one_partition_note(notes: list[Note]) -> list[Note]:

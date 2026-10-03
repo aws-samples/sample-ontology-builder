@@ -328,6 +328,7 @@ RelativeKind = Literal[
     "this_year",
     "last_year",
     "last_n_days",
+    "last_n_months",
     "named",
 ]
 
@@ -338,7 +339,12 @@ class RelativePeriod(BaseModel):
     `named` is a month, or a day of it, said without its year."""
 
     relative: RelativeKind
-    n: int | None = Field(default=None, ge=1, le=3660, description="last_n_days의 일 수")
+    n: int | None = Field(
+        default=None,
+        ge=1,
+        le=3660,
+        description="last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수",
+    )
     month: int | None = Field(default=None, ge=1, le=12, description="named일 때 그 달")
     day: int | None = Field(
         default=None, ge=1, le=31, description="named일 때 그 날. 없으면 그 달 전체"
@@ -461,7 +467,15 @@ class QuerySpec(BaseModel):
         ),
     )
     period: Period | None = Field(
-        default=None, description="기간. 질문에 기간이 없으면 null(최신 데이터 기준)"
+        default=None,
+        description="날짜로 말한 기간(7월 1일~15일). 질문에 기간이 없으면 null(최신 데이터 기준)",
+    )
+    period_relative: RelativePeriod | None = Field(
+        default=None,
+        description=(
+            "상대로 말한 기간(어제, 지난주, 이번 달, 최근 N일·N주·N개월, 올해, 7월처럼 해 없는 날)"
+            "의 종류. 날짜는 쓰지 않는다: 데이터의 최신일로 코드가 푼다. 이때 period는 null"
+        ),
     )
     used_terms: list[str] = Field(
         default=[], description="해석에 쓴 terms의 term들(카탈로그의 terms 중)"

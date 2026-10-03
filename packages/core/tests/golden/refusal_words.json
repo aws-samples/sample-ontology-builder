@@ -107,10 +107,6 @@
   "after": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
   "before": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다."
  },
- "plan:cost.over_budget": {
-  "after": null,
-  "before": null
- },
  "plan:date.form_unknown": {
   "after": null,
   "before": null
@@ -313,6 +309,10 @@
  },
  "plan:period.relative_fields": {
   "after": "<AttributeError>",
+  "before": null
+ },
+ "plan:period.relative_unresolved": {
+  "after": "상대 기간의 날짜를 아직 찾지 않았습니다.",
   "before": null
  },
  "plan:plan.unplanned": {

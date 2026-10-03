@@ -389,6 +389,7 @@ export default {
       'period.lag_unmeasured': 'The newest partition (lag not measured)',
       'period.partition_lag': 'Partitions allowing for the lag',
       'period.partition_other': 'Partitions by another key',
+      'scan.lag': 'Partitions widened by the measured lag',
       none: 'No period condition',
     },
     title: 'How this answer was made',
