@@ -199,7 +199,8 @@ class CaseResult(BaseModel):
     cascade_match: bool = False
     # Whether that path answered (a refusal is the QuerySpec's last word, not an answer).
     cascade_answered: bool = False
-    # A compiler's refusal when it is the answer: its code and values (Answer.refusal).
+    # A compiler's or the reviewer's refusal when it is the answer: its code and values
+    # (Answer.refusal).
     refusal: Refusal | None = None
     # Whether the gold was run (no stored result for its SQL and day), not read.
     gold_rerun: bool = False
