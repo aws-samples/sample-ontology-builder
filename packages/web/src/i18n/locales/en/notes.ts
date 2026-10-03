@@ -151,7 +151,11 @@ export default {
     year_ago: 'A year before is {{start}}–{{end}}.',
   },
   top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
-  compare: { kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.' },
+  compare: {
+    kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.',
+    unknown: '{{n}} groups have no value of {{measures}} and were not compared.',
+    none_kept: 'No group meets the condition. Groups with no value were not compared.',
+  },
   over: {
     twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
     population: 'Subjects: only the {{by}} with {{measures}}.',

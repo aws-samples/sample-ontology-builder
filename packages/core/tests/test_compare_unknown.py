@@ -78,3 +78,31 @@ def test_two_figures_not_known_are_not_equal():
         compare=[MeasureCompare(measure=0, op="=", other=1)],
     )
     assert sorted(run(KNOWN, spec, ROWS)) == _plan_rows(spec) == [("c1", 2, 2)]
+
+
+def _notes(spec: QuerySpec) -> tuple[list, list]:
+    """What each compiler's answer says, read off its rows (answer_rows)."""
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.compiler.result import answer_rows as phase1_rows
+
+    db = loaded(KNOWN, ROWS)
+    old = compile_spec(KNOWN, spec)
+    _, said_old = phase1_rows(old, _ran(db, old.sql))
+    new = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27))
+    _, said_new = answer_rows(new, _ran(db, new.sql))
+    return [n.text for n in said_old], [n.text for n in said_new]
+
+
+def test_the_answer_says_how_many_groups_were_not_compared_and_so_when_none_is_kept():
+    different = QuerySpec(
+        answerable=True,
+        measures=[STORED, COUNTED],
+        dimensions=[BY_CLUB],
+        compare=[MeasureCompare(measure=0, op="!=", other=1)],
+    )
+    old, new = _notes(different)
+    assert old == new == ["2개 그룹은 저장된 수, 센 수 값이 없어 비교하지 않았습니다."]
+    # No group kept: no row carries a count, said without one.
+    none = different.model_copy(update={"compare": [MeasureCompare(measure=0, op=">", value=100)]})
+    old, new = _notes(none)
+    assert old == new == ["조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다."]

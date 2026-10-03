@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from knoria_core.knowledge.sql import LiteralError, ManyValuesError, NoValueError
-from knoria_core.query.notes import Note, note
+from knoria_core.query.notes import Note, compared_unknown, note
 
 # The columns after an answer's own when it reads periods back (post.py): the first three
 # groups those periods alone hold, by name, and how many they are.
@@ -13,6 +13,9 @@ LOOKBACK_ONLY = ["lb0", "lb1", "lb2", "lbn"]
 # calendar's periods each was taken in (sd0..), how many periods there are, the first and
 # the last.
 PERIODS_READ = ["sdn", "sdf", "sdl"]
+# Last, when groups are compared: how many groups had a compared figure of no value known,
+# compared with nothing (ruled 2026-10-03).
+COMPARED_UNKNOWN = "cmpu"
 
 
 class CompileError(ValueError):
@@ -84,6 +87,9 @@ class Compiled:
     taken: list[Taken] = field(default_factory=list)
     # The dates picked among other tables' rows the query reads, each with its check.
     points: list[Point] = field(default_factory=list)
+    # The measures compares read, by label, when groups are compared: how many groups were
+    # not compared is carried last (COMPARED_UNKNOWN).
+    compared: list[str] = field(default_factory=list)
 
 
 def distinct_points(points: Iterable[Point]) -> list[Point]:
@@ -101,6 +107,7 @@ def carried(compiled: Compiled) -> list[str]:
     return [
         *(LOOKBACK_ONLY if compiled.lookback_only else []),
         *([*taken, *PERIODS_READ] if taken else []),
+        *([COMPARED_UNKNOWN] if compiled.compared else []),
     ]
 
 
@@ -113,7 +120,7 @@ def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[
         return rows, []
     own = [list(row[:-width]) for row in rows]
     if not rows:
-        return own, []
+        return own, compared_unknown(compiled.compared, None)
     side = dict(zip(carried(compiled), rows[0][-width:], strict=True))
     said: list[Note] = []
     if compiled.lookback_only:
@@ -124,6 +131,8 @@ def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[
             said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
     for j, taken in enumerate(compiled.taken):
         said += _not_taken(taken, own, side, f"sd{j}")
+    if compiled.compared:
+        said += compared_unknown(compiled.compared, side[COMPARED_UNKNOWN])
     return own, said
 
 
