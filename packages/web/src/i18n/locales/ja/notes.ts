@@ -51,6 +51,7 @@ export default {
     sense_missing: '{{metric}}: {{sense}}の基準で数えた指標がありません（{{have}}の基準のみ）。',
   },
   sense: {
+    no_time: '{{measure}}には期間を読む時間がありません。',
     event_period:
       '{{measure}}：出来事を持つ表の値なので、期間中に起きたこととしてのみ数えます。{{sense}}の基準で数えた指標はありません。',
     snapshot_state:
