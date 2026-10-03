@@ -11,7 +11,7 @@ import pytest
 from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
 from knoria_core.query.plan import PlanCompiled, PlanRefusal, Unsupported, answer_rows, compile_plan
 from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.plan.lower import LOOKBACK_ONLY
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -376,6 +376,27 @@ def test_the_groups_only_the_lookback_holds_are_named_and_counted_and_none_said_
     ]
     assert told(["a", None, None, None]) == []
     assert answer_rows(back, []) == ([], [])
+
+
+def test_the_groups_not_compared_are_counted_beside_the_lookback_s_and_said_without_a_row():
+    """answer_rows: a compare of figures not known carries how many groups it compared
+    with nothing; with no group kept, no row carries it, said without a count."""
+    both = replace(
+        compiled(spec(measures=[amount()])),
+        carried=(*LOOKBACK_ONLY, COMPARED_UNKNOWN),
+        lookback_only="2026-06-01",
+        compared=("금액", "건수"),
+    )
+    own, told = answer_rows(both, [[10, "a", None, None, "1", "2"]])
+    assert own == [[10]]
+    assert [n.text for n in told] == [
+        "a은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 2026-06-01부터로 잡으면 보입니다.",
+        "2개 그룹은 금액, 건수 값이 없어 비교하지 않았습니다.",
+    ]
+    assert [n.text for n in answer_rows(both, [[10, None, None, None, "0", "0"]])[1]] == []
+    assert [n.text for n in answer_rows(both, [])[1]] == [
+        "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다."
+    ]
 
 
 def test_a_compiled_plan_names_its_base_table_and_labels_its_outputs():
