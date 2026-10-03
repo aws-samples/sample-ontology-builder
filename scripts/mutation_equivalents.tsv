@@ -65,7 +65,6 @@ B	lower	_funnel	share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER
 B	lower	_funnel	since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))	since = fragment("CAST(:s AS DATE)", s=col(prior, "S"))	SQL keyword case: Trino and DuckDB read keywords in any case
 B	lower	_funnel	since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))	since = fragment("cast(:s as date)", s=col(prior, "s"))	SQL keyword case: Trino and DuckDB read keywords in any case
 B	lower	_funnel	this=cast(ref(step.time), "DATE"),	this=cast(ref(step.time), "date"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_funnel_rows	exp.Ordered(this=cast(q.ref(c), "VARCHAR"), nulls_first=False)	exp.Ordered(this=cast(q.ref(c), "varchar"), nulls_first=False)	SQL type name case: Trino and DuckDB read type names in any case
 B	lower	_in_window	":d >= date_add('day', :lo, :a) AND :d < date_add('day', :hi, :a)",	":d >= date_add('day', :lo, :a) and :d < date_add('day', :hi, :a)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
 B	lower	_join_again	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
 B	lower	_join_on	expression=cast(col(parent, day_parent), "VARCHAR"),	expression=cast(col(parent, day_parent), "varchar"),	SQL type name case: Trino and DuckDB read type names in any case
