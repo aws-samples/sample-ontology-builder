@@ -9924,6 +9924,14 @@
       "type": "array",
       "title": "Filters",
       "default": []
+     },
+     "ratios": {
+      "items": {
+       "$ref": "#/components/schemas/ReadRatio"
+      },
+      "type": "array",
+      "title": "Ratios",
+      "default": []
      }
     },
     "type": "object",
@@ -9932,6 +9940,56 @@
      "tables"
     ],
     "title": "Read"
+   },
+   "ReadCounted": {
+    "properties": {
+     "aggregation": {
+      "type": "string",
+      "title": "Aggregation",
+      "default": ""
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "default": ""
+     },
+     "column_label": {
+      "type": "string",
+      "title": "Column Label",
+      "default": ""
+     },
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/ReadTable"
+      },
+      "type": "array",
+      "title": "Tables",
+      "default": []
+     },
+     "rows_from": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadTable"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "condition": {
+      "type": "string",
+      "title": "Condition",
+      "default": ""
+     },
+     "sql": {
+      "type": "string",
+      "title": "Sql",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "ReadCounted",
+    "description": "One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's\nlabels: the aggregate, the column, the tables its rows are read from, the rows it alone\nkeeps (as the SQL writes them), or the SQL itself when it is none of these."
    },
    "ReadFilter": {
     "properties": {
@@ -10039,6 +10097,28 @@
     ],
     "title": "ReadPeriod",
     "description": "The partitions of a table read, from `start` to `end` as the SQL keeps them (None:\nnot kept on that side, every partition when both are); `how`, the note code they\nwere chosen with (\"\" the question's period)."
+   },
+   "ReadRatio": {
+    "properties": {
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "numerator": {
+      "$ref": "#/components/schemas/ReadCounted"
+     },
+     "denominator": {
+      "$ref": "#/components/schemas/ReadCounted"
+     }
+    },
+    "type": "object",
+    "required": [
+     "column",
+     "numerator",
+     "denominator"
+    ],
+    "title": "ReadRatio",
+    "description": "An answer column that is a division, and what it divides by: \"X인 Y의 비율\" over\nevery Y or over a part of them is said here, whatever the question's words."
    },
    "ReadRule": {
     "properties": {

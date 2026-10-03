@@ -338,6 +338,36 @@ export const showcaseQuestions = [
         [{ table: 'shop.products', column: 'category', label: 'Category', time_grain: null }],
       ),
       columns: ['Category', 'Orders', 'Share'],
+      // What the share divides by, as the answer read it off its SQL.
+      read: {
+        ...readOf({
+          measures: [{ metric: 'shop.orders:orders' }],
+          dimensions: [{ table: 'shop.products' }],
+          period: { start: '2026-08-01', end: '2026-08-31' },
+        } as SpecLike),
+        ratios: [
+          {
+            column: 'Share',
+            numerator: {
+              aggregation: 'count',
+              column: '',
+              column_label: '',
+              tables: [{ id: 'shop.orders', label: 'Orders' }],
+              rows_from: { id: 'shop.orders', label: 'Orders' },
+              condition: '',
+              sql: '',
+            },
+            denominator: {
+              aggregation: 'count',
+              column: '',
+              column_label: '',
+              tables: [{ id: 'shop.orders', label: 'Orders' }],
+              condition: '',
+              sql: '',
+            },
+          },
+        ],
+      },
       rows: [
         ['apparel', '184220', '0.3121'],
         ['home', '131904', '0.2235'],
