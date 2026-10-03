@@ -154,3 +154,33 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(ex.world.snapshot, along, today_is=date(2026, 9, 27))
     assert refused.value.code == "plan.unplanned"
+
+
+def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written():
+    """정의 표 over.inner: d1 with no table, or with the inner one's written beside it, is
+    the inner result's d1, as phase 1 reads it (over_columns); a table written is said
+    not read (over.table_ignored), the same note on both compilers. The plan refused it
+    (over.column) where phase 1 answered right (csv player_total_bins, 6.2)."""
+    from knoria_core.query.compiler import compile_spec
+
+    expected = [("aos", 1), ("ios", 2)]
+    for written in (None, "dw.pay"):
+        spec = QuerySpec(
+            answerable=True,
+            over=PER_PAYER,
+            measures=[Measure(table=written, aggregation="count", label="행")],
+            dimensions=[Dimension(table=written or "over", column="d1", label="플랫폼")],
+        )
+        rows, c = answer(spec)
+        assert sorted(rows) == expected
+        phase1 = compile_spec(PAYING, spec)
+        assert (
+            sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql))
+            == expected
+        )
+        ignored = "over.table_ignored" in [n.code for n in c.notes]
+        assert (
+            ignored
+            == (written is not None)
+            == ("over.table_ignored" in [n.code for n in phase1.notes])
+        )

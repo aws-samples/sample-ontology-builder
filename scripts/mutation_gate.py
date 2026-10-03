@@ -16,15 +16,25 @@ gate until it is removed.
 
     mise run mutation                  the plan modules changed from main (git), each at
                                        or above its baseline (mutation_baseline.json)
-    mise run mutation --full           every module (3 h 26 min on 12 cores): before any
-                                       shape is switched to the plan (KNORIA_PLAN_SHAPES)
+    mise run mutation --full           every module (3 h 26 min on 12 cores in 2026-09; 14.5k
+                                       mutants and about 8 h in 2026-10): before a shape is
+                                       switched to the plan (KNORIA_PLAN_SHAPES)
     ... --modules lower,resolve        these modules, changed or not (tests added for them)
     ... --raise-baseline               the modules run written as the new baseline, where
                                        they rose (a reviewed change of the JSON)
     ... --report                       the last run's results, nothing run
 
 A module with no baseline (a new one) holds the target, 90%. mutmut keeps what it ran in
-packages/core/mutants/ and runs again only the mutants of the functions that changed.
+packages/core/mutants/ and runs again only the mutants of the functions that changed: a
+run stopped and started again goes on where it stopped.
+
+Before a shape is switched (d5, 2026-10-03): every module on the switched path, run on
+the commit that switches it (an earlier --full, then the incremental run on that commit);
+the rest of the full run follows and a failure there is a finding, not a block. The
+switched path is wider than what this gate mutates: [tool.mutmut] only_mutate is the plan
+package, so the query modules the plan's answers go through (answer routing, render and
+notes, the shared helpers it imports) are not mutated. A known gap, to be closed by
+widening only_mutate with a baseline of its own.
 """
 
 import argparse

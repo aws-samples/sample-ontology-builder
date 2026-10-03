@@ -91,6 +91,9 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # A figure made of the outer ones over an inner query (79, 2026-10-03: a share of the
     # inner rows, plan.unplanned until then while phase 1 answered).
     ("over", "derive.ratio"): (NUMBER, ("outer",)),
+    # An outer column named by its inner position with no table, or another, written beside
+    # it (정의 표 over.inner): read as the inner result's on both compilers.
+    ("over", "column.named"): (("none", "other"), ("outer",)),
 }
 
 
@@ -148,7 +151,8 @@ class _Scope:
     def kind(self, table: str | None, column: str | None) -> str | None:
         if not table or not column:
             return None
-        if table == "over":
+        if table == "over" or (self.inner and column in self.inner):
+            # An inner position is the inner result's column, whatever table is written.
             return self.inner.get(column)
         return kind_of(self.snapshot, table, column)
 
@@ -292,6 +296,15 @@ def fields_of(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[tuple[str, st
         }
         scope.inner |= {f"m{i}": inner.result(m) for i, m in enumerate(spec.over.measures)}
     found |= set(_fields(scope, spec, "outer"))
+    if spec.over is not None:
+        written = [
+            *(m.table for m in spec.measures if not m.metric and not m.derive),
+            *(d.table for d in spec.dimensions),
+            *(c.table for c in spec.filters),
+        ]
+        for table in written:
+            if table != "over":
+                found.add(("column.named", "none" if not table else "other", "outer"))
     if spec.funnel is not None:
         f = spec.funnel
         found.add(("funnel.time", scope.kind(f.table, f.time), "order"))

@@ -60,6 +60,17 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
 
 
 def to_duckdb(sql: str) -> str:
-    """`sql` (Trino) as DuckDB runs it the way Trino would."""
+    """`sql` (Trino) as DuckDB runs it the way Trino would. Each node is rewritten after
+    the nodes under it, so a rewrite that wraps a node's children (a cast's rounding) keeps
+    their own (a percentile in it): one translation of a construct, whatever surrounds it."""
     tree = sqlglot.parse_one(sql, read="trino")
-    return tree.transform(_rewrite).sql("duckdb")
+    # Reversed depth-first order: every node after all of its descendants.
+    for node in reversed(list(tree.walk(bfs=False))):
+        rewritten = _rewrite(node)
+        if rewritten is node:
+            continue
+        if node is tree:
+            tree = rewritten
+        else:
+            node.replace(rewritten)
+    return tree.sql("duckdb")
