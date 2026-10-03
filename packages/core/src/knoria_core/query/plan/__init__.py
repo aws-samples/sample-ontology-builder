@@ -197,7 +197,13 @@ def compile_plan(
                 | {c.other for c in spec.compare if c.other is not None}
             )
         ),
-        lookback_only=str(spine.start) if spine and spine.read_back and shown.carried else "",
+        # The groups only the lookback holds are carried when LOOKBACK_ONLY is, not when
+        # anything is (a compare's count of groups not compared is too).
+        lookback_only=(
+            str(spine.start)
+            if spine and spine.read_back and set(LOOKBACK_ONLY) <= set(shown.carried)
+            else ""
+        ),
         plan=plan,
         bound=bound,
     )
