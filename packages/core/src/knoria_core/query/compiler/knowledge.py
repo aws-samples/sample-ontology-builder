@@ -424,10 +424,10 @@ def tie(
     try:
         return subjects.tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
     except Untied as error:
-        if error.code == "rows_in.tie":
+        if error.code in ("rows_in.tie", "point.tie"):
             # Refused so by both compilers: the plan's words and values.
             raise CompileError(
-                "rows_in.tie", table=other_id, subject=", ".join(error.entities)
+                error.code, table=other_id, subject=", ".join(error.entities)
             ) from error
         raise CompileError("subject.untied", said=str(error)) from error
 

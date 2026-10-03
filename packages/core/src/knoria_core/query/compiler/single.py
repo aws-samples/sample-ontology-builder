@@ -276,6 +276,11 @@ class OneTable:
         pick = pick or default_pick
         alias = self.names("a")
         found = tie(self.snapshot, self.base.id, table.id, per, self.counted, "날짜를 고를")
+        if found is None and table.id == self.base.id:
+            # Picked among the counted rows' own table with no subject to pick it per: one
+            # date, the same for every row, not each row's (a grouped query). Refused, as the
+            # plan refuses a table tied to itself (point.tie).
+            raise CompileError("point.tie", table=table.id, subject=table.id)
         conditions: list[exp.Expression] = []
         whose = note("all")
         if found:

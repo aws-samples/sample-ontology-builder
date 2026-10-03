@@ -315,6 +315,7 @@ SHARED = frozenset(
         "period.key_condition",
         "period.order",
         "period.relative_unresolved",
+        "point.tie",
         "rows_in.not_yet",
         "rows_in.of",
         "rows_in.opposite",
