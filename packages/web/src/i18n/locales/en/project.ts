@@ -426,4 +426,24 @@ export default {
     scanned: '{{size}} read',
     version: 'answered on knowledge v{{version}}',
   },
+  diorama: {
+    show: 'View as a model',
+    hide: 'View as a flow',
+    steps: 'How the answer was made',
+    step: { read: 'Read', join: 'Join', filter: 'Filter', group: 'Group' },
+    eyebrow: { read: 'Read', join: 'Join', filter: 'Filter', group: 'Assemble' },
+    caption: {
+      read: 'The {{count}} tables this answer read; the columns it used are lit.',
+      join: 'Joined by {{count}} joins, key to key.',
+      noJoin: 'Answered from one table: nothing was joined.',
+      filter:
+        'The rows pass {{count}} conditions, periods and rules in turn; what each keeps out is left on the floor.',
+      noFilter: 'No condition kept rows out: every row passes.',
+      group:
+        'What passed gathers into the answer’s {{count}} rows; their heights are the real values.',
+    },
+    sieve: { condition: 'Condition', period: 'Period', rule: 'Left out' },
+    drawn: 'Each particle stands for rows; how many each step keeps out is not to scale.',
+    more: 'The first 24 rows only · {{count}} more',
+  },
 } satisfies Messages<typeof ko>;

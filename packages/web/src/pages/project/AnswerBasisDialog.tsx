@@ -1,5 +1,6 @@
 import {
   BookOpenText,
+  Box,
   Code2,
   Database,
   Filter,
@@ -7,9 +8,10 @@ import {
   MessageSquareText,
   Sigma,
   Table2,
+  Waypoints,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { answerBasis } from '../../lib/answer-basis';
@@ -17,6 +19,9 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import './answer-basis.css';
 import { SqlDialog } from './SqlDialog';
+
+// three.js comes only with the model, when it is asked for.
+const AnswerDiorama = lazy(() => import('./AnswerDiorama'));
 
 const bytes = (n: number) =>
   n >= 1024 ** 3
@@ -77,6 +82,8 @@ export function AnswerBasisDialog({
 }) {
   const { t } = useTranslation('project');
   const [showSql, setShowSql] = useState(false);
+  // How it was made as a model to step through, beside the flow (answer-diorama.ts).
+  const [model, setModel] = useState(false);
   const answer = question.answer!;
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
@@ -93,92 +100,110 @@ export function AnswerBasisDialog({
           <span>{question.question}</span>
           <em data-engine={engine}>{t(`basis.engine.${engine}`)}</em>
         </p>
-        <div className="basis-flow">
-          <span className="basis-flow-line" aria-hidden="true" />
-          {basis.terms.length > 0 && (
-            <Lane icon={BookOpenText} title={t('basis.terms')} step={step++}>
-              {basis.terms.map((w) => (
+        {model && answer.read ? (
+          <Suspense fallback={<p className="page-status">{t('diorama.show')}</p>}>
+            <AnswerDiorama answer={answer} read={answer.read} snapshot={snapshot} />
+          </Suspense>
+        ) : (
+          <div className="basis-flow">
+            <span className="basis-flow-line" aria-hidden="true" />
+            {basis.terms.length > 0 && (
+              <Lane icon={BookOpenText} title={t('basis.terms')} step={step++}>
+                {basis.terms.map((w) => (
+                  <Card
+                    key={w.term}
+                    title={w.term}
+                    detail={w.meaning}
+                    tone={w.assumed ? 'assumed' : undefined}
+                  />
+                ))}
+              </Lane>
+            )}
+            <Lane icon={Sigma} title={t('basis.measures')} step={step++}>
+              {basis.measures.length ? (
+                basis.measures.map((m) => (
+                  <Card
+                    key={m.label}
+                    title={m.label}
+                    detail={[
+                      m.metric
+                        ? [m.metric.aggregation, m.metric.target_column].filter(Boolean).join(' · ')
+                        : t('basis.adHoc'),
+                      m.denominator,
+                    ]
+                      .filter(Boolean)
+                      .join(' ÷ ')}
+                  />
+                ))
+              ) : (
+                <Card title={t('basis.bySql')} detail={answer.columns.join(', ')} />
+              )}
+              {read?.ratios.map((r, i) => (
                 <Card
-                  key={w.term}
-                  title={w.term}
-                  detail={w.meaning}
-                  tone={w.assumed ? 'assumed' : undefined}
+                  key={`${r.label ?? ''}:${i}`}
+                  title={r.label ? t('basis.ratio', { column: r.label }) : t('basis.ratioPlain')}
+                  detail={`${r.numerator} ÷ ${r.denominator}`}
                 />
               ))}
             </Lane>
-          )}
-          <Lane icon={Sigma} title={t('basis.measures')} step={step++}>
-            {basis.measures.length ? (
-              basis.measures.map((m) => (
-                <Card
-                  key={m.label}
-                  title={m.label}
-                  detail={[
-                    m.metric
-                      ? [m.metric.aggregation, m.metric.target_column].filter(Boolean).join(' · ')
-                      : t('basis.adHoc'),
-                    m.denominator,
-                  ]
-                    .filter(Boolean)
-                    .join(' ÷ ')}
-                />
-              ))
-            ) : (
-              <Card title={t('basis.bySql')} detail={answer.columns.join(', ')} />
-            )}
-            {read?.ratios.map((r, i) => (
-              <Card
-                key={`${r.label ?? ''}:${i}`}
-                title={r.label ? t('basis.ratio', { column: r.label }) : t('basis.ratioPlain')}
-                detail={`${r.numerator} ÷ ${r.denominator}`}
-              />
-            ))}
-          </Lane>
-          <Lane icon={Table2} title={t('basis.tables')} step={step++}>
-            {!read ? (
-              <Card title={t('basis.notRecorded')} detail={t('basis.notRecordedWhy')} />
-            ) : read.tables.length ? (
-              read.tables.map((table) => (
-                <Card key={table.id} title={table.label} detail={table.id} tone={table.lane} />
-              ))
-            ) : (
-              <Card title={t('basis.noTables')} />
-            )}
-            {read?.joins.map((j) => (
-              <Card key={j.on} title={`${j.from} → ${j.to}`} detail={j.on} tone="join" />
-            ))}
-            {read && !read.joinsComplete && <Card title={t('basis.joinsIncomplete')} />}
-          </Lane>
-          {(basis.breakdowns.length > 0 || kept.length > 0 || read) && (
-            <Lane icon={Filter} title={t('basis.shape')} step={step++}>
-              {basis.breakdowns.map((b) => (
-                <Card key={b} title={b} detail={t('basis.breakdown')} />
+            <Lane icon={Table2} title={t('basis.tables')} step={step++}>
+              {!read ? (
+                <Card title={t('basis.notRecorded')} detail={t('basis.notRecordedWhy')} />
+              ) : read.tables.length ? (
+                read.tables.map((table) => (
+                  <Card key={table.id} title={table.label} detail={table.id} tone={table.lane} />
+                ))
+              ) : (
+                <Card title={t('basis.noTables')} />
+              )}
+              {read?.joins.map((j) => (
+                <Card key={j.on} title={`${j.from} → ${j.to}`} detail={j.on} tone="join" />
               ))}
-              {kept.map((c) => (
-                <Card key={c} title={c} detail={t('basis.condition')} />
-              ))}
-              {read?.rules?.map((r) => (
-                <Card key={r} title={r} detail={t('basis.leftOut')} tone="rule" />
-              ))}
-              {read && read.rules === null && <Card title={t('basis.rulesNotRecorded')} />}
-              {read?.rules?.length === 0 && <Card title={t('basis.noRules')} />}
+              {read && !read.joinsComplete && <Card title={t('basis.joinsIncomplete')} />}
             </Lane>
-          )}
-          <Lane icon={Database} title={t('basis.result')} step={step}>
-            <Card
-              title={t('basis.rows', { count: answer.rows.length })}
-              detail={answer.columns.join(' · ')}
-              tone="result"
-            />
-            {answer.scanned_bytes > 0 && (
-              <Card
-                title={t('basis.scanned', { size: bytes(answer.scanned_bytes) })}
-                detail={t('basis.version', { version: read?.version ?? answer.knowledge_version })}
-              />
+            {(basis.breakdowns.length > 0 || kept.length > 0 || read) && (
+              <Lane icon={Filter} title={t('basis.shape')} step={step++}>
+                {basis.breakdowns.map((b) => (
+                  <Card key={b} title={b} detail={t('basis.breakdown')} />
+                ))}
+                {kept.map((c) => (
+                  <Card key={c} title={c} detail={t('basis.condition')} />
+                ))}
+                {read?.rules?.map((r) => (
+                  <Card key={r} title={r} detail={t('basis.leftOut')} tone="rule" />
+                ))}
+                {read && read.rules === null && <Card title={t('basis.rulesNotRecorded')} />}
+                {read?.rules?.length === 0 && <Card title={t('basis.noRules')} />}
+              </Lane>
             )}
-          </Lane>
-        </div>
+            <Lane icon={Database} title={t('basis.result')} step={step}>
+              <Card
+                title={t('basis.rows', { count: answer.rows.length })}
+                detail={answer.columns.join(' · ')}
+                tone="result"
+              />
+              {answer.scanned_bytes > 0 && (
+                <Card
+                  title={t('basis.scanned', { size: bytes(answer.scanned_bytes) })}
+                  detail={t('basis.version', {
+                    version: read?.version ?? answer.knowledge_version,
+                  })}
+                />
+              )}
+            </Lane>
+          </div>
+        )}
         <div className="basis-footer">
+          {answer.read && (
+            <button type="button" aria-pressed={model} onClick={() => setModel((on) => !on)}>
+              {model ? (
+                <Waypoints size={13} aria-hidden="true" />
+              ) : (
+                <Box size={13} aria-hidden="true" />
+              )}
+              {model ? t('diorama.hide') : t('diorama.show')}
+            </button>
+          )}
           {sql && (
             <button type="button" onClick={() => setShowSql(true)}>
               <Code2 size={13} aria-hidden="true" />
