@@ -136,68 +136,95 @@ def test_a_member_holding_two_values_gets_neither():
     assert scope_values(matrix, coded) == {}
 
 
+MEMBERS = [f"dw.{g}_user_mst" for g in GAMES]
+
+
+def answered(per_member, cost: int, members=MEMBERS) -> QueryResult:
+    """One containment query's answer: per (column, value), its entities and each
+    member's found, in the family's order (found_0, found_1, ...)."""
+    pairs = sorted({pair for m in members for pair in per_member(m)})
+    rows = [
+        [c, v, str(per_member(members[0]).get((c, v), (0, 0))[0])]
+        + [str(per_member(m).get((c, v), (0, 0))[1]) for m in members]
+        for c, v in pairs
+    ]
+    found = [f"found_{i}" for i in range(len(members))]
+    return QueryResult(["code_column", "code", "entities", *found], rows, cost)
+
+
+def _own_game(member: str) -> dict[tuple[str, str], tuple[int, int]]:
+    own = member.removeprefix("dw.")[0].upper()
+    return {("game", v): (400, 400 if v == own else 0) for v in "ABC"}
+
+
 def test_the_tables_across_a_family_and_the_query_it_is_measured_by():
     known = knowing()
     family = [t for t in known.tables if t.name.endswith("_user_mst")]
     [coded] = coded_tables(known, family)
     # A code of one value (`only`) is not a candidate; the members are not either.
     assert (coded.table.id, coded.entity, coded.codes) == ("dw.sales", "uid", ("game", "vendor"))
-    sql = containment_query(family[0], coded)
+    sql = containment_query(family, coded)
+    assert sql is not None
     tree = sqlglot.parse_one(sql, read="trino")
-    assert {t.name for t in tree.find_all(sqlglot.exp.Table) if t.db} == {"sales", "alpha_user_mst"}
+    names = [t.name for t in tree.find_all(sqlglot.exp.Table) if t.db]
+    # The days of the table across the family once, each member's newest partition once.
+    assert sorted(names) == ["alpha_user_mst", "bravo_user_mst", "charlie_user_mst", "sales"]
     assert "'2026-06-30' AND '2026-07-29'" in sql and "= '2026-07-29'" in sql
     # It passes the firewall the worker's source query runs it through.
-    assert guard_sql(sql, source_columns(known, "s")) == {"dw.sales", "dw.alpha_user_mst"}
+    assert guard_sql(sql, source_columns(known, "s")) == {"dw.sales", *MEMBERS}
+    # A member with no newest partition: no margin can be read, no query.
+    unknown = family[1].model_copy(update={"latest_partition": {}})
+    assert containment_query([family[0], unknown, family[2]], coded) is None
 
 
 def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
     from knoria_core.analysis.athena import QueryFailed
 
     def query(sql: str) -> QueryResult:
-        own = next(g for g in GAMES if f"{g}_user_mst" in sql)
-        rows = [["game", v, "400", "400" if v == own[0].upper() else "0"] for v in "ABC"]
-        return QueryResult(["code_column", "code", "entities", "found"], rows, 10)
+        return answered(_own_game, 10)
 
     measured, reads = measure_scope_values(knowing(), lambda cap: query, 10**12)
     held = {t.id: [(v.column, v.value) for v in t.scope_values] for t in measured.tables}
     assert held["dw.alpha_user_mst"] == [("game", "A")] and held["dw.charlie_user_mst"] == [
         ("game", "C")
     ]
-    assert {r.outcome for r in reads} == {"measured"}
+    assert [(r.outcome, r.members, r.coded) for r in reads] == [("measured", MEMBERS, "dw.sales")]
 
     def failing(sql: str) -> QueryResult:
-        if "bravo" in sql:
-            raise QueryFailed("stopped")
-        return query(sql)
+        raise QueryFailed("stopped")
 
     measured, reads = measure_scope_values(knowing(), lambda cap: failing, 10**12)
-    assert all(not t.scope_values for t in measured.tables)  # a margin needs every member
-    assert [r.outcome for r in reads].count("scope.failed") == 1
+    assert all(not t.scope_values for t in measured.tables)
+    assert [r.outcome for r in reads] == ["scope.failed"]
 
 
 def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
     from knoria_core.analysis.athena import ScanStopped
 
     caps: list[int] = []
+    # Two tables across the family: the sales, then a second (its id after) of the game.
+    second = CROSS.model_copy(update={"id": "dw.sales_x", "name": "sales_x"})
+    known = knowing().model_copy(update={"tables": [*knowing().tables, second]})
 
     def within(cap: int):
         caps.append(cap)
 
         def query(sql: str) -> QueryResult:
-            if "bravo" in sql:
+            if '"sales_x"' in sql:
                 raise ScanStopped("past its cap", 70)
-            rows = [["game", v, "400", "400"] for v in "ABC"]
-            return QueryResult(["code_column", "code", "entities", "found"], rows, 25)
+            return answered(_own_game, 25)
 
         return query
 
-    measured, reads = measure_scope_values(knowing(), within, 100)
-    # alpha scans 25, bravo is stopped at 70, charlie gets the 5 left.
-    assert caps == [100, 75, 5]
+    measured, reads = measure_scope_values(known, within, 100)
+    # The sales scan 25; the second is read within the 75 left, stopped at 70 and charged.
+    assert caps == [100, 75]
     assert [(r.outcome, r.scanned_bytes) for r in reads] == [
-        ("measured", 25), ("scope.failed", 70), ("measured", 25),
+        ("measured", 25), ("scope.failed", 70),
     ]  # fmt: skip
-    assert all(not t.scope_values for t in measured.tables)
+    assert [len(t.scope_values) for t in measured.tables[:3]] == [1, 1, 1]
+    _, reads = measure_scope_values(known, within, 20)
+    assert [r.outcome for r in reads] == ["measured", "scope.over_budget"]
 
     measured, reads = measure_scope_values(knowing(), within, 0)
     assert {r.outcome for r in reads} == {"scope.over_budget"}
@@ -215,8 +242,7 @@ def test_a_partition_bound_far_past_the_budget_never_refuses_a_read():
 
     def within(cap: int):
         def query(sql: str) -> QueryResult:
-            rows = [["game", v, "400", "400"] for v in "ABC"]
-            return QueryResult(["code_column", "code", "entities", "found"], rows, 3)
+            return answered(_own_game, 3)
 
         return query
 
@@ -333,9 +359,7 @@ def test_a_term_naming_a_game_code_picks_its_member_measured_from_that_shape():
     known = knowing(word).model_copy(update={"tables": [*knowing().tables[:3], CROSS]})
 
     def query(sql: str) -> QueryResult:
-        member = next(t.id for t in known.tables[:3] if f'"{t.name}"' in sql)
-        rows = [[c, v, str(n), str(f)] for (c, v), (n, f) in _crossed(member).items()]
-        return QueryResult(["code_column", "code", "entities", "found"], rows, 10)
+        return answered(_crossed, 10)
 
     measured, _ = measure_scope_values(known, lambda cap: query, 10**12)
     spec, asked = family_choice(measured, _au("alpha"), "별칭 AU 알려줘")
@@ -410,16 +434,18 @@ def test_a_member_holding_another_game_s_rows_in_small_numbers_keeps_its_value()
     }
 
 
-def test_the_containment_reads_the_days_once_with_the_rows_a_select_per_code_gives():
-    """Grouping sets, one scan of the coded table's days: a select per code column joined by
-    UNION ALL read them again for each. Its rows, on DuckDB, are the union's."""
+def test_the_containment_reads_the_days_once_with_the_rows_a_query_per_member_gives():
+    """One query for the family: the coded table's days read once (grouping sets, not a
+    select per code column; one query, not one per member, each of which read them again).
+    Its rows, on DuckDB, are those of a query per member over a select per code column,
+    an entity two members hold counted once among the entities and for each."""
     import duckdb
 
     known = knowing()
     family = [t for t in known.tables if t.name.endswith("_user_mst")]
     [coded] = coded_tables(known, family)
-    sql = containment_query(family[0], coded)
-    assert sql is not None and "UNION" not in sql
+    sql = containment_query(family, coded)
+    assert sql is not None
     tree = sqlglot.parse_one(sql, read="trino")
     assert [t.name for t in tree.find_all(sqlglot.exp.Table)].count("sales") == 1
     db = duckdb.connect()
@@ -430,19 +456,28 @@ def test_the_containment_reads_the_days_once_with_the_rows_a_select_per_code_giv
         "CASE WHEN i % 6 = 0 THEN NULL ELSE ['A', 'B', 'C'][i % 3 + 1] END AS game, "
         "['ONE', 'TWO'][i % 2 + 1] AS vendor, 'X' AS only FROM range(500) t(i)"
     )
-    db.execute(
-        "CREATE TABLE dw.alpha_user_mst AS SELECT '2026-07-29' AS day, 'u' || i AS uid "
-        "FROM range(25) t(i)"
-    )
+    # alpha and bravo share u20..u24; charlie holds none of the sales' entities.
+    for name, first in (("alpha", 0), ("bravo", 20), ("charlie", 100)):
+        db.execute(
+            f"CREATE TABLE dw.{name}_user_mst AS SELECT CASE WHEN i % 2 = 0 THEN '2026-07-29' "
+            f"ELSE '2026-07-28' END AS day, 'u' || (i // 2 + {first}) AS uid FROM range(50) t(i)"
+        )
     union = " UNION ALL ".join(
         f"SELECT DISTINCT '{c}' AS code_column, CAST({c} AS VARCHAR) AS code, uid AS entity "
-        f"FROM dw.sales WHERE day BETWEEN '2026-06-30' AND '2026-07-29' AND {c} IS NOT NULL"
+        f"FROM dw.sales WHERE day BETWEEN '2026-06-30' AND '2026-07-29' AND {c} IS NOT NULL "
+        "AND uid IS NOT NULL"  # a row of no entity is no one's (a query per member counted it)
         for c in coded.codes
     )
-    before = (
-        f"WITH g AS ({union}), m AS (SELECT DISTINCT uid AS entity FROM dw.alpha_user_mst "
-        "WHERE day = '2026-07-29') SELECT g.code_column, g.code, count(*), count(m.entity) "
-        "FROM g LEFT JOIN m ON g.entity = m.entity GROUP BY 1, 2"
-    )
-    assert sorted(db.execute(sql).fetchall()) == sorted(db.execute(before).fetchall())
-    assert len(db.execute(sql).fetchall()) == 5  # game A..C, vendor ONE and TWO
+
+    def per_member(member: TableKnowledge) -> dict[tuple[str, str], tuple[int, int]]:
+        rows = db.execute(
+            f"WITH g AS ({union}), m AS (SELECT DISTINCT uid AS entity FROM dw.{member.name} "
+            "WHERE day = '2026-07-29') SELECT g.code_column, g.code, count(*), count(m.entity) "
+            "FROM g LEFT JOIN m ON g.entity = m.entity GROUP BY 1, 2"
+        ).fetchall()
+        return {(c, v): (n, f) for c, v, n, f in rows}
+
+    each = [per_member(m) for m in family]
+    want = sorted((c, v, n, *(e[(c, v)][1] for e in each)) for (c, v), (n, _) in each[0].items())
+    assert sorted(db.execute(sql).fetchall()) == want
+    assert len(want) == 5 and any(row[3] and row[4] for row in want)  # shared entities read
