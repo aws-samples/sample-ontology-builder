@@ -204,6 +204,26 @@ def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
     assert all(not t.scope_values for t in measured.tables)
 
 
+def test_a_partition_bound_far_past_the_budget_never_refuses_a_read():
+    """A whole partition's bytes are every column's: a containment read takes two of them
+    (on ORC nothing measures less, 2026-10-04: 1,616 GB bound on a 27 GB share). Each read
+    runs within what is left, stopped past it if it must be, never refused on the bound."""
+    huge = knowing()
+    huge = huge.model_copy(
+        update={"tables": [t.model_copy(update={"partition_bytes": 10**13}) for t in huge.tables]}
+    )
+
+    def within(cap: int):
+        def query(sql: str) -> QueryResult:
+            rows = [["game", v, "400", "400"] for v in "ABC"]
+            return QueryResult(["code_column", "code", "entities", "found"], rows, 3)
+
+        return query
+
+    _, reads = measure_scope_values(huge, within, 100)
+    assert {r.outcome for r in reads} == {"measured"} and sum(r.scanned_bytes for r in reads) <= 100
+
+
 def _au(game: str, *conditions: Condition) -> QuerySpec:
     return QuerySpec(
         answerable=True, measures=[Measure(metric=f"dw.{game}_user_mst.au", label="AU")],
