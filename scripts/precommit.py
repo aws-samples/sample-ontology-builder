@@ -295,7 +295,14 @@ def prettier_problems(
     if out.returncode == 0:
         return []
     listed = [f"packages/web/{line.strip()}" for line in out.stdout.splitlines() if line.strip()]
-    return listed or [(out.stderr or "prettier did not run").strip()[:300]]
+    if listed:
+        return listed
+    # Prettier itself did not run (no node_modules here): refused, saying how to fix it.
+    said = (out.stderr or "prettier did not run").strip()[:300]
+    return [
+        f"{said}; the web app's dependencies are not installed in this worktree; "
+        "run: pnpm install --frozen-lockfile"
+    ]
 
 
 def api_types_due(paths: list[str]) -> bool:
