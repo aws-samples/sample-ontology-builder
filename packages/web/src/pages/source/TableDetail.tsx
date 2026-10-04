@@ -234,11 +234,32 @@ function Overview({ table }: { table: TableKnowledge }) {
                   <small> · {t('table.newestRows', { rows: fullKo(c.excluded_rows) })}</small>
                 )}
                 {c.exclusion_scope ? (
-                  <small> · {t(`table.scope.${c.exclusion_scope}`)}</small>
+                  <>
+                    <small> · {t(`table.scope.${c.exclusion_scope}`)}</small>
+                    <span className="proposal-actions scope-change">
+                      <DraftButton
+                        change={{
+                          kind: 'exclusion.set',
+                          table: table.id,
+                          column: c.name,
+                          value: c.excludes_rows_when ?? null,
+                          scope: c.exclusion_scope === 'entity' ? 'row' : 'entity',
+                        }}
+                        tone="reject"
+                      >
+                        {t(
+                          `table.scopeChange.${c.exclusion_scope === 'entity' ? 'row' : 'entity'}`,
+                        )}
+                      </DraftButton>
+                    </span>
+                  </>
                 ) : null}
               </span>
             ))}
             <span className="inspector-note">{t('table.exclusionApplied')}</span>
+            {exclusions.some((c) => c.exclusion_scope) ? (
+              <span className="inspector-note">{t('table.scopeExplained')}</span>
+            ) : null}
             {exclusions.filter(scopeWaits).map((c) => (
               <span key={`scope:${c.name}`} className="proposal-actions">
                 <span className="inspector-note">

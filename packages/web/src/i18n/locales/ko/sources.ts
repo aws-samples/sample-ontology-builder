@@ -219,6 +219,12 @@ export default {
       row: '이 행만',
     },
     scopeProposed: '{{column}} 규칙의 범위를 분석이 {{scope}}(으)로 보았습니다. 확인해 주세요.',
+    scopeChange: {
+      entity: '대상 전체로 바꾸기',
+      row: '이 행만으로 바꾸기',
+    },
+    scopeExplained:
+      '대상 전체: 그 대상을 가리키는 다른 테이블의 행도 뺍니다. 이 행만: 이 테이블의 해당 행만 뺍니다.',
     noMetrics: '이 테이블에서 만든 지표가 없습니다.',
     findMetric: '지표 이름·동의어 찾기',
     computes: '계산',
