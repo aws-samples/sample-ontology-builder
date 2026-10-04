@@ -89,10 +89,29 @@ def tie(
     """`_tie`'s decision, never one through another subject's column: a count of an
     identifier (members) tied through a code or a date both tables hold (a region both
     join, a day of the same values) counts every member of that region or day, a silent
-    wrong number (sg advanced-011, 6.1). Refused, coded rows_in.tie, as the plan's own
-    tie refuses it; a tie through an identifier stays."""
+    wrong number (sg advanced-011, 6.1). Whoever asks it (rows elsewhere, a date picked
+    per subject, periods of a subject: every caller ties here): refused, coded as the
+    plan's own tie refuses it (point.tie for a date picked, else rows_in.tie); a tie
+    through an identifier stays."""
     found = _tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
-    if found is None or found.table != base_id:
+    if found is None:
+        return found
+    # Whom the rows elsewhere are about: their own subject, named by their identifier. A
+    # population of it ("those whose first payment was yesterday") is tied through it;
+    # through anything else (a code both tables hold, a dictionary, a dimension) it would
+    # be every row sharing that attribute, never the population asked (sg advanced-011:
+    # tied by country, 32 rows for 20). Unless the question names the subject; a table of
+    # no identifier measured is tied as before.
+    theirs = _identifiers(snapshot.table(other_id))
+    if not subject and theirs and found.other not in theirs:
+        raise Untied(
+            f"{table_label(snapshot, other_id)}의 행은 {', '.join(sorted(theirs))}의 대상인데, "
+            f"{found.other}(으)로 이으면 같은 {found.other}의 모든 행이 세어집니다. 어느 "
+            "대상으로 이을지 정해 주세요.",
+            [found.entity],
+            code=_TIE_CODES.get(purpose, "rows_in.tie"),
+        )
+    if found.table != base_id:
         return found
     ids = _identifiers(snapshot.table(base_id))
     if counted & ids and found.column not in ids:
@@ -102,9 +121,13 @@ def tie(
             f"과 이을 키가 없습니다: {found.column}은(는) 대상의 키가 아니라, 그것으로 이으면 같은"
             f" {found.column}의 모든 대상이 세어집니다.",
             [found.entity],
-            code="rows_in.tie",
+            code=_TIE_CODES.get(purpose, "rows_in.tie"),
         )
     return found
+
+
+# The plan's code of a refused tie, by who asks it (the purpose's words).
+_TIE_CODES = {"날짜를 고를": "point.tie"}
 
 
 def _tie(

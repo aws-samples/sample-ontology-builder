@@ -38,6 +38,7 @@ from knoria_core.knowledge.sql import (
     row_rules,
     rule_only,
 )
+from knoria_core.query.over_columns import as_inner_columns
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -336,6 +337,7 @@ def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[Bound
             start=start,
             goal=goal,
             chains=", ".join(_chain_text(start, c) for c in best[:4]),
+            hint="",
         )
     beaten = [_chain_text(start, c) for c in ranked if c is not best[0]]
     return tuple(_bound_join(snapshot, j, beaten if i == 0 else ()) for i, j in enumerate(best[0]))
@@ -675,7 +677,7 @@ def _measure(
         caveats = tuple(metric.unknowns)
     else:
         if not m.table or not m.aggregation:
-            raise ResolveError("measure.incomplete", measure=m.label)
+            raise ResolveError("measure.incomplete", measure=m.label, hint="")
         table = _table(snapshot, m.table)
         aggregation = m.aggregation
         agg, column, metric_time = aggregation, m.column, None
@@ -715,7 +717,11 @@ def _measure(
     target = bound_column(table, column) if column else None
     if agg in NUMBER_AGGREGATIONS and target is not None and not is_number(target.type):
         raise ResolveError(
-            "measure.not_number", measure=m.label, aggregation=agg, column=target.label
+            "measure.not_number",
+            measure=m.label,
+            aggregation=agg,
+            column=target.name,
+            column_label=target.label,
         )
     by = None
     if agg in ("first", "last"):
@@ -778,7 +784,10 @@ def _measure(
     if period:
         if candidates:
             raise ResolveError(
-                "time.ambiguous", table=table.label or table.id, candidates=", ".join(candidates)
+                "time.ambiguous",
+                table=table.id,
+                table_label=table.label or table.id,
+                candidates=", ".join(candidates),
             )
         raise ResolveError("period.no_time", measure=m.label, table=table.label or table.id)
     return TimelessMeasure(**common)
@@ -848,7 +857,7 @@ def _dimension(
         if d.bins is not None:
             raise ResolveError("dimension.bins", dimension=d.label)
         if not _is_time(known):
-            raise ResolveError("time.not_time", column=column.label)
+            raise ResolveError("time.not_time", column=column.name, column_label=column.label)
         return BoundDimension(
             i, d.label, column, d.time_grain, d.table == counted, source, fill=d.fill
         )
@@ -921,7 +930,11 @@ def _named_column(
     if ref is None:
         return None
     if ref.table not in counted:
-        raise ResolveError("period.column_elsewhere", column=f"{ref.table}.{ref.column}")
+        raise ResolveError(
+            "period.column_elsewhere",
+            column=f"{ref.table}.{ref.column}",
+            column_label=f"{ref.table}.{ref.column}",
+        )
     table = _table(snapshot, ref.table)
     known = next((c for c in table.columns if c.name == ref.column), None)
     if known is None:
@@ -929,7 +942,8 @@ def _named_column(
     if not (_is_time(known) or known.name in table.temporal_partition_keys):
         raise ResolveError(
             "period.column_not_time",
-            column=known.label or known.name,
+            column=known.name,
+            column_label=known.label or known.name,
             dates=", ".join(sorted(_time_columns(table))),
         )
     return bound_column(table, ref.column)
@@ -961,7 +975,11 @@ def _period_column_used(
         own = m.own_date
         if own is not None and m.table.id == named.table.id and own.name != named.name:
             raise ResolveError(
-                "period.column_unused", column=named.label, measure=m.label, own=own.label
+                "period.column_unused",
+                column=named.name,
+                column_label=named.label,
+                measure=m.label,
+                own=own.label,
             )
     if not any(
         isinstance(m, TimedMeasure) and m.time.name == named.name and m.table.id == named.table.id
@@ -969,7 +987,13 @@ def _period_column_used(
     ):
         other = everything[0]
         its = other.time.label if isinstance(other, TimedMeasure) else "-"
-        raise ResolveError("period.column_unused", column=named.label, measure=other.label, own=its)
+        raise ResolveError(
+            "period.column_unused",
+            column=named.name,
+            column_label=named.label,
+            measure=other.label,
+            own=its,
+        )
 
 
 # ======================================================================================
@@ -1105,7 +1129,10 @@ def _one(
             if time is None:
                 if candidates:
                     raise ResolveError(
-                        "time.ambiguous", table=counted[0].id, candidates=", ".join(candidates)
+                        "time.ambiguous",
+                        table=counted[0].id,
+                        table_label=counted[0].label or counted[0].id,
+                        candidates=", ".join(candidates),
                     )
                 raise ResolveError("period.no_time", measure="-", table=counted[0].id)
             if period.column is None:
@@ -1207,7 +1234,11 @@ def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
     start = shifted_bucket(bucket_start(period.start, p.later.grain), p.later.grain, p.later.after)
     if start > p.other.newest:
         raise ResolveError(
-            "rows_in.not_yet", table=p.other.label or p.other.id, newest=str(p.other.newest)
+            "rows_in.not_yet",
+            table=p.other.id,
+            table_label=p.other.label or p.other.id,
+            newest=str(p.other.newest),
+            hint=" 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요.",
         )
 
 
@@ -1286,7 +1317,8 @@ def _funnel(
         if not any(s.time.table.id == named.table.id and s.time.name == named.name for s in steps):
             raise ResolveError(
                 "period.column_unused",
-                column=named.label,
+                column=named.name,
+                column_label=named.label,
                 measure="funnel",
                 own=steps[0].time.label,
             )
@@ -1354,6 +1386,8 @@ def _over(
     assert over is not None
     if not over.measures or any(m.derive for m in over.measures):
         raise ResolveError("over.measures")
+    # Its outer columns read by their inner position, as phase 1 reads them (one function).
+    spec = as_inner_columns(spec)
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
@@ -1376,15 +1410,8 @@ def _over(
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
-    written = [
-        *((m.table, m.column) for m in spec.measures if m.column),
-        *((c.table, c.column) for m in spec.measures for c in m.filters),
-        *((d.table, d.column) for d in spec.dimensions),
-        *((c.table, c.column) for c in spec.filters),
-    ]
-    for table, column in written:
-        if table != "over" or column not in names:
-            raise ResolveError("over.column", column=f"{table}.{column}")
+    # Every outer column is an inner position on "over" by now: misnamed_over_columns
+    # refused any other name before planning, and as_inner_columns put them there.
     rows = TableKnowledge(
         id="over",
         source_id="",
@@ -1473,7 +1500,12 @@ def _rows_time(table: TableKnowledge) -> str | None:
         return dates[0]
     if not dates:
         return table.temporal_partition_keys[0] if table.temporal_partition_keys else None
-    raise ResolveError("time.ambiguous", table=table.label or table.id, candidates=", ".join(dates))
+    raise ResolveError(
+        "time.ambiguous",
+        table=table.id,
+        table_label=table.label or table.id,
+        candidates=", ".join(dates),
+    )
 
 
 def _read_as_series(other: TableKnowledge, whole: QuerySpec, figure_tables: frozenset[str]) -> bool:
@@ -1529,7 +1561,7 @@ def rows_in(
     ranged = r.start_days is not None or r.end_days is not None
     if r.date or ranged:
         if not r.date or r.of is None:
-            raise ResolveError("rows_in.of", table=other.id)
+            raise ResolveError("rows_in.of", table=other.id, table_label=other.label or other.id)
         date_column = bound_column(other, r.date)
         of = _reached(snapshot, counted, r.of.table, r.of.column)
         if ranged:
@@ -1653,7 +1685,13 @@ def _window(
         # Rows it cannot tell apart (windows.py): refused in phase 1's words.
         raise ResolveError(code, text=said(code, w, source))
     if not _reaches(snapshot, counted, w.column.table):
-        raise ResolveError("window.unreachable", table=counted, column=w.column.column)
+        raise ResolveError(
+            "window.unreachable",
+            table=counted,
+            table_label=snapshot.table(counted).label or counted,
+            column=f"{w.column.table}.{w.column.column}",
+            column_label=w.column.column,
+        )
     own = _reached(snapshot, counted, w.column.table, w.column.column)
     anchor = _point(
         snapshot,
@@ -1722,7 +1760,10 @@ def _part_of(
     if time is None:
         if candidates:
             raise ResolveError(
-                "time.ambiguous", table=table.label or table.id, candidates=", ".join(candidates)
+                "time.ambiguous",
+                table=table.id,
+                table_label=table.label or table.id,
+                candidates=", ".join(candidates),
             )
         raise ResolveError("period.no_time", measure="-", table=table.label or table.id)
     return table_id, time
@@ -1741,7 +1782,7 @@ def _placed(
         metric = _metric(snapshot, m.metric) if m.metric else None
         table = metric.table if metric else m.table
         if not table:
-            raise ResolveError("measure.incomplete", measure=m.label)
+            raise ResolveError("measure.incomplete", measure=m.label, hint="")
         key = (
             *_part_of(snapshot, spec, table, metric.time_column if metric else None, axis),
             m.period_shift,
@@ -1833,7 +1874,12 @@ def _part_spec(
             continue
         found = _read_as(snapshot, table, d.table, d.column)
         if found is None:
-            raise Unsupported("across.unreachable", what=d.label, table=table)
+            raise Unsupported(
+                "across.unreachable",
+                what=d.label,
+                table=table,
+                table_label=snapshot.table(table).label or table,
+            )
         if found[2]:
             axes.append(found[2])
         dimensions.append(d.model_copy(update={"table": found[0], "column": found[1]}))
@@ -1841,7 +1887,12 @@ def _part_spec(
     for i, c in enumerate(spec.filters):
         found = _read_as(snapshot, table, c.table, c.column)
         if found is None:
-            raise Unsupported("across.unreachable", what=f"{c.table}.{c.column}", table=table)
+            raise Unsupported(
+                "across.unreachable",
+                what=f"{c.table}.{c.column}",
+                table=table,
+                table_label=snapshot.table(table).label or table,
+            )
         if found[2]:
             axes.append(found[2])
         filters.append(c.model_copy(update={"table": found[0], "column": found[1]}))

@@ -867,6 +867,8 @@ _COMPARED = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT
 # The columns a calendar carries after the answer's when it reads buckets back: the first
 # three groups only those buckets hold, by name, and how many they are.
 LOOKBACK_ONLY = ("lb0", "lb1", "lb2", "lbn")
+# Last, when groups are compared: how many had a compared figure of no value known.
+COMPARED_UNKNOWN = "cmpu"
 HAD = "had"
 
 
@@ -941,7 +943,14 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         below = _relation(ctx, node.input)
         compared = all_of([_compared(c) for c in node.compared])
         assert compared is not None
-        return _where(ctx, below, compared)
+        # How many groups have a compared figure of no value known, counted over every
+        # group before the compare keeps any; carried to the end (COMPARED_UNKNOWN).
+        read = sorted(
+            {c.measure for c in node.compared} | {c.other for c in node.compared if c.other}
+        )
+        unknown = exp.or_(*(exp.Is(this=col(None, m), expression=exp.Null()) for m in read))
+        counted = exp.Window(this=exp.func("count_if", unknown), over="OVER")
+        return _where(ctx, _extended(ctx, below, [(COMPARED_UNKNOWN, counted)]), compared)
     raise PlanBug("bug.node", node=type(node).__name__, detail="no lowering")
 
 

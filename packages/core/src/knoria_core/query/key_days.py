@@ -56,7 +56,7 @@ def _days(c: Condition) -> tuple[date, date] | None:
 
 def _refuse(c: Condition, why: str) -> KeyConditionRefused:
     return KeyConditionRefused(
-        f"[{CODE}] {c.table}.{c.column}은(는) 날짜로 나뉜 파티션의 기준일입니다: {why}"
+        f"{c.table}.{c.column}은(는) 날짜로 나뉜 파티션의 기준일입니다: {why}"
         " 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요."
     )
 
