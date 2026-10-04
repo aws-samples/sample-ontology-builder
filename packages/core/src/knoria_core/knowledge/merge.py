@@ -1,11 +1,13 @@
 """Combine a source's new knowledge with what the project already knows."""
 
 from collections import Counter
+from collections.abc import Callable
 
 from knoria_core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     ColumnKnowledge,
     Concept,
+    DefinitionPair,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricComputation,
@@ -146,6 +148,7 @@ def replace_source(
             "code_sets": [s for s in active.code_sets if keeps(s.table)] + fresh.code_sets,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
+            "definition_pairs": _definition_pairs(active, fresh, keeps, metrics),
             # Terms belong to the project's users, not to an analysis: they stay.
             "terms": active.terms,
             "relation_types": active.relation_types,
@@ -177,8 +180,45 @@ def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapsho
             ],
             "code_domains": [d for d in fresh.code_domains if d.table not in held],
             "code_sets": [s for s in fresh.code_sets if s.table not in held],
+            "definition_pairs": [
+                p
+                for p in fresh.definition_pairs
+                if all(i.rsplit(".", 1)[0] not in held for i in p.metrics)
+            ],
         }
     )
+
+
+def _definition_pairs(
+    active: KnowledgeSnapshot,
+    fresh: KnowledgeSnapshot,
+    keeps: Callable[[str], bool],
+    metrics: list[MetricKnowledge],
+) -> list[DefinitionPair]:
+    """Another source's pairs as they were, and this analysis' (definitions.py): one it
+    could not measure keeps what the active version measured of the same two metrics; one
+    of a metric whose new definition waits for approval (proposed) measured that new one,
+    so it is kept unmeasured. A person's decision is replayed (definition.decide)."""
+    table_of = {m.id: m.table for m in metrics}
+    proposed = {m.id for m in metrics if m.proposed is not None}
+    before = {p.metrics: p for p in active.definition_pairs}
+    found = [
+        p
+        for p in active.definition_pairs
+        if all(i in table_of and keeps(table_of[i]) for i in p.metrics)
+    ]
+    for pair in fresh.definition_pairs:
+        if not all(i in table_of for i in pair.metrics):
+            continue
+        old = before.get(pair.metrics)
+        if proposed & set(pair.metrics):
+            pair = DefinitionPair(metrics=pair.metrics)
+        elif pair.agree is None and old is not None and old.agree is not None:
+            pair = pair.model_copy(
+                update={"days": old.days, "agree": old.agree, "smaller": old.smaller}
+            )
+        found.append(pair)
+    return found
 
 
 def _held_joins(

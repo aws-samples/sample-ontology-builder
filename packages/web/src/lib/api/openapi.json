@@ -3436,6 +3436,14 @@
       "title": "Row Identities",
       "default": []
      },
+     "definition_pairs": {
+      "items": {
+       "$ref": "#/components/schemas/PairRead"
+      },
+      "type": "array",
+      "title": "Definition Pairs",
+      "default": []
+     },
      "semantics_budget_bytes": {
       "anyOf": [
        {
@@ -4068,6 +4076,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -4082,6 +4096,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -4258,6 +4274,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -4272,6 +4294,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -4580,6 +4604,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -4594,6 +4624,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -6360,6 +6392,182 @@
     "title": "DatePoint",
     "description": "A date of each counted row: a column it joins to, or one picked among the rows of\nits subject in another table (the player's first purchase)."
    },
+   "DefinitionDay": {
+    "properties": {
+     "day": {
+      "type": "string",
+      "title": "Day"
+     },
+     "values": {
+      "prefixItems": [
+       {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Values"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "day",
+     "values"
+    ],
+    "title": "DefinitionDay",
+    "description": "One measured day of a definition pair: each metric's value that day, in the pair's\norder (None: no value that day)."
+   },
+   "DefinitionDecide": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "definition.decide",
+      "title": "Kind",
+      "default": "definition.decide"
+     },
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics",
+      "description": "the pair's two metric ids, as it holds them"
+     },
+     "metric": {
+      "type": "string",
+      "title": "Metric",
+      "description": "the one the project means"
+     }
+    },
+    "type": "object",
+    "required": [
+     "metrics",
+     "metric"
+    ],
+    "title": "DefinitionDecide",
+    "description": "Which of two definitions of one figure (DefinitionPair) is the project's: a\nperson's decision, the measured days beside it; never a rule (definitions.py)."
+   },
+   "DefinitionPair": {
+    "properties": {
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics"
+     },
+     "days": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionDay"
+      },
+      "type": "array",
+      "title": "Days",
+      "default": []
+     },
+     "agree": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agree"
+     },
+     "smaller": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Smaller"
+     },
+     "decided": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decided"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "metrics"
+    ],
+    "title": "DefinitionPair",
+    "description": "Two valid metrics that count one entity on different tables, with no filter: two\ndefinitions of one figure, or one figure written twice. Found from the structure only\n(knowledge/definitions.py), measured per day over the newest days; which is the\nproject's definition is a person's decision (definition.decide), never a rule.\n\n`agree`: equal on every measured day (None: not measured); `smaller`: the metric whose\nvalue is below the other's on some measured day and above it on none, if one is (a\nsmaller count, not a subset: containment is not measured)."
+   },
+   "DefinitionUndecide": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "definition.undecide",
+      "title": "Kind",
+      "default": "definition.undecide"
+     },
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics"
+     }
+    },
+    "type": "object",
+    "required": [
+     "metrics"
+    ],
+    "title": "DefinitionUndecide"
+   },
    "DeleteInput": {
     "properties": {
      "confirm": {
@@ -7711,6 +7919,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -7725,6 +7939,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -8209,6 +8425,14 @@
       },
       "type": "array",
       "title": "Metrics"
+     },
+     "definition_pairs": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionPair"
+      },
+      "type": "array",
+      "title": "Definition Pairs",
+      "default": []
      },
      "terms": {
       "items": {
@@ -9623,6 +9847,57 @@
     ],
     "title": "PageAnalysis",
     "description": "What the page is about, read from its image and text together."
+   },
+   "PairRead": {
+    "properties": {
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "pair.unmeasurable",
+       "pair.over_budget",
+       "pair.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "metrics",
+     "outcome"
+    ],
+    "title": "PairRead",
+    "description": "One pair's query of an analysis: the two metrics, what it scanned, how it ended."
    },
    "PartitionLag": {
     "properties": {

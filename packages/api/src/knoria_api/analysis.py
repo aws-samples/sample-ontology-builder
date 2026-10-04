@@ -58,6 +58,7 @@ from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filt
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble, label_notes
 from knoria_core.knowledge.code_sets import by_scope
+from knoria_core.knowledge.definitions import measure_definition_pairs
 from knoria_core.knowledge.discriminator import measure_scope_values
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
@@ -537,6 +538,15 @@ class Pipeline:
             left,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
+        # Two metrics counting one entity on two tables, by day: one figure written twice
+        # or two definitions of it, for a person to decide (definitions.py), from what the
+        # row identities left, over the rules as verified.
+        left -= sum(r.scanned_bytes or 0 for r in identities)
+        fresh, pairs = measure_definition_pairs(
+            fresh,
+            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            left,
+        )
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
         failed = {
@@ -608,6 +618,7 @@ class Pipeline:
                     "semantics": movements,
                     "scopes": scopes,
                     "row_identities": identities,
+                    "definition_pairs": pairs,
                     "semantics_budget_bytes": semantics_budget,
                     # Tables still sharing a label in what was published: shown apart by
                     # their names, theirs to relabel (labels.py).

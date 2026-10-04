@@ -6,6 +6,8 @@ export default {
     none: '없음',
     exclusionCleared: '{{table}}: {{column}} 제외 규칙 해제',
     exclusionSet: '{{table}}: {{column}} = {{value}}인 행을 모든 집계에서 뺌',
+    definitionDecided: '이 프로젝트의 정의: {{metric}} ({{table}})',
+    definitionUndecided: '{{metrics}}: 어느 정의인지 다시 정하지 않음',
     exclusionRejected: '{{table}}: {{column}} 제외 제안 거절',
     exclusionScope: '{{scope}}',
     noValueSet: '값 없음 표시 → "{{value}}"',
@@ -189,6 +191,13 @@ export default {
     noProposals: '검토할 제안이 없습니다.',
     proposalsNote:
       '재분석이 이미 쓰고 있는 정의와 다르게 본 곳입니다. 지금 정의가 그대로 쓰이고, 제안은 받아들여야 바뀝니다. 다음 재분석은 제안을 새로 만듭니다.',
+    definitionPair: '같은 수치의 두 정의',
+    definitionWhy:
+      '이름이 같은 두 지표가 같은 대상을 다르게 셉니다. 최근 {{days}}일을 재 보니 {{apart}}일 값이 달랐습니다. 어느 쪽이 이 프로젝트의 정의인지 정해 주세요. 정하기 전에는 답마다 다른 정의가 있다고 알립니다.',
+    definitionDay: '날짜',
+    definitionSummary: '측정한 {{days}}일 중 {{apart}}일 다름',
+    definitionSmaller: '{{metric}} 쪽이 다른 날마다 더 작은 수',
+    definitionPick: '{{metric}} ({{table}})로 정하기',
     metricDefinition: '지표 정의 · {{table}}',
     acceptProposal: '새 정의로 바꾸기',
     keepDefinition: '기존 정의 그대로 두기',

@@ -23,6 +23,7 @@ from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
+from knoria_core.query.definition_notes import definition_notes
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
@@ -878,7 +879,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     question did not pick, and that is not the family's default, is asked back instead,
     whichever path gave it, the path's answer kept as a fall-through; one read from the
     default says so. The QuerySpec path decided it before compiling (family_choice): for
-    its answers this is the backstop."""
+    its answers this is the backstop. A figure with another definition says which
+    (definition_notes), whichever path counted it."""
     given = _cascade(question, snapshot, **options)
     if given.status != "answered" or not given.sql:
         return given
@@ -915,9 +917,16 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "fallthrough": [*given.fallthrough, unpicked],
             }
         )
-    if said is not None and said not in given.notes:
-        return given.model_copy(update={"notes": [*given.notes, said]})
-    return given
+    # The figure's other definition, when it has one (query/definition_notes.py).
+    defined = definition_notes(
+        snapshot,
+        spec=given.spec,
+        sql=given.sql,
+        read=given.read,
+        by_spec=given.engine == "queryspec",
+    )
+    added = [n for n in [*([said] if said else []), *defined] if n not in given.notes]
+    return given.model_copy(update={"notes": [*given.notes, *added]}) if added else given
 
 
 def _cascade(
