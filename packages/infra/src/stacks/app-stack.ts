@@ -23,7 +23,13 @@ import {
   ViewerProtocolPolicy,
 } from 'aws-cdk-lib/aws-cloudfront';
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
-import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
+import {
+  AccountRecovery,
+  CfnManagedLoginBranding,
+  ManagedLoginVersion,
+  OAuthScope,
+  UserPool,
+} from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
@@ -74,6 +80,7 @@ import type { Construct } from 'constructs';
 import { Monitoring } from '../constructs/monitoring.js';
 import { PythonFunction } from '../constructs/python-function.js';
 import { webSecurityHeaders } from '../constructs/web-security.js';
+import { loginBrandingSettings } from './login-branding.js';
 
 export interface AppStackProps extends StackProps {
   repoRoot: string;
@@ -168,8 +175,10 @@ export class AppStack extends Stack {
       // Every sign-in lives here: a stack mistake must not take it.
       deletionProtection: true,
     });
+    // The hosted sign-in on Managed Login (v2), so it can wear the app's look (below).
     const domain = userPool.addDomain('LoginDomain', {
       cognitoDomain: { domainPrefix: `knoria-login-${this.account}` },
+      managedLoginVersion: ManagedLoginVersion.NEWER_MANAGED_LOGIN,
     });
 
     // A run's failures, kept a month (execution data left out: it names customer tables).
@@ -865,6 +874,15 @@ export class AppStack extends Stack {
       idTokenValidity: Duration.hours(1),
       refreshTokenValidity: Duration.days(30),
       preventUserExistenceErrors: true,
+    });
+    // The hosted sign-in in Knoria's palette (login-branding.ts). `assets` empty, not
+    // absent: an absent property leaves an asset uploaded before in place.
+    new CfnManagedLoginBranding(this, 'LoginBranding', {
+      userPoolId: userPool.userPoolId,
+      clientId: client.userPoolClientId,
+      useCognitoProvidedValues: false,
+      settings: loginBrandingSettings,
+      assets: [],
     });
 
     // The API and the worker share one settings model, so they get the same environment.
