@@ -13212,6 +13212,14 @@
       "title": "Step",
       "default": ""
      },
+     "tried": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Tried",
+      "default": []
+     },
      "started_at": {
       "anyOf": [
        {

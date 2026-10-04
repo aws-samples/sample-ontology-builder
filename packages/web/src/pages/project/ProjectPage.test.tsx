@@ -268,7 +268,7 @@ test('a question is asked once knowledge is active, and waits for its answer', a
   await userEvent.type(box, '7월 매출{Enter}');
 
   expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
-  expect(await screen.findByText(/질문을 해석하는 중/)).toBeInTheDocument();
+  expect(await screen.findByText(/질문을 읽는 중/)).toBeInTheDocument();
 });
 
 test('a question shows the moment it is sent, and the desk waits until data is on its way', async () => {
@@ -283,7 +283,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
   // The API has not answered the send yet: the question is on the screen all the same.
   const card = screen.getByRole('article', { name: '7월 매출' });
   expect(box).toHaveValue('');
-  expect(screen.getByText(/질문을 해석하는 중/)).toBeInTheDocument();
+  expect(screen.getByText(/질문을 읽는 중/)).toBeInTheDocument();
   // Only the question is being read: nothing is coming to the desk yet.
   expect(screen.queryByRole('complementary', { name: '결과' })).toBeNull();
 
