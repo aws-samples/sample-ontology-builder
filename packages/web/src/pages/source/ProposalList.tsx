@@ -258,7 +258,7 @@ function DefinitionPairCard({
   return (
     <ProposalCard
       proposal={proposal}
-      kind={t('lists.definitionPair', { table: where[0] })}
+      kind={t('lists.definitionPair')}
       title={<strong>{first.label}</strong>}
       onOpen={() => onFocus({ kind: 'table', id: first.table, tab: 'metrics', item: first.id })}
       accept={t('lists.definitionPick', { metric: first.label, table: where[0] })}
