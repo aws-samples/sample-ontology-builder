@@ -7,11 +7,15 @@ is of). The rows under one key are a set when a column names it alike on each of
 days between two of its date columns where the dictionary has such a pair (`valid`: on
 every row the first is no later than the last, and most rows hold the analysis's day).
 
-A set is of a column of another table whose values (all of them, as profiled) hold at
-least OVERLAP of its codes, PRESENT of them at least: the column speaks the set's
-vocabulary. A code no row happens to carry says nothing against it, so the measure is of
-the set's codes, not the column's values. Codes that are short numbers (a level, a count
-of days) are in any numeric column and tie a set to nothing (link.short_numbers).
+A set is of a column whose code domain is the set's (the same dictionary's code column,
+the domain's conditions among the set's key): the link stage found the column's values in
+that dictionary, and a profile's sample, missing a rare code, does not take the set off it
+(2026-10-04: two of four tables of one template lost it so). It is of any other column
+whose values (all of them, as profiled) hold at least OVERLAP of its codes, PRESENT of
+them at least: the column speaks the set's vocabulary. A code no row happens to carry
+says nothing against it, so the measure is of the set's codes, not the column's values.
+Codes that are short numbers (a level, a count of days) are in any numeric column and tie
+a set to nothing (link.short_numbers).
 
 Measured over one warehouse's dictionary (68 keys): its country sets attach to every
 country column (11 of 12 codes at least) and to no other; OVERLAP is a heuristic, a
@@ -46,16 +50,21 @@ def code_sets(
     profiles: dict[str, TableProfile],
     rows: dict[str, list[Row]],
     day: date,
+    coded: dict[tuple[str, str], str] | None = None,
 ) -> list[CodeSet]:
     """The sets each dictionary the code domains are of lists, each attached to the
-    columns of the other profiled tables that hold its codes."""
+    columns of the other profiled tables of its domain (`coded`: (table, column) -> the
+    domain id), or holding its codes."""
     found: list[CodeSet] = []
     for table_id in sorted({d.table for d in domains}):
         dictionary, listed = profiles.get(table_id), rows.get(table_id)
         if dictionary is not None and listed:
             of = [d for d in domains if d.table == table_id]
             found += _sets_of(table_id, dictionary, listed, of, day)
-    return [s.model_copy(update={"columns": _columns(s, profiles)}) for s in found]
+    by_id = {d.id: d for d in domains}
+    return [
+        s.model_copy(update={"columns": _columns(s, profiles, by_id, coded or {})}) for s in found
+    ]
 
 
 def _sets_of(
@@ -154,13 +163,33 @@ def _name_column(
     return best[1] if best else None
 
 
-def _columns(code_set: CodeSet, profiles: dict[str, TableProfile]) -> list[str]:
+def _of_set(code_set: CodeSet, domain: CodeDomain | None) -> bool:
+    """Whether a column of `domain` is of the set: the same dictionary's code column, each
+    of the domain's conditions one of the set's key."""
+    return (
+        domain is not None
+        and domain.table == code_set.table
+        and domain.code_column == code_set.code_column
+        and set(domain.conditions) <= set(code_set.key)
+    )
+
+
+def _columns(
+    code_set: CodeSet,
+    profiles: dict[str, TableProfile],
+    domains: dict[str, CodeDomain],
+    coded: dict[tuple[str, str], str],
+) -> list[str]:
     members = set(code_set.codes)
     attached = []
     for table_id, profile in sorted(profiles.items()):
         if table_id == code_set.table:
             continue
         for column in profile.columns:
+            domain = coded.get((table_id, column.name))
+            if domain is not None and _of_set(code_set, domains.get(domain)):
+                attached.append(f"{table_id}.{column.name}")
+                continue
             if not column.values_complete:
                 continue
             held = members & {v.value for v in column.values}
