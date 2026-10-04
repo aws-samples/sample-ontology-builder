@@ -405,4 +405,22 @@ export default {
     scanned: '{{size}} 읽음',
     version: '지식 v{{version}}으로 답함',
   },
+  diorama: {
+    show: '모형으로 보기',
+    hide: '흐름으로 보기',
+    steps: '답이 만들어진 단계',
+    step: { read: '읽은 것', join: '잇기', filter: '거르기', group: '묶기' },
+    eyebrow: { read: 'Read', join: 'Join', filter: 'Filter', group: 'Assemble' },
+    caption: {
+      read: '이 답이 읽은 테이블 {{count}}개입니다. 쓴 컬럼만 밝게, 나머지는 어둡게.',
+      join: '조인 {{count}}개로 테이블을 이었습니다. 키에서 키로.',
+      noJoin: '한 테이블에서 답했습니다. 이은 테이블이 없습니다.',
+      filter: '행들이 조건·기간·규칙 {{count}}개를 차례로 지나며, 걸린 것은 바닥에 남습니다.',
+      noFilter: '거른 조건이 없습니다. 모든 행이 그대로 지나갑니다.',
+      group: '지나온 행이 답의 {{count}}개 행으로 모였습니다. 높이는 실제 값입니다.',
+    },
+    sieve: { condition: '조건', period: '기간', rule: '빼고 센 것' },
+    drawn: '입자는 행을 그린 것입니다. 걸러지는 비율은 실제 값이 아닙니다.',
+    more: '처음 24개 행만 보입니다 · {{count}}개 더',
+  },
 } as const;

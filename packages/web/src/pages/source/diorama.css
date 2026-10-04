@@ -258,6 +258,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+.diorama-label-bar {
+  translate: -50% -100%;
+  align-items: center;
+  text-align: center;
+}
+
+.diorama-label-bar b {
+  font-size: var(--text-md, 1.14rem);
+}
+
+.diorama-label-axis {
+  translate: -50% 4px;
+  color: var(--muted);
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-fine {
+  margin-top: 8px !important;
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-answer {
+  min-height: 560px;
+  border-radius: 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .diorama-label {
     transition: none;

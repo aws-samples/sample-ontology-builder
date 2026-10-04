@@ -410,4 +410,22 @@ export default {
     scanned: '{{size}} 読み込み',
     version: 'ナレッジ v{{version}} で回答',
   },
+  diorama: {
+    show: '模型で見る',
+    hide: '流れで見る',
+    steps: '答えができた手順',
+    step: { read: '読んだもの', join: 'つなぐ', filter: '絞る', group: 'まとめる' },
+    eyebrow: { read: 'Read', join: 'Join', filter: 'Filter', group: 'Assemble' },
+    caption: {
+      read: 'この答えが読んだテーブル {{count}} 件です。使った列だけ明るく表示します。',
+      join: '{{count}} 件の結合でテーブルをつなぎました。キーからキーへ。',
+      noJoin: '一つのテーブルから答えました。つないだテーブルはありません。',
+      filter: '行が条件・期間・ルール {{count}} 件を順に通り、外れたものは床に残ります。',
+      noFilter: '行を外す条件はありません。すべての行が通ります。',
+      group: '通った行が答えの {{count}} 行にまとまりました。高さは実際の値です。',
+    },
+    sieve: { condition: '条件', period: '期間', rule: '除外' },
+    drawn: '粒は行を描いたものです。外れる割合は実際の値ではありません。',
+    more: '最初の 24 行のみ · ほか {{count}} 行',
+  },
 } satisfies Messages<typeof ko>;
