@@ -2,9 +2,11 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from knoria_core.knowledge.sql import LiteralError, ManyValuesError, NoValueError
-from knoria_core.query.notes import Note, note
+from knoria_core.query import refusals
+from knoria_core.query.notes import Note, compared_unknown, note
 
 # The columns after an answer's own when it reads periods back (post.py): the first three
 # groups those periods alone hold, by name, and how many they are.
@@ -13,10 +15,22 @@ LOOKBACK_ONLY = ["lb0", "lb1", "lb2", "lbn"]
 # calendar's periods each was taken in (sd0..), how many periods there are, the first and
 # the last.
 PERIODS_READ = ["sdn", "sdf", "sdl"]
+# Last, when groups are compared: how many groups had a compared figure of no value known,
+# compared with nothing (ruled 2026-10-03).
+COMPARED_UNKNOWN = "cmpu"
 
 
 class CompileError(ValueError):
-    """The spec cannot be compiled; the message says why, for the user."""
+    """The spec cannot be compiled: a code of query/refusals.py and its values. Said as
+    "[code] text", to the person and to a model's retry; `text` the words alone."""
+
+    def __init__(self, code: str, **params: Any) -> None:
+        if code not in refusals.KO:
+            raise ValueError(f"unknown refusal {code!r}")
+        self.code = code
+        self.params = params
+        self.text = refusals.KO[code].format(**params)
+        super().__init__(f"[{code}] {self.text}")
 
 
 class AmbiguousPath(CompileError):
@@ -27,13 +41,10 @@ class AmbiguousPath(CompileError):
 def refused_value(error: LiteralError) -> CompileError:
     """A condition's value that cannot be compared: sent back, not run."""
     if isinstance(error, NoValueError):
-        return CompileError(f"조건에 값이 없습니다(빈 목록): {error}. 값을 하나 이상 주세요.")
+        return CompileError("filter.literal_empty", said=str(error))
     if isinstance(error, ManyValuesError):
-        return CompileError(
-            f"패턴(like)이나 크기 비교는 값 하나만 받습니다: {error}. 값 하나로 적거나, 값 "
-            "목록이면 in을 쓰세요."
-        )
-    return CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}")
+        return CompileError("filter.literal_many", said=str(error))
+    return CompileError("filter.literal_type", said=str(error))
 
 
 @dataclass
@@ -84,6 +95,9 @@ class Compiled:
     taken: list[Taken] = field(default_factory=list)
     # The dates picked among other tables' rows the query reads, each with its check.
     points: list[Point] = field(default_factory=list)
+    # The measures compares read, by label, when groups are compared: how many groups were
+    # not compared is carried last (COMPARED_UNKNOWN).
+    compared: list[str] = field(default_factory=list)
 
 
 def distinct_points(points: Iterable[Point]) -> list[Point]:
@@ -101,6 +115,7 @@ def carried(compiled: Compiled) -> list[str]:
     return [
         *(LOOKBACK_ONLY if compiled.lookback_only else []),
         *([*taken, *PERIODS_READ] if taken else []),
+        *([COMPARED_UNKNOWN] if compiled.compared else []),
     ]
 
 
@@ -113,7 +128,7 @@ def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[
         return rows, []
     own = [list(row[:-width]) for row in rows]
     if not rows:
-        return own, []
+        return own, compared_unknown(compiled.compared, None)
     side = dict(zip(carried(compiled), rows[0][-width:], strict=True))
     said: list[Note] = []
     if compiled.lookback_only:
@@ -124,6 +139,8 @@ def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[
             said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
     for j, taken in enumerate(compiled.taken):
         said += _not_taken(taken, own, side, f"sd{j}")
+    if compiled.compared:
+        said += compared_unknown(compiled.compared, side[COMPARED_UNKNOWN])
     return own, said
 
 

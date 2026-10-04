@@ -60,9 +60,9 @@ def over_query(
     over = spec.over
     assert over is not None
     if any(m.derive for m in over.measures):
-        raise CompileError("안쪽 질의에는 파생 값 없이 집계만 둡니다.")
+        raise CompileError("over.measures")
     if not over.measures:
-        raise CompileError("안쪽 질의에 집계할 측정값이 없습니다.")
+        raise CompileError("over.measures")
     unsupported = [
         what
         for what, used in (
@@ -79,12 +79,9 @@ def over_query(
         if used
     ]
     if unsupported:
-        raise CompileError(f"안쪽 질의 위의 {', '.join(unsupported)}은(는) 아직 지원하지 않습니다.")
+        raise CompileError("over.fields_unsupported", fields=", ".join(unsupported))
     if spec.period and over.period and spec.period != over.period:
-        raise CompileError(
-            "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 "
-            "적습니다."
-        )
+        raise CompileError("over.period")
     inner_spec = QuerySpec(
         answerable=True,
         measures=over.measures,
@@ -101,9 +98,9 @@ def over_query(
         found = _OUTPUT.match(column or "")
         limit = len(over.dimensions) if found and found[1] == "d" else len(over.measures)
         if not found or int(found[2]) >= limit:
-            raise CompileError(
-                f"{what}: 안쪽 결과에 없는 컬럼 {column!r}입니다 (d0…, m0…만 씁니다)."
-            )
+            # misnamed_over_columns refused it before: an inner column named past the
+            # inner's own is the compiler's mistake, never a refusal.
+            raise AssertionError(f"over.{column}: past the inner query's columns")
         return found[1], int(found[2])
 
     # The inner rows as a table, for typed conditions on them.
@@ -178,9 +175,7 @@ def over_query(
 
     for index, measure in enumerate(spec.measures):
         if measure.metric or measure.aggregation is None:
-            raise CompileError(
-                f"{measure.label}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다."
-            )
+            raise CompileError("over.aggregation", measure=measure.label)
         target: exp.Expression | None = None
         if measure.column:
             output(measure.column, measure.label)
@@ -195,7 +190,9 @@ def over_query(
             target = kept_by(kept, target)
         if measure.aggregation in {"first", "last"}:
             if not measure.column or not measure.by:
-                raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
+                raise CompileError(
+                    "measure.by", measure=measure.label, aggregation=measure.aggregation
+                )
             output(measure.by, measure.label)
             picked = "min_by(:v, :o)" if measure.aggregation == "first" else "max_by(:v, :o)"
             value = fragment(picked, v=target, o=col(alias, measure.by))

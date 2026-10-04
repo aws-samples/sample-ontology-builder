@@ -122,6 +122,10 @@ def _plan_only(spec: QuerySpec) -> str:
     return "rows_in.start_days/end_days" if ranged else ""
 
 
+class Refused(Exception):
+    """A compiler refused the spec: its code and words, either compiler's."""
+
+
 def execute(
     snapshot, spec, rows, compiler: str | None = None
 ) -> tuple[list[tuple], str, list[str]]:
@@ -134,7 +138,7 @@ def execute(
         except PlanRefusal as error:
             if error.code == "plan.unplanned":
                 raise Unplanned(error.params["field"]) from error
-            raise CompileError(f"{error.code}: {error.text}") from error
+            raise Refused(f"{error.code}: {error.text}") from error
         own, said_plan = plan_rows(planned, _ran(snapshot, rows, planned.sql))
         said_codes = [n.code for n in [*planned.head, *planned.notes, *said_plan]]
         newest_kept, sql = planned.newest_kept, planned.sql
@@ -142,8 +146,11 @@ def execute(
         unread = _plan_only(spec)
         if unread:
             # Phase 1 does not read these fields: its answer would leave them out.
-            raise CompileError(f"phase 1 does not read {unread}")
-        compiled = compile_spec(snapshot, spec)
+            raise Refused(f"phase 1 does not read {unread}")
+        try:
+            compiled = compile_spec(snapshot, spec)
+        except CompileError as error:
+            raise Refused(f"{error.code}: {error.text}") from error
         own, said = answer_rows(compiled, _ran(snapshot, rows, compiled.sql))
         said_codes = [n.code for n in [*compiled.notes, *said]]
         newest_kept, sql = compiled.newest_kept, compiled.sql
@@ -170,7 +177,7 @@ def differ(
         refusal = None
     except Unplanned as error:
         return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")
-    except CompileError as error:
+    except Refused as error:
         actual, sql, notes, refusal = None, "", [], str(error)
     except Exception as error:  # a crash is never a refusal
         return Outcome(

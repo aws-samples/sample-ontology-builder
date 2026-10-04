@@ -51,6 +51,7 @@ export default {
     sense_missing: '{{metric}}: no metric counts it as {{sense}} (only {{have}}).',
   },
   sense: {
+    no_time: '{{measure}} has no time to read a period by.',
     event_period:
       '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
     snapshot_state:
@@ -157,7 +158,11 @@ export default {
     year_ago: 'A year before is {{start}}–{{end}}.',
   },
   top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
-  compare: { kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.' },
+  compare: {
+    kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.',
+    unknown: '{{n}} groups have no value of {{measures}} and were not compared.',
+    none_kept: 'No group meets the condition. Groups with no value were not compared.',
+  },
   over: {
     twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
     population: 'Subjects: only the {{by}} with {{measures}}.',

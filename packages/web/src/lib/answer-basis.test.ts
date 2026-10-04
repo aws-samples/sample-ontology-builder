@@ -79,6 +79,7 @@ test('what an answer read is what it recorded: tables and joins by their names t
     conditions: ['Channel = web'],
     rules: ['Orders · Test = Y', '볼 수 없는 규칙이 적용됨'],
     periods: ['Orders · 최신 파티션'],
+    ratios: [],
     version: 7,
   });
   expect(answerTables({ read } as unknown as Answer)).toEqual(['db.orders', 'db.users']);
@@ -90,4 +91,71 @@ test('what an answer read is what it recorded: tables and joins by their names t
   expect(direct.read!.rules).toBeNull();
   expect(answerBasis({ spec: null, read: null } as unknown as Answer, undefined).read).toBeNull();
   expect(answerTables({ read: null } as unknown as Answer)).toEqual([]);
+});
+
+test('a ratio the answer computed says what it divided by, read off its SQL', () => {
+  const side = (over: object) => ({
+    aggregation: 'count_distinct',
+    column: 'club.members.member_id',
+    column_label: '회원 ID',
+    tables: [{ id: 'club.members', label: '회원' }],
+    condition: '',
+    sql: '',
+    ...over,
+  });
+  const read = {
+    knowledge_version: 3,
+    tables: [],
+    joins: [],
+    joins_complete: true,
+    rules: [],
+    periods: [],
+    filters: [],
+    ratios: [
+      {
+        // The stored shape: the SQL's alias, and its place among the answer's columns.
+        column: 'm0',
+        position: 1,
+        numerator: side({
+          aggregation: 'count',
+          column: '',
+          column_label: '',
+          tables: [{ id: 'club.visits', label: '방문' }],
+          condition: 'COUNT(*) >= 2',
+        }),
+        denominator: side({
+          tables: [
+            { id: 'club.members', label: '회원' },
+            { id: 'club.visits', label: '방문' },
+          ],
+          rows_from: { id: 'club.visits', label: '방문' },
+        }),
+      },
+      // Recorded before positions were kept: no label, and never the alias.
+      { column: 'm1', numerator: side({}), denominator: side({ aggregation: '', sql: 'a - b' }) },
+    ],
+  };
+  const basis = answerBasis(
+    {
+      sql: 'SELECT 1',
+      spec: null,
+      read,
+      columns: ['클럽', '재방문 비율(share)'],
+    } as unknown as Answer,
+    undefined,
+  );
+  expect(basis.read!.ratios).toEqual([
+    {
+      label: '재방문 비율(share)',
+      numerator: '행 수 · 방문 · COUNT(*) >= 2인 것만',
+      // Driven from the visits: the members who visited, whatever it joins.
+      denominator: '고유 수 회원 ID · 방문',
+    },
+    { label: undefined, numerator: '고유 수 회원 ID · 회원', denominator: 'a - b' },
+  ]);
+  // An answer recorded before ratios were: none said.
+  const before = { ...read, ratios: undefined };
+  expect(
+    answerBasis({ spec: null, read: before } as unknown as Answer, undefined).read!.ratios,
+  ).toEqual([]);
 });

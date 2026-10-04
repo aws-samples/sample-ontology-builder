@@ -13,9 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler import CompileError
 from knoria_core.query.spec import QuerySpec
-from oracle.engine import Unplanned, compare, execute
+from oracle.engine import Refused, Unplanned, compare, execute
 from oracle.interpreter import Undefined, interpret
 
 
@@ -62,7 +61,7 @@ def replay(path: str) -> None:
                 got, _, _ = execute(knowledge, spec, rows, compiler)
                 verdict = compare(expected, got) if expected is not None else "-"
                 print(f"  {compiler:<6} {got}  vs interpreter: {verdict or 'match'}")
-            except (CompileError, Unplanned) as error:
+            except (Refused, Unplanned) as error:
                 print(f"  {compiler:<6} refused {str(error)[:100]}")
 
 
