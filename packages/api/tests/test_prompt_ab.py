@@ -794,3 +794,10 @@ def test_an_intent_answer_s_time_breakdown_is_judged_by_the_gold_s_shape_not_its
     assert read("date_by_date_en", daily) == (0, 0, 0)
     assert read("total_month", daily) == (0, 0, 1)
     assert {"time_unasked", "time_dropped"} <= set(prompt_ab.BAD["intent"])
+
+
+def test_a_report_outside_this_tree_is_named_whole_not_refused(tmp_path):
+    """The reports sit in the git common dir: from a worktree other than the main one,
+    outside it. Naming one from the tree raised and lost the run's last lines."""
+    assert prompt_ab.shown(prompt_ab.ROOT / "a" / "b.json") == "a/b.json"
+    assert prompt_ab.shown(tmp_path / "r.json") == str(tmp_path / "r.json")

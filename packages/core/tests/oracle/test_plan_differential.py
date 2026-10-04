@@ -27,6 +27,7 @@ from oracle.generator import (
     ranged_example,
     shaped_example,
 )
+from oracle.known import known
 from oracle.plan_survey import survey_subset
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
@@ -40,7 +41,11 @@ pytestmark = [
 
 
 def _known(ex, out) -> str | None:
-    """A difference whose cause is the interpreter's reading, not the plan's."""
+    """A difference whose cause is the interpreter's reading, not the plan's, or a class
+    ruled and scheduled (oracle/known.py)."""
+    named = known(ex, out, "plan")
+    if named:
+        return named
     if out.kind == "compiled_undefined" and out.undefined == "time.ambiguous":
         # §2.1: a dated partition is the meaning of a period only when the table has no
         # other date; the interpreter counts the partition key among the candidates

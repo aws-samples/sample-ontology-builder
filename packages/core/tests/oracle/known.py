@@ -1,0 +1,55 @@
+"""Classes of difference ruled and scheduled: each named with its finding and its fix unit,
+by a predicate narrow enough that any other difference still fails (d5, 2026-10-04).
+
+Found by the base world's draws (its members table moved every seed): each reproduces on
+main's code (a2fab2cc), so each is a defect the oracle had not drawn yet, not one the base
+world made. A class leaves this list with its fix.
+"""
+
+from oracle.causes import without_lookback
+from oracle.engine import Outcome, differ
+from oracle.generator import Example
+
+
+def lookback_from_rows(ex: Example, out: Outcome, compiler: str) -> bool:
+    """K-lookback-from-rows (both compilers; fix unit 79): with no period and a calendar
+    from the rows, a figure read back from the first bucket is NULL, not the bucket
+    before's value its own data covers (§2.3 rule 3). The other figures are right."""
+    if out.kind != "mismatch" or ex.spec.period is not None:
+        return False
+    plain = without_lookback(ex.spec)
+    return plain is not None and differ(ex.world.snapshot, plain, ex.world.rows, compiler).kind == (
+        "match"
+    )
+
+
+def phase1_metric_rows_in_top(ex: Example, out: Outcome, compiler: str) -> bool:
+    """K-phase1-metric-rows_in-top (phase 1; fix unit 8e): a metric's figure with rows_in
+    on its own table, absent, under a top per group: phase 1 counts rows the rows_in
+    keeps none of."""
+    s = ex.spec
+    return (
+        compiler == "phase1"
+        and out.kind == "mismatch"
+        and s.top_per_group is not None
+        and any(
+            m.metric
+            and any(
+                not r.present
+                and r.table == next(x.table for x in ex.world.snapshot.metrics if x.id == m.metric)
+                for r in m.rows_in
+            )
+            for m in s.measures
+        )
+    )
+
+
+CLASSES = {
+    "K-lookback-from-rows": lookback_from_rows,
+    "K-phase1-metric-rows_in-top": phase1_metric_rows_in_top,
+}
+
+
+def known(ex: Example, out: Outcome, compiler: str) -> str:
+    """The named class of a difference, or "" (it fails)."""
+    return next((name for name, test in CLASSES.items() if test(ex, out, compiler)), "")
