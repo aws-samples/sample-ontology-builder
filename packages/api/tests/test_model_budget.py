@@ -2,6 +2,9 @@
 is costed from its usage, and the call that could pass the ceiling is not made."""
 
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -61,3 +64,58 @@ def test_the_first_item_runs_alone_before_the_rest():
     got = warmed([1, 2, 3], lambda n: order.append(n) or n * 10, workers=2)
 
     assert got == [10, 20, 30] and order[0] == 1
+
+
+class Slow:
+    """A call writes the 100K-token prefix unless a call before it had returned (then it
+    reads it), slowly: calls started together are all cold and in flight at once, as
+    prompt-ab's first calls of a side are."""
+
+    def __init__(self):
+        self.calls = 0
+        self.written = False
+        self._lock = threading.Lock()
+
+    def converse(self, **request):
+        with self._lock:
+            self.calls += 1
+            kind = "cacheReadInputTokens" if self.written else "cacheWriteInputTokens"
+        time.sleep(0.2)
+        with self._lock:
+            self.written = True
+        return {"usage": {kind: 100_000, "outputTokens": 500}}
+
+
+@pytest.mark.parametrize("workers", [1, 2, 8])
+def test_calls_in_parallel_cannot_pass_the_ceiling_together(workers):
+    """A cold call is bounded at $0.45 and costs $0.3825. However many are in flight, what
+    is spent stays under the ceiling; eight cold at once, a ceiling of $1 holds two
+    (counted only on return, all eight were made: $3.06)."""
+    model = Slow()
+    budgeted = Budgeted(model, max_usd=1.0)
+
+    def one(_):
+        try:
+            budgeted.converse(**REQUEST)
+        except BudgetSpent:
+            return "stopped"
+        return "made"
+
+    with ThreadPoolExecutor(workers) as pool:
+        made = list(pool.map(one, range(8)))
+
+    assert budgeted.spent <= 1.0 and budgeted.held == pytest.approx(0)
+    assert model.calls == made.count("made")
+    if workers == 8:
+        assert model.calls == 2
+
+
+def test_a_call_that_fails_holds_nothing_after():
+    class Failing:
+        def converse(self, **request):
+            raise RuntimeError("throttled")
+
+    budgeted = Budgeted(Failing(), max_usd=1.0)
+    with pytest.raises(RuntimeError):
+        budgeted.converse(**REQUEST)
+    assert budgeted.held == pytest.approx(0) and budgeted.spent == 0

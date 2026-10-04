@@ -23,9 +23,10 @@ counted per answer:
 - interpret: invalid, a name left empty or its description again; role changes.
 
 WORSE when a bad count rises by more than max(1, 10% of a path's runs); the exit is then
-1. A JSON report goes to docs/local/prompt-ab/<UTC>-<HEAD>.json (gitignored), with a digest
-of each path's requests on the fixture: the commit hook runs the same comparison with no
-model call (HEAD against the staged tree) and is silent on a request a report measured.
+1. A JSON report goes to <git common dir>/knoria/prompt-ab/<UTC>-<HEAD>.json (shared by every
+worktree, never in git), with a digest of each path's requests on the fixture: the commit
+hook runs the same comparison with no model call (HEAD against the staged tree) and is
+silent on a request a report measured, whichever commit or worktree it was run on.
 
     mise run prompt-ab [-- --runs 3 --paths direct --snapshot S.json --cases Q.jsonl]
     mise run prompt-ab -- --detect-only      (which paths' requests changed; no model call)
@@ -67,7 +68,28 @@ CORE = "packages/core/src"
 FIXTURES = ROOT / "packages" / "api" / "tests" / "fixtures" / "prompt_ab"
 FIXTURE_SNAPSHOT = FIXTURES / "snapshot.json"
 FIXTURE_CASES = FIXTURES / "cases.json"
-REPORTS = ROOT / "docs" / "local" / "prompt-ab"
+
+
+def reports(root: Path = ROOT) -> Path:
+    """<git common dir>/knoria/prompt-ab: the reports every worktree reads and writes,
+    beside the identifier list, never in git (one worktree's run measures the requests
+    another commits or merges)."""
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(common) / "knoria" / "prompt-ab"
+
+
+def shown(path: Path) -> str:
+    """A report's path as said: from this tree when in it, else whole (the reports sit in
+    the git common dir, outside every worktree but the main one)."""
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
 MODEL = "global.anthropic.claude-sonnet-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
@@ -1540,7 +1562,7 @@ def main() -> int:
                 f" {stopped} calls not made, no verdict"
             )
             kept = write(partial(report, measured_runs, stopped, runs))
-            print(f"report (partial, no verdict): {kept.relative_to(ROOT)}")
+            print(f"report (partial, no verdict): {shown(kept)}")
             return 2
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
@@ -1577,7 +1599,7 @@ def main() -> int:
             "answers": {s: measured_runs[s]["runs"] for s in measured_runs},
         }
     )
-    print(f"report: {written.relative_to(ROOT)}")
+    print(f"report: {shown(written)}")
     return 1 if bad else 0
 
 
@@ -1598,9 +1620,10 @@ def partial(
 
 
 def write(report: dict[str, Any]) -> Path:
-    REPORTS.mkdir(parents=True, exist_ok=True)
+    folder = reports()
+    folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = REPORTS / f"{stamp}-{report['head'][:12]}.json"
+    path = folder / f"{stamp}-{report['head'][:12]}.json"
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     return path
 

@@ -28,6 +28,7 @@ from oracle.coverage import (
 )
 from oracle.engine import Outcome, differ
 from oracle.generator import RandomChooser, targeted_example
+from oracle.known import known
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "10000"))
@@ -123,13 +124,6 @@ def test_a_refusal_of_a_drawn_cell_is_coded(surveyed):
     assert not uncoded, uncoded
 
 
-def known(ex) -> str:
-    """A class of difference ruled and scheduled, named so that any other still fails."""
-    # None now: Q1 (inner calendar) and the D6 across bucket were fixed in 6.2b. A class
-    # ruled and scheduled is named here, with its ruling and its release.
-    return ""
-
-
 @pytest.mark.oracle
 @pytest.mark.skipif(not ON, reason="the oracle runs with KNORIA_ORACLE=1")
 def test_the_guided_draws_answer_as_the_interpreter_counts_on_the_plan(surveyed):
@@ -137,6 +131,6 @@ def test_the_guided_draws_answer_as_the_interpreter_counts_on_the_plan(surveyed)
     wrong = [
         (i, name, p.kind, p.detail[:160])
         for i, name, ex, p, _ in failures
-        if p.kind in FAILURES and not known(ex)
+        if p.kind in FAILURES and not known(ex, p, "plan")
     ]
     assert not wrong, wrong[:5]
