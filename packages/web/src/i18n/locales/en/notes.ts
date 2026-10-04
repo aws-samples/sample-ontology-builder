@@ -40,7 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
-    other_identifier: '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
+    other_identifier:
+      '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
     lookback_only:
       '{{names}}: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
     lookback_only_more:
