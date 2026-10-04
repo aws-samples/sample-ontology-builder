@@ -232,6 +232,50 @@ test('whom an exclusion is about, as the analysis proposed it, waits to be confi
   expect(within(held).getByText(/분석이 본 범위: 대상 전체/)).toBeInTheDocument();
 });
 
+test('a confirmed scope is changed in place, to the other scope, with what each one means', async () => {
+  const user = userEvent.setup();
+  const scoped = {
+    ...sales,
+    columns: [
+      ...sales.columns.filter((c) => c.name !== 'free_yn'),
+      {
+        ...column('mark_cd', '표시코드', 'code'),
+        excludes_rows_when: 'X',
+        exclusion_scope: 'entity' as const,
+      },
+      {
+        ...column('held_cd', '보류코드', 'code'),
+        excludes_rows_when: 'Z',
+        exclusion_scope: 'row' as const,
+      },
+    ],
+  };
+  renderView('tables', { ...snapshot, tables: [scoped, country] });
+  await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
+  const facts = inspector();
+  expect(
+    within(facts).getByText(
+      '대상 전체: 그 대상을 가리키는 다른 테이블의 행도 뺍니다. 이 행만: 이 테이블의 해당 행만 뺍니다.',
+    ),
+  ).toBeInTheDocument();
+  const toRow = within(facts).getByRole('button', { name: '이 행만으로 바꾸기' });
+  const toEntity = within(facts).getByRole('button', { name: '대상 전체로 바꾸기' });
+  expect(toRow.closest('.exclusion')).toHaveTextContent('표시코드 = X');
+  expect(toEntity.closest('.exclusion')).toHaveTextContent('보류코드 = Z');
+  // Each drafts the rule again with the other scope, for the review and apply as today.
+  await user.click(toRow);
+  await user.click(toEntity);
+  expect(within(facts).getAllByRole('button', { name: '변경에 담김' })).toHaveLength(2);
+  expect(screen.getByText('변경 2개')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /^검토하고 / }));
+  expect(
+    screen.getByText(/mark_cd = X인 행을 모든 집계에서 뺌 \(이 행에 대한 규칙/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/held_cd = Z인 행을 모든 집계에서 뺌 \(대상 전체에 대한 규칙/),
+  ).toBeInTheDocument();
+});
+
 test('a card opens its table, a second click drills into its columns and their joins', async () => {
   const user = userEvent.setup();
   renderView();
