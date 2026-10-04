@@ -1,0 +1,227 @@
+"""Two definitions of one figure (knowledge/definitions.py): which metric pairs are
+candidates, from the structure alone, and how one query by day measures whether they are
+one figure written twice or two figures, and which is the smaller count."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from knoria_core.analysis.athena import QueryResult, ScanStopped
+from knoria_core.knowledge.definitions import (
+    DAYS,
+    candidate_pairs,
+    measure_definition_pairs,
+)
+from knoria_core.knowledge.model import Filter, MetricKnowledge
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
+
+PLAYERS = table(
+    "g.players",
+    [column("player_id", "string", "identifier"), column("country", "string", "code")],
+    role="dimension",
+    key_columns=["player_id"],
+)
+EVENTS = table(
+    "g.events",
+    [
+        column("player_id", "string", "identifier"),
+        column("kind", "string", "code"),
+        column("base_dt", "date", "time"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-03"},
+)
+DAILY = table(
+    "g.daily",
+    [
+        column("player_id", "string", "identifier"),
+        column("minutes", "double", "measure"),
+        column("base_dt", "date", "time"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-03"},
+)
+
+
+def counting(table_id: str, name: str, target: str = "player_id", **extra) -> MetricKnowledge:
+    return MetricKnowledge(
+        id=f"{table_id}.{name}",
+        name=name,
+        label=name,
+        table=table_id,
+        aggregation="count_distinct",
+        target_column=target,
+        time_column="base_dt",
+        **extra,
+    )
+
+
+ACTIVE_BY_EVENT = counting("g.events", "active")
+ACTIVE_BY_DAY = counting("g.daily", "active")
+
+
+def knowing(*metrics: MetricKnowledge):
+    return snapshot(
+        [PLAYERS, EVENTS, DAILY],
+        [
+            join("g.events", "g.players", ("player_id", "player_id")),
+            join("g.daily", "g.players", ("player_id", "player_id")),
+        ],
+        metrics=list(metrics),
+    )
+
+
+def ids(found) -> list[tuple[str, str]]:
+    return [(a.id, b.id) for a, b in found]
+
+
+def test_two_counts_of_one_entity_on_two_tables_with_no_filter_are_a_candidate():
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    assert ids(candidate_pairs(known)) == [("g.daily.active", "g.events.active")]
+
+
+def test_a_filter_another_entity_another_aggregation_or_one_table_is_no_candidate():
+    shopping = counting(
+        "g.events", "shoppers", filters=[Filter(column="kind", op="=", value="buy")]
+    )
+    kinds = counting("g.events", "kinds", target="kind")
+    summed = ACTIVE_BY_DAY.model_copy(
+        update={"id": "g.daily.minutes", "aggregation": "sum", "target_column": "minutes"}
+    )
+    again = counting("g.daily", "players")
+    for other in (shopping, kinds, summed):
+        assert candidate_pairs(knowing(ACTIVE_BY_DAY, other)) == [], other.id
+    # Two of one table are one table's figures, not two definitions across tables.
+    assert candidate_pairs(knowing(ACTIVE_BY_DAY, again)) == []
+    invalid = ACTIVE_BY_EVENT.model_copy(update={"status": "invalid"})
+    assert candidate_pairs(knowing(ACTIVE_BY_DAY, invalid)) == []
+
+
+def _measured(rows):
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    db = loaded(known, rows)
+    asked = []
+
+    def query_within(cap):
+        def run(sql):
+            asked.append(cap)
+            found = [[_plain(v) for v in r] for r in _ran(db, sql)]
+            return QueryResult([], found, 40)
+
+        return run
+
+    return measure_definition_pairs(known, query_within, 100), asked
+
+
+def test_a_pair_equal_on_every_day_is_one_figure_written_twice():
+    rows = {
+        "g.events": [("p1", "view", date(2026, 7, 2)), ("p2", "buy", date(2026, 7, 3))],
+        "g.daily": [("p1", 3.0, date(2026, 7, 2)), ("p2", 1.0, date(2026, 7, 3))],
+    }
+    (known, reads), asked = _measured(rows)
+    [pair] = known.definition_pairs
+    assert (pair.agree, pair.smaller) == (True, None)
+    assert [(d.day, d.values) for d in pair.days if d.values != (0.0, 0.0)] == [
+        ("2026-07-02", (1.0, 1.0)),
+        ("2026-07-03", (1.0, 1.0)),
+    ]
+    assert len(pair.days) == DAYS  # the newest days both hold, empty ones included
+    assert [r.outcome for r in reads] == ["measured"] and asked == [100]
+
+
+def test_a_pair_apart_on_some_day_is_two_figures_and_says_its_smaller_count_only():
+    # p3 has an event on 7/03 and no session row: the daily count is smaller that day.
+    rows = {
+        "g.events": [("p1", "view", date(2026, 7, 3)), ("p3", "open", date(2026, 7, 3))],
+        "g.daily": [("p1", 3.0, date(2026, 7, 3))],
+    }
+    (known, _), _ = _measured(rows)
+    [pair] = known.definition_pairs
+    assert pair.metrics == ("g.daily.active", "g.events.active")
+    assert (pair.agree, pair.smaller) == (False, "g.daily.active")
+    assert [d.values for d in pair.days if d.day == "2026-07-03"] == [(1.0, 2.0)]
+
+
+def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    after, reads = measure_definition_pairs(known, lambda cap: None, 0)  # type: ignore[arg-type,return-value]
+    assert [r.outcome for r in reads] == ["pair.over_budget"]
+    [pair] = after.definition_pairs
+    assert (pair.agree, pair.days) == (None, [])
+
+    def stopped(cap):
+        def run(sql):
+            raise ScanStopped("past the cap", scanned_bytes=70)
+
+        return run
+
+    after, reads = measure_definition_pairs(known, stopped, 100)
+    assert [(r.outcome, r.scanned_bytes) for r in reads] == [("pair.failed", 70)]
+    assert after.definition_pairs[0].agree is None
+
+
+def test_a_person_decides_which_definition_is_the_project_s_and_it_outlives_a_reanalysis():
+    from knoria_core.knowledge.edit import (
+        DefinitionDecide,
+        DefinitionUndecide,
+        EditError,
+        apply_change,
+        recorded,
+        replay,
+    )
+    from knoria_core.knowledge.model import DefinitionPair
+
+    ids = ("g.daily.active", "g.events.active")
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
+        update={"definition_pairs": [DefinitionPair(metrics=ids, agree=False)]}
+    )
+    decided = recorded(known, [DefinitionDecide(metrics=ids, metric="g.events.active")])
+    assert decided.definition_pairs[0].decided == "g.events.active"
+    # A new analysis finds the pair again, undecided: the person's decision is replayed.
+    again, skipped = replay(known.model_copy(update={"edits": decided.edits}))
+    assert (again.definition_pairs[0].decided, skipped) == ("g.events.active", [])
+    undecided = apply_change(again, DefinitionUndecide(metrics=ids))
+    assert undecided.definition_pairs[0].decided is None
+    with pytest.raises(EditError):
+        apply_change(known, DefinitionDecide(metrics=ids, metric="g.players.count"))
+    with pytest.raises(EditError):
+        apply_change(known, DefinitionDecide(metrics=("a.x", "b.y"), metric="a.x"))
+
+
+def test_a_pair_one_of_whose_metrics_a_person_may_not_see_is_no_pair_to_them():
+    from knoria_core.knowledge.model import DefinitionPair
+    from knoria_core.query.firewall import DataScope, visible
+
+    ids = ("g.daily.active", "g.events.active")
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
+        update={"definition_pairs": [DefinitionPair(metrics=ids, agree=False)]}
+    )
+    assert visible(
+        known, DataScope(tables=frozenset({"g.daily", "g.events", "g.players"}))
+    ).definition_pairs
+    assert (
+        visible(known, DataScope(tables=frozenset({"g.daily", "g.players"}))).definition_pairs == []
+    )
+
+
+def test_a_reanalysis_that_could_not_measure_keeps_what_was_measured():
+    from knoria_core.knowledge.merge import replace_source
+    from knoria_core.knowledge.model import DefinitionDay, DefinitionPair
+
+    ids = ("g.daily.active", "g.events.active")
+    measured = DefinitionPair(
+        metrics=ids,
+        days=[DefinitionDay(day="2026-07-03", values=(1.0, 2.0))],
+        agree=False,
+        smaller="g.daily.active",
+    )
+    active = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
+        update={"definition_pairs": [measured]}
+    )
+    fresh = active.model_copy(update={"definition_pairs": [DefinitionPair(metrics=ids)]})
+    [kept] = replace_source(active, fresh, "s").definition_pairs
+    assert (kept.agree, kept.smaller, kept.days) == (False, "g.daily.active", measured.days)
