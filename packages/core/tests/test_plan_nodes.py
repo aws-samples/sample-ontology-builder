@@ -265,15 +265,23 @@ def test_a_moving_average_of_one_period_is_a_window_of_its_own_bucket():
 
 
 def _drawn(kind: str, seed: int, typed: bool = True):
-    """The first node of `kind` in a plan the oracle's generator draws (fixed seed)."""
+    """The first node of `kind` in a plan the oracle's generator draws, from `seed` on: the
+    first draw that plans one (the generator's worlds change, a seed's draw with them)."""
     from oracle.generator import RandomChooser, example, typed_example
 
-    from knoria_core.query.plan import compile_plan
+    from knoria_core.query.plan import PlanRefusal, compile_plan
     from knoria_core.query.plan.nodes import walk
 
-    ex = (typed_example if typed else example)(RandomChooser(seed))
-    plan = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27)).plan
-    return next(n for n in walk(plan) if type(n).__name__ == kind)
+    for at in range(seed, seed + 200):
+        ex = (typed_example if typed else example)(RandomChooser(at))
+        try:
+            plan = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27)).plan
+        except PlanRefusal:
+            continue
+        found = next((n for n in walk(plan) if type(n).__name__ == kind), None)
+        if found is not None:
+            return found
+    raise AssertionError(f"no draw from seed {seed} plans a {kind}")
 
 
 def test_a_window_holds_some_days_and_its_anchor_is_not_the_row_s_own_date():
