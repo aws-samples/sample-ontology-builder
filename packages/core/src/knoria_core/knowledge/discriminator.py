@@ -121,18 +121,25 @@ def containment_query(member: TableKnowledge, coded: Coded) -> str | None:
         return None
     key = coded.table.temporal_partition_keys[0]
     source = f"{_id(coded.table.database)}.{_id(coded.table.name)}"
-    parts = [
-        f"SELECT DISTINCT '{column}' AS {_id('code_column')}, CAST({_id(column)} AS VARCHAR) "
-        f"AS {_id('code')}, {_id(coded.entity)} AS {_id('entity')} FROM {source} "
-        f"WHERE {_id(key)} BETWEEN '{days[0]}' AND '{days[1]}' AND {_id(column)} IS NOT NULL"
-        for column in coded.codes
-    ]
+    # One scan of the days, grouping sets: a select per code column read them again for
+    # each. Each row is of the one code column its set groups by (grouping() 0).
+    entity = _id(coded.entity)
+    named = " ".join(f"WHEN grouping({_id(c)}) = 0 THEN '{c}'" for c in coded.codes)
+    value = " ".join(
+        f"WHEN grouping({_id(c)}) = 0 THEN CAST({_id(c)} AS VARCHAR)" for c in coded.codes
+    )
+    sets = ", ".join(f"({_id(c)}, {entity})" for c in coded.codes)
+    grouped = (
+        f"SELECT CASE {named} END AS {_id('code_column')}, CASE {value} END AS {_id('code')}, "
+        f"{entity} AS {_id('entity')} FROM {source} "
+        f"WHERE {_id(key)} BETWEEN '{days[0]}' AND '{days[1]}' GROUP BY GROUPING SETS ({sets})"
+    )
     held = (
         f"SELECT DISTINCT {_id(coded.entity)} AS {_id('entity')} FROM "
         f"{_id(member.database)}.{_id(member.name)} WHERE {_id(member_key)} = '{newest}'"
     )
     return (
-        f"WITH g AS ({' UNION ALL '.join(parts)}), m AS ({held}) "
+        f"WITH g AS (SELECT * FROM ({grouped}) WHERE {_id('code')} IS NOT NULL), m AS ({held}) "
         f"SELECT g.{_id('code_column')}, g.{_id('code')}, count(*) AS {_id('entities')}, "
         f"count(m.{_id('entity')}) AS {_id('found')} FROM g LEFT JOIN m "
         f"ON g.{_id('entity')} = m.{_id('entity')} GROUP BY 1, 2"

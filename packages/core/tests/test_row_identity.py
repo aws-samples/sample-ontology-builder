@@ -83,6 +83,42 @@ def test_one_query_counts_the_marker_by_every_few_valued_column_and_the_other_id
     assert row_identity_query(knowing(), SALES, profile(segments=[])) is None
 
 
+def test_the_query_reads_the_partition_once_with_the_rows_a_select_per_grouping_gives():
+    """Grouping sets, one scan: a select per grouping column joined by UNION ALL read the
+    newest partition again for each (3-16 times the partition on a warehouse, 2026-10-04).
+    Its rows, on DuckDB, are the union's, row for row."""
+    import duckdb
+
+    two = SALES.model_copy(update={"columns": [*SALES.columns, column("channel")]})
+    prof = profile()
+    prof = prof.model_copy(
+        update={"columns": [*prof.columns, prof.columns[0].model_copy(update={"name": "channel"})]}
+    )
+    sql = row_identity_query(knowing(two), two, prof)
+    assert sql is not None and "UNION" not in sql and sql.count("FROM") == 1
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw")
+    db.execute(
+        "CREATE TABLE dw.sales AS SELECT CASE WHEN i % 9 = 0 THEN '2026-07-28' ELSE '2026-07-29' "
+        "END AS base_dt, ['A', 'B', 'C'][i % 3 + 1] AS segment, CASE WHEN i % 5 = 0 THEN NULL "
+        "ELSE ['A', 'B'][i % 2 + 1] END AS channel, CASE WHEN i % 3 = 1 THEN '-' ELSE 'r' || i "
+        "END AS account_ref, CASE WHEN i % 4 = 0 THEN NULL ELSE 'a' || i END AS alt_ref, "
+        "i * 1.0 AS amount FROM range(600) t(i)"
+    )
+    counts = (
+        "count(*) AS rows, count_if(account_ref = '-') AS m, "
+        "count_if(account_ref = '-' AND alt_ref IS NOT NULL) AS f"
+    )
+    union = " UNION ALL ".join(
+        f"SELECT '{g}', CAST({g} AS VARCHAR), {counts} FROM dw.sales "
+        f"WHERE base_dt = '2026-07-29' GROUP BY 2"
+        for g in ("segment", "channel")
+    )
+    assert sorted(db.execute(sql).fetchall(), key=repr) == sorted(
+        db.execute(union).fetchall(), key=repr
+    )
+
+
 def test_the_marker_holding_a_group_with_the_other_id_filled_is_who_its_rows_are():
     groups, found = read_row_identities(
         answer(
