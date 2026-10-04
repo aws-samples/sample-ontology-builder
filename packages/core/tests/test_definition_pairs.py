@@ -225,3 +225,18 @@ def test_a_reanalysis_that_could_not_measure_keeps_what_was_measured():
     fresh = active.model_copy(update={"definition_pairs": [DefinitionPair(metrics=ids)]})
     [kept] = replace_source(active, fresh, "s").definition_pairs
     assert (kept.agree, kept.smaller, kept.days) == (False, "g.daily.active", measured.days)
+
+
+def test_only_metrics_named_as_one_figure_are_a_candidate_never_two_figures_of_one_entity():
+    # Both count the players of the day: the structure pairs them; their names do not.
+    active = ACTIVE_BY_EVENT.model_copy(update={"label": "활동 플레이어 수"})
+    paying = ACTIVE_BY_DAY.model_copy(update={"label": "결제 플레이어 수"})
+    assert candidate_pairs(knowing(active, paying)) == []
+    # Named as one figure (one's label is the alias the other's label ends with): a
+    # candidate, to be measured.
+    au = ACTIVE_BY_DAY.model_copy(update={"label": "활동 플레이어 수 (AU)"})
+    short = ACTIVE_BY_EVENT.model_copy(update={"label": "AU"})
+    assert ids(candidate_pairs(knowing(short, au))) == [("g.daily.active", "g.events.active")]
+    # A synonym of one that is the other's name, too.
+    said = paying.model_copy(update={"synonyms": ["활동 플레이어 수"]})
+    assert ids(candidate_pairs(knowing(active, said))) == [("g.daily.active", "g.events.active")]

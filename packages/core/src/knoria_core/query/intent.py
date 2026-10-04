@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.definitions import catalog_marks
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
 from knoria_core.knowledge.semantics import COVERED, STICKY, catalog_counts, dynamics_shown
@@ -288,6 +289,8 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         named.setdefault(re.sub(r"[^0-9a-z가-힣]", "", m.name.lower()), []).append(m.id)
     # What a metric counts in time, beside those whose label names several things.
     counts = catalog_counts(snapshot)
+    # One figure defined twice, measured apart: the other, or which is the project's.
+    defined = catalog_marks(snapshot, lambda m: m.id)
     metrics = [
         {
             "id": m.id,
@@ -298,6 +301,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             "description": m.description[:160],
             **({"divide_by": m.divide_by} if m.divide_by else {}),
             **({"counts": counts[m.id]} if m.id in counts else {}),
+            **defined.get(m.id, {}),
             **(
                 {"alike": [i for i in alike if i != m.id]}
                 if not alike_grouped

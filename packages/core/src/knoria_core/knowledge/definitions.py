@@ -5,10 +5,15 @@ person's decision (definition.decide), never a rule. What the data does say is m
 whether the two are one figure written twice (equal on every day) or two figures, and
 which is the smaller count.
 
-Candidates come from the structure alone, never from labels: both count_distinct, no
-filter, no ratio, on two tables of one source, their counted columns holding one entity
-(a join between them on those columns, both joining one parent key, or a shared domain:
-query/subjects.same_subject). Each is measured in one query, the compilers' own: the two
+Candidates are two metrics named as one figure (semantics.namesakes: a name of one, its
+label or its label's alias, is the other's label, alias or synonym), so a question's word
+lands on either, that are alike in structure: both count_distinct, no filter, no ratio,
+on two tables of one source, their counted columns holding one entity (a join between
+them on those columns, both joining one parent key, or a shared domain:
+query/subjects.same_subject). Names only nominate: the structure alone pairs every
+population of one entity (the active and the paying players are both players), and
+which of two namesakes is right is never read from a name; it is measured, then a
+person's decision. Each is measured in one query, the compilers' own: the two
 metrics by day over the newest DAYS days both tables hold, each counted on its own date
 with its rules (an across query), within what the analysis' semantics budget has left.
 """
@@ -28,6 +33,7 @@ from knoria_core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
 )
+from knoria_core.knowledge.semantics import namesakes
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.compiler.knowledge import date_of
 from knoria_core.query.compiler.result import answer_rows
@@ -69,6 +75,7 @@ def candidate_pairs(snapshot: KnowledgeSnapshot) -> list[tuple[MetricKnowledge, 
         and a.table in tables
         and b.table in tables
         and tables[a.table].source_id == tables[b.table].source_id
+        and namesakes(a, b)
         and _one_entity(snapshot, a, b)
     ]
 
@@ -179,3 +186,25 @@ def measure_definition_pairs(
         pairs.append(measured_pair(pair, read(result.rows)))
         reads.append(PairRead(metrics=ids, scanned_bytes=result.scanned_bytes, outcome="measured"))
     return snapshot.model_copy(update={"definition_pairs": pairs}), reads
+
+
+def catalog_marks(
+    snapshot: KnowledgeSnapshot, name: Callable[[MetricKnowledge], str]
+) -> dict[str, dict[str, object]]:
+    """What a catalog says beside each metric of a pair measured apart, by metric id, the
+    other one called by `name` (its id, or its label and table where the catalog shows no
+    ids): undecided, the other definition of the same figure; decided, which is the
+    project's. A pair equal on every measured day, or not measured, is no mark."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    marks: dict[str, dict[str, object]] = {}
+    for pair in snapshot.definition_pairs:
+        if pair.agree is not False or not all(i in metrics for i in pair.metrics):
+            continue
+        for mine, other in (pair.metrics, pair.metrics[::-1]):
+            if pair.decided is None:
+                marks[mine] = {"other_definition": name(metrics[other])}
+            elif pair.decided == mine:
+                marks[mine] = {"project_definition": True}
+            else:
+                marks[mine] = {"project_definition_is": name(metrics[other])}
+    return marks
