@@ -445,7 +445,10 @@ class _Budget:
                 return failed(read, error), None
             self.left -= probed
             read = read.model_copy(update={"probe_bytes": probed})
-            if (PAIRS + 1) * probed > self.left:
+            # Run on a probe only with half of what is left to spare: one partition's scan
+            # read the full query short by more than half (20.7 GB stopped at its cap on a
+            # table whose probe said it fit, 2026-10-04), and what it spent is gone.
+            if 2 * (PAIRS + 1) * probed > self.left:
                 return read.model_copy(update={"outcome": "semantics.over_budget"}), None
         try:
             result = self.query_within(self.left)(sql)

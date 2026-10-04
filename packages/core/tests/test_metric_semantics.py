@@ -271,8 +271,9 @@ def test_a_table_whose_partitions_are_over_the_budget_is_measured_by_what_it_rea
 def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_it_fits():
     """Its bound not known but as the partitions whole, over the budget: one partition of
     the columns it reads is read first, within an eighth of what is left, and the query is
-    run if eight times that fits what is left after it; else not, its probe's bytes said,
-    and a probe stopped at its cap is counted for what it scanned."""
+    run if twice eight times that fits what is left after it (one partition read the full
+    query short by more than half, 2026-10-04); else not, its probe's bytes said, and a
+    probe stopped at its cap is counted for what it scanned."""
     from knoria_core.analysis.athena import ScanStopped
 
     GiB = 1024**3
@@ -300,12 +301,16 @@ def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_
         measured, [read] = measure_semantics(known, within, 20 * GiB, {})
         return measured.metrics[0].time_semantics, read, caps
 
-    # One partition took 1 GiB: eight fit the 19 left, and it is measured.
+    # One partition took 1 GiB: twice eight fit the 19 left, and it is measured.
     found, read, caps = probed(1 * GiB)
     assert (found, read.outcome, read.probe_bytes, read.scanned_bytes) == (
         "cumulative", "measured", 1 * GiB, 6 * GiB,
     )  # fmt: skip
     assert caps == [20 * GiB // 8, 19 * GiB]
+    # 1.5 GiB: eight fit the 18.5 left, twice eight do not; not run, said.
+    found, read, caps = probed(3 * GiB // 2)
+    assert (found, read.outcome, read.probe_bytes) == (None, "semantics.over_budget", 3 * GiB // 2)
+    assert caps == [20 * GiB // 8]
     # 3 GiB: 24 do not fit the 17 left; not run, the probe's bytes said.
     found, read, caps = probed(3 * GiB)
     assert (found, read.outcome, read.probe_bytes) == (None, "semantics.over_budget", 3 * GiB)
