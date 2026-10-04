@@ -110,3 +110,44 @@ def test_once_decided_the_chosen_side_says_nothing_and_the_other_names_the_proje
 )
 def test_sql_whose_count_cannot_be_told_to_be_a_pair_metric_says_nothing(sql):
     assert said(by_sql(paired(), "direct", sql)) == []
+
+
+def test_every_catalog_marks_a_pair_measured_apart_and_which_is_the_project_s(monkeypatch):
+    from knoria_core.query import direct, intent, sparql
+
+    # Ontop's graph offered every table (keyless tables are not mapped otherwise).
+    monkeypatch.setattr(sparql, "mapped_tables", lambda known: list(known.tables))
+
+    def marks(known):
+        by_id = {m["id"]: m for m in intent.catalog(known)["metrics"]}
+        found = {
+            "intent": {
+                i: {k: v for k, v in m.items() if "definition" in k} for i, m in by_id.items()
+            },
+            "direct": [
+                {k: v for k, v in m.items() if "definition" in k}
+                for m in direct.catalog(known)["metrics"]
+            ],
+            "sparql": [
+                {k: v for k, v in m.items() if "definition" in k}
+                for m in sparql.vocabulary(known)["metrics"]
+            ],
+        }
+        return found
+
+    open_pair = marks(paired())
+    assert open_pair["intent"] == {
+        "g.events.active": {"other_definition": "g.daily.active"},
+        "g.daily.active": {"other_definition": "g.events.active"},
+    }
+    assert {"other_definition": "active (daily)"} in open_pair["direct"]
+    assert {"other_definition": "active (g.daily)"} in open_pair["sparql"]
+    decided = marks(paired(decided="g.events.active"))
+    assert decided["intent"] == {
+        "g.events.active": {"project_definition": True},
+        "g.daily.active": {"project_definition_is": "g.events.active"},
+    }
+    # Equal on every measured day: no mark anywhere.
+    alike = marks(paired(agree=True))
+    assert all(not m for m in alike["intent"].values())
+    assert all(not m for m in [*alike["direct"], *alike["sparql"]])

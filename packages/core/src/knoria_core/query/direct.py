@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.definitions import catalog_marks
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.row_identity import row_identity_of
@@ -213,6 +214,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     metrics = []
     # What a metric counts in time, beside those whose label names several things.
     counts = catalog_counts(snapshot)
+    defined = catalog_marks(snapshot, lambda m: f"{m.label} ({shown_labels.get(m.table, m.table)})")
     for metric in snapshot.metrics:
         if metric.status != "valid":
             continue
@@ -235,6 +237,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "synonyms": metric.synonyms,
                 "sql": sql,
                 **({"counts": counts[metric.id]} if metric.id in counts else {}),
+                **defined.get(metric.id, {}),
             }
         )
     return {
