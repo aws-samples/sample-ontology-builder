@@ -52,4 +52,13 @@ export default {
     failed: 'アップロードに失敗しました ({{status}})',
     disconnected: 'アップロード中に接続が切れました。',
   },
+  landing: {
+    title: 'データを知識に、質問を答えに',
+    pitch:
+      'テーブルと文書を分析してプロジェクトの知識にまとめ、その知識で質問に答えます。どの答えも、何を読みどう数えたかを一緒に示します。',
+    chip: { knowledge: '分析して積む知識', ask: '言葉で聞く質問', basis: '根拠つきの答え' },
+    signIn: 'ログインして始める',
+    going: 'ログイン画面へ移動中',
+    footer: '知識から生まれた答えを、根拠とともに。',
+  },
 } satisfies Messages<typeof ko>;

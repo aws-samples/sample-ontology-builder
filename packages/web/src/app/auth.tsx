@@ -1,9 +1,11 @@
 import { WebStorageStateStore } from 'oidc-client-ts';
-import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import i18n from '../i18n';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { Button } from '../components/Button';
 import { setAccessTokenSource, setUnauthorizedHandler } from '../lib/api';
+import { EntryFrame, Landing } from './Landing';
 import type { RuntimeConfig } from '../lib/config';
 
 export type Session = { name: string; signOut?: () => void };
@@ -49,6 +51,15 @@ export async function signOutOf(
 
 /** Where the person was: kept across the hosted sign-in, so a link opens where it points. */
 const here = () => window.location.pathname + window.location.search + window.location.hash;
+
+/**
+ * What a sign-in is begun with: where to come back to, and the app's language for the
+ * hosted sign-in (Managed Login reads `lang`), so it speaks as the app does.
+ */
+const signinArgs = () => ({
+  state: { returnTo: here() },
+  extraQueryParams: { lang: i18n.resolvedLanguage ?? 'ko' },
+});
 
 /**
  * An address to come back to after signing in, if it is one of this app's own: read as the
@@ -98,7 +109,10 @@ export function leaveCallback() {
 type SigningIn = {
   clearStaleState: () => Promise<void>;
   removeUser: () => Promise<void>;
-  signinRedirect: (args?: { state?: unknown }) => Promise<void>;
+  signinRedirect: (args?: {
+    state?: unknown;
+    extraQueryParams?: Record<string, string>;
+  }) => Promise<void>;
 };
 
 /**
@@ -114,7 +128,7 @@ export async function signInAgain(auth: SigningIn) {
     if (key.startsWith('oidc.')) sessionStorage.removeItem(key);
   }
   leaveCallback();
-  await auth.signinRedirect({ state: { returnTo: here() } });
+  await auth.signinRedirect(signinArgs());
 }
 
 export const SessionContext = createContext<Session>({ name: '' });
@@ -132,19 +146,20 @@ function CognitoSession({
   // Registered during render, not in an effect: child queries start before parent effects run.
   setAccessTokenSource(() => auth.user?.access_token);
 
-  // Every page needs a user; start the hosted login instead of showing a login screen.
-  useEffect(() => {
-    if (!auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error) {
-      void auth.signinRedirect({ state: { returnTo: here() } });
-    }
-  }, [auth]);
+  // Signed out, the landing says what Knoria is; its button begins the hosted sign-in,
+  // back to the address that was opened (a link to a project opens that project).
+  const [starting, setStarting] = useState(false);
+  const signIn = () => {
+    setStarting(true);
+    auth.signinRedirect(signinArgs()).catch(() => setStarting(false));
+  };
   // A request refused for its sign-in (expired, revoked): sign in again, back to here.
   useEffect(() => {
     setUnauthorizedHandler(() => {
       const last = Number(sessionStorage.getItem(AGAIN_KEY) ?? 0);
       if (Date.now() - last < AGAIN_AFTER_MS) return;
       sessionStorage.setItem(AGAIN_KEY, String(Date.now()));
-      void auth.signinRedirect({ state: { returnTo: here() } });
+      void auth.signinRedirect(signinArgs());
     });
     return () => setUnauthorizedHandler(() => {});
   }, [auth]);
@@ -159,7 +174,7 @@ function CognitoSession({
     if (!stale) return;
     sessionStorage.setItem(RETRIED_KEY, String(Date.now()));
     leaveCallback();
-    void auth.signinRedirect({ state: { returnTo: here() } });
+    void auth.signinRedirect(signinArgs());
   }, [stale, auth]);
   useEffect(() => {
     if (auth.isAuthenticated) sessionStorage.removeItem(RETRIED_KEY);
@@ -167,15 +182,30 @@ function CognitoSession({
 
   if (auth.error && !stale && !auth.activeNavigator) {
     return (
-      <div className="auth-status" role="alert">
-        <p>{t('auth.failed', { message: auth.error.message })}</p>
+      <EntryFrame>
+        <p className="entry-status" role="alert">
+          {t('auth.failed', { message: auth.error.message })}
+        </p>
         <Button variant="secondary" onClick={() => void signInAgain(auth)}>
           {t('auth.again')}
         </Button>
-      </div>
+      </EntryFrame>
     );
   }
-  if (!auth.isAuthenticated) return <p className="auth-status">{t('auth.signingIn')}</p>;
+  // The sign-in being read (from this tab, or back from the hosted sign-in), or begun
+  // again quietly after a stale one: the mark draws while it is.
+  if (auth.isLoading || stale || (auth.activeNavigator && !starting)) {
+    return (
+      <EntryFrame drawing>
+        <p className="entry-status" role="status">
+          {t('auth.signingIn')}
+        </p>
+      </EntryFrame>
+    );
+  }
+  if (!auth.isAuthenticated) {
+    return <Landing busy={starting || Boolean(auth.activeNavigator)} onSignIn={signIn} />;
+  }
 
   const profile = auth.user?.profile;
   const signOut = () => void signOutOf(auth, config);
