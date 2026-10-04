@@ -1804,11 +1804,11 @@ def ask(model, run_sql, later=(), heard=None):
 def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
     tried = []
 
-    def ontop(question, snapshot):
+    def ontop(question, snapshot, periods):
         tried.append("ontop")
         return PathAnswer(status="failed", message="Ontop이 번역하지 못함", source="SELECT ?x")
 
-    def direct(question, snapshot):
+    def direct(question, snapshot, periods):
         tried.append("direct")
         return PathAnswer(
             status="answered",
@@ -1875,7 +1875,7 @@ def test_figures_all_empty_fall_through_and_when_no_path_answers_the_first_answe
         columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", None]], scanned_bytes=0
     )
 
-    def refuses(question, snapshot):
+    def refuses(question, snapshot, periods):
         return PathAnswer(status="not_answerable", message="모름")
 
     result = ask(

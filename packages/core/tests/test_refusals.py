@@ -431,7 +431,7 @@ def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
     _, ratio = PHASE1_MADE["measure.ratio_metrics"]
     later = LaterPath(
         "direct",
-        lambda q, s: PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]]),
+        lambda q, s, p: PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]]),
     )
     found = _answered(ratio, later=[later])
     assert found.status == "answered" and found.refusal is None

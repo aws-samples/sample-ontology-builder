@@ -50,7 +50,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -120,6 +120,7 @@ BAD = {
         "firewall_refused_final",
         "newest_only",
         "cumulative_dropped",
+        "stated_missed",
     ),
     # empty: said answerable with no SPARQL; mismatched: values not written as their
     # columns hold them (or a class written as a property), each sent back for repair.
@@ -132,6 +133,7 @@ BAD = {
         "mismatched",
         "contradictory",
         "cumulative_dropped",
+        "stated_missed",
     ),
     # false_refusal: a right answer doubted of a kind the answer path refuses on
     # (REFUSED_KINDS): what that gate would wrongly turn away.
@@ -845,9 +847,13 @@ def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str
     if path == "intent":
         return intent.to_spec(case["question"], snapshot, client, model, today)
     if path == "direct":
-        return direct.write_sql(case["question"], snapshot, client, model, today)
+        return direct.write_sql(
+            case["question"], snapshot, client, model, today, **_stated(direct.write_sql, case)
+        )
     if path == "sparql":
-        return sparql.to_sparql(case["question"], snapshot, client, model, today)
+        return sparql.to_sparql(
+            case["question"], snapshot, client, model, today, **_stated(sparql.to_sparql, case)
+        )
     if path == "review":
         return review.review(
             case["question"],
@@ -863,6 +869,38 @@ def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str
     return interpret.interpret(
         table, profile, [], {}, interpret.bedrock_invoke(client, model), model
     )
+
+
+def _stated(writer: Callable[..., Any], case: dict[str, Any]) -> dict[str, Any]:
+    """The case's relative periods with the days code found, for a writer that is told
+    them (a tree before path.StatedPeriod tells none: its model reads the words itself)."""
+    import inspect
+
+    if not case.get("periods") or "periods" not in inspect.signature(writer).parameters:
+        return {}
+    from knoria_core.query.path import StatedPeriod
+
+    return {
+        "periods": tuple(
+            StatedPeriod(p["said"], date.fromisoformat(p["start"]), date.fromisoformat(p["end"]))
+            for p in case["periods"]
+        )
+    }
+
+
+def stated_missed(case: dict[str, Any], written: str) -> int:
+    """1 when a case of stated days is answered by SQL or SPARQL not bounded by them: its
+    first day, and its last or the day after it (an exclusive bound), as written or as
+    yyyymmdd."""
+
+    def says(*days: str) -> bool:
+        return any(d in written or d.replace("-", "") in written for d in days)
+
+    for p in case.get("periods") or ():
+        after = (date.fromisoformat(p["end"]) + timedelta(days=1)).isoformat()
+        if not says(p["start"]) or not says(p["end"], after):
+            return 1
+    return 0
 
 
 def request(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
@@ -1029,6 +1067,7 @@ def _read_direct(
     out["answered"] = 1
     sql = written.sql.strip().rstrip(";")
     out["detail"]["sql"] = sql
+    out["stated_missed"] = stated_missed(case, sql)
     if not parses(sql):
         out["unparsed"] = 1
         return
@@ -1061,6 +1100,7 @@ def _read_sparql(
         out["contradictory" if answer.sparql.strip() else "refused"] = 1
         return
     out["answered"] = 1
+    out["stated_missed"] = stated_missed(case, answer.sparql)
     if not answer.sparql.strip():
         out["empty"] = 1
         return
