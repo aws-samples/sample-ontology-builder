@@ -78,7 +78,21 @@ def relative_kinds() -> frozenset[str]:
 
 def catalog_words(snapshot: KnowledgeSnapshot) -> frozenset[str]:
     """The keys of the catalog the model reads for this snapshot, as it is sent: its own
-    words (lower snake case), not the data's codes it keys values by (NRU, GOOGLE_PLAY)."""
+    words (lower snake case), not the data's codes it keys values by (NRU, GOOGLE_PLAY).
+    Fitting the catalog takes a tenth of a second on a large one: kept per version (and
+    the tables a member's scope leaves)."""
+    key = (snapshot.project_id, snapshot.version, tuple(t.id for t in snapshot.tables))
+    if key not in _CATALOG_WORDS:
+        if len(_CATALOG_WORDS) >= 16:
+            _CATALOG_WORDS.pop(next(iter(_CATALOG_WORDS)))
+        _CATALOG_WORDS[key] = _catalog_keys(snapshot)
+    return _CATALOG_WORDS[key]
+
+
+_CATALOG_WORDS: dict[tuple[str, int, tuple[str, ...]], frozenset[str]] = {}
+
+
+def _catalog_keys(snapshot: KnowledgeSnapshot) -> frozenset[str]:
     keys: set[str] = set()
 
     def walk(value: object) -> None:
