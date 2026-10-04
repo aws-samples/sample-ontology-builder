@@ -348,11 +348,11 @@ class Ran:
 
     def __init__(self, listed: str = "", code: int = 0):
         self.calls: list[list[str]] = []
-        self.listed, self.code = listed, code
+        self.listed, self.code, self.err = listed, code, ""
 
     def __call__(self, command, **_):
         self.calls.append(command)
-        return subprocess.CompletedProcess(command, self.code, self.listed, "")
+        return subprocess.CompletedProcess(command, self.code, self.listed, self.err)
 
 
 def test_a_staged_web_source_prettier_would_write_is_refused():
@@ -369,6 +369,15 @@ def test_a_staged_web_source_prettier_would_write_is_refused():
         ]
     ]  # fmt: skip
     assert precommit.prettier_problems(staged, run=Ran()) == []
+
+
+def test_prettier_that_cannot_run_refuses_and_says_how_to_install_it():
+    ran = Ran(code=1)
+    ran.err = 'ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command "prettier" not found'
+    [said] = precommit.prettier_problems(["packages/web/src/app.tsx"], run=ran)
+    assert 'Command "prettier" not found' in said
+    assert "the web app's dependencies are not installed in this worktree" in said
+    assert said.endswith("run: pnpm install --frozen-lockfile")
 
 
 def test_no_staged_web_source_runs_no_prettier():
