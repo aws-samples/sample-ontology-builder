@@ -96,7 +96,12 @@ export default {
     tableTitle: '테이블 · {{name}}',
     columnTitle: '컬럼 · {{name}}',
     excludeRowsWith: '이 값인 행은 모든 집계에서 빼기',
-    excludePlaceholder: '비우면 빼지 않음 (예: Y)',
+    excludePick: '뺄 값',
+    excludePickFirst: '어느 값인 행을 뺄지 고르세요. 고르지 않으면 빼지 않습니다.',
+    excludePicked: '"{{value}}"인 행이 이 테이블의 모든 지표와 질문에서 빠집니다.',
+    excludeNoValues:
+      '분석이 이 컬럼에서 본 값이 없어, 뺄 값을 그대로 적어 주세요(대소문자까지 같게).',
+    excludeTyped: '뺄 값',
     aggregation: '계산',
     targetColumn: '대상 컬럼',
     rowCountOption: '(행 수)',
