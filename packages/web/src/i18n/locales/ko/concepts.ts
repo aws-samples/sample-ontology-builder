@@ -202,4 +202,44 @@ export default {
     codes: '코드 값',
     more: '{{count}}개 더 · 더 구체적으로 찾아 보세요',
   },
+  diorama: {
+    show: '모형으로 보기',
+    hide: '지도로 보기',
+    modes: '모형 보기 방식',
+    mode: {
+      model: '데이터 모형',
+      relations: '관계 투시',
+      concepts: '개념 분해',
+      inventory: '구성 인벤토리',
+    },
+    eyebrow: {
+      model: 'Assemble',
+      relations: 'Trace & check',
+      concepts: 'Concept layers',
+      inventory: 'Classify',
+    },
+    caption: {
+      model:
+        '컬럼 하나가 한 장, 테이블은 그 컬럼들이 쌓인 탑입니다. 사건·일별 상태·기준정보 레인 위에 놓였습니다.',
+      relations:
+        '키가 아닌 것은 유리가 되고, 조인이 키에서 키로 이어집니다. 사람이 확인할 곳은 따로 셉니다.',
+      concepts:
+        '각 조각이 무엇에 관한 것인지(유저, 결제, 상품…), 그 개념의 층으로 들려 올라갑니다.',
+      inventory: '모든 조각이 종류별 칸으로 날아가 정리됩니다. 어디서나 같은 분류입니다.',
+    },
+    joins: '조인',
+    toCheck: '확인할 곳',
+    checks: 'Checks',
+    check: {
+      unverifiedKey: '키가 확인되지 않은 테이블',
+      weakJoin: '맞는 행이 95% 미만인 조인',
+      invalidMetric: '검증을 통과하지 못한 지표',
+      conceptReview: '확인할 개념',
+      proposal: '검토할 변경 제안',
+    },
+    layerTables: '테이블 {{count}}개',
+    metrics: '지표',
+    inventory: 'Inventory',
+    pieces: '테이블 {{tables}}개의 컬럼과 지표 {{metrics}}개',
+  },
 } as const;
