@@ -5495,6 +5495,11 @@ export interface components {
              * @default
              */
             step: string;
+            /**
+             * Tried
+             * @default []
+             */
+            tried: string[];
             /** Started At */
             started_at?: string | null;
             /** Finished At */

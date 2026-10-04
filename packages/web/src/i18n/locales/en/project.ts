@@ -29,20 +29,22 @@ export default {
     // What the question is doing now, as the answer reports it.
     rail: {
       interpret: 'Read',
+      retry: 'Read again',
       query: 'Query',
       review: 'Check',
       path: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'SQL' },
       label: 'Steps of the answer',
     },
     step: {
-      interpret: 'Reading the question',
-      interpretSlow: 'Choosing the tables and figures it needs',
       retry: 'Reading the question again after a failed attempt',
       query: 'Querying the data',
       querySlow: 'Much data to read; the query is taking a while',
       review: 'Checking the result against the question',
     },
     relearning: 'Adding it to the knowledge and answering again',
+    // Before the path is known: a greeting as well as a data question.
+    reading: 'Reading the question',
+    readingSlow: 'Still reading the question',
     discuss: 'Knoria AI',
     askAgain: 'Ask again',
     learnedTerm: 'Learned term',

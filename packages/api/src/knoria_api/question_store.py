@@ -134,6 +134,8 @@ class Question(BaseModel):
     # (interpret, retry, query, review; empty while a later path reads and runs).
     stage: str = ""
     step: str = ""
+    # The paths tried before the one now trying that did not answer, in order.
+    tried: list[str] = []
     # When the worker began it: its deadline counts from here, or from asked_at before
     # (an invoke can wait in Lambda's queue).
     started_at: datetime | None = None
