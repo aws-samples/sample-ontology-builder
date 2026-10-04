@@ -408,3 +408,41 @@ def test_a_member_holding_another_game_s_rows_in_small_numbers_keeps_its_value()
         "dw.alpha_user_mst": "A",
         "dw.bravo_user_mst": "B",
     }
+
+
+def test_the_containment_reads_the_days_once_with_the_rows_a_select_per_code_gives():
+    """Grouping sets, one scan of the coded table's days: a select per code column joined by
+    UNION ALL read them again for each. Its rows, on DuckDB, are the union's."""
+    import duckdb
+
+    known = knowing()
+    family = [t for t in known.tables if t.name.endswith("_user_mst")]
+    [coded] = coded_tables(known, family)
+    sql = containment_query(family[0], coded)
+    assert sql is not None and "UNION" not in sql
+    tree = sqlglot.parse_one(sql, read="trino")
+    assert [t.name for t in tree.find_all(sqlglot.exp.Table)].count("sales") == 1
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw")
+    db.execute(
+        "CREATE TABLE dw.sales AS SELECT CASE WHEN i % 7 = 0 THEN '2026-05-01' ELSE '2026-07-01' "
+        "END AS day, CASE WHEN i % 11 = 0 THEN NULL ELSE 'u' || (i % 40) END AS uid, "
+        "CASE WHEN i % 6 = 0 THEN NULL ELSE ['A', 'B', 'C'][i % 3 + 1] END AS game, "
+        "['ONE', 'TWO'][i % 2 + 1] AS vendor, 'X' AS only FROM range(500) t(i)"
+    )
+    db.execute(
+        "CREATE TABLE dw.alpha_user_mst AS SELECT '2026-07-29' AS day, 'u' || i AS uid "
+        "FROM range(25) t(i)"
+    )
+    union = " UNION ALL ".join(
+        f"SELECT DISTINCT '{c}' AS code_column, CAST({c} AS VARCHAR) AS code, uid AS entity "
+        f"FROM dw.sales WHERE day BETWEEN '2026-06-30' AND '2026-07-29' AND {c} IS NOT NULL"
+        for c in coded.codes
+    )
+    before = (
+        f"WITH g AS ({union}), m AS (SELECT DISTINCT uid AS entity FROM dw.alpha_user_mst "
+        "WHERE day = '2026-07-29') SELECT g.code_column, g.code, count(*), count(m.entity) "
+        "FROM g LEFT JOIN m ON g.entity = m.entity GROUP BY 1, 2"
+    )
+    assert sorted(db.execute(sql).fetchall()) == sorted(db.execute(before).fetchall())
+    assert len(db.execute(sql).fetchall()) == 5  # game A..C, vendor ONE and TWO
