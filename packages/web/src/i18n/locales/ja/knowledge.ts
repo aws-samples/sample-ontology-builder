@@ -99,7 +99,12 @@ export default {
     tableTitle: 'テーブル · {{name}}',
     columnTitle: 'カラム · {{name}}',
     excludeRowsWith: 'この値の行をすべての集計から除外する',
-    excludePlaceholder: '空欄なら除外しません（例: Y）',
+    excludePick: '除外する値',
+    excludePickFirst: 'どの値の行を除くか選んでください。選ばなければ除きません。',
+    excludePicked: '「{{value}}」の行が、このテーブルのすべての指標と質問から除かれます。',
+    excludeNoValues:
+      '分析がこの列で値を見ていないため、除く値を保存どおりに入力してください(大文字小文字も)。',
+    excludeTyped: '除外する値',
     aggregation: '計算',
     targetColumn: '対象カラム',
     rowCountOption: '（行数）',

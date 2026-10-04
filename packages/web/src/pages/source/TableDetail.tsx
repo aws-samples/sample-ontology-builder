@@ -38,7 +38,14 @@ import {
   useRevealed,
 } from './inspector-parts';
 import type { Focus, TableTab } from './knowledge-focus';
-import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
+import {
+  ColumnEdit,
+  DraftButton,
+  MetricAddButton,
+  MetricEdit,
+  TableEdit,
+  useDraft,
+} from './KnowledgeEditor';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Go = (focus: Focus, replace?: boolean) => void;
@@ -348,54 +355,7 @@ function Overview({ table }: { table: TableKnowledge }) {
           </dd>
         </div>
       )}
-      {noValue.length > 0 && (
-        <div className="fact-attention">
-          <dt>{t('table.noValueProposals')}</dt>
-          <dd>
-            {noValue.map((c) => (
-              <span key={c.name} className="exclusion-proposal">
-                {t('table.noValueMeans', {
-                  column: c.label || c.name,
-                  value: c.proposed_no_value_marker ?? '',
-                })}
-                {typeof c.proposed_no_value_share === 'number' ? (
-                  <small>
-                    {' '}
-                    · {t('table.noValueShare', { share: percent(c.proposed_no_value_share) })}
-                  </small>
-                ) : null}
-              </span>
-            ))}
-            <span className="inspector-note">{t('table.noValueHeld')}</span>
-            {noValue.map((c) => (
-              <span key={`decide:${c.name}`} className="proposal-actions">
-                <DraftButton
-                  change={{
-                    kind: 'column.update',
-                    table: table.id,
-                    column: c.name,
-                    no_value_marker: c.proposed_no_value_marker ?? '',
-                  }}
-                  tone="accept"
-                >
-                  {t('table.confirmNoValue', { column: c.label || c.name })}
-                </DraftButton>
-                <DraftButton
-                  change={{
-                    kind: 'column.update',
-                    table: table.id,
-                    column: c.name,
-                    declined_no_value_marker: c.proposed_no_value_marker ?? '',
-                  }}
-                  tone="reject"
-                >
-                  {t('table.reject')}
-                </DraftButton>
-              </span>
-            ))}
-          </dd>
-        </div>
-      )}
+      {noValue.length > 0 && <NoValueProposals table={table} columns={noValue} />}
     </dl>
   );
 }
@@ -841,5 +801,116 @@ function ColumnItem({
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * The no-value markers the analysis measured on a table, as one line until opened: then
+ * one row each (its column, the value, how much of the sample it is), picked with a box,
+ * and one confirm and one reject for those picked. Nothing applies until confirmed.
+ */
+function NoValueProposals({
+  table,
+  columns,
+}: {
+  table: TableKnowledge;
+  columns: ColumnKnowledge[];
+}) {
+  const { t } = useTranslation('sources');
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(columns.map((c) => c.name)));
+  const marker = (c: ColumnKnowledge) => c.proposed_no_value_marker ?? '';
+  const queued = (c: ColumnKnowledge) =>
+    draft?.changes.some(
+      (x) =>
+        x.kind === 'column.update' &&
+        x.table === table.id &&
+        x.column === c.name &&
+        ('no_value_marker' in x || 'declined_no_value_marker' in x),
+    ) ?? false;
+  const choosable = columns.filter((c) => !queued(c));
+  const chosen = choosable.filter((c) => picked.has(c.name));
+  const decide = (accept: boolean) => {
+    for (const c of chosen) {
+      draft?.add({
+        kind: 'column.update',
+        table: table.id,
+        column: c.name,
+        ...(accept ? { no_value_marker: marker(c) } : { declined_no_value_marker: marker(c) }),
+      });
+    }
+  };
+  const toggle = (name: string) =>
+    setPicked((now) => {
+      const next = new Set(now);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  return (
+    <div className="fact-attention">
+      <dt>{t('table.noValueProposals')}</dt>
+      <dd>
+        <button
+          type="button"
+          className="novalue-summary"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <span>{t('table.noValueCount', { count: columns.length })}</span>
+          <small>{open ? t('table.noValueFold') : t('table.noValueReview')}</small>
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {open && (
+          <div className="novalue-list">
+            <ul>
+              {columns.map((c) => {
+                const done = queued(c);
+                return (
+                  <li key={c.name} data-done={done || undefined}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        disabled={done || !draft}
+                        checked={done || picked.has(c.name)}
+                        onChange={() => toggle(c.name)}
+                      />
+                      <span className="novalue-column">{c.label || c.name}</span>
+                      <code>&quot;{marker(c)}&quot;</code>
+                      {typeof c.proposed_no_value_share === 'number' && (
+                        <small>{percent(c.proposed_no_value_share)}</small>
+                      )}
+                      {done && <small className="novalue-queued">{t('table.noValueQueued')}</small>}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            {draft && choosable.length > 0 && (
+              <div className="novalue-actions">
+                <button
+                  type="button"
+                  className="draft-button accept"
+                  disabled={!chosen.length}
+                  onClick={() => decide(true)}
+                >
+                  {t('table.noValueConfirm', { count: chosen.length })}
+                </button>
+                <button
+                  type="button"
+                  className="draft-button reject"
+                  disabled={!chosen.length}
+                  onClick={() => decide(false)}
+                >
+                  {t('table.noValueReject', { count: chosen.length })}
+                </button>
+              </div>
+            )}
+            <span className="inspector-note">{t('table.noValueHeld')}</span>
+          </div>
+        )}
+      </dd>
+    </div>
   );
 }

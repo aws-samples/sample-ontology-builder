@@ -1,6 +1,15 @@
+import { setAnswerTrace } from '../../lib/answer-trace';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useSearchParams } from 'react-router';
 import i18n from '../../i18n';
@@ -66,6 +75,77 @@ function examples(snapshot: KnowledgeSnapshot | undefined): string[] {
     ...states.slice(0, 1).map((m) => m.label),
   ];
 }
+
+type SlotActions = {
+  trace: (question: Question) => void;
+  untrace: () => void;
+  openDesk: (id: string) => void;
+  reply: (id: string, answer: ClarifyReply) => void;
+  remember: (id: string, index: number) => void;
+  compare: (id: string) => void;
+  verify: (id: string) => void;
+  openKnowledge: (trace?: AnswerTrace) => void;
+  ask: (question: string) => void;
+  discuss: (question: Question, seed?: string) => void;
+};
+
+/** One answer in the thread, drawn again only when what it shows changes. */
+const AnswerSlot = memo(function AnswerSlot({
+  question,
+  picked,
+  replying,
+  replyFailed,
+  canEdit,
+  suggestions,
+  snapshot,
+  act,
+}: {
+  question: Question;
+  picked: boolean;
+  replying: boolean;
+  replyFailed: boolean;
+  canEdit: boolean;
+  suggestions: string[];
+  snapshot: KnowledgeSnapshot | undefined;
+  act: SlotActions;
+}) {
+  const answered = question.status === 'answered' && Boolean(question.answer);
+  return (
+    <div
+      className="answer-slot"
+      data-picked={picked || undefined}
+      // Pointed at or focused, an answer lights what it was counted from in the
+      // knowledge beside it.
+      onPointerEnter={() => act.trace(question)}
+      onPointerLeave={act.untrace}
+      onFocus={() => act.trace(question)}
+      onBlur={act.untrace}
+      onClick={(event) => {
+        // A click on the card, not on what it holds, puts it on the desk.
+        const target = event.target as HTMLElement;
+        if (target.closest('button, a, input, textarea, select, summary, label')) return;
+        if (answered) act.openDesk(question.id);
+      }}
+    >
+      <AnswerCard
+        question={question}
+        canReply
+        replying={replying}
+        replyFailed={replyFailed}
+        onReply={(answer) => act.reply(question.id, answer)}
+        onRemember={(index) => act.remember(question.id, index)}
+        onCompare={() => act.compare(question.id)}
+        onVerify={canEdit ? () => act.verify(question.id) : undefined}
+        onOpenKnowledge={act.openKnowledge}
+        onOpenDesk={answered ? () => act.openDesk(question.id) : undefined}
+        suggestions={suggestions}
+        onAsk={act.ask}
+        snapshot={snapshot}
+        onDiscuss={(seed) => act.discuss(question, seed)}
+      />
+    </div>
+  );
+});
 
 function Questions({
   arriving,
@@ -292,6 +372,33 @@ function Questions({
       ask.mutate(question.trim());
     }
   };
+  // What a card does, through one stable object: a card is drawn again only when its own
+  // question changes, not on every keystroke in the box or every poll of another answer.
+  const latest = useRef({ trace, openDesk, send, onOpenKnowledge });
+  useLayoutEffect(() => {
+    latest.current = { trace, openDesk, send, onOpenKnowledge };
+  });
+  const act = useMemo<SlotActions>(
+    () => ({
+      trace: (question) => latest.current.trace(question),
+      untrace: () => onTrace(null),
+      openDesk: (id) => latest.current.openDesk(id),
+      reply: (id, answer) => reply.mutate({ id, answer }),
+      remember: (id, index) => remember.mutate({ id, index }),
+      compare: (id) => compare.mutate(id),
+      verify: (id) => verify.mutate(id),
+      openKnowledge: (trace) => latest.current.onOpenKnowledge(trace),
+      ask: (question) => latest.current.send(question),
+      discuss: (question, seed) =>
+        openSteward({
+          about: { kind: 'question', id: question.id, title: question.question },
+          seed,
+        }),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutate and the callers are stable
+    [],
+  );
+  const suggestions = useMemo(() => examples(knowledge.data?.snapshot), [knowledge.data?.snapshot]);
   // What asks from elsewhere on the page (a table explored in the sources) asks here.
   useEffect(() => {
     onAskReady?.(send);
@@ -368,49 +475,17 @@ function Questions({
         ) : (
           <div ref={followThread} className="question-thread">
             {thread.map((question) => (
-              <div
+              <AnswerSlot
                 key={cards[question.id] ?? question.id}
-                className="answer-slot"
-                data-picked={question.id === onDesk?.id || undefined}
-                // Pointed at or focused, an answer lights what it was counted from in the
-                // knowledge beside it.
-                onPointerEnter={() => trace(question)}
-                onPointerLeave={() => onTrace(null)}
-                onFocus={() => trace(question)}
-                onBlur={() => onTrace(null)}
-                onClick={(event) => {
-                  // A click on the card, not on what it holds, puts it on the desk.
-                  const target = event.target as HTMLElement;
-                  if (target.closest('button, a, input, textarea, select, summary, label')) return;
-                  if (question.answer && question.status === 'answered') openDesk(question.id);
-                }}
-              >
-                <AnswerCard
-                  question={question}
-                  canReply
-                  replying={reply.isPending}
-                  replyFailed={reply.isError && reply.variables?.id === question.id}
-                  onReply={(answer) => reply.mutate({ id: question.id, answer })}
-                  onRemember={(index) => remember.mutate({ id: question.id, index })}
-                  onCompare={() => compare.mutate(question.id)}
-                  onVerify={canEdit ? () => verify.mutate(question.id) : undefined}
-                  onOpenKnowledge={onOpenKnowledge}
-                  onOpenDesk={
-                    question.status === 'answered' && question.answer
-                      ? () => openDesk(question.id)
-                      : undefined
-                  }
-                  suggestions={examples(knowledge.data?.snapshot)}
-                  onAsk={send}
-                  snapshot={knowledge.data?.snapshot}
-                  onDiscuss={(seed) =>
-                    openSteward({
-                      about: { kind: 'question', id: question.id, title: question.question },
-                      seed,
-                    })
-                  }
-                />
-              </div>
+                question={question}
+                picked={question.id === onDesk?.id}
+                replying={reply.isPending}
+                replyFailed={reply.isError && reply.variables?.id === question.id}
+                canEdit={canEdit}
+                suggestions={suggestions}
+                snapshot={knowledge.data?.snapshot}
+                act={act}
+              />
             ))}
             <ToEndButton shown={!atEnd} onClick={toEnd} />
           </div>
@@ -533,8 +608,6 @@ export function ProjectPage() {
   const { projectId = '' } = useParams();
   const [modal, setModal] = useWindowInUrl<Modal>(MODAL_VIEWS, blankModal);
   const [connecting, setConnecting] = useState(false);
-  // What an answer pointed at in the thread was counted from, lit in the knowledge.
-  const [tracing, setTracing] = useState<Set<string> | null>(null);
   const [uploading, setUploading] = useState(false);
   const [arrivedAt, setArrivedAt] = useState<string | null>(null);
   const project = useQuery({
@@ -656,12 +729,11 @@ export function ProjectPage() {
               onOpenPending={() => setReviewing('pending')}
               onOpenProposals={() => setReviewing('proposals')}
               onOpenOverlaps={() => setReviewing('overlaps')}
-              tracing={tracing}
             />
           </div>
           <Questions
             arriving={arriving}
-            onTrace={setTracing}
+            onTrace={setAnswerTrace}
             projectId={projectId}
             name={project.data?.name ?? ''}
             enabled={(sources.data?.sources.length ?? 0) > 0}
