@@ -10,13 +10,19 @@ from pydantic import ValidationError
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
-from knoria_core.knowledge.semantics import COVERED, catalog_counts
+from knoria_core.knowledge.semantics import (
+    COVERED,
+    STICKY,
+    catalog_counts,
+    dynamics_shown,
+    shows_dynamics,
+)
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.trim import Fitted, fit
 from knoria_core.untrusted import BLOCK
 
-SYSTEM = (
+SYSTEM_ALL = (
     """You translate a business question into a QuerySpec for a data warehouse.
 Answer only through the `record_query` tool.
 
@@ -117,6 +123,9 @@ Rules:
   a count of all, and a ratio `derive` between them (by a group's dimension, within it).
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
+"""
+    + STICKY
+    + """
 - A figure made from the others after they are aggregated is a measure with `derive`
   (no metric, no aggregation) over the aggregated measures' positions: a difference,
   a share of the total (`within` a dimension for a share inside each group), a running
@@ -143,6 +152,11 @@ Rules:
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
+- A column with `code_sets` is kept to the codes of a named set (the catalog's
+  `code_sets`: its name, its key, its codes) by a filter with `code_set` the set's id and
+  op "in" (the rest: "not in"), value empty, where the question names the set. Never
+  list the set's codes instead: which codes it holds changes by day. Of sets one name
+  calls, the one whose key the question's other words pick (its service, its game).
 - Never filter on an id or code you have not seen in the catalog (its values, its code
   lists): filter on the name the question says, where it is written.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
@@ -211,6 +225,28 @@ Rules:
   mean it. Do not guess tables or columns.
 """
 )
+# Rules about what a catalog may show, each sent only when it shows it: a rule about
+# what no column shows is one more thing to read wrongly.
+LIFECYCLE = STICKY + "\n"
+CODE_SETS = """- A column with `code_sets` is kept to the codes of a named set (the catalog's
+  `code_sets`: its name, its key, its codes) by a filter with `code_set` the set's id and
+  op "in" (the rest: "not in"), value empty, where the question names the set. Never
+  list the set's codes instead: which codes it holds changes by day. Of sets one name
+  calls, the one whose key the question's other words pick (its service, its game).
+"""
+# The prompt of knowledge that shows neither (as before them).
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(CODE_SETS, "", 1)
+
+
+def system_for(snapshot: KnowledgeSnapshot) -> str:
+    """The rules the writer is sent for this knowledge: the lifecycle rule only where a
+    column shows `dynamics`, the code sets' only where its catalog lists some."""
+    text = SYSTEM_ALL
+    if not shows_dynamics(snapshot):
+        text = text.replace(LIFECYCLE, "", 1)
+    if not code_set_list(snapshot):
+        text = text.replace(CODE_SETS, "", 1)
+    return text
 
 
 def _newest_data(snapshot: KnowledgeSnapshot) -> str:
@@ -238,6 +274,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     category or a key: a time or an amount is rarely what a question filters by."""
     tables = []
     shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
+    sets_of = code_sets_of(snapshot)
     for table in snapshot.tables:
         columns = [
             {
@@ -246,11 +283,13 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "role": c.role,
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
+                **({"code_sets": s} if (s := sets_of.get(f"{table.id}.{c.name}")) else {}),
                 **(
                     {"values": c.values}
                     if c.values and not c.code_domain and c.role not in VALUELESS_ROLES
                     else {}
                 ),
+                **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
             }
             for c in table.columns
             if c.role in {"dimension", "code", "time", "identifier", "attribute", "measure"}
@@ -320,7 +359,28 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         "joins": joins,
         **({"shared_axes": axes} if axes else {}),
         "code_lists": codes,
+        **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),
         **({"alike": groups} if groups else {}),
+    }
+
+
+def code_sets_of(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
+    """Column ("database.table.column") -> the ids of the code sets it is of."""
+    found: dict[str, list[str]] = {}
+    for code_set in snapshot.code_sets:
+        for column in code_set.columns:
+            found.setdefault(column, []).append(code_set.id)
+    return found
+
+
+def code_set_list(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
+    """Each code set some column is of, as a catalog names it: its name, what tells it
+    from another of its name (its key), and its codes as analysed (a condition reads
+    them on each row's day)."""
+    return {
+        s.id: {"name": s.name, "key": dict(s.key), "codes": s.codes}
+        for s in snapshot.code_sets
+        if s.columns
     }
 
 
@@ -333,7 +393,7 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
             "CATALOG "
             + json.dumps(catalog(shown, alike_grouped="alike" in taken), ensure_ascii=False)
         ),
-        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
     )
 
 
@@ -393,7 +453,7 @@ def to_spec(
     catalog, fitted already (fitted_catalog), else fitted here."""
     # The catalog is the same for every question on this version: cache it.
     system = [
-        {"text": SYSTEM},
+        {"text": system_for(snapshot)},
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]

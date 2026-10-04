@@ -37,9 +37,34 @@ from test_plan_check import MADE_BY, plan_refusals
 from test_plan_resolve import SHOP
 from test_plan_routed import PER_DAY
 from test_query_semantics import column, join, snapshot, table
+from test_row_identity import SALES, _known_with_identity, knowing
 from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
 BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1", "REVIEW")
+
+
+def _met_on_who() -> tuple[KnowledgeSnapshot, QuerySpec]:
+    """Sales and returns by an account reference its table knows another identifier for
+    (test_row_identity): figures of two tables met on it would meet two persons."""
+    from knoria_core.knowledge.model import SharedAxis
+
+    returns = SALES.model_copy(update={"id": "dw.returns", "name": "returns"})
+    axis = SharedAxis(
+        id="a", table="dw.sales", column="account_ref", other_table="dw.returns",
+        other_column="account_ref", shared=2, overlap=1.0,
+    )  # fmt: skip
+    sales = _known_with_identity().table("dw.sales")
+    known = knowing(sales, returns).model_copy(update={"shared_axes": [axis]})
+    spec = _asked(
+        measures=[
+            Measure(table="dw.sales", aggregation="count", label="paid"),
+            Measure(table="dw.returns", aggregation="count", label="returned"),
+        ],
+        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
+    )
+    return known, spec
+
+
 TODAY = date(2026, 7, 30)
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 ORDERS = "dw.orders"
@@ -166,6 +191,7 @@ PHASE1_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
         ),
     ),
     "measure.ratio_metrics": (SHOP, _asked(measures=[_amount(divide_by="dw.orders.ordered")])),
+    "meet.row_identity": _met_on_who(),
     "over.fields_unsupported": (
         SHOP,
         _asked(

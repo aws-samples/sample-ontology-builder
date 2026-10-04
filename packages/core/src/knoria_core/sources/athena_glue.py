@@ -234,6 +234,29 @@ def _columns(raw: list[dict[str, Any]]) -> list[Column]:
     ]
 
 
+# The storage descriptor's input format or SerDe, as a word (lower case).
+_FORMATS = (
+    ("parquet", "parquet"),
+    ("orc", "orc"),
+    ("avro", "avro"),
+    ("json", "json"),
+    ("opencsv", "csv"),
+    ("lazysimpleserde", "text"),
+    ("textinputformat", "text"),
+)
+
+
+def storage_format(storage: dict[str, Any]) -> str:
+    """How a table's files are written, read from its storage descriptor."""
+    said = " ".join(
+        [
+            str(storage.get("InputFormat", "")),
+            str(storage.get("SerdeInfo", {}).get("SerializationLibrary", "")),
+        ]
+    ).lower()
+    return next((word for mark, word in _FORMATS if mark in said), "")
+
+
 def _table(database: str, raw: dict[str, Any]) -> Table:
     storage = raw.get("StorageDescriptor", {})
     return Table(
@@ -242,6 +265,7 @@ def _table(database: str, raw: dict[str, Any]) -> Table:
         description=raw.get("Description") or raw.get("Parameters", {}).get("comment", ""),
         table_type=raw.get("TableType", ""),
         location=storage.get("Location", ""),
+        storage_format=storage_format(storage),
         columns=_columns(storage.get("Columns", [])),
         partition_keys=_columns(raw.get("PartitionKeys", [])),
     )

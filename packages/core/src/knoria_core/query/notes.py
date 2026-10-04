@@ -49,6 +49,9 @@ KO = {
         "여러 기간에 든 행도 한 번만 셉니다."
     ),
     "groups.elsewhere": "{label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다.",
+    "groups.other_identifier": (
+        "{label}: {other}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다."
+    ),
     "metric.caveat": "{metric}: {text}",
     "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",
     "metric.sense_missing": (
@@ -78,6 +81,16 @@ KO = {
         "{measure}: {per} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다."
     ),
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
+    # Which of a sticky value's two readings was counted (query/sticky.py).
+    "condition.entries": (
+        "{column}의 {value}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {value}이(가) "
+        "된 대상(전날은 {value}이(가) 아님)으로 셌습니다. 그날 {value}인 대상 전체를 보려면 "
+        "상태로 물어 주세요."
+    ),
+    "condition.holders": (
+        "{column}의 {value}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 {value}인 대상 "
+        "전체로 셌습니다. 그날 새로 {value}이(가) 된 대상만 보려면 사건으로 물어 주세요."
+    ),
     "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
     "rows.inherited_day": "{table}은(는) {day} 기준의 상태로 읽었습니다.",

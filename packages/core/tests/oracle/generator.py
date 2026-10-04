@@ -19,11 +19,13 @@ from typing import Any, TypeVar
 
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import (
+    CodeSet,
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     PartitionLag,
+    RowIdentity,
     TableKnowledge,
 )
 from knoria_core.query.spec import (
@@ -1041,6 +1043,137 @@ def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
         dimensions=[Dimension(table="over", column="m0", label="첫 플랫폼")],
     )
     return Example(w, spec, feats)
+
+
+CODES = "o.codes"
+# The column a set is of, the table counted, and the codes its values are.
+CODE_SET_ON = [
+    (PAY, "platform", PAY, ["aos", "ios"]),
+    (DAILY, "grade", DAILY, ["VIP", "STD"]),
+    (PLAYERS, "country", PAY, ["KR", "JP"]),
+]
+
+
+def code_set_example(c: Chooser, w: World | None = None) -> Example:
+    """A question kept to the rows whose code is (is not) in a set a dictionary lists, on
+    the row's own day (정의 표 cond.code_set): a member for part of the period, another
+    from mid-period, a dictionary row its rule leaves out, an older partition saying
+    otherwise. Drawn apart, so the numbered examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"cond.code_set"}
+    table, column, counted, codes = c.pick(CODE_SET_ON)
+    newest, older = "2026-07-31", "2026-07-30"
+    rule = c.chance(0.5)
+    rows = []
+    for code in codes:
+        start, end = c.pick(
+            [
+                ("0001-01-01", "9999-12-31"),
+                ("0001-01-01", "2026-07-05"),
+                ("2026-07-06", "9999-12-31"),
+                ("2026-07-15", "2026-07-31"),
+            ]
+        )
+        use = c.pick(["Y", "Y", "N"]) if rule else "Y"
+        rows.append(("G1", code, use, start, end, newest))
+        rows.append(("G1", code, "Y", "0001-01-01", "9999-12-31", older))
+    rows.append(("G2", codes[0], "Y", "0001-01-01", "9999-12-31", newest))
+    dictionary = _table(
+        CODES,
+        [
+            _col("grp", "string", "code"),
+            _col("cd", "string", "code"),
+            _col("use_yn", "string", "code", excludes_rows_when="N" if rule else None),
+            _col("valid_from", "string", "time"),
+            _col("valid_to", "string", "time"),
+            _col("dt", "string", "time", partition_key=True),
+        ],
+        role="dimension",
+        temporal_partition_keys=["dt"],
+        latest_partition={"dt": newest},
+    )
+    code_set = CodeSet(
+        id=f"{CODES}#grp=G1",
+        name="묶음",
+        table=CODES,
+        code_column="cd",
+        key=[("grp", "G1")],
+        valid=("valid_from", "valid_to"),
+        codes=sorted(codes),
+        columns=[f"{table}.{column}"],
+    )
+    snapshot = w.snapshot.model_copy(
+        update={"tables": [*w.snapshot.tables, dictionary], "code_sets": [code_set]}
+    )
+    world_ = World(**{**w.__dict__, "snapshot": snapshot, "rows": {**w.rows, CODES: rows}})
+    condition = Condition(
+        table=table, column=column, op=c.pick(["in", "not in"]), code_set=code_set.id
+    )
+    if counted == DAILY:
+        measure = Measure(table=DAILY, aggregation="count", label="행")
+    else:
+        measure = _measure(c, world_, counted, feats, allow_rows_in=False)
+    spec: dict[str, Any] = {"measures": [measure], "filters": [condition]}
+    if c.chance(0.5):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.4):
+        spec["dimensions"] = [Dimension(table=table, column=column, label="코드")]
+    return Example(world_, QuerySpec(answerable=True, **spec), feats)
+
+
+PAID = "o.kept"
+
+
+def identity_example(c: Chooser, w: World | None = None) -> Example:
+    """A question over rows of several groups, some of which leave one reference as its
+    placeholder and say who the row is in another (정의 표 id.per_group): counted,
+    broken down, counted over each subject, by segment or not. Drawn apart, so the numbered
+    examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"id.per_group"}
+    marker = c.pick(["-", "~"])
+    keyed = c.subset(["g1", "g2", "g3"], 1, 2)
+    rows = []
+    for _ in range(c.int(0, 16)):
+        game = c.pick(["g1", "g2", "g3"])
+        other = c.pick(["m1", "m2", "p1", None])  # another reference's value can equal this one's
+        player = marker if game in keyed else c.pick(["p1", "p2", "p3", None])
+        rows.append((c.pick(DAYS[:6]), game, player, other, c.pick([1.0, 5.0, None])))
+    paid = _table(
+        PAID,
+        [
+            _col("paid_on", "date", "time"),
+            _col("segment", "string", "code"),
+            _col("account_ref", "string", "identifier"),
+            _col("alt_ref", "string", "identifier"),
+            _col("amt", "double", "measure"),
+        ],
+        row_identities=[RowIdentity(column="account_ref", marker=marker, instead="alt_ref")],
+    )
+    snapshot = w.snapshot.model_copy(update={"tables": [*w.snapshot.tables, paid]})
+    world_ = World(**{**w.__dict__, "snapshot": snapshot, "rows": {**w.rows, PAID: rows}})
+    count = Measure(
+        table=PAID, column="account_ref", aggregation="count_distinct", label="subjects"
+    )
+    by_game = [Dimension(table=PAID, column="segment", label="segment")] if c.chance(0.5) else []
+    kind = c.pick(["count", "breakdown", "over"])
+    if kind == "count":
+        spec = QuerySpec(answerable=True, measures=[count], dimensions=by_game)
+    elif kind == "breakdown":
+        rows_ = Measure(table=PAID, aggregation="count", label="rows")
+        who = Dimension(table=PAID, column="account_ref", label="who")
+        spec = QuerySpec(answerable=True, measures=[rows_], dimensions=[who])
+    else:
+        inner = InnerQuery(
+            measures=[Measure(table=PAID, aggregation="count", label="n")],
+            dimensions=[Dimension(table=PAID, column="account_ref", label="who"), *by_game],
+        )
+        spec = QuerySpec(
+            answerable=True,
+            over=inner,
+            measures=[Measure(table="over", aggregation="count", label="subjects")],
+        )
+    return Example(world_, spec, feats)
 
 
 SHAPES = ("bins", "first_last", "between", "window", "shift")

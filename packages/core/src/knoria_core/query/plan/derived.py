@@ -31,6 +31,7 @@ from datetime import date, timedelta
 
 from knoria_core.knowledge.days import covered_from
 from knoria_core.knowledge.model import TableKnowledge
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.sql import spine_range
 from knoria_core.query.plan.bound import (
     BoundColumn,
@@ -533,6 +534,14 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
     if d.within is None:
         return ()
     dimension: BoundDimension = spec.dimensions[d.within]
+    column = dimension.column
+    if (
+        dimension.grain is None
+        and not dimension.bins
+        and row_identity_of(column.table.knowledge, column.name)
+    ):
+        # 정의 표 id.per_group: which identifier the value is, a group of its own with it.
+        return (f"d{dimension.index}", f"d{dimension.index}_kind")
     return (f"d{dimension.index}",)
 
 
@@ -600,6 +609,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             input=rel,
             by=f"m{top.measure}",
             per=f"d{top.dimension}",
+            per_kind=f"d{top.dimension}_kind" if f"d{top.dimension}_kind" in grain else None,
             n=top.n,
             grain=grain,
             source=frozenset({"top_per_group"}),

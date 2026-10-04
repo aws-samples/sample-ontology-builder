@@ -51,6 +51,20 @@ class Persisted(BaseModel):
         return self
 
 
+class ValueDynamics(Persisted):
+    """What holding one value of a code column of a daily snapshot is, measured over its
+    newest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,
+    the share that held it the day before. `sticky`: a state held on (a churned user stays
+    churned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,
+    held the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:
+    too few days, or none holding it."""
+
+    kind: Literal["sticky", "transition", "mixed", "unknown"]
+    held_share: float | None = None
+    # Consecutive day pairs with someone holding it.
+    pairs: int = 0
+
+
 class ColumnKnowledge(Persisted):
     name: str
     type: str
@@ -71,6 +85,10 @@ class ColumnKnowledge(Persisted):
     proposed_no_value_marker_by: str | None = None
     # Markers a person declined: no later analysis proposes them again.
     declined_no_value_markers: list[str] = []
+    # The groups its marker holds the rows of, measured (knowledge/row_identity.py): grouping
+    # column -> its values where the marker is nearly every row's (a group whose rows
+    # leave this column empty).
+    no_value_groups: dict[str, list[str]] = {}
     partition_key: bool = False
     # A code column: the values it holds and their names come from this domain.
     code_domain: str | None = None
@@ -98,6 +116,12 @@ class ColumnKnowledge(Persisted):
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
+    # Each value's dynamics, measured on a daily snapshot's code column: whether holding
+    # it is a state held on or a day's change (ValueDynamics). Empty: not measured.
+    value_dynamics: dict[str, ValueDynamics] = {}
+    # Whether the column is a lifecycle (its states entered by events), as a person said
+    # it (edit.ColumnUpdate.lifecycle); None: as measured (dynamics.lifecycle).
+    lifecycle: bool | None = None
 
 
 # A column's scope proposal, settled: what a decision on its exclusion clears.
@@ -120,6 +144,33 @@ class PartitionLag(Persisted):
     first: str
     last: str
     rows: int
+
+
+class ScopeValue(Persisted):
+    """What a table's rows are of, measured: a value of another table's code column whose
+    entities it holds (a game's user master and the game code its users' payments
+    carry), its containment (the share of that value's entities this table holds), the
+    margin over the next table of its family, and the entities it was measured on
+    (knowledge/discriminator.py)."""
+
+    table: str
+    column: str
+    value: str
+    containment: float
+    margin: float
+    entities: int
+
+
+class RowIdentity(Persisted):
+    """Who a row of the table is: `column`, except on the rows where it holds its no-value
+    `marker`, where `instead` (another identifier of the same thing) says it: measured
+    (knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of
+    `column` reads the two together (row_identity.person_key)."""
+
+    column: str
+    marker: str
+    instead: str
+    groups: dict[str, list[str]] = {}
 
 
 class TableKnowledge(Persisted):
@@ -177,6 +228,11 @@ class TableKnowledge(Persisted):
     names: dict[str, str] = {}
     # A date column -> its measured distance from the dated partition (analysis/lag.py).
     partition_lag: dict[str, PartitionLag] = {}
+    # The code values of other tables its rows are of, as measured for its family (tables
+    # alike in structure, one per game): a term or condition naming the value picks it.
+    scope_values: list[ScopeValue] = []
+    # Who its rows are where an identifier column is empty by group (knowledge/row_identity.py).
+    row_identities: list[RowIdentity] = []
     # What the last analysis could not count because the engine turned its query away
     # (athena QueryFailed.transient), each by why: "key", "unique_sets",
     # "partition_lag", "exclusion:<column>", "join:<join id>" (a join from this table).
@@ -243,6 +299,24 @@ class CodeDomain(Persisted):
     conditions: list[tuple[str, str]] = []
     # Codes and their names, when the dictionary is small enough to carry.
     values: dict[str, str] = {}
+
+
+class CodeSet(Persisted):
+    """A named set of codes a dictionary table lists: its rows under one key (a group id,
+    and the service it is of), each code a member on the days between the row's `valid`
+    columns (its first and last), and the columns of other tables whose values are those
+    codes, so a question may count the rows whose code is in it, or is not
+    (knowledge/code_sets.py). Not a CodeDomain: that names each code of a column; this
+    says which codes belong together."""
+
+    id: str
+    name: str
+    table: str
+    code_column: str
+    key: list[tuple[str, str]]
+    valid: tuple[str, str] | None = None
+    codes: list[str]
+    columns: list[str] = []
 
 
 class ConceptBinding(Persisted):
@@ -402,6 +476,7 @@ class KnowledgeSnapshot(Persisted):
     # Pairs of shared values not published: why each is not (UnconfirmedPair.reason).
     unconfirmed_pairs: list[UnconfirmedPair] = []
     code_domains: list[CodeDomain]
+    code_sets: list[CodeSet] = []
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []
     relation_types: list[RelationType] = []

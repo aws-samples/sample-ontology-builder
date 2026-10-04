@@ -106,6 +106,26 @@ def key_columns(table: TableKnowledge) -> list[tuple[str, str]]:
     )
 
 
+def who_columns(table: TableKnowledge) -> list[tuple[str, str]]:
+    """(the view's column, the identifier it is made of) for each identifier the table
+    says who a row is in another of, where it is empty by group (row_identity.who):
+    named apart from the table's columns and its key's. Every reading of the identifier
+    the mapping gives (its property, the instance a row names, a join) reads it, so a
+    count of distinct values over it counts persons: the rows of the empty marker are
+    each the person their other identifier names, never one."""
+    from knoria_core.knowledge.row_identity import row_identity_of
+
+    taken = {c.name.lower() for c in table.columns} | {n for n, _ in key_columns(table)}
+    ids = [c.name for c in table.columns if row_identity_of(table, c.name) is not None]
+    return _named_apart("knoria_who", ids, taken)
+
+
+def read_as(table: TableKnowledge, column: str) -> str:
+    """The view's column the mapping reads `column` of the table as: who each row is
+    where the table knows it (who_columns), else the column itself."""
+    return next((name for name, c in who_columns(table) if c == column), column)
+
+
 def mapped_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
     """The joins the mapping holds: between mapped tables, and, aligned by date, only
     with both days written alike (knowledge/sql.py aligned_days); one that is not would
@@ -262,8 +282,13 @@ def _key_value(ref: exp.Expression) -> exp.Expression:
 
 def _computed(snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str):
     """The view's columns made of the table's: its key's parts, its aligned dates."""
+    from knoria_core.knowledge.row_identity import who
+
     made = {name: _key_value(col(alias, key)) for name, key in key_columns(table)}
     made |= {name: cast(col(alias, day), "VARCHAR") for name, day in day_columns(snapshot, table)}
+    made |= {
+        name: who(table, column, lambda c: col(alias, c)) for name, column in who_columns(table)
+    }
     return made
 
 
@@ -273,6 +298,7 @@ def view_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[str
         *(c.name for c in table.columns),
         *(n for n, _ in key_columns(table)),
         *(n for n, _ in day_columns(snapshot, table)),
+        *(n for n, _ in who_columns(table)),
     ]
 
 

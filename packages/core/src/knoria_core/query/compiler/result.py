@@ -79,6 +79,9 @@ class Compiled:
     code_columns: dict[str, str] = field(default_factory=dict)
     # Output column -> name column selected beside it (as `<column>_name`).
     name_columns: dict[str, str] = field(default_factory=dict)
+    # 정의 표 id.per_group: a breakdown by who its rows are shows, beside its value, which
+    # identifier it is (d{i}_kind), d{i} -> the other identifier.
+    kind_columns: dict[str, str] = field(default_factory=dict)
     # The same query without the row rules the person may not see (empty: none are):
     # what their scope is checked against, the rules being the compiler's own.
     checked_sql: str = ""

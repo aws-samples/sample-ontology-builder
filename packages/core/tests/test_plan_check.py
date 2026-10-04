@@ -86,10 +86,18 @@ from knoria_core.sqltree import DIALECT
 sys.path.insert(0, str(Path(__file__).parent))
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
+from test_plan_entered import KNOWN as STICKY
+from test_plan_entered import USERS, _with_metrics, churned, metric_spec
+from test_plan_entered import spec as sticky_spec
 from test_plan_resolve import SHOP, T, _two_ways
 from test_query_semantics import column, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+STICKY_METRICS = _with_metrics()
+# The sticky value's table followed by no verified key (test_plan_entered.py).
+UNFOLLOWED = STICKY.model_copy(
+    update={"tables": [USERS.model_copy(update={"key_verified": False})]}
+)
 ORDERED_ON = ColumnRef(table="dw.orders", column="ordered_on")
 
 
@@ -699,6 +707,44 @@ def _funnel_refusals() -> set[str]:
     }
 
 
+def _code_set_refusals() -> set[str]:
+    """Every refusal of a condition on a code set (정의 표 cond.code_set), made once."""
+    from test_plan_code_set import KNOWN, SET, USERS, _users
+
+    def asked(op="not in", code_set=SET.id, knowledge=KNOWN):
+        spec = _users(op)
+        condition = spec.filters[0].model_copy(update={"op": op, "code_set": code_set})
+        return _refusal(spec.model_copy(update={"filters": [condition]}), knowledge)
+
+    undated = USERS.model_copy(
+        update={
+            "temporal_partition_keys": [],
+            "latest_partition": {},
+            "columns": [
+                c.model_copy(update={"role": "code", "partition_key": False})
+                if c.name == "base_dt"
+                else c
+                for c in USERS.columns
+            ],
+        }
+    )
+    no_day = KNOWN.model_copy(
+        update={
+            "tables": [
+                undated if t.id == USERS.id else t.model_copy(update={"latest_partition": {}})
+                for t in KNOWN.tables
+            ]
+        }
+    )
+    elsewhere = KNOWN.model_copy(update={"code_sets": [SET.model_copy(update={"columns": []})]})
+    return {
+        asked(code_set="meta.code_bas#nothing"),
+        asked(op="="),
+        asked(knowledge=elsewhere),
+        _refusal(_users("in").model_copy(update={"period": None}), no_day),
+    }
+
+
 def _shape_refusals() -> set[str]:
     """Every refusal of the other figure shapes (first/last, bins), made once."""
 
@@ -1209,6 +1255,7 @@ def plan_refusals() -> set[str]:
         *_over_refusals(),
         *_funnel_refusals(),
         *_shape_refusals(),
+        *_code_set_refusals(),
         _refusal(
             spec(
                 measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")],
@@ -1243,6 +1290,15 @@ def plan_refusals() -> set[str]:
         ),
         # A join aligned by date whose days are not written alike (test_join_days.py).
         _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
+        # A value held on day after day, its reading unsaid, said of another value, or of
+        # values some of which are not sticky; entries where no entity is followed
+        # (test_plan_entered.py).
+        _refusal(sticky_spec(churned()), STICKY),
+        _refusal(sticky_spec(churned("holders", value="RETURN")), STICKY),
+        _refusal(sticky_spec(churned("entries", value=["CHURN", "ACTIVE"], op="in")), STICKY),
+        _refusal(sticky_spec(churned("entries")), UNFOLLOWED),
+        _refusal(metric_spec("dw.users.churned"), STICKY_METRICS),
+        _refusal(metric_spec("dw.users.users", "holders"), STICKY_METRICS),
     }
 
 
