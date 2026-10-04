@@ -60,6 +60,7 @@ from knoria_core.query.compiler.knowledge import (
     join_path,
     labelled,
     may_be_empty,
+    measure_tables,
     metric_by_id,
     metric_of,
     name_lookup,
@@ -414,12 +415,17 @@ class OneTable:
 
     def _along(self, table_id: str) -> frozenset[str]:
         """The columns of a table the question's time buckets group by, as asked or as
-        this part reads them."""
-        return frozenset(
-            d.column
-            for d in [*self.question.dimensions, *self.spec.dimensions]
-            if d.time_grain and d.table == table_id
-        )
+        this part reads them; an event table's partition keys too, when any bucket groups
+        its rows, or (a table the question's figures count) groups another figure table's
+        rows: a series of events is read in full (D4), its rows elsewhere as its own."""
+        buckets = [d for d in [*self.question.dimensions, *self.spec.dimensions] if d.time_grain]
+        along = frozenset(d.column for d in buckets if d.table == table_id)
+        figures = set(measure_tables(self.snapshot, self.question))
+        series = along or (table_id in figures and any(d.table in figures for d in buckets))
+        table = self.snapshot.table(table_id)
+        if series and table.role != "snapshot":
+            along |= frozenset(table.temporal_partition_keys)
+        return along
 
     # 2. breakdown ---------------------------------------------------------------------
 
