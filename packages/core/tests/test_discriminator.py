@@ -481,3 +481,25 @@ def test_the_containment_reads_the_days_once_with_the_rows_a_query_per_member_gi
     want = sorted((c, v, n, *(e[(c, v)][1] for e in each)) for (c, v), (n, _) in each[0].items())
     assert sorted(db.execute(sql).fetchall()) == want
     assert len(want) == 5 and any(row[3] and row[4] for row in want)  # shared entities read
+
+
+def test_a_value_two_tables_across_the_family_tell_is_held_once_as_the_stronger_says():
+    second = SALES.model_copy(update={"id": "dw.sales_x", "name": "sales_x"})
+    known = knowing().model_copy(update={"tables": [*knowing().tables, second]})
+
+    def within(cap: int):
+        def query(sql: str) -> QueryResult:
+            few = '"sales_x"' in sql  # the second tells the same games on fewer entities
+            n = 60 if few else 400
+            return answered(
+                lambda m: {(c, v): (n, n if f else 0) for (c, v), (_, f) in _own_game(m).items()},
+                5,
+            )
+
+        return query
+
+    measured, reads = measure_scope_values(known, within, 10**12)
+    assert [r.coded for r in reads] == ["dw.sales", "dw.sales_x"]
+    for table in measured.tables[:3]:
+        [value] = table.scope_values
+        assert (value.table, value.entities) == ("dw.sales", 400)
