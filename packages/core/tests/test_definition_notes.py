@@ -135,18 +135,17 @@ def test_every_catalog_marks_a_pair_measured_apart_and_which_is_the_project_s(mo
         }
         return found
 
-    open_pair = marks(paired())
-    assert open_pair["intent"] == {
-        "g.events.active": {"other_definition": "g.daily.active"},
-        "g.daily.active": {"other_definition": "g.events.active"},
-    }
-    assert {"other_definition": "active (daily)"} in open_pair["direct"]
-    assert {"other_definition": "active (g.daily)"} in open_pair["sparql"]
+    # Undecided: no mark (the answer names the other definition instead).
+    undecided = marks(paired())
+    assert all(not m for m in undecided["intent"].values())
+    assert all(not m for m in [*undecided["direct"], *undecided["sparql"]])
     decided = marks(paired(decided="g.events.active"))
     assert decided["intent"] == {
         "g.events.active": {"project_definition": True},
         "g.daily.active": {"project_definition_is": "g.events.active"},
     }
+    assert {"project_definition_is": "active (events)"} in decided["direct"]
+    assert {"project_definition_is": "active (g.events)"} in decided["sparql"]
     # Equal on every measured day: no mark anywhere.
     alike = marks(paired(agree=True))
     assert all(not m for m in alike["intent"].values())
