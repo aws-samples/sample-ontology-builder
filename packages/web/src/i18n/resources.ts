@@ -1,19 +1,3 @@
-import enCommon from './locales/en/common';
-import enConcepts from './locales/en/concepts';
-import enDocuments from './locales/en/documents';
-import enKnowledge from './locales/en/knowledge';
-import enNotes from './locales/en/notes';
-import enProject from './locales/en/project';
-import enProjects from './locales/en/projects';
-import enSources from './locales/en/sources';
-import jaCommon from './locales/ja/common';
-import jaConcepts from './locales/ja/concepts';
-import jaDocuments from './locales/ja/documents';
-import jaKnowledge from './locales/ja/knowledge';
-import jaNotes from './locales/ja/notes';
-import jaProject from './locales/ja/project';
-import jaProjects from './locales/ja/projects';
-import jaSources from './locales/ja/sources';
 import koCommon from './locales/ko/common';
 import koConcepts from './locales/ko/concepts';
 import koDocuments from './locales/ko/documents';
@@ -34,26 +18,28 @@ export const ko = {
   notes: koNotes,
 };
 
-export const resources = {
-  ko,
-  en: {
-    common: enCommon,
-    projects: enProjects,
-    project: enProject,
-    sources: enSources,
-    knowledge: enKnowledge,
-    concepts: enConcepts,
-    documents: enDocuments,
-    notes: enNotes,
-  },
-  ja: {
-    common: jaCommon,
-    projects: jaProjects,
-    project: jaProject,
-    sources: jaSources,
-    knowledge: jaKnowledge,
-    concepts: jaConcepts,
-    documents: jaDocuments,
-    notes: jaNotes,
-  },
-};
+/** Korean, always here (it is also what every other language's keys are typed by); the
+ * others are fetched when chosen (index.ts), not sent to every visitor. */
+export const resources = { ko };
+
+const loading = new Map<string, Promise<Record<string, unknown>>>();
+
+/** A language's namespaces, fetched once: one module each, in its own chunk. */
+export function load(language: 'en' | 'ja') {
+  let found = loading.get(language);
+  if (!found) {
+    found = fetchLanguage(language);
+    loading.set(language, found);
+  }
+  return found;
+}
+
+async function fetchLanguage(language: 'en' | 'ja') {
+  const namespaces = Object.keys(ko) as (keyof typeof ko)[];
+  const modules = await Promise.all(
+    namespaces.map((ns) =>
+      language === 'en' ? import(`./locales/en/${ns}.ts`) : import(`./locales/ja/${ns}.ts`),
+    ),
+  );
+  return Object.fromEntries(namespaces.map((ns, n) => [ns, modules[n].default]));
+}

@@ -6,7 +6,7 @@
 import i18n from 'i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 import { initReactI18next } from 'react-i18next';
-import { ko, resources } from './resources';
+import { ko, load, resources } from './resources';
 
 export const LANGUAGES = [
   { code: 'ko', label: '한국어' },
@@ -25,16 +25,34 @@ declare module 'i18next' {
   }
 }
 
-void i18n
+// The languages other than Korean, fetched when they are asked for (resources.ts).
+const fetched = {
+  type: 'backend' as const,
+  init() {},
+  read(language: string, namespace: string, done: (error: unknown, data?: unknown) => void) {
+    if (language !== 'en' && language !== 'ja') return done(null, {});
+    load(language).then(
+      (bundles) => done(null, bundles[namespace]),
+      (error: unknown) => done(error),
+    );
+  },
+};
+
+/** Settled when the language the screen opens in is here: the app is drawn after it. */
+export const ready = i18n
   .use(LanguageDetector)
+  .use(fetched)
   .use(initReactI18next)
   .init({
     resources,
+    partialBundledLanguages: true,
     supportedLngs: LANGUAGES.map((l) => l.code),
     // ko-KR, ja-JP, en-US: the language, not the region.
     nonExplicitSupportedLngs: true,
     load: 'languageOnly',
-    fallbackLng: 'en',
+    // Every language holds every key (typed by Korean's): nothing falls back, and Korean,
+    // already here, is what would.
+    fallbackLng: 'ko',
     ns: Object.keys(ko),
     defaultNS: 'common',
     detection: {

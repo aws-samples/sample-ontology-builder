@@ -155,12 +155,12 @@ export default function KnowledgeDiorama({
           {labels
             .filter((label) => label.kind === 'layer')
             .map((label) => (
-              <path key={label.key} data-leader={label.key} />
+              <path key={`${label.key}:${label.title}`} data-leader={label.key} />
             ))}
         </svg>
         {labels.map((label) => (
           <span
-            key={label.key}
+            key={`${label.key}:${label.title}`}
             className={`diorama-label diorama-label-${label.kind}`}
             data-anchor={label.key}
           >
