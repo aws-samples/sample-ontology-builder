@@ -240,6 +240,20 @@ class RowIdentityRemove(BaseModel):
     column: str
 
 
+class DefinitionDecide(BaseModel):
+    """Which of two definitions of one figure (DefinitionPair) is the project's: a
+    person's decision, the measured days beside it; never a rule (definitions.py)."""
+
+    kind: Literal["definition.decide"] = "definition.decide"
+    metrics: tuple[str, str] = Field(description="the pair's two metric ids, as it holds them")
+    metric: str = Field(description="the one the project means")
+
+
+class DefinitionUndecide(BaseModel):
+    kind: Literal["definition.undecide"] = "definition.undecide"
+    metrics: tuple[str, str]
+
+
 class CodeSetDetach(BaseModel):
     kind: Literal["code_set.detach"] = "code_set.detach"
     code_set: str
@@ -271,7 +285,9 @@ Change = Annotated[
     | CodeSetAttach
     | CodeSetDetach
     | RowIdentityAdd
-    | RowIdentityRemove,
+    | RowIdentityRemove
+    | DefinitionDecide
+    | DefinitionUndecide,
     Field(discriminator="kind"),
 ]
 
@@ -621,6 +637,17 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 )
                 kept.append(said)
             return _with_table(snapshot, table.model_copy(update={"row_identities": kept}))
+        case DefinitionDecide() | DefinitionUndecide():
+            pairs = list(snapshot.definition_pairs)
+            at = next((i for i, p in enumerate(pairs) if p.metrics == tuple(change.metrics)), None)
+            if at is None:
+                named = ", ".join(change.metrics)
+                raise EditError(f"{named}: 같은 수치의 두 정의로 잰 짝이 없습니다")
+            decided = change.metric if isinstance(change, DefinitionDecide) else None
+            if decided is not None and decided not in change.metrics:
+                raise EditError(f"{decided}: 이 짝의 지표가 아닙니다")
+            pairs[at] = pairs[at].model_copy(update={"decided": decided})
+            return snapshot.model_copy(update={"definition_pairs": pairs})
         case CodeSetAttach() | CodeSetDetach():
             code_set = next((c for c in snapshot.code_sets if c.id == change.code_set), None)
             if code_set is None:
@@ -756,6 +783,8 @@ _REPLAYED = {
     "code_set.detach",
     "row_identity.add",
     "row_identity.remove",
+    "definition.decide",
+    "definition.undecide",
 }
 
 

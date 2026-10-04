@@ -23,7 +23,7 @@ from knoria_core.query import subjects
 from knoria_core.query.compiler.result import AmbiguousPath, CompileError
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
-from knoria_core.query.subjects import Tie, Untied, _same_subject
+from knoria_core.query.subjects import Tie, Untied, same_subject
 from knoria_core.sqltree import column as col
 
 # The fields of a spec that name a table (database.table), by the model that holds them;
@@ -396,7 +396,7 @@ def tie_hint(snapshot: KnowledgeSnapshot, other_id: str) -> str:
     for table in snapshot.tables:
         if table.id == other_id or table.source_id != other.source_id:
             continue
-        same = sorted(mine for mine, _ in _same_subject(snapshot, table.id, other_id))
+        same = sorted(mine for mine, _ in same_subject(snapshot, table.id, other_id))
         joined = any(
             {j.child_table, j.parent_table} == {table.id, other_id} for j in snapshot.joins
         )

@@ -139,7 +139,9 @@ export function KnowledgePanel({
   const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
   const pending = changes.filter((c) => c.status === 'pending').length;
   // Counted as the knowledge graph counts them, so the numbers agree where both show.
-  const proposals = snapshot ? proposalsOf(snapshot.tables, snapshot.metrics).length : 0;
+  const proposals = snapshot
+    ? proposalsOf(snapshot.tables, snapshot.metrics, snapshot.definition_pairs).length
+    : 0;
   const doubted =
     snapshot && graph
       ? conceptsToReview({

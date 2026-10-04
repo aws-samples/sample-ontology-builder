@@ -425,6 +425,31 @@ class MetricKnowledge(Persisted):
     declined: list[MetricComputation] = []
 
 
+class DefinitionDay(Persisted):
+    """One measured day of a definition pair: each metric's value that day, in the pair's
+    order (None: no value that day)."""
+
+    day: str
+    values: tuple[float | None, float | None]
+
+
+class DefinitionPair(Persisted):
+    """Two valid metrics that count one entity on different tables, with no filter: two
+    definitions of one figure, or one figure written twice. Found from the structure only
+    (knowledge/definitions.py), measured per day over the newest days; which is the
+    project's definition is a person's decision (definition.decide), never a rule.
+
+    `agree`: equal on every measured day (None: not measured); `smaller`: the metric whose
+    value is below the other's on some measured day and above it on none, if one is (a
+    smaller count, not a subset: containment is not measured)."""
+
+    metrics: tuple[str, str]
+    days: list[DefinitionDay] = []
+    agree: bool | None = None
+    smaller: str | None = None
+    decided: str | None = None
+
+
 class TermRef(Persisted):
     """What a term points at: a table, a column of it, and optionally some of its values."""
 
@@ -481,6 +506,8 @@ class KnowledgeSnapshot(Persisted):
     concept_relations: list[ConceptRelation] = []
     relation_types: list[RelationType] = []
     metrics: list[MetricKnowledge]
+    # Valid metrics counting one entity on two tables, measured per day (definitions.py).
+    definition_pairs: list[DefinitionPair] = []
     terms: list[TermKnowledge] = []
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.

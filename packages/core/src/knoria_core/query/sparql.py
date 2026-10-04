@@ -31,6 +31,7 @@ from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.counted import counted_entity
+from knoria_core.knowledge.definitions import catalog_marks
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
@@ -247,6 +248,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         )
     # What a metric counts in time, beside those whose label names several things.
     counts = catalog_counts(snapshot)
+    defined = catalog_marks(snapshot, lambda m: f"{m.label} ({m.table})")
     metrics = [
         {
             "label": m.label,
@@ -256,6 +258,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
             **({"counts": counts[m.id]} if m.id in counts else {}),
+            **defined.get(m.id, {}),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered

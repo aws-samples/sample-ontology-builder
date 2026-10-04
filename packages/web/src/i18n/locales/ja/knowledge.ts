@@ -9,6 +9,8 @@ export default {
     none: 'なし',
     exclusionCleared: '{{table}}: {{column}} の除外ルールを解除',
     exclusionSet: '{{table}}: {{column}} = {{value}} の行をすべての集計から除外',
+    definitionDecided: 'このプロジェクトの定義: {{metric}} ({{table}})',
+    definitionUndecided: '{{metrics}}: どちらの定義かを未決定に戻す',
     exclusionRejected: '{{table}}: {{column}} の除外提案を却下',
     exclusionScope: '{{scope}}',
     noValueSet: '値なし表示 → "{{value}}"',
@@ -193,6 +195,13 @@ export default {
     noProposals: '確認する提案はありません。',
     proposalsNote:
       '再分析が、すでに使われている定義と異なる見方をした箇所です。今の定義はそのまま使われ、提案は受け入れたときにだけ変わります。次の再分析では提案が新しく作られます。',
+    definitionPair: '同じ数値の二つの定義',
+    definitionWhy:
+      '同じ名前の二つの指標が同じ対象を別々に数えています。直近 {{days}} 日を測ると {{apart}} 日で値が異なりました。どちらがこのプロジェクトの定義か決めてください。決めるまでは、回答ごとに別の定義があると伝えます。',
+    definitionDay: '日付',
+    definitionSummary: '測った {{days}} 日のうち {{apart}} 日で異なる',
+    definitionSmaller: '{{metric}} の方が、異なる日はいつも小さい数',
+    definitionPick: '{{metric}} ({{table}}) に決める',
     metricDefinition: '指標の定義 · {{table}}',
     acceptProposal: '提案どおりに変更',
     keepDefinition: '今の定義を維持',
