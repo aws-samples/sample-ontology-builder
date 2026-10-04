@@ -632,6 +632,14 @@ STICKY = """- Only for a condition or measure on a column that shows `dynamics`;
   it takes no reading."""
 
 
+def shows_dynamics(snapshot: KnowledgeSnapshot) -> bool:
+    """Whether any column of the knowledge shows `dynamics` (dynamics_shown): the paths
+    send their lifecycle rule (STICKY) only then. A rule about what no column shows is
+    one more thing for the model to read wrongly (7 lifecycle cases on v30, which has no
+    dynamics measured, asked a reading of a column that has none)."""
+    return any(dynamics_shown(c) for t in snapshot.tables for c in t.columns)
+
+
 def dynamics_shown(column: ColumnKnowledge) -> dict[str, str]:
     """A lifecycle column's values' dynamics as the catalogs show them: sticky and
     transition only (mixed or unknown say nothing a question can be read by); an
