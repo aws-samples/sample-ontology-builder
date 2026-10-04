@@ -191,19 +191,22 @@ def measure_definition_pairs(
 def catalog_marks(
     snapshot: KnowledgeSnapshot, name: Callable[[MetricKnowledge], str]
 ) -> dict[str, dict[str, object]]:
-    """What a catalog says beside each metric of a pair measured apart, by metric id, the
-    other one called by `name` (its id, or its label and table where the catalog shows no
-    ids): undecided, the other definition of the same figure; decided, which is the
-    project's. A pair equal on every measured day, or not measured, is no mark."""
+    """What a catalog says beside each metric of a pair measured apart and decided, by
+    metric id, the other one called by `name` (its id, or its label and table where the
+    catalog shows no ids): which is the project's. Undecided, a catalog says nothing: the
+    model picks as the question reads and the answer names the other (definition_notes);
+    marked undecided, the SPARQL writer tried what it otherwise refused and wrote what
+    does not parse (0 -> 3 of 12 at N=3 on csv). A pair equal on every measured day, or not
+    measured, is no mark."""
     metrics = {m.id: m for m in snapshot.metrics}
     marks: dict[str, dict[str, object]] = {}
     for pair in snapshot.definition_pairs:
-        if pair.agree is not False or not all(i in metrics for i in pair.metrics):
+        if pair.agree is not False or pair.decided is None:
+            continue
+        if not all(i in metrics for i in pair.metrics):
             continue
         for mine, other in (pair.metrics, pair.metrics[::-1]):
-            if pair.decided is None:
-                marks[mine] = {"other_definition": name(metrics[other])}
-            elif pair.decided == mine:
+            if pair.decided == mine:
                 marks[mine] = {"project_definition": True}
             else:
                 marks[mine] = {"project_definition_is": name(metrics[other])}
