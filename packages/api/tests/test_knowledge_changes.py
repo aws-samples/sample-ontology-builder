@@ -416,3 +416,30 @@ def test_the_sets_waiting_for_review_are_read_alone_and_the_history_by_pages(
     assert client.get(f"{base}?limit=0", headers=as_user("alice")).status_code == 422
     assert client.get(f"{base}?limit=201", headers=as_user("alice")).status_code == 422
     assert client.get(f"{base}?status=applied", headers=as_user("alice")).status_code == 422
+
+
+def test_whom_a_rule_is_about_is_set_by_an_edit_and_outlives_a_reanalysis(
+    client, project_id, as_user
+):
+    """A project whose mark is of its rows alone says so once (exclusion.set scope "row"):
+    the rule stops reaching the rows referring to them (test_exclusion_scope_row), and a
+    new analysis does not put it back."""
+    rule = {"kind": "exclusion.set", "table": "game_dw.sales_txn", "column": "guid",
+            "value": "x", "scope": "row"}  # fmt: skip
+    response = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [rule], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 201
+
+    def guid():
+        sales = table(active(client, project_id, as_user), "sales_txn")
+        return next(c for c in sales["columns"] if c["name"] == "guid")
+
+    assert (guid()["excludes_rows_when"], guid()["exclusion_scope"]) == ("x", "row")
+    [source] = client.get(f"/projects/{project_id}/sources", headers=as_user("alice")).json()[
+        "sources"
+    ]
+    client.post(f"/projects/{project_id}/sources/{source['id']}/analyses", headers=as_user("alice"))
+    assert (guid()["excludes_rows_when"], guid()["exclusion_scope"]) == ("x", "row")

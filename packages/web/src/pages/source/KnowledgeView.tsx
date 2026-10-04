@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { History, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, History, Map as MapIcon, Search, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import i18n, { locale } from '../../i18n';
@@ -33,6 +33,9 @@ import {
   type AnswerTrace,
 } from './knowledge-search';
 import { keys } from '../../lib/query-keys';
+
+// three.js comes only with the model, when it is asked for.
+const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
 
 export function useKnowledge(projectId: string) {
   return useQuery({
@@ -118,6 +121,8 @@ export function KnowledgeView({
   const [at, setAt] = useState<number | null>(initialVersion ?? null);
   const [told, setTold] = useState(initialVersion !== undefined);
   const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
+  // The overview as a model to turn over, beside the map (knowledge-diorama.ts).
+  const [model, setModel] = useState(false);
   const versions = useQuery({
     queryKey: keys.knowledge.versions(projectId),
     queryFn: () => knowledgeApi.versions(projectId),
@@ -291,6 +296,15 @@ export function KnowledgeView({
           />
           {found && <small>{t('view.found', { count: foundCount(found) })}</small>}
         </label>
+        <button
+          type="button"
+          className="knowledge-version-changes"
+          aria-pressed={model}
+          onClick={() => setModel((on) => !on)}
+        >
+          {model ? <MapIcon size={14} aria-hidden="true" /> : <Box size={14} aria-hidden="true" />}
+          {model ? t('diorama.hide') : t('diorama.show')}
+        </button>
         <label className="knowledge-version">
           <span className="visually-hidden">{t('view.versionPick')}</span>
           <select
@@ -418,6 +432,20 @@ export function KnowledgeView({
               onOverview={overview}
               onBackground={clear}
             />
+          ) : model ? (
+            <Suspense fallback={<p className="page-status">{t('view.loading')}</p>}>
+              <KnowledgeDiorama
+                tables={scope.tables}
+                joins={scope.joins}
+                metrics={scope.metrics}
+                concepts={scope.snapshot.concepts ?? []}
+                waiting={{
+                  concepts: listCount('reviews', scope),
+                  proposals: listCount('proposals', scope),
+                }}
+                onTable={(id) => focusOn({ kind: 'table', id })}
+              />
+            </Suspense>
           ) : mode === 'graph' ? (
             <ConceptMap
               graph={scope.concepts}
