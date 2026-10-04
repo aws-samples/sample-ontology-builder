@@ -120,3 +120,22 @@ def test_the_answer_path_asks_for_the_kind_then_finds_its_days_in_code():
     asked_again = json.dumps(model.calls[1]["messages"], ensure_ascii=False)
     assert "period_relative" in asked_again
     assert "2026-07-20" in ran[-1] or "20260720" in ran[-1]
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        RelativePeriod(relative="named", month=2, day=30),
+        RelativePeriod(relative="last_n_days"),
+    ],
+)
+def test_phase_1_refuses_a_relative_period_it_was_given_as_the_period_coded(relative):
+    """4f, refusal-codes (2026-10-03): the plan's coverage specs (period.no_such_day,
+    period.relative_fields) hold a RelativePeriod as their period; phase 1 read its start
+    and raised AttributeError. No live path gives it one (QuerySpec's period is days); it
+    refuses one, coded, as it refuses period_relative unresolved."""
+    from knoria_core.query.spec import PlanSpec
+
+    spec = PlanSpec(**by_country().model_dump(exclude={"period"}), period=relative)
+    with pytest.raises(CompileError, match=r"^\[period\.relative_unresolved\]"):
+        compile_spec(SNAPSHOT, spec)

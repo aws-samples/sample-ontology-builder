@@ -122,6 +122,14 @@ class Covered:
                     self.notes.append(
                         note("empty.snapshot", table=table_label(self.snapshot, table_id))
                     )
+                if self.period is not None:
+                    # The periods past its newest day (or before its first) are the data's
+                    # cover, said as such: no snapshot was missed there.
+                    for said in outside(
+                        self.snapshot, table_id, self.before or self.period.start, self.period.end
+                    ):
+                        if said not in self.notes:
+                            self.notes.append(said)
             return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
         if self.period is None:
             # D6: a period before the table's first day is not covered, a period asked or

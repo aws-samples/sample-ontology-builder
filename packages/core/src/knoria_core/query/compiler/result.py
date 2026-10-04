@@ -7,14 +7,11 @@ from typing import Any
 from knoria_core.knowledge.sql import LiteralError, ManyValuesError, NoValueError
 from knoria_core.query import refusals
 from knoria_core.query.notes import Note, compared_unknown, note
+from knoria_core.query.snapshot_taken import Taken, said_of, taken_columns
 
 # The columns after an answer's own when it reads periods back (post.py): the first three
 # groups those periods alone hold, by name, and how many they are.
 LOOKBACK_ONLY = ["lb0", "lb1", "lb2", "lbn"]
-# After those, when a snapshot is read along its days over a calendar: how many of the
-# calendar's periods each was taken in (sd0..), how many periods there are, the first and
-# the last.
-PERIODS_READ = ["sdn", "sdf", "sdl"]
 # Last, when groups are compared: how many groups had a compared figure of no value known,
 # compared with nothing (ruled 2026-10-03).
 COMPARED_UNKNOWN = "cmpu"
@@ -45,16 +42,6 @@ def refused_value(error: LiteralError) -> CompileError:
     if isinstance(error, ManyValuesError):
         return CompileError("filter.literal_many", said=str(error))
     return CompileError("filter.literal_type", said=str(error))
-
-
-@dataclass
-class Taken:
-    """A snapshot read along its days over a calendar (post.py), and the moving averages of
-    it: (their column among the answer's own, label, periods)."""
-
-    table: str
-    grain: str
-    averages: list[tuple[int, str, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -94,7 +81,7 @@ class Compiled:
     # (LOOKBACK_ONLY after the answer's columns).
     lookback_only: str = ""
     # The snapshots read along their days over a calendar, how many periods each was taken
-    # in carried after the answer's columns (sd0.., PERIODS_READ).
+    # in carried after the answer's columns (snapshot_taken.taken_columns).
     taken: list[Taken] = field(default_factory=list)
     # The dates picked among other tables' rows the query reads, each with its check.
     points: list[Point] = field(default_factory=list)
@@ -114,10 +101,9 @@ def distinct_points(points: Iterable[Point]) -> list[Point]:
 
 def carried(compiled: Compiled) -> list[str]:
     """The columns after the answer's own, which say something beside it."""
-    taken = [f"sd{j}" for j in range(len(compiled.taken))]
     return [
         *(LOOKBACK_ONLY if compiled.lookback_only else []),
-        *([*taken, *PERIODS_READ] if taken else []),
+        *taken_columns(len(compiled.taken)),
         *([COMPARED_UNKNOWN] if compiled.compared else []),
     ]
 
@@ -140,34 +126,7 @@ def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[
         if count and named:
             code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
             said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
-    for j, taken in enumerate(compiled.taken):
-        said += _not_taken(taken, own, side, f"sd{j}")
+    said += said_of(compiled.taken, own, side)
     if compiled.compared:
         said += compared_unknown(compiled.compared, side[COMPARED_UNKNOWN])
     return own, said
-
-
-def _not_taken(taken: Taken, own: list[list], side: dict, column: str) -> list[Note]:
-    """What a snapshot's periods without one leave empty: every moving average of it that
-    has no window of periods all taken, else that its periods without one are empty."""
-    total, days = int(float(side["sdn"] or 0)), int(float(side[column] or 0))
-    if days >= total:
-        return []
-    read = {
-        "table": taken.table,
-        "start": str(side["sdf"])[:10],
-        "end": str(side["sdl"])[:10],
-        "all": note(f"periods.{taken.grain}", n=total),
-        "taken": note(f"periods.{taken.grain}", n=days),
-    }
-    empty = [
-        note(
-            "empty.snapshot_average",
-            measure=label,
-            window=note(f"periods.{taken.grain}", n=periods),
-            **read,
-        )
-        for at, label, periods in taken.averages
-        if all(row[at] is None for row in own)
-    ]
-    return empty or [note("empty.snapshot_days", **read)]

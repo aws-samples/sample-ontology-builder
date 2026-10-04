@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from typing import Any
 
+from knoria_core.knowledge.labels import table_label
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.query.alike_tables import alike_tables
@@ -34,12 +35,13 @@ from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
 from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY, lower
-from knoria_core.query.plan.nodes import Filter, Part, Plan, Sort, TimeSpine, walk
+from knoria_core.query.plan.nodes import Filter, Part, Plan, Project, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
+from knoria_core.query.snapshot_taken import Taken, said_of
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.sticky import readings_said
 from knoria_core.sqltree import render
@@ -84,6 +86,9 @@ class PlanCompiled:
     compared: tuple[str, ...] = ()
     lookback_only: str = ""
     basis: tuple[Note, ...] = ()
+    # The snapshots read along their days over the calendar: how many buckets each was
+    # taken in is carried after the answer's columns (snapshot_taken).
+    taken: tuple[Taken, ...] = ()
     plan: Plan | None = field(default=None, compare=False, repr=False)
     bound: BoundSpec | None = field(default=None, compare=False, repr=False)
 
@@ -218,9 +223,35 @@ def compile_plan(
             if spine and spine.read_back and set(LOOKBACK_ONLY) <= set(shown.carried)
             else ""
         ),
+        taken=_taken(snapshot, bound, shown, spine),
         plan=plan,
         bound=bound,
     )
+
+
+def _taken(
+    snapshot: KnowledgeSnapshot, bound: BoundSpec, shown: Project, spine: TimeSpine | None
+) -> tuple[Taken, ...]:
+    """Each snapshot the calendar reads along its days, and the moving averages of it: their
+    column among the answer's own, label and periods (phase 1's post.py, the same)."""
+    if spine is None:
+        return ()
+    at = {o.name: i for i, o in enumerate(shown.outputs)}
+    measures = {m.index: m for m in bound.measures}
+    found = []
+    for table in spine.taken:
+        averages = tuple(
+            (at[f"m{d.index}"], d.label, d.periods or 1)
+            for d in bound.derived
+            if d.op == "moving_average"
+            and f"m{d.index}" in at
+            and d.of in measures
+            and measures[d.of].table.id == table.id
+        )
+        found.append(
+            Taken(table=table_label(snapshot, table.id), grain=spine.grain, averages=averages)
+        )
+    return tuple(found)
 
 
 def _filters(plan: Part) -> list[Filter]:
@@ -245,6 +276,8 @@ def answer_rows(
         if count and named:
             code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
             said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
+    if side is not None:
+        said += said_of(compiled.taken, own, side)
     if compiled.compared:
         unknown = side[COMPARED_UNKNOWN] if side is not None else None
         said += compared_unknown(list(compiled.compared), unknown)

@@ -43,15 +43,20 @@ from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import (
     COMPARED_UNKNOWN,
     LOOKBACK_ONLY,
-    PERIODS_READ,
     Compiled,
     CompileError,
-    Taken,
     distinct_points,
 )
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.readding import readds_snapshot_days
+from knoria_core.query.snapshot_taken import (
+    Taken,
+    held_days,
+    taken_columns,
+    taken_counts,
+    taken_flag,
+)
 from knoria_core.query.spec import Derived, Dimension, Measure, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
@@ -737,8 +742,13 @@ def post_query(
     taken: list[Taken] = []
     if covered is not None and grain is not None:
         for j, (table_id, alias) in enumerate(covered.taken.items()):
-            missing = exp.Is(this=col(alias, "d"), expression=exp.Null())
-            was = exp.Case(ifs=[exp.If(this=missing, true=number(0))], default=number(1))
+            since, until = held_days(snapshot.table(table_id))
+            was = taken_flag(
+                col(periods, "d"),
+                col(alias, "d"),
+                grain_start(since, grain, 0) if since else None,
+                grain_start(until, grain, 0) if until else None,
+            )
             level1.append(aliased(was, f"tk{j}"))
             averages = [
                 (len(dims) + i, m.label, m.derive.periods or 1)
@@ -748,11 +758,11 @@ def post_query(
                 and _counted_on(snapshot, measures[m.derive.of]) == table_id
             ]
             label = table_label(snapshot, table_id)
-            taken.append(Taken(table=label, grain=grain, averages=averages))
+            taken.append(Taken(table=label, grain=grain, averages=tuple(averages)))
         # A part's own note of a snapshot's days is said from the rows instead.
         labels = {t.table for t in taken}
         notes = [n for n in notes if n.code != "empty.snapshot" or n.params["table"] not in labels]
-    days = [*(f"sd{j}" for j in range(len(taken))), *PERIODS_READ] if taken else []
+    days = list(taken_columns(len(taken)))
     if covered is not None:
         source = covered.join(source)
         notes.extend(n for n in covered.notes if n not in notes)
@@ -794,15 +804,12 @@ def post_query(
         # Over every period read, before the rows are cut to the question's.
         whole = {"partition_by": [col(None, f"d{i}") for i in range(count) if i != time_at]}
         read_at = col(None, f"d{time_at}")
-        level2 += [
-            *(
-                aliased(windowed(fragment("sum(:a)", a=col(None, f"tk{j}")), **whole), f"sd{j}")
-                for j in range(len(taken))
-            ),
-            aliased(windowed(fragment("count(*)"), **whole), "sdn"),
-            aliased(windowed(fragment("min(:a)", a=read_at), **whole), "sdf"),
-            aliased(windowed(fragment("max(:a)", a=read_at.copy()), **whole), "sdl"),
+        tallies = [
+            windowed(c, **whole)
+            for j in range(len(taken))
+            for c in taken_counts(col(None, f"tk{j}"), read_at)
         ]
+        level2 += [aliased(c, n) for c, n in zip(tallies, taken_columns(len(taken)), strict=True)]
     level3: list[exp.Expression] = [col(None, d) for d in dims]
     for index, m in enumerate(measures):
         d = m.derive
