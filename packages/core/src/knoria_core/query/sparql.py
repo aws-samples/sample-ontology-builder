@@ -42,6 +42,7 @@ from knoria_core.knowledge.semantics import (
     STICKY,
     catalog_counts,
     dynamics_shown,
+    shows_dynamics,
 )
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
@@ -60,7 +61,7 @@ COUNTED = """- A count of rows counts the table's rows. A count of something its
   order written as several lines counts orders by its order id) is COUNT(DISTINCT that
   id), as the metric counting it does: never the rows."""
 
-SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
+SYSTEM_ALL = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
 
 You get a vocabulary: for each table its class IRI, its columns as property IRIs (with
@@ -117,6 +118,22 @@ Rules:
   never count or aggregate them.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
+# The path's lifecycle rule: STICKY and how this path writes entries.
+LIFECYCLE = (
+    STICKY
+    + """
+  On such a column, entries are the rows holding it whose entity has no row of the day
+  before holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
+"""
+)
+# The prompt of a project whose knowledge shows no `dynamics`: without the lifecycle rule.
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1)
+
+
+def system_for(snapshot: KnowledgeSnapshot) -> str:
+    """The rules the writer is sent for this knowledge: the lifecycle rule only where a
+    column shows `dynamics`."""
+    return SYSTEM_ALL if shows_dynamics(snapshot) else SYSTEM
 
 
 class SparqlAnswer(BaseModel):
@@ -314,7 +331,7 @@ def fitted_vocabulary(snapshot: KnowledgeSnapshot) -> Fitted:
         "sparql",
         snapshot,
         lambda shown, taken: "VOCABULARY " + json.dumps(vocabulary(shown), ensure_ascii=False),
-        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
@@ -373,7 +390,7 @@ def to_sparql(
     tokens: dict[str, int] = {}
     said = ""
     for _ in range(2):
-        written, used, cut = _write(shown, client, model_id, messages)
+        written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
             return SparqlAnswer(
@@ -432,7 +449,11 @@ def to_sparql(
 
 
 def _write(
-    fitted: Fitted, client: Any, model_id: str, messages: list[dict[str, Any]]
+    fitted: Fitted,
+    system: str,
+    client: Any,
+    model_id: str,
+    messages: list[dict[str, Any]],
 ) -> tuple[SparqlAnswer, dict[str, int], bool]:
     """The model's answer, its tokens, and whether it was cut off at the output limit."""
     response = converse_within(
@@ -440,7 +461,7 @@ def _write(
         "sparql",
         modelId=model_id,
         system=[
-            {"text": SYSTEM},
+            {"text": system},
             BLOCK,
             *fitted.blocks(),
         ],
