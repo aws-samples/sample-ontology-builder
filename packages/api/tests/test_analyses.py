@@ -269,6 +269,42 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
     ]
 
 
+def test_definition_pairs_are_measured_within_what_the_row_identities_left(
+    client, source, as_user, monkeypatch, source_queries
+):
+    from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.definitions import PairRead
+    from knoria_core.knowledge.row_identity import RowIdentityRead
+
+    def identified(snapshot, profiles, query_within, budget):
+        return snapshot, [RowIdentityRead(table="dw.t", scanned_bytes=30, outcome="measured")]
+
+    caps = []
+
+    def paired(snapshot, query_within, budget):
+        caps.append(budget)
+        source_queries.result = QueryResult([], [], 7)
+        query_within(budget)("SELECT 3")
+        source_queries.result = QueryResult([], [], 0)
+        read = PairRead(metrics=("dw.a.n", "dw.b.n"), scanned_bytes=7, outcome="measured")
+        return snapshot, [read]
+
+    monkeypatch.setattr(analysis, "measure_row_identities", identified)
+    monkeypatch.setattr(analysis, "measure_definition_pairs", paired)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    scanned = sum(s["scanned_bytes"] or 0 for s in [*latest["semantics"], *latest["scopes"]])
+    probed = sum(s.get("probe_bytes") or 0 for s in latest["semantics"])
+    left = latest["semantics_budget_bytes"] - scanned - probed - 30
+    assert caps == [left]
+    assert source_queries.limits[source_queries.sql.index("SELECT 3")] == left
+    assert latest["definition_pairs"] == [
+        {"metrics": ["dw.a.n", "dw.b.n"], "scanned_bytes": 7, "outcome": "measured", "reason": ""}
+    ]
+
+
 def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
     client, source, as_user, monkeypatch
 ):
