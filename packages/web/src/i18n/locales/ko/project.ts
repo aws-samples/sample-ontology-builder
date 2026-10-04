@@ -25,20 +25,22 @@ export default {
     // What the question is doing now, as the answer reports it.
     rail: {
       interpret: '해석',
+      retry: '다시 해석',
       query: '조회',
       review: '검토',
       path: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'SQL' },
       label: '답을 만드는 단계',
     },
     step: {
-      interpret: '질문을 해석하는 중',
-      interpretSlow: '질문에 맞는 테이블과 지표를 고르는 중',
       retry: '해석을 고쳐 다시 읽는 중',
       query: '데이터를 조회하는 중',
       querySlow: '읽을 데이터가 많아 조회가 길어지는 중',
       review: '결과가 질문에 맞는지 확인하는 중',
     },
     relearning: '지식에 더하고 다시 답하는 중',
+    // Before the path is known: a greeting as well as a data question.
+    reading: '질문을 읽는 중',
+    readingSlow: '아직 질문을 읽는 중',
     discuss: 'Knoria AI',
     askAgain: '다시 묻기',
     learnedTerm: '배운 용어',

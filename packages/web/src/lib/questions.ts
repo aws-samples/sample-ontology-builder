@@ -133,6 +133,8 @@ export type Question = {
   /** While it runs: the path now trying, and its step (empty while a later path runs). */
   stage?: Engine | '';
   step?: Step | '';
+  /** While it runs: the paths tried before the one now trying, that did not answer. */
+  tried?: Engine[];
   answer: Answer | null;
   error: string;
   term_answer: {
