@@ -221,7 +221,7 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
-    cap = latest["budget_bytes"] // 4
+    cap = latest["budget_bytes"] // 2
     # The movement queries have half of it; the other half is reserved for what follows.
     assert caps == [cap // 2] and latest["semantics_budget_bytes"] == cap
     assert source_queries.limits[source_queries.sql.index("SELECT 1")] == cap // 2
@@ -261,7 +261,9 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
     base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
-    left = latest["semantics_budget_bytes"] - 40
+    share = latest["semantics_budget_bytes"]
+    # What the movements left (40 of theirs), less the part held for the pairs.
+    left = share - 40 - int((share - share // 2) * analysis.PAIRS_SHARE)
     assert caps == [left]
     assert source_queries.limits[source_queries.sql.index("SELECT 2")] == left
     assert latest["scanned_by_stage"]["semantics"] == 5
@@ -354,8 +356,48 @@ def test_movement_queries_that_spend_all_of_theirs_leave_the_stages_after_their_
     latest = analyses(client, source, as_user).json()["analyses"][0]
     share = latest["semantics_budget_bytes"]
     assert caps["movements"] == share // 2
-    assert caps["scopes"] == share - share // 2  # the reserve, whole
+    reserve = share - share // 2
+    # The reserve, less the part held for the pairs (no row identity read here).
+    assert caps["scopes"] == reserve - int(reserve * analysis.PAIRS_SHARE)
     assert source_queries.limits[source_queries.sql.index("SELECT 4")] == caps["scopes"]
+
+
+def test_the_row_identities_are_read_before_the_scope_values_that_would_take_the_reserve(
+    client, source, as_user, monkeypatch, source_queries
+):
+    """Cheapest first (2026-10-04: the scope values took the whole reserve and no row
+    identity was read): the row identities, one partition a table, read the whole of what
+    the movements left; the scope values read after them, never before."""
+    from knoria_api import analysis
+    from knoria_core.knowledge.discriminator import ScopeRead
+    from knoria_core.knowledge.row_identity import RowIdentityRead
+
+    order, caps = [], {}
+
+    def identified(snapshot, profiles, query_within, budget):
+        order.append("identities")
+        caps["identities"] = budget
+        return snapshot, [RowIdentityRead(table="dw.t", scanned_bytes=2, outcome="measured")]
+
+    def greedy(snapshot, query_within, budget):
+        order.append("scopes")
+        caps["scopes"] = budget
+        return snapshot, [
+            ScopeRead(member="dw.a", coded="dw.c", scanned_bytes=budget, outcome="measured")
+        ]
+
+    monkeypatch.setattr(analysis, "measure_row_identities", identified)
+    monkeypatch.setattr(analysis, "measure_scope_values", greedy)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    share = latest["semantics_budget_bytes"]
+    moved = sum(
+        (m["scanned_bytes"] or 0) + (m.get("probe_bytes") or 0) for m in latest["semantics"]
+    )
+    assert order == ["identities", "scopes"]
+    assert caps["identities"] == share - moved
+    assert latest["row_identities"][0]["outcome"] == "measured"
 
 
 def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
