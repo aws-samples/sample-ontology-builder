@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions, showcaseSnapshot } from './showcase';
 
 // The user's four notes on the live site (2026-10-04), over the made-up shop: the
@@ -47,6 +47,20 @@ test.beforeEach(async ({ page, request }) => {
 test.afterEach(async ({ request }) => {
   await request.delete(`/api/projects/${id}`, { data: { confirm: NAME } });
 });
+
+// The labels the diorama shows that fall under its caption card: none, when framed right.
+async function underCaption(dialog: Locator) {
+  return dialog.locator('.diorama-answer').evaluate((root) => {
+    const c = root.querySelector('.diorama-caption')!.getBoundingClientRect();
+    return [...root.querySelectorAll<HTMLElement>('[data-anchor]')]
+      .filter((el) => getComputedStyle(el).opacity !== '0')
+      .filter((el) => {
+        const b = el.getBoundingClientRect();
+        return b.left < c.right && c.left < b.right && b.top < c.bottom && c.top < b.bottom;
+      })
+      .map((el) => el.dataset.anchor);
+  });
+}
 
 async function tableDetail(page: Page, name: string) {
   await page.goto(`/projects/${id}?open=databases&source=s1`);
@@ -166,13 +180,19 @@ test("an answer's model fits its frame and is centred, a tall table too", async 
   const tower = (await dialog.locator('[data-anchor="tower:shop.orders"]').boundingBox())!;
   expect(tower.y).toBeGreaterThan(tabs.y + tabs.height);
   expect(tower.y + tower.height).toBeLessThan(frame.y + frame.height);
+  expect(await underCaption(dialog)).toEqual([]);
   await steps.getByRole('button', { name: /거르기/ }).click();
   await page.waitForTimeout(3200);
   if (shots) await dialog.screenshot({ path: `${shots}/4-filter.png` });
-  // The whole step centred: from the first table's name to the last sieve's, across.
+  // Nothing under the caption, and the whole step centred in what the caption leaves: from
+  // the first table's name to the last sieve's, across.
+  expect(await underCaption(dialog)).toEqual([]);
+  const caption = (await dialog.locator('.diorama-caption').boundingBox())!;
   const left = (await dialog.locator('[data-anchor="tower:shop.orders"]').boundingBox())!;
   const sieves = dialog.locator('[data-anchor^="sieve:"]');
   const last = (await sieves.nth((await sieves.count()) - 1).boundingBox())!;
   const middle = (left.x + last.x + last.width) / 2;
-  expect(Math.abs(middle - (frame.x + frame.width / 2))).toBeLessThan(frame.width * 0.12);
+  const free = caption.x + caption.width;
+  const centre = (free + frame.x + frame.width) / 2;
+  expect(Math.abs(middle - centre)).toBeLessThan((frame.x + frame.width - free) * 0.12);
 });

@@ -1,10 +1,10 @@
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { Atoms } from '../../components/diorama/atoms';
 import { placeLabels } from '../../components/diorama/overlay';
-import { Stage } from '../../components/diorama/stage';
+import { Stage, type Area, type Rect } from '../../components/diorama/stage';
 import { prefersReducedMotion, spring } from '../../components/motion';
 import type { AnswerRead } from '../../lib/answer-basis';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -14,8 +14,42 @@ import '../source/diorama.css';
 
 const EDGE = new THREE.Color('#aed7de');
 const LINK = new THREE.Color('#9dc9d4');
-// The step tabs over the top of the canvas, and the caption at its top left: kept clear.
-const FRAME = { pad: 0.08, top: 0.16 };
+const PAD = 0.08;
+
+/**
+ * Where a step's model may be drawn, as measured now (the caption is the step's own):
+ * below the step tabs, the whole width while it stays off the caption at the top left;
+ * else right of the caption, or below it.
+ */
+function clearOf(
+  canvas: HTMLElement,
+  tabs: HTMLElement | null,
+  caption: HTMLElement | null,
+): { areas: Area[]; avoid: Rect[] } {
+  const box = canvas.getBoundingClientRect();
+  if (!box.width || !box.height) return { areas: [{}], avoid: [] };
+  const gap = 8;
+  const top = tabs ? (tabs.getBoundingClientRect().bottom + gap - box.top) / box.height : 0;
+  if (!caption) return { areas: [{ top }], avoid: [] };
+  const c = caption.getBoundingClientRect();
+  const x1 = (c.right + gap - box.left) / box.width;
+  const y1 = (c.bottom + gap - box.top) / box.height;
+  return {
+    areas: [{ top }, { top, left: x1 }, { top: Math.max(top, y1) }],
+    avoid: [{ x0: 0, y0: 0, x1, y1 }],
+  };
+}
+
+/** The camera moved to hold the step's model, clear of what is written over the canvas. */
+function frame(
+  stage: Stage,
+  bounds: THREE.Box3,
+  ms: number,
+  over: { canvas: HTMLElement | null; tabs: HTMLElement | null; caption: HTMLElement | null },
+) {
+  if (!over.canvas) return;
+  stage.fitTo(bounds, ms, { pad: PAD, ...clearOf(over.canvas, over.tabs, over.caption) });
+}
 
 /**
  * How one answer was made, as a model a reader steps through (answer-diorama.ts): the
@@ -33,6 +67,8 @@ export default function AnswerDiorama({
   const { t } = useTranslation('project');
   const host = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLElement>(null);
+  const captionBox = useRef<HTMLElement>(null);
   const [step, setStep] = useState<AnswerStep>('read');
   const model = useMemo(
     () =>
@@ -47,6 +83,7 @@ export default function AnswerDiorama({
     atoms: Atoms;
     show: (s: AnswerStep, ms: number) => void;
     step: AnswerStep;
+    framed: AnswerStep;
   } | null>(null);
 
   useEffect(() => {
@@ -67,7 +104,11 @@ export default function AnswerDiorama({
       order: (i) => model.place('read', i).y / 120,
     });
     stage.move((at) => atoms.update(at));
-    stage.fitTo(model.bounds('read'), 0, FRAME);
+    frame(stage, model.bounds('read'), 0, {
+      canvas: host.current,
+      tabs: tabs.current,
+      caption: captionBox.current,
+    });
     const show = buildExtras(stage, model);
     for (const tower of model.towers) {
       stage.anchor(`tower:${tower.id}`, () =>
@@ -92,7 +133,7 @@ export default function AnswerDiorama({
       );
     }
     const stop = stage.onFrame((at) => placeLabels(overlay.current, at));
-    scene.current = { stage, atoms, show, step: 'read' };
+    scene.current = { stage, atoms, show, step: 'read', framed: 'read' };
     return () => {
       stop();
       atoms.dispose();
@@ -116,10 +157,21 @@ export default function AnswerDiorama({
     );
     s.stage.move((at) => s.atoms.update(at));
     s.show(next, s.stage.still ? 0 : 700);
-    s.stage.fitTo(model.bounds(next), s.stage.still ? 0 : 1300, FRAME);
     s.step = next;
     setStep(next);
   };
+
+  // Framed once the step's own caption is laid out, so the model clears it.
+  useLayoutEffect(() => {
+    const s = scene.current;
+    if (!s || s.framed === step) return;
+    s.framed = step;
+    frame(s.stage, model.bounds(step), s.stage.still ? 0 : 1300, {
+      canvas: host.current,
+      tabs: tabs.current,
+      caption: captionBox.current,
+    });
+  });
 
   const labels = [
     ...model.towers.map((tower) => ({
@@ -162,7 +214,7 @@ export default function AnswerDiorama({
           </span>
         ))}
       </div>
-      <nav className="diorama-modes" aria-label={t('diorama.steps')}>
+      <nav ref={tabs} className="diorama-modes" aria-label={t('diorama.steps')}>
         {STEPS.map((s, n) => (
           <button key={s} type="button" aria-pressed={step === s} onClick={() => go(s)}>
             {step === s && (
@@ -179,6 +231,7 @@ export default function AnswerDiorama({
       </nav>
       <motion.header
         key={step}
+        ref={captionBox}
         className="diorama-caption"
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
