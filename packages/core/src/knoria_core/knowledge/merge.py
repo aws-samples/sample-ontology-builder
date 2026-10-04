@@ -195,30 +195,11 @@ def _definition_pairs(
     keeps: Callable[[str], bool],
     metrics: list[MetricKnowledge],
 ) -> list[DefinitionPair]:
-    """Another source's pairs as they were, and this analysis' (definitions.py): one it
-    could not measure keeps what the active version measured of the same two metrics; one
-    of a metric whose new definition waits for approval (proposed) measured that new one,
-    so it is kept unmeasured. A person's decision is replayed (definition.decide)."""
-    table_of = {m.id: m.table for m in metrics}
-    proposed = {m.id for m in metrics if m.proposed is not None}
-    before = {p.metrics: p for p in active.definition_pairs}
-    found = [
-        p
-        for p in active.definition_pairs
-        if all(i in table_of and keeps(table_of[i]) for i in p.metrics)
-    ]
-    for pair in fresh.definition_pairs:
-        if not all(i in table_of for i in pair.metrics):
-            continue
-        old = before.get(pair.metrics)
-        if proposed & set(pair.metrics):
-            pair = DefinitionPair(metrics=pair.metrics)
-        elif pair.agree is None and old is not None and old.agree is not None:
-            pair = pair.model_copy(
-                update={"days": old.days, "agree": old.agree, "smaller": old.smaller}
-            )
-        found.append(pair)
-    return found
+    """The active version's pairs whose two metrics stay: what they measured and the
+    person's decision, read again by the analysis on the knowledge as published
+    (definitions.measure_definition_pairs, after people's corrections replay)."""
+    ids = {m.id for m in metrics}
+    return [p for p in active.definition_pairs if all(i in ids for i in p.metrics)]
 
 
 def _held_joins(

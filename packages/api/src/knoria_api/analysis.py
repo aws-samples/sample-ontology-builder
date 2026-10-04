@@ -538,15 +538,10 @@ class Pipeline:
             left,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
-        # Two metrics counting one entity on two tables, by day: one figure written twice
-        # or two definitions of it, for a person to decide (definitions.py), from what the
-        # row identities left, over the rules as verified.
+        # What the row identities left, for the definition pairs read on the knowledge as
+        # published (below), measured once whatever the publish tries.
         left -= sum(r.scanned_bytes or 0 for r in identities)
-        fresh, pairs = measure_definition_pairs(
-            fresh,
-            lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            left,
-        )
+        paired: dict = {}
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
         failed = {
@@ -579,6 +574,17 @@ class Pipeline:
             snapshot = verify_changed(snapshot, fresh, planned)
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
+            # Two metrics named as one figure counting one entity on two tables, by day:
+            # one figure written twice or two definitions of it, for a person to decide
+            # (definitions.py), nominated on the knowledge as published: people's labels
+            # and synonyms name most namesakes, and the fresh analysis holds none of them.
+            snapshot, pairs = measure_definition_pairs(
+                snapshot,
+                lambda cap: every_row(self.query_factory(source, measuring, cap)),
+                left,
+                source_id=run.source_id,
+                done=paired,
+            )
             unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
             # A label that names metrics of different semantics: distinct labels proposed.
             snapshot = propose_labels(snapshot, run.id)

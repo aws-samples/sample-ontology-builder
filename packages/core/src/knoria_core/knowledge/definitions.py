@@ -6,16 +6,19 @@ whether the two are one figure written twice (equal on every day) or two figures
 which is the smaller count.
 
 Candidates are two metrics named as one figure (semantics.namesakes: a name of one, its
-label or its label's alias, is the other's label, alias or synonym), so a question's word
-lands on either, that are alike in structure: both count_distinct, no filter, no ratio,
-on two tables of one source, their counted columns holding one entity (a join between
-them on those columns, both joining one parent key, or a shared domain:
-query/subjects.same_subject). Names only nominate: the structure alone pairs every
-population of one entity (the active and the paying players are both players), and
-which of two namesakes is right is never read from a name; it is measured, then a
-person's decision. Each is measured in one query, the compilers' own: the two
-metrics by day over the newest DAYS days both tables hold, each counted on its own date
-with its rules (an across query), within what the analysis' semantics budget has left.
+label or its label's alias, is the other's label, alias or synonym), so a question's
+word lands on either, that are alike in structure: both count_distinct, no filter, no
+ratio, on two tables of one source, their counted columns holding one entity (a join
+between them on those columns, both joining one parent key, or a shared domain:
+query/subjects.same_subject), on the knowledge as published: after the merge and
+people's corrections (their labels and synonyms name most namesakes). Names only
+nominate: the structure alone pairs every population of one entity (the active and the
+paying players are both players), and which of two namesakes is right is never read from
+a name; it is measured, then a person's decision. Each is measured in one query, the
+compilers' own: the two metrics by day over the newest DAYS days both tables hold, each
+counted on its own date with its rules (an across query), within what the analysis'
+semantics budget has left; tables of no known newest day are counted over all their rows
+when both are small (WHOLE_ROWS, as a CSV upload is), and not at all otherwise.
 """
 
 from collections.abc import Callable
@@ -41,6 +44,9 @@ from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
 from knoria_core.query.subjects import same_subject
 
 DAYS = 14
+# Tables of no known newest day (no dated partition, no measured date) counted whole, by
+# day, when each holds no more rows than this: never a large table read whole.
+WHOLE_ROWS = 5_000_000
 
 
 def _counts_one(m: MetricKnowledge) -> bool:
@@ -104,19 +110,27 @@ def pair_query(
     """The SQL counting both metrics by day over the newest days both tables hold, and
     how its rows read as days; None when the pair has no day to count on."""
     a, b = pair
-    newest = [newest_day(snapshot.table(m.table)) for m in pair]
+    tables = [snapshot.table(m.table) for m in pair]
+    newest = [newest_day(t) for t in tables]
     try:
-        dates = [m.time_column or date_of(snapshot, snapshot.table(m.table), None) for m in pair]
+        dates = [
+            m.time_column or date_of(snapshot, t, None) for m, t in zip(pair, tables, strict=True)
+        ]
     except CompileError:
         return None
-    if None in newest or None in dates:
+    if None in dates:
         return None
-    end = min(d for d in newest if d is not None)
+    period = None
+    if None not in newest:
+        end = min(d for d in newest if d is not None)
+        period = Period(start=end - timedelta(days=DAYS - 1), end=end)
+    elif not all(t.rows is not None and t.rows <= WHOLE_ROWS for t in tables):
+        return None
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(metric=a.id, label="a"), Measure(metric=b.id, label="b")],
         dimensions=[Dimension(table=a.table, column=dates[0], label="day", time_grain="day")],
-        period=Period(start=end - timedelta(days=DAYS - 1), end=end),
+        period=period,
     )
     try:
         compiled = compile_spec(snapshot, spec)
@@ -151,23 +165,52 @@ def measure_definition_pairs(
     snapshot: KnowledgeSnapshot,
     query_within: Callable[[int], Callable[[str], QueryResult]],
     budget_bytes: int,
+    *,
+    source_id: str,
+    done: dict[tuple[str, str], tuple[DefinitionPair, PairRead]] | None = None,
 ) -> tuple[KnowledgeSnapshot, list[PairRead]]:
-    """Every candidate pair, each measured in one query stopped past what `budget_bytes`
-    has left (`query_within(left)`); a pair not measured is kept unmeasured, said."""
+    """Every candidate pair of `source_id`'s tables on the knowledge as published (merged,
+    corrections replayed), each measured in one query stopped past what `budget_bytes`
+    has left (`query_within(left)`). A pair not measured keeps what the version before
+    measured of the same two metrics, said; a person's decision stays with its pair;
+    another source's pairs stay as they were. `done`: pairs already measured by this
+    analysis (a publish tried again over a newer version), not asked again."""
+    done = {} if done is None else done
+    sources = {t.id: t.source_id for t in snapshot.tables}
+    before = {p.metrics: p for p in snapshot.definition_pairs}
+    kept = [
+        p
+        for p in snapshot.definition_pairs
+        if any(sources.get(_table_of(i)) != source_id for i in p.metrics)
+    ]
     reads: list[PairRead] = []
     pairs: list[DefinitionPair] = []
-    left = budget_bytes
+    left = budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values())
+
+    def keep(pair: DefinitionPair, read: PairRead) -> None:
+        old = before.get(pair.metrics)
+        if pair.agree is None and old is not None and old.agree is not None:
+            pair = pair.model_copy(
+                update={"days": old.days, "agree": old.agree, "smaller": old.smaller}
+            )
+        decided = old.decided if old is not None and old.decided in pair.metrics else None
+        pairs.append(pair.model_copy(update={"decided": decided}))
+        reads.append(read)
+
     for pair in candidate_pairs(snapshot):
         ids = (pair[0].id, pair[1].id)
+        if sources.get(pair[0].table) != source_id:
+            continue
+        if ids in done:
+            keep(*done[ids])
+            continue
         unmeasured = DefinitionPair(metrics=ids)
         query = pair_query(snapshot, pair)
         if query is None:
-            reads.append(PairRead(metrics=ids, outcome="pair.unmeasurable"))
-            pairs.append(unmeasured)
+            keep(unmeasured, PairRead(metrics=ids, outcome="pair.unmeasurable"))
             continue
         if left <= 0:
-            reads.append(PairRead(metrics=ids, outcome="pair.over_budget"))
-            pairs.append(unmeasured)
+            keep(unmeasured, PairRead(metrics=ids, outcome="pair.over_budget"))
             continue
         sql, read = query
         try:
@@ -175,17 +218,21 @@ def measure_definition_pairs(
         except QueryFailed as error:
             spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
             left -= spent or 0
-            reads.append(
-                PairRead(
-                    metrics=ids, scanned_bytes=spent, outcome="pair.failed", reason=str(error)[:300]
-                )
+            failed = PairRead(
+                metrics=ids, scanned_bytes=spent, outcome="pair.failed", reason=str(error)[:300]
             )
-            pairs.append(unmeasured)
+            done[ids] = (unmeasured, failed)
+            keep(unmeasured, failed)
             continue
         left -= result.scanned_bytes
-        pairs.append(measured_pair(pair, read(result.rows)))
-        reads.append(PairRead(metrics=ids, scanned_bytes=result.scanned_bytes, outcome="measured"))
-    return snapshot.model_copy(update={"definition_pairs": pairs}), reads
+        measured = PairRead(metrics=ids, scanned_bytes=result.scanned_bytes, outcome="measured")
+        done[ids] = (measured_pair(pair, read(result.rows)), measured)
+        keep(*done[ids])
+    return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
+
+
+def _table_of(metric_id: str) -> str:
+    return metric_id.rsplit(".", 1)[0]
 
 
 def catalog_marks(

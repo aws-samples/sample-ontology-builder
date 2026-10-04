@@ -114,7 +114,7 @@ def _measured(rows):
 
         return run
 
-    return measure_definition_pairs(known, query_within, 100), asked
+    return measure_definition_pairs(known, query_within, 100, source_id="s"), asked
 
 
 def test_a_pair_equal_on_every_day_is_one_figure_written_twice():
@@ -148,7 +148,7 @@ def test_a_pair_apart_on_some_day_is_two_figures_and_says_its_smaller_count_only
 
 def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
-    after, reads = measure_definition_pairs(known, lambda cap: None, 0)  # type: ignore[arg-type,return-value]
+    after, reads = measure_definition_pairs(known, lambda cap: None, 0, source_id="s")  # type: ignore[arg-type,return-value]
     assert [r.outcome for r in reads] == ["pair.over_budget"]
     [pair] = after.definition_pairs
     assert (pair.agree, pair.days) == (None, [])
@@ -159,7 +159,7 @@ def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
 
         return run
 
-    after, reads = measure_definition_pairs(known, stopped, 100)
+    after, reads = measure_definition_pairs(known, stopped, 100, source_id="s")
     assert [(r.outcome, r.scanned_bytes) for r in reads] == [("pair.failed", 70)]
     assert after.definition_pairs[0].agree is None
 
@@ -240,3 +240,73 @@ def test_only_metrics_named_as_one_figure_are_a_candidate_never_two_figures_of_o
     # A synonym of one that is the other's name, too.
     said = paying.model_copy(update={"synonyms": ["활동 플레이어 수"]})
     assert ids(candidate_pairs(knowing(active, said))) == [("g.daily.active", "g.events.active")]
+
+
+def test_a_pass_that_could_not_measure_keeps_what_was_measured_and_the_person_s_decision():
+    from knoria_core.knowledge.model import DefinitionDay, DefinitionPair
+
+    ids = ("g.daily.active", "g.events.active")
+    measured = DefinitionPair(
+        metrics=ids,
+        days=[DefinitionDay(day="2026-07-03", values=(1.0, 2.0))],
+        agree=False,
+        smaller="g.daily.active",
+        decided="g.events.active",
+    )
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
+        update={"definition_pairs": [measured]}
+    )
+    after, reads = measure_definition_pairs(known, lambda cap: None, 0, source_id="s")  # type: ignore[arg-type,return-value]
+    assert [r.outcome for r in reads] == ["pair.over_budget"]
+    assert after.definition_pairs == [measured]
+
+
+def test_a_pair_is_nominated_on_the_knowledge_as_published_a_person_s_synonym_included():
+    # The analysis named them apart; a person's synonym names them one figure.
+    paying = ACTIVE_BY_DAY.model_copy(update={"label": "접속 플레이어 수"})
+    active = ACTIVE_BY_EVENT.model_copy(update={"label": "활동 플레이어 수"})
+    assert candidate_pairs(knowing(active, paying)) == []
+    said = paying.model_copy(update={"synonyms": ["활동 플레이어 수"]})
+    after, _ = measure_definition_pairs(knowing(active, said), lambda cap: None, 0, source_id="s")  # type: ignore[arg-type,return-value]
+    assert [p.metrics for p in after.definition_pairs] == [("g.daily.active", "g.events.active")]
+
+
+def test_another_source_s_pairs_stay_as_they_were():
+    from knoria_core.knowledge.model import DefinitionPair
+
+    theirs = DefinitionPair(metrics=("x.a.n", "x.b.n"), agree=True)
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
+        update={"definition_pairs": [theirs]}
+    )
+    after, _ = measure_definition_pairs(known, lambda cap: None, 0, source_id="s")  # type: ignore[arg-type,return-value]
+    assert after.definition_pairs[0] == theirs and len(after.definition_pairs) == 2
+
+
+def test_tables_of_no_known_day_are_counted_whole_only_when_small():
+    from knoria_core.knowledge.definitions import WHOLE_ROWS, pair_query
+
+    undated = {"latest_partition": {}, "temporal_partition_keys": []}
+    small = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={**undated, "rows": 1000}) if t.id != "g.players" else t
+                for t in knowing().tables
+            ]
+        }
+    )
+    pair = (ACTIVE_BY_DAY, ACTIVE_BY_EVENT)
+    sql, _ = pair_query(small, pair)  # type: ignore[misc]
+    assert "2026" not in sql  # no period: every row, by day
+    big = small.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"rows": WHOLE_ROWS + 1}) if t.id == "g.events" else t
+                for t in small.tables
+            ]
+        }
+    )
+    assert pair_query(big, pair) is None
+    unknown = small.model_copy(
+        update={"tables": [t.model_copy(update={"rows": None}) for t in small.tables]}
+    )
+    assert pair_query(unknown, pair) is None
