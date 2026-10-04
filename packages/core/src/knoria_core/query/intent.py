@@ -10,13 +10,19 @@ from pydantic import ValidationError
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
-from knoria_core.knowledge.semantics import COVERED, STICKY, catalog_counts, dynamics_shown
+from knoria_core.knowledge.semantics import (
+    COVERED,
+    STICKY,
+    catalog_counts,
+    dynamics_shown,
+    shows_dynamics,
+)
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.trim import Fitted, fit
 from knoria_core.untrusted import BLOCK
 
-SYSTEM = (
+SYSTEM_ALL = (
     """You translate a business question into a QuerySpec for a data warehouse.
 Answer only through the `record_query` tool.
 
@@ -219,6 +225,28 @@ Rules:
   mean it. Do not guess tables or columns.
 """
 )
+# Rules about what a catalog may show, each sent only when it shows it: a rule about
+# what no column shows is one more thing to read wrongly.
+LIFECYCLE = STICKY + "\n"
+CODE_SETS = """- A column with `code_sets` is kept to the codes of a named set (the catalog's
+  `code_sets`: its name, its key, its codes) by a filter with `code_set` the set's id and
+  op "in" (the rest: "not in"), value empty, where the question names the set. Never
+  list the set's codes instead: which codes it holds changes by day. Of sets one name
+  calls, the one whose key the question's other words pick (its service, its game).
+"""
+# The prompt of knowledge that shows neither (as before them).
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(CODE_SETS, "", 1)
+
+
+def system_for(snapshot: KnowledgeSnapshot) -> str:
+    """The rules the writer is sent for this knowledge: the lifecycle rule only where a
+    column shows `dynamics`, the code sets' only where its catalog lists some."""
+    text = SYSTEM_ALL
+    if not shows_dynamics(snapshot):
+        text = text.replace(LIFECYCLE, "", 1)
+    if not code_set_list(snapshot):
+        text = text.replace(CODE_SETS, "", 1)
+    return text
 
 
 def _newest_data(snapshot: KnowledgeSnapshot) -> str:
@@ -365,7 +393,7 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
             "CATALOG "
             + json.dumps(catalog(shown, alike_grouped="alike" in taken), ensure_ascii=False)
         ),
-        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
     )
 
 
@@ -425,7 +453,7 @@ def to_spec(
     catalog, fitted already (fitted_catalog), else fitted here."""
     # The catalog is the same for every question on this version: cache it.
     system = [
-        {"text": SYSTEM},
+        {"text": system_for(snapshot)},
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
