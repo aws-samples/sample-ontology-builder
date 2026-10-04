@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
-from knoria_core.knowledge.labels import table_families
+from knoria_core.knowledge.labels import NAME_LENGTH, a_name, table_families
 from knoria_core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     STORED,
@@ -55,6 +55,9 @@ class ColumnUpdate(BaseModel):
     # proposal or the marker in force, which no later analysis proposes again.
     no_value_marker: str | None = None
     declined_no_value_marker: str | None = None
+    # Whether the column is a lifecycle, its states entered by events, as a person says
+    # it: the measured rule (dynamics.lifecycle) decides only where no one has.
+    lifecycle: bool | None = None
 
 
 class ExclusionSet(BaseModel):
@@ -209,6 +212,21 @@ class ConceptUnbind(BaseModel):
     columns: list[str] = Field(min_length=1)
 
 
+class CodeSetAttach(BaseModel):
+    """The column's values are codes of the set (or, detached, are not): a person's
+    decision over what an analysis measured (code_sets.py), kept by every re-analysis."""
+
+    kind: Literal["code_set.attach"] = "code_set.attach"
+    code_set: str
+    column: str = Field(description="database.table.column")
+
+
+class CodeSetDetach(BaseModel):
+    kind: Literal["code_set.detach"] = "code_set.detach"
+    code_set: str
+    column: str = Field(description="database.table.column")
+
+
 Change = Annotated[
     TableUpdate
     | ColumnUpdate
@@ -230,7 +248,9 @@ Change = Annotated[
     | ConceptBind
     | ConceptUnbind
     | RelationTypeAdd
-    | RelationTypeRemove,
+    | RelationTypeRemove
+    | CodeSetAttach
+    | CodeSetDetach,
     Field(discriminator="kind"),
 ]
 
@@ -387,7 +407,36 @@ def _one_default(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     return snapshot
 
 
+def _labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """Each label the knowledge names something by, keyed by what it names."""
+    found = {f"table {t.id}": t.label for t in snapshot.tables}
+    found |= {f"column {t.id}.{c.name}": c.label for t in snapshot.tables for c in t.columns}
+    found |= {f"metric {m.id}": m.label for m in snapshot.metrics}
+    return found | {f"concept {c.name}": c.label for c in snapshot.concepts}
+
+
+def label_problems(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[str]:
+    """Each label `after` writes that `before` did not and that is no name (labels.a_name,
+    the rule an analysis writes labels by): a label already there is not the edit's."""
+    was = _labels(before)
+    return [
+        f"[label.not_a_name] {where}: 라벨은 짧은 이름이어야 합니다"
+        f"({NAME_LENGTH}자 이하, 문장이 아닌 것). 설명은 description에 적어 주세요."
+        for where, label in _labels(after).items()
+        if label != was.get(where) and label.strip() and not a_name(label)
+    ]
+
+
 def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
+    """The snapshot with `change` applied, or EditError saying why it cannot be: a person's
+    edit, a replayed one or an accepted proposal writes no label that is no name."""
+    applied = _applied(snapshot, change)
+    if problems := label_problems(snapshot, applied):
+        raise EditError(" ".join(problems))
+    return applied
+
+
+def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     match change:
         case TableUpdate():
             table = _table(snapshot, change.table)
@@ -404,6 +453,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                     "label": change.label,
                     "description": change.description,
                     "synonyms": change.synonyms,
+                    "lifecycle": change.lifecycle,
                 }.items()
                 if v is not None
             }
@@ -537,6 +587,20 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                     }
                 )
             )
+        case CodeSetAttach() | CodeSetDetach():
+            code_set = next((c for c in snapshot.code_sets if c.id == change.code_set), None)
+            if code_set is None:
+                raise EditError(f"없는 코드 묶음 {change.code_set}")
+            table_id, _, name = change.column.rpartition(".")
+            _column(snapshot, table_id, name)
+            others = [c for c in code_set.columns if c != change.column]
+            columns = [*others, change.column] if isinstance(change, CodeSetAttach) else others
+            updated = code_set.model_copy(update={"columns": columns})
+            return snapshot.model_copy(
+                update={
+                    "code_sets": [updated if c.id == code_set.id else c for c in snapshot.code_sets]
+                }
+            )
         case TermRemove():
             if not any(t.term == change.term for t in snapshot.terms):
                 raise EditError(f"없는 용어 {change.term}")
@@ -654,6 +718,8 @@ _REPLAYED = {
     "concept.merge",
     "concept.bind",
     "concept.unbind",
+    "code_set.attach",
+    "code_set.detach",
 }
 
 
@@ -704,10 +770,61 @@ def computation(metric: MetricKnowledge) -> MetricComputation:
     )
 
 
+# What names the thing an update edits, not what the edit changes of it.
+_TARGET = {"kind", "table", "column", "metric", "concept"}
+
+
+def _label_taken(change: Change) -> tuple[Change, str, bool] | None:
+    """A recorded edit's label that is no name (labels.a_name: an edit made before the
+    rule), taken out: the edit without it, the label, and whether the label was all the
+    edit changed. None when its label is a name, or it has none."""
+    match change:
+        case TableUpdate() | ColumnUpdate() | MetricUpdate() | ConceptUpdate():
+            if change.label is None or a_name(change.label):
+                return None
+            rest = change.model_copy(update={"label": None})
+            alone = not set(rest.model_dump(exclude_defaults=True)) - _TARGET
+            return rest, change.label, alone
+        case MetricAdd() if not a_name(change.definition.label):
+            named = change.definition.model_copy(update={"label": change.name})
+            return change.model_copy(update={"definition": named}), change.definition.label, False
+        case ConceptAdd() if not a_name(change.label):
+            return change.model_copy(update={"label": change.name}), change.label, False
+    return None
+
+
+def _as_description(
+    snapshot: KnowledgeSnapshot, change: Change, text: str
+) -> tuple[KnowledgeSnapshot, bool]:
+    """`text` as the description of what `change` edits, where that has none, and whether
+    it was: what an analysis does with a label that is no name (assemble._described)."""
+    where = _where(change)
+    match change:
+        case TableUpdate() if not _table(snapshot, where).description:
+            return apply_change(snapshot, TableUpdate(table=where, description=text)), True
+        case ColumnUpdate() if not _column(snapshot, change.table, change.column).description:
+            described = ColumnUpdate(table=change.table, column=change.column, description=text)
+            return apply_change(snapshot, described), True
+        case MetricUpdate() | MetricAdd() if not snapshot.metrics[
+            _metric_index(snapshot, where)
+        ].description:
+            return apply_change(snapshot, MetricUpdate(metric=where, description=text)), True
+        case ConceptUpdate() | ConceptAdd() if not _concept(snapshot, where).description:
+            described = [
+                c.model_copy(update={"description": text}) if c.name == where else c
+                for c in snapshot.concepts
+            ]
+            return _with_concepts(snapshot, described), True
+    return snapshot, False
+
+
 def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
     """Apply the snapshot's recorded edits again, over a new analysis.
 
-    An edit that no longer applies (its table or metric is gone) is skipped and named.
+    An edit that no longer applies (its table or metric is gone) is skipped and named. An
+    edit made before labels were held to be names (labels.a_name) is applied without a
+    label that is none, as an analysis writes one (to the description when that is empty,
+    dropped otherwise), and said: a person's other decisions in it stand.
     """
     skipped = []
     for raw in snapshot.edits:
@@ -718,8 +835,42 @@ def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
             c.name == change.concept for c in snapshot.concepts
         ):
             continue  # already gone: a re-analysis that kept the names folded it in
+        taken = _label_taken(change)
+        if taken is not None and taken[2]:
+            skipped.append(
+                f"{raw.get('kind')}: [label.not_a_name] replayed edit {_where(change)}: "
+                "its label alone, which is no name: not applied"
+            )
+            continue
         try:
-            snapshot = apply_change(snapshot, change)
+            if taken is None:
+                snapshot = apply_change(snapshot, change)
+                continue
+            change, label, _ = taken
+            snapshot, moved = _as_description(apply_change(snapshot, change), change, label)
+            kept = "kept as description" if moved else "dropped"
+            skipped.append(
+                f"{raw.get('kind')}: [label.not_a_name] replayed edit {_where(change)}: "
+                f"label {kept}"
+            )
         except EditError as error:
             skipped.append(f"{raw.get('kind')}: {error}")
     return snapshot, skipped
+
+
+def _where(change: Change) -> str:
+    """The id of what a recorded edit that writes a label edits."""
+    match change:
+        case TableUpdate():
+            return change.table
+        case ColumnUpdate():
+            return f"{change.table}.{change.column}"
+        case MetricUpdate():
+            return change.metric
+        case MetricAdd():
+            return f"{change.table}.{change.name}"
+        case ConceptUpdate():
+            return change.concept
+        case ConceptAdd():
+            return change.name
+    return ""

@@ -110,12 +110,32 @@ class BoundColumn:
 
 
 @dataclass(frozen=True)
+class BoundCodeSet:
+    """A code set (knowledge.CodeSet) as a condition reads it (정의 표 cond.code_set): the
+    dictionary at its newest partition (`newest`: its statement of every code's days),
+    its rows under the set's `key`, kept by its rules, whose `code` is the row's; a member
+    on `day`, the counted row's own (None: the dictionary's newest), between the `valid`
+    columns (None: every day)."""
+
+    id: str
+    dictionary: BoundTable
+    code: BoundColumn
+    key: tuple[tuple[BoundColumn, str], ...]
+    newest: tuple[tuple[BoundColumn, str], ...]
+    rules: tuple[OwnRule | ParentRule, ...]
+    valid: tuple[BoundColumn, BoundColumn] | None
+    day: BoundColumn | None
+
+
+@dataclass(frozen=True)
 class BoundPredicate:
-    """`column op values`, §2.3's meaning (NULL rows are in the complements)."""
+    """`column op values`, §2.3's meaning (NULL rows are in the complements); with a
+    `code_set`, `column in` (`not in`) it, of no values."""
 
     column: BoundColumn
     op: str
     values: tuple[str, ...]
+    code_set: BoundCodeSet | None = None
 
 
 @dataclass(frozen=True)
@@ -249,9 +269,14 @@ class BoundRowsIn:
     # With no period, the other table read as the question reads it: every partition when
     # the question reads it as a series (D4), else its newest.
     series: bool = False
+    # The counted table's own rows of the day before (a condition's entries,
+    # query/sticky.py): read on the question's days moved one day back, never every one.
+    day_before: bool = False
 
     @property
     def every_row(self) -> bool:
+        if self.day_before:
+            return False
         return self.within == "ever" or self.later is not None or self.span is not None
 
 

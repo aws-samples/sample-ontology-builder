@@ -13,6 +13,10 @@
 # caller (GetWorkGroup, the Glue reads, GetBucketLocation); upload_fileobj (boto3's transfer,
 # no operation of its own) makes a large upload in parts (AbortMultipartUpload). GetObject
 # of one version (VersionId) is its own line: it needs s3:GetObjectVersion, not s3:GetObject.
+# s3 GetObject as customer: the profile's ranged reads of a Parquet table's file footers
+# (analysis/size.column_bytes), in the customer's session, on the objects Athena already reads
+# as that role. A role that refuses it leaves the table's column bytes unmeasured, coded
+# (column_bytes.AccessDenied in the profile): an AccessDenied a deploy's check counts may be one.
 #
 # service operation | iam actions | roles
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
@@ -49,7 +53,7 @@ glue GetTables | glue:GetTables | worker api customer
 lambda Invoke | lambda:InvokeFunction | worker api steward
 s3 DeleteObject | s3:DeleteObject | worker api steward
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
-s3 GetObject | s3:GetObject | worker api steward
+s3 GetObject | s3:GetObject | worker api steward customer
 s3 GetObjectVersion | s3:GetObjectVersion | worker api steward
 s3 HeadObject | s3:GetObject | worker api steward
 s3 ListObjectVersions | s3:ListBucketVersions | worker api steward

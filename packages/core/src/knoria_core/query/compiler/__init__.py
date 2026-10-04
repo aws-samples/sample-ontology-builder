@@ -38,6 +38,8 @@ from knoria_core.query.key_days import KeyConditionRefused, as_period
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.spec import QuerySpec
+from knoria_core.query.sticky import problems as reading_problems
+from knoria_core.query.sticky import readings_said
 from knoria_core.sqltree import Names, render
 
 __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tables"]
@@ -63,6 +65,10 @@ def compile_spec(
     key = plan_only(spec)
     if key is not None:
         raise CompileError("spec.plan_only", field=key)
+    for code, values in reading_problems(snapshot, spec):
+        # A value held on day after day read with no reading said, or one said of a
+        # value that takes none: sent back with the two readings (query/sticky.py).
+        raise CompileError(code, **values)
     refuse_left_out(spec)
     try:
         ignored = misnamed_over_columns(spec)
@@ -105,6 +111,7 @@ def compile_spec(
             *unnamed,
             *ignored,
             *alike_tables(snapshot, spec, question),
+            *readings_said(snapshot, spec),
         ]
     )
     column = contradiction(compiled.sql)

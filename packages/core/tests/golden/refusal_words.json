@@ -103,6 +103,22 @@
   "after": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
   "before": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다."
  },
+ "plan:condition.entries_mixed": {
+  "after": "entered: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] entered: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+ },
+ "plan:condition.entries_where": {
+  "after": "entered: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] entered: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+ },
+ "plan:condition.reading_unneeded": {
+  "after": "user_type의 조건에는 reading(holders)을 쓰지 않습니다: 그날그날 바뀌는 값이거나 유지되는 상태가 아닌 값입니다. reading을 비우세요.",
+  "before": "[condition.reading_unneeded] user_type의 조건에는 reading(holders)을 쓰지 않습니다: 그날그날 바뀌는 값이거나 유지되는 상태가 아닌 값입니다. reading을 비우세요."
+ },
+ "plan:condition.sticky_reading": {
+  "after": "user_type의 CHURN은(는) 한 번 그 값이 되면 다음 날에도 유지되는 상태입니다. 조건의 reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 질문이 사건(이탈한, 가입한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다.",
+  "before": "[condition.sticky_reading] user_type의 CHURN은(는) 한 번 그 값이 되면 다음 날에도 유지되는 상태입니다. 조건의 reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 질문이 사건(이탈한, 가입한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다."
+ },
  "plan:date.form_unknown": {
   "after": null,
   "before": null
@@ -154,6 +170,22 @@
  "plan:filter.between": {
   "after": "조건 값이 컬럼의 타입에 맞지 않습니다: between needs two values, low and high",
   "before": "조건 값이 컬럼의 타입에 맞지 않습니다: between needs two values, low and high"
+ },
+ "plan:filter.code_set_column": {
+  "after": "code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+ },
+ "plan:filter.code_set_day": {
+  "after": "code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+ },
+ "plan:filter.code_set_op": {
+  "after": "code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
+ },
+ "plan:filter.code_set_unknown": {
+  "after": "code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
+  "before": "[spec.plan_only] code_set: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다)."
  },
  "plan:filter.empty_list": {
   "after": "조건에 값이 없습니다(빈 목록): in amt needs a value. 값을 하나 이상 주세요.",
@@ -226,6 +258,14 @@
  "plan:measure.not_number": {
   "after": "x: avg은(는) 숫자에만 쓸 수 있는데 status은(는) 숫자가 아닙니다.",
   "before": "x: avg은(는) 숫자에만 쓸 수 있는데 status은(는) 숫자가 아닙니다."
+ },
+ "plan:measure.reading_unneeded": {
+  "after": "m에는 reading(holders)을 쓰지 않습니다: 그 지표는 이어지는 상태를 세지 않습니다. reading을 비우세요.",
+  "before": "[measure.reading_unneeded] m에는 reading(holders)을 쓰지 않습니다: 그 지표는 이어지는 상태를 세지 않습니다. reading을 비우세요."
+ },
+ "plan:measure.sticky_reading": {
+  "after": "m의 지표는 한 번 그 값이 되면 이어지는 상태(CHURN)를 셉니다. 측정값의 reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 질문이 사건(이탈한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다.",
+  "before": "[measure.sticky_reading] m의 지표는 한 번 그 값이 되면 이어지는 상태(CHURN)를 셉니다. 측정값의 reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 질문이 사건(이탈한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다."
  },
  "plan:metric.denominator_missing": {
   "after": "지표 dw.orders.ordered의 분모 지표 dw.gone가 지식에 없습니다.",

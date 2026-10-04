@@ -1417,7 +1417,7 @@ def dictionary_tables(profiles: Iterable[TableProfile]) -> list[TableProfile]:
 SHORT_NUMBER_DIGITS = 3
 
 
-def _short_numbers(values: Iterable[str]) -> bool:
+def short_numbers(values: Iterable[str]) -> bool:
     return all(
         v.lstrip("-").isdigit() and len(v.lstrip("-")) <= SHORT_NUMBER_DIGITS for v in values
     )
@@ -1568,7 +1568,7 @@ def scoped_candidates(
         for key, group in groups.items():
             if key in duplicated:
                 continue
-            if _short_numbers(child.values) and all(v.lstrip("-").isdigit() for v in group):
+            if short_numbers(child.values) and all(v.lstrip("-").isdigit() for v in group):
                 continue
             shared = len(child.values & group)
             share = shared / len(child.values)
