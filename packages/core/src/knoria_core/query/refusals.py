@@ -1,10 +1,10 @@
-"""What each refusal code says, in Korean: the closed set of codes a spec is refused by
+"""What each refusal code says, in Korean: the closed set of codes a spec or an answer is refused by
 (query/plan/errors.py raises them), one table for every compiler to draw its codes from.
 
 In blocks by who keeps them, each sorted by code, so two units adding codes meet only
 where their codes do: the plan's (query/plan), the snapshot block's, phase 1's own
-(query/compiler: a refusal the plan has no code for), and the codes both compilers
-raise, listed by name.
+(query/compiler: a refusal the plan has no code for), the answer reviewer's (an answer
+it doubts, refused), and the codes both compilers raise, listed by name.
 
 One meaning per placeholder, for both compilers, a reader of a refusal and the screen's
 words alike: {table} and {column} are as the knowledge names them (database.table, a
@@ -336,4 +336,19 @@ SHARED = frozenset(
     }
 )
 
-KO = {**PLAN, **SNAPSHOT, **PHASE1}
+# The answer reviewer's (query/review.py): an answer doubted in a difference no doubted
+# answer was found right in (review.REFUSED_KINDS), refused with the doubt's {problem}
+# ({stated}: the question's words for it, for the screen).
+REVIEW = {
+    "review.condition_extra": (
+        "답을 질문과 대조해 보니 질문에 없는 조건이 걸려 다른 수치를 계산했습니다: {problem}"
+    ),
+    "review.condition_missing": (
+        "답을 질문과 대조해 보니 질문이 말한 조건이 빠져 다른 수치를 계산했습니다: {problem}"
+    ),
+    "review.figure": (
+        "답을 질문과 대조해 보니 질문이 묻는 것과 다른 수치를 계산했습니다: {problem}"
+    ),
+}
+
+KO = {**PLAN, **SNAPSHOT, **PHASE1, **REVIEW}

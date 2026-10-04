@@ -40,7 +40,7 @@ def _premises() -> dict[str, set[str]]:
 def test_each_relation_names_rows_of_the_definition_table_and_the_table_names_it_back():
     table = _table()
     premises = _premises()
-    assert set(premises) == {f"M{i}" for i in range(1, 10)}
+    assert set(premises) == {f"M{i}" for i in range(1, 11)}
     for relation, names in premises.items():
         assert names <= set(table), (relation, names - set(table))
         for name in names:

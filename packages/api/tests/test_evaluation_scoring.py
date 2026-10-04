@@ -166,3 +166,25 @@ def test_a_run_asks_every_case_on_one_day_and_says_which(
     assert sorted(asked) == [date(2026, 7, 29), date(2026, 10, 2)]
     # With no day given, the run's own first day: still one day, and said.
     assert scored(app, project_id, plain).today is not None
+
+
+def test_a_case_a_compiler_refused_records_the_refusal_s_code_and_values(
+    app, project_id, model, source_queries
+):
+    """The report keeps the answer's refusal (Answer.refusal): a run's refusals are counted
+    by code, not read back from words."""
+    model.spec = {
+        "answerable": True,
+        "measures": [{"metric": "game_dw.sales_txn.nope", "label": "x"}],
+    }
+    source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
+    case = EvalCase(
+        id="refused", question="결제 건수", gold_sql=GOLD,
+        gold_result=stored("3"), gold_result_for=gold_key(GOLD, None),
+    )  # fmt: skip
+    [result] = scored(app, project_id, case).cases
+    assert result.refusal is not None
+    assert (result.refusal.code, result.refusal.params) == (
+        "metric.unknown",
+        {"metric": "game_dw.sales_txn.nope"},
+    )

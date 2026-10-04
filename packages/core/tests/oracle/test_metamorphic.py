@@ -31,12 +31,13 @@ from oracle.generator import (
     PAY,
     PLAYERS,
     DrawChooser,
+    _funnel,
     _lookback,
     _measure,
     example,
     world,
 )
-from oracle.interpreter import Data, kept_by_rules
+from oracle.interpreter import Data, Undefined, interpret, kept_by_rules
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 pytestmark = [
@@ -427,3 +428,75 @@ def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, f
     full = answer(w, spec, "plan")
     problem = m9_difference(full, answer(w, plain, "plan"), spec)
     assert problem is None, problem
+
+
+def _tied(w, spec):
+    """`w` with each funnel table's rows twice: the second at the same moment, its steps'
+    condition columns the next row's values. Rows of one moment that the steps tell
+    apart, whose order decides a step."""
+    rows = dict(w.rows)
+    for t in {s.table or spec.funnel.table for s in spec.funnel.steps}:
+        names = [col.name for col in w.snapshot.table(t).columns]
+        read = {f.column for s in spec.funnel.steps for f in s.filters if f.table == t}
+        at = [names.index(n) for n in read]
+        own = w.rows[t]
+        moved = [
+            tuple(own[(i + 1) % len(own)][k] if k in at else v for k, v in enumerate(r))
+            for i, r in enumerate(own)
+        ]
+        rows[t] = [*own, *moved]
+    return type(w)(**{**w.__dict__, "rows": rows})
+
+
+def _with_unread_column(w, tables: set[str], values: dict[str, list], key: bool):
+    """`w` with a column no question reads first in each of `tables` (`values`, its rows'),
+    and, when `key`, it as an event table's verified key."""
+    knowledge = w.snapshot.model_dump()
+    rows = dict(w.rows)
+    for t in knowledge["tables"]:
+        if t["id"] not in tables:
+            continue
+        noise = {"name": "unread", "type": "string", "role": "attribute"}
+        t["columns"] = [noise, *t["columns"]]
+        if key and t["role"] == "event":
+            t["key_columns"], t["key_verified"] = ["unread"], True
+        rows[t["id"]] = [(v, *r) for v, r in zip(values[t["id"]], w.rows[t["id"]], strict=True)]
+    snapshot = type(w.snapshot).model_validate(knowledge)
+    return type(w)(**{**w.__dict__, "snapshot": snapshot, "rows": rows})
+
+
+@RUNS
+@given(st.data(), st.sampled_from([False, True]))
+@recorded
+def test_m10_a_column_the_question_does_not_read_moves_no_funnel(data, key):
+    """M10 (seed 7944): a funnel's answer is of the columns it reads. A column no question
+    reads, first in its table whatever its values, or that column as the table's verified
+    key, changes no count: on the interpreter and both compilers.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `funnel.identity`.
+    """
+    c = DrawChooser(data.draw)
+    drawn = world(c)
+    spec = _funnel(c, drawn, set())
+    w = _tied(drawn, spec)
+    tables = {s.table or spec.funnel.table for s in spec.funnel.steps}
+    values = {}
+    for t in tables:
+        n = len(w.rows[t])
+        if key:
+            order = data.draw(st.permutations(range(n)))
+            values[t] = [f"k{i:04d}" for i in order]
+        else:
+            values[t] = data.draw(
+                st.lists(st.sampled_from(["a", "b", None]), min_size=n, max_size=n)
+            )
+    other = _with_unread_column(w, tables, values, key)
+    try:
+        expected = interpret(w.snapshot, spec, w.rows)
+    except Undefined:
+        assume(False)
+    assert [r.values for r in interpret(other.snapshot, spec, other.rows).rows] == [
+        r.values for r in expected.rows
+    ], spec
+    for compiler in ("phase1", "plan"):
+        assert answer(w, spec, compiler) == answer(other, spec, compiler), (compiler, spec)

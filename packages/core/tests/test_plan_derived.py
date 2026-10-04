@@ -555,6 +555,22 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     assert refused.value.code == "derive.fields"
 
 
+def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_note():
+    """The count of groups not compared (cmpu) is carried after the answer's columns; a
+    plan that reads periods back and carries it is not one that carries the groups only
+    the lookback holds (LOOKBACK_ONLY): no note is read from columns it does not carry
+    (oracle 10k on d466061a: KeyError 'lbn')."""
+    asked = spec(
+        [TOTAL, derived("previous", of=0)],
+        [month()],
+        compare=[MeasureCompare(measure=0, op=">", value=0)],
+    )
+    c = compiled(asked)
+    assert "cmpu" in c.carried and c.lookback_only == ""
+    found, _ = answer(asked)
+    assert found
+
+
 def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
     """A figure of one table divided by another table's (a revenue per spend of another
     table): two parts met, said as across.met (across.met_along along time) naming both

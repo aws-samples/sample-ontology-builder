@@ -10,12 +10,12 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from knoria_api.questions import Pins, QuestionRunner, tables_read, today_here
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.answer import goes_on
+from knoria_core.query.answer import Refusal, goes_on
 from knoria_core.query.evaluate import (
     NotReadOnly,
     Verdict,
@@ -199,6 +199,9 @@ class CaseResult(BaseModel):
     cascade_match: bool = False
     # Whether that path answered (a refusal is the QuerySpec's last word, not an answer).
     cascade_answered: bool = False
+    # A compiler's or the reviewer's refusal when it is the answer: its code and values
+    # (Answer.refusal).
+    refusal: Refusal | None = None
     # Whether the gold was run (no stored result for its SQL and day), not read.
     gold_rerun: bool = False
     # An answer asking back: the tables its options name. None: not asked back, or kept
@@ -209,6 +212,19 @@ class CaseResult(BaseModel):
     clarify_correct: bool = False
     # The reviewer's other answer the answer matched, by its note ("" the gold itself).
     matched_alternative: str = ""
+
+    # `status` is the QuerySpec path's (a doubted answer refused there, then answered by a
+    # later path, is not_answerable); these are how the cascade the person sees ended.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def final_status(self) -> str:
+        return "answered" if self.cascade_answered else self.status
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def final_engine(self) -> str:
+        """The path whose answer the person sees; "" when none answered."""
+        return self.cascade_engine if self.cascade_answered else ""
 
 
 class EvaluationReport(BaseModel):
@@ -552,6 +568,7 @@ def _case(
             "answer_digest": result_digest(rows) if answer.status == "answered" else "",
             "gold_digest": result_digest(gold.rows),
             "message": answer.message,
+            "refusal": answer.refusal,
             # Why the first reading was sent back: its kind (answer.retried_<kind>).
             "retried": next(
                 (
