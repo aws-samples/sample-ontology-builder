@@ -99,7 +99,12 @@ export default {
     tableTitle: 'Table · {{name}}',
     columnTitle: 'Column · {{name}}',
     excludeRowsWith: 'Leave rows with this value out of every figure',
-    excludePlaceholder: 'Empty: nothing is left out (e.g. Y)',
+    excludePick: 'Value to leave out',
+    excludePickFirst: 'Pick the value whose rows are left out. Nothing picked leaves nothing out.',
+    excludePicked: 'Rows of "{{value}}" are left out of every metric and question on this table.',
+    excludeNoValues:
+      'The analysis saw no values in this column: write the value as it is stored (case too).',
+    excludeTyped: 'Value to leave out',
     aggregation: 'Computation',
     targetColumn: 'Target column',
     rowCountOption: '(row count)',
