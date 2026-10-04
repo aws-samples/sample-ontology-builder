@@ -1,3 +1,4 @@
+import { useAnswerTrace } from '../../lib/answer-trace';
 import { useMemo, useRef } from 'react';
 import { prefersReducedMotion } from '../../components/motion';
 import { useAmbient, type Frame } from '../../components/useAmbient';
@@ -209,6 +210,8 @@ export function GraphGlance({
     },
     // Still, the one frame is drawn again when the trace changes; moving, every frame reads it.
     [scene, grownBefore, still ? traced : null],
+    // Its sway and pulses are slow: twenty frames a second show them whole.
+    { fps: 20 },
   );
   return (
     <canvas
@@ -220,4 +223,9 @@ export function GraphGlance({
       data-traced={traced?.size}
     />
   );
+}
+
+/** The glance beside the thread: lit by the answer pointed at there (lib/answer-trace). */
+export function TracedGraphGlance(props: Omit<Parameters<typeof GraphGlance>[0], 'tracing'>) {
+  return <GraphGlance {...props} tracing={useAnswerTrace()} />;
 }
