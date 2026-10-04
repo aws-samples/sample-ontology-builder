@@ -39,6 +39,9 @@ SAMPLE_ROWS = 5000
 # The newest partitions a date's lag behind its partition is measured over.
 RECENT_PARTITIONS = 14
 VALUES_PER_COLUMN = 250
+# A column's most frequent values, beside the sample of its distinct ones: a value most rows
+# hold (a placeholder) is in no hash-ordered sample of a column of many values.
+FREQUENT_PER_COLUMN = 5
 MAX_VALUE_LENGTH = 100
 MAX_QUERIES_PER_TABLE = 24
 VALUE_SEPARATOR = "\x01"
@@ -77,7 +80,12 @@ class ColumnProfile(BaseModel):
     distinct: int
     # True when every distinct value in the sample is listed.
     values_complete: bool
+    # Distinct values of the sample, at most VALUES_PER_COLUMN, chosen by hash (unbiased:
+    # what a shared-values measure reads).
     values: list[ValueCount]
+    # Its most frequent values (FREQUENT_PER_COLUMN), most first, whether listed in
+    # `values` or not: what a no-value marker is found among.
+    frequent: list[ValueCount] = []
 
 
 class TableProfile(BaseModel):
@@ -223,22 +231,31 @@ def profile_sql(
         "d AS (SELECT k, v, count(*) AS c FROM u GROUP BY k, v), "
         "r AS (SELECT k, v, c, "
         "row_number() OVER (PARTITION BY k ORDER BY md5(to_utf8(v))) AS rn, "
+        "row_number() OVER (PARTITION BY k ORDER BY c DESC, md5(to_utf8(v))) AS rf, "
         "count(*) OVER (PARTITION BY k) AS n, sum(c) OVER (PARTITION BY k) AS nn FROM d) "
         "SELECT k, CAST(max(n) AS VARCHAR) AS distinct_count, "
         "CAST(max(nn) AS VARCHAR) AS non_null, "
-        "array_join(array_agg(v || chr(2) || CAST(c AS VARCHAR)), chr(1)) AS vals "
-        f"FROM r WHERE rn <= {per_column} GROUP BY k"
+        "array_join(array_agg(v || chr(2) || CAST(c AS VARCHAR)) "
+        f"FILTER (WHERE rn <= {per_column}), chr(1)) AS vals, "
+        "array_join(array_agg(v || chr(2) || CAST(c AS VARCHAR)) "
+        f"FILTER (WHERE rf <= {FREQUENT_PER_COLUMN}), chr(1)) AS frequent "
+        f"FROM r WHERE rn <= {per_column} OR rf <= {FREQUENT_PER_COLUMN} GROUP BY k"
     )
 
 
-def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> ColumnProfile:
-    name, distinct, non_null, packed = row
+def _unpacked(packed: str | None) -> list[ValueCount]:
     values = []
     for item in (packed or "").split(VALUE_SEPARATOR):
         if item:
             value, _, count = item.rpartition(COUNT_SEPARATOR)
             values.append(ValueCount(value=value, count=int(count)))
-    values.sort(key=lambda v: (-v.count, v.value))
+    return sorted(values, key=lambda v: (-v.count, v.value))
+
+
+def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> ColumnProfile:
+    # A row of four fields: an answer from before `frequent` was asked for.
+    name, distinct, non_null, packed, *rest = row
+    values = _unpacked(packed)
     distinct_count = int(distinct or 0)
     return ColumnProfile(
         name=name or "",
@@ -247,6 +264,7 @@ def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> Col
         distinct=distinct_count,
         values_complete=distinct_count <= per_column,
         values=values,
+        frequent=_unpacked(rest[0]) if rest else [],
     )
 
 
@@ -355,9 +373,11 @@ def no_value_marker(column: ColumnProfile) -> ValueCount | None:
       hold a digit, and this one none), the most frequent such value.
 
     Either way it is repeated (NO_VALUE_MIN_ROWS sampled rows). A word in a column of
-    words is never one: its counts cannot tell a code from a placeholder. What is found
-    is a proposal, applied once a person confirms it."""
-    blank = [v for v in column.values if not _content(v.value)]
+    words is never one: its counts cannot tell a code from a placeholder. Read among the
+    sampled values and the most frequent ones: a placeholder most rows hold may be in no
+    hash-ordered sample. What is found is a proposal, applied once a person confirms it."""
+    seen = {v.value: v for v in column.values} | {v.value: v for v in column.frequent}
+    blank = [v for v in seen.values() if not _content(v.value)]
     if len(blank) == 1:
         [found] = blank
         if len(found.value) <= NO_VALUE_MAX_LENGTH and found.count >= NO_VALUE_MIN_ROWS:

@@ -85,6 +85,10 @@ class ColumnKnowledge(Persisted):
     proposed_no_value_marker_by: str | None = None
     # Markers a person declined: no later analysis proposes them again.
     declined_no_value_markers: list[str] = []
+    # The groups its marker holds the rows of, measured (knowledge/row_identity.py): grouping
+    # column -> its values where the marker is nearly every row's (a group whose rows
+    # leave this column empty).
+    no_value_groups: dict[str, list[str]] = {}
     partition_key: bool = False
     # A code column: the values it holds and their names come from this domain.
     code_domain: str | None = None
@@ -157,6 +161,18 @@ class ScopeValue(Persisted):
     entities: int
 
 
+class RowIdentity(Persisted):
+    """Who a row of the table is: `column`, except on the rows where it holds its no-value
+    `marker`, where `instead` (another identifier of the same thing) says it: measured
+    (knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of
+    `column` reads the two together (row_identity.person_key)."""
+
+    column: str
+    marker: str
+    instead: str
+    groups: dict[str, list[str]] = {}
+
+
 class TableKnowledge(Persisted):
     id: str  # database.table
     source_id: str
@@ -215,6 +231,8 @@ class TableKnowledge(Persisted):
     # The code values of other tables its rows are of, as measured for its family (tables
     # alike in structure, one per game): a term or condition naming the value picks it.
     scope_values: list[ScopeValue] = []
+    # Who its rows are where an identifier column is empty by group (knowledge/row_identity.py).
+    row_identities: list[RowIdentity] = []
     # What the last analysis could not count because the engine turned its query away
     # (athena QueryFailed.transient), each by why: "key", "unique_sets",
     # "partition_lag", "exclusion:<column>", "join:<join id>" (a join from this table).

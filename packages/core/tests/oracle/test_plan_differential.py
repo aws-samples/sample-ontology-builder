@@ -24,6 +24,7 @@ from oracle.generator import (
     RandomChooser,
     code_set_example,
     first_value_over_example,
+    identity_example,
     over_example,
     ranged_example,
     shaped_example,
@@ -114,6 +115,23 @@ def test_a_condition_on_a_code_set_answers_as_the_interpreter_counts():
             wrong.append((i, out.kind, out.detail[:200]))
     print("code sets:", dict(kinds))
     assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def test_who_each_row_is_answers_as_the_interpreter_counts_on_both_compilers():
+    """정의 표 id.per_group, on the plan compiler and phase 1 (a fix: both read it)."""
+    wrong = []
+    for compiler in ("plan", "phase1"):
+        kinds: Counter = Counter()
+        n = max(200, N // 5)
+        for i in range(n):
+            ex = identity_example(RandomChooser(SEED * 1_000_003 + i))
+            out = differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler)
+            kinds[out.kind] += 1
+            if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+                wrong.append((compiler, i, out.kind, out.detail[:200]))
+        print("row identity", compiler, dict(kinds))
+        assert kinds["match"] >= n // 2, (compiler, dict(kinds))
     assert not wrong, wrong[:5]
 
 

@@ -49,6 +49,9 @@ KO = {
         "여러 기간에 든 행도 한 번만 셉니다."
     ),
     "groups.elsewhere": "{label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다.",
+    "groups.other_identifier": (
+        "{label}: {other}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다."
+    ),
     "metric.caveat": "{metric}: {text}",
     "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",
     "metric.sense_missing": (

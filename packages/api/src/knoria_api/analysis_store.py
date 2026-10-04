@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.discriminator import ScopeRead
+from knoria_core.knowledge.row_identity import RowIdentityRead
 from knoria_core.knowledge.semantics import MovementRead
 
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
@@ -77,6 +78,9 @@ class AnalysisRun(BaseModel):
     # Each containment query that measured which code a family member's rows are of
     # (knowledge/discriminator.py), from what the time semantics left of their share.
     scopes: list[ScopeRead] = []
+    # Each query that measured who a table's rows are where an identifier is empty by
+    # group (knowledge/row_identity.py), from what the scope values left.
+    row_identities: list[RowIdentityRead] = []
     # What that measurement may scan (semantics_budget_share of budget_bytes); what it
     # scanned is scanned_by_stage["semantics"].
     semantics_budget_bytes: int | None = None

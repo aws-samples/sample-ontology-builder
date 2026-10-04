@@ -3428,6 +3428,14 @@
       "title": "Scopes",
       "default": []
      },
+     "row_identities": {
+      "items": {
+       "$ref": "#/components/schemas/RowIdentityRead"
+      },
+      "type": "array",
+      "title": "Row Identities",
+      "default": []
+     },
      "semantics_budget_bytes": {
       "anyOf": [
        {
@@ -4054,6 +4062,12 @@
         },
         {
          "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
         }
        ],
        "discriminator": {
@@ -4078,6 +4092,8 @@
          "proposal.reject": "#/components/schemas/ProposalReject",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
          "table.update": "#/components/schemas/TableUpdate",
          "term.add": "#/components/schemas/TermAdd",
          "term.remove": "#/components/schemas/TermRemove",
@@ -4236,6 +4252,12 @@
         },
         {
          "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
         }
        ],
        "discriminator": {
@@ -4260,6 +4282,8 @@
          "proposal.reject": "#/components/schemas/ProposalReject",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
          "table.update": "#/components/schemas/TableUpdate",
          "term.add": "#/components/schemas/TermAdd",
          "term.remove": "#/components/schemas/TermRemove",
@@ -4550,6 +4574,12 @@
         },
         {
          "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
         }
        ],
        "discriminator": {
@@ -4574,6 +4604,8 @@
          "proposal.reject": "#/components/schemas/ProposalReject",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
          "table.update": "#/components/schemas/TableUpdate",
          "term.add": "#/components/schemas/TermAdd",
          "term.remove": "#/components/schemas/TermRemove",
@@ -5165,6 +5197,17 @@
       "title": "Declined No Value Markers",
       "default": []
      },
+     "no_value_groups": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "No Value Groups",
+      "default": {}
+     },
      "partition_key": {
       "type": "boolean",
       "title": "Partition Key",
@@ -5349,6 +5392,14 @@
       },
       "type": "array",
       "title": "Values"
+     },
+     "frequent": {
+      "items": {
+       "$ref": "#/components/schemas/ValueCount"
+      },
+      "type": "array",
+      "title": "Frequent",
+      "default": []
      }
     },
     "type": "object",
@@ -7654,6 +7705,12 @@
         },
         {
          "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
         }
        ],
        "discriminator": {
@@ -7678,6 +7735,8 @@
          "proposal.reject": "#/components/schemas/ProposalReject",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
          "table.update": "#/components/schemas/TableUpdate",
          "term.add": "#/components/schemas/TermAdd",
          "term.remove": "#/components/schemas/TermRemove",
@@ -10824,6 +10883,141 @@
     ],
     "title": "Role"
    },
+   "RowIdentity": {
+    "properties": {
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "marker": {
+      "type": "string",
+      "title": "Marker"
+     },
+     "instead": {
+      "type": "string",
+      "title": "Instead"
+     },
+     "groups": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "Groups",
+      "default": {}
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "column",
+     "marker",
+     "instead"
+    ],
+    "title": "RowIdentity",
+    "description": "Who a row of the table is: `column`, except on the rows where it holds its no-value\n`marker`, where `instead` (another identifier of the same thing) says it: measured\n(knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of\n`column` reads the two together (row_identity.person_key)."
+   },
+   "RowIdentityAdd": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "row_identity.add",
+      "title": "Kind",
+      "default": "row_identity.add"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "marker": {
+      "type": "string",
+      "title": "Marker"
+     },
+     "instead": {
+      "type": "string",
+      "title": "Instead"
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "marker",
+     "instead"
+    ],
+    "title": "RowIdentityAdd",
+    "description": "Who a row of the table is where `column` holds `marker`: `instead` (another\nidentifier of the same thing), a person's word over what an analysis measured\n(knowledge/row_identity.py): a marker made of digits is found by no analysis."
+   },
+   "RowIdentityRead": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "row_identity.over_budget",
+       "row_identity.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "outcome"
+    ],
+    "title": "RowIdentityRead",
+    "description": "One identity query of an analysis: its table, what it scanned, how it ended."
+   },
+   "RowIdentityRemove": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "row_identity.remove",
+      "title": "Kind",
+      "default": "row_identity.remove"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "column"
+    ],
+    "title": "RowIdentityRemove"
+   },
    "RowsIn": {
     "properties": {
      "table": {
@@ -11655,6 +11849,14 @@
       },
       "type": "array",
       "title": "Scope Values",
+      "default": []
+     },
+     "row_identities": {
+      "items": {
+       "$ref": "#/components/schemas/RowIdentity"
+      },
+      "type": "array",
+      "title": "Row Identities",
       "default": []
      },
      "unverified": {

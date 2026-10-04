@@ -22,6 +22,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.semantics import (
     PER_BUCKET,
     READING,
@@ -90,6 +91,10 @@ Rules:
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
 - ORDER BY what the question ranks by and LIMIT to at most 1000 rows.
+- A column with `who` holds a placeholder on some rows, where another column says who the
+  row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
+  THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
+  one person).
 - A column listed in a code set's `columns` is kept to the set's members (a question
   naming the set by its `name`) by its `member_sql`, {{code}} the column and {{day}} the
   row's own day as a DATE (its dated partition, else its date); not a member: NOT that,
@@ -199,6 +204,11 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "type": c.type,
                         "label": c.label,
                         **({"code_list": c.code_domain} if c.code_domain else {}),
+                        **(
+                            {"who": f"{c.name}, or {r.instead} where {c.name} = '{r.marker}'"}
+                            if (r := row_identity_of(table, c.name))
+                            else {}
+                        ),
                         **(
                             {"values": c.values[:12]}
                             if c.values and not c.code_domain and not c.partition_key

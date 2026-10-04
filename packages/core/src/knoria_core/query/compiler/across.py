@@ -16,6 +16,7 @@ the parts meet on the bucket.
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.query.compiler.empty import (
     ADDING,
     Covered,
@@ -193,6 +194,8 @@ def across_query(
     tables = list(dict.fromkeys(t for t, _ in keys))
     if len({snapshot.table(t).source_id for t in tables}) > 1:
         raise CompileError("across.sources", tables=", ".join(tables))
+    if (who := met_on_who(snapshot, spec.dimensions)) is not None:
+        raise CompileError("meet.row_identity", column=who)
     notes: list[Note] = []
 
     # Each measure goes to its part; a ratio across parts is split into its two sides.
