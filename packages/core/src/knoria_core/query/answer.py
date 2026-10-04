@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, PrivateAttr, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
@@ -28,7 +28,14 @@ from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
-from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
+from knoria_core.query.path import (
+    Fallthrough,
+    Path,
+    PathAnswer,
+    StatedPeriod,
+    parallel_types,
+    stated_periods,
+)
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
@@ -108,6 +115,9 @@ class Answer(BaseModel):
     # What the answering path read (read.py); None: not recorded (an answer stored before
     # it was, or one that did not answer).
     read: Read | None = None
+    # The relative periods the QuerySpec path found the days of, for the paths after it
+    # (said to them as facts); not stored or shown.
+    _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -382,6 +392,7 @@ def _by_spec(
         except ResolveError as error:
             failed, why = (spec, str(error)), "relative_days"
             continue
+        result._periods = stated_periods(period_said)
         spec = settle(snapshot, spec)
         # Each metric among its namesakes as the question's sense of time says (events,
         # a day's state, a total to date); a sense no metric has is the answer itself,
@@ -1031,7 +1042,7 @@ def _cascade(
         started = time.monotonic()
         refused = ""
         try:
-            got = path.run(question, snapshot)
+            got = path.run(question, snapshot, first._periods)
         except (ContextTooLarge, ModelBusy) as error:
             got, refused = PathAnswer(status="failed", message=str(error)), error.code
         except Exception as error:  # a later path failing is reported, not raised

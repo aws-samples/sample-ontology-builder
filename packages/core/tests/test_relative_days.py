@@ -11,7 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from knoria_core.analysis.athena import QueryResult
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.path import Path as LaterPath
+from knoria_core.query.path import PathAnswer, StatedPeriod
 from knoria_core.query.plan.periods import relative_days
 from knoria_core.query.relative_days import data_clock, resolved, stated_for_relative
 from knoria_core.query.spec import Period, RelativePeriod
@@ -120,3 +123,72 @@ def test_the_answer_path_asks_for_the_kind_then_finds_its_days_in_code():
     asked_again = json.dumps(model.calls[1]["messages"], ensure_ascii=False)
     assert "period_relative" in asked_again
     assert "2026-07-20" in ran[-1] or "20260720" in ran[-1]
+
+
+def _later_after(question: str, spec, run_sql):
+    """The QuerySpec path reading `spec`; the periods the later path is then told."""
+    told: list = []
+
+    def later(text, snapshot, periods):
+        told.append(periods)
+        return PathAnswer(status="not_answerable", message="-")
+
+    answer(
+        question,
+        SNAPSHOT,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run_sql,
+        today=date(2026, 9, 24),
+        later=[LaterPath("direct", later)],
+    )
+    return told
+
+
+def _empty(*_):
+    """The QuerySpec's figures all empty: the question goes on to the later paths."""
+    return QueryResult(columns=["d0", "m0"], rows=[["KR", None]], scanned_bytes=0)
+
+
+def test_a_later_path_is_told_the_days_code_found_for_the_question_s_relative_period():
+    """Live, 2026-10-04: the paths after the QuerySpec read "어제" as the real yesterday,
+    before the data's newest day, and found nothing. The days code found are said to them
+    as a fact (path.StatedPeriod), the question's words left as they are."""
+    told = _later_after("지난주 국가별 매출", by_country(period_relative=rel("last_week")), _empty)
+    assert told == [(StatedPeriod("지난주", D(2026, 7, 20), D(2026, 7, 26)),)]
+    # Without a relative period read, they are told none: they read dates by their rule.
+    stated = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19)))
+    assert _later_after("7월 13일부터 19일까지 국가별 매출", stated, _empty) == [()]
+
+
+def test_the_sql_writer_is_given_the_stated_days_beside_the_question_and_never_without_them():
+    from knoria_core.query.direct import write_sql
+
+    written = {"answerable": True, "sql": "SELECT 1", "reason": ""}
+    for periods, said in (((StatedPeriod("어제", WED, WED),), True), ((), False)):
+        model = FakeModel(written)
+        write_sql("어제 매출", SNAPSHOT, model, "m", date(2026, 10, 3), periods=periods)
+        payload = json.loads(model.calls[0]["messages"][-1]["content"][0]["text"])
+        assert payload["question"] == "어제 매출"
+        if said:
+            assert payload["periods"] == [
+                {"said": "어제", "start": "2026-07-29", "end": "2026-07-29"}
+            ]
+        else:
+            assert "periods" not in payload
+
+
+def test_the_sparql_writer_is_given_the_stated_days_too():
+    from knoria_core.query.sparql import to_sparql
+
+    model = FakeModel({"answerable": False, "reason": "-", "sparql": ""})
+    to_sparql(
+        "어제 매출",
+        SNAPSHOT,
+        model,
+        "m",
+        date(2026, 10, 3),
+        periods=(StatedPeriod("어제", WED, WED),),
+    )
+    payload = json.loads(model.calls[0]["messages"][0]["content"][0]["text"])
+    assert payload["periods"] == [{"said": "어제", "start": "2026-07-29", "end": "2026-07-29"}]

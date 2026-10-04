@@ -48,6 +48,7 @@ from knoria_core.knowledge.semantics import (
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
+from knoria_core.query.path import StatedPeriod
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.untrusted import BLOCK
 
@@ -93,7 +94,10 @@ Rules:
   tables hold one row per entity per day: without a period, read the `newest` day.
 - A join property reaches the parent's row of the same day, or of the parent's newest
   day: do not filter the parent's day.
-- Periods: resolve relative dates against the newest data date, not today.
+- Periods: `periods`, when given, are the question's relative periods with their days,
+  found from the data's newest day: filter those days as written, never read those words
+  of the question again. Any other relative date: resolve it against the newest data
+  date, not today.
 {COVERED}
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.
@@ -370,13 +374,15 @@ def to_sparql(
     today: date,
     *,
     fitted: Fitted | None = None,
+    periods: tuple[StatedPeriod, ...] = (),
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     """One model call; what it writes goes back once with what is wrong: SPARQL that
     does not parse, values not written as their columns hold them, no SPARQL for an
     answer it says it can give, or SPARQL for one it says it cannot. The same wrong twice
     is refused by its code; so is an answer cut off at the output limit, never asked
     again.
-    `fitted`: the vocabulary, fitted already (fitted_vocabulary)."""
+    `fitted`: the vocabulary, fitted already (fitted_vocabulary). `periods`: the
+    question's relative periods with the days code found (path.StatedPeriod)."""
     shown = fitted or fitted_vocabulary(snapshot)
     messages: list[dict[str, Any]] = [
         {
@@ -384,7 +390,12 @@ def to_sparql(
             "content": [
                 {
                     "text": json.dumps(
-                        {"today": today.isoformat(), "question": question}, ensure_ascii=False
+                        {
+                            "today": today.isoformat(),
+                            "question": question,
+                            **({"periods": [p.payload() for p in periods]} if periods else {}),
+                        },
+                        ensure_ascii=False,
                     )
                 }
             ],
