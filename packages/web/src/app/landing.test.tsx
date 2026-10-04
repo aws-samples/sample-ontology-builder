@@ -12,7 +12,7 @@ const auth = {
   activeNavigator: undefined as string | undefined,
   error: undefined as Error | undefined,
   user: undefined as unknown,
-  signinRedirect: vi.fn(async (_args?: { state?: unknown }) => {}),
+  signinRedirect: vi.fn<(args?: { state?: unknown }) => Promise<void>>(async () => {}),
   clearStaleState: vi.fn(async () => {}),
   removeUser: vi.fn(async () => {}),
   revokeTokens: vi.fn(async () => {}),
