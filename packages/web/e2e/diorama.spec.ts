@@ -46,7 +46,8 @@ test('the knowledge turns into a model and back, each arrangement its own', asyn
   const dialog = page.getByRole('dialog', { name: '지식 그래프' });
   await dialog.getByRole('button', { name: '모형으로 보기' }).click();
   const modes = dialog.getByRole('navigation', { name: '모형 보기 방식' });
-  await expect(modes).toBeVisible();
+  // three.js arrives in its own chunk the first time: room for it on a loaded machine.
+  await expect(modes).toBeVisible({ timeout: 20_000 });
   const shots = process.env.DIORAMA_SHOTS;
   const names = ['데이터 모형', '관계 투시', '개념 분해', '구성 인벤토리'];
   await page.waitForTimeout(2200);

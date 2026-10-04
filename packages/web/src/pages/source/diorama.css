@@ -157,9 +157,13 @@
 
 .diorama-caption {
   position: absolute;
-  top: 72px;
-  left: 24px;
-  max-width: 300px;
+  top: 64px;
+  left: 16px;
+  max-width: 320px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  backdrop-filter: blur(6px);
   color: var(--muted);
   pointer-events: none;
 }
@@ -208,8 +212,8 @@
 
 .diorama-card {
   position: absolute;
+  top: 72px;
   right: 20px;
-  bottom: 20px;
   width: 280px;
   padding: 16px 18px;
   border: 1px solid var(--glass-border);
