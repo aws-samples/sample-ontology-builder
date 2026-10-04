@@ -24,6 +24,12 @@ gate until it is removed.
                                        they rose (a reviewed change of the JSON)
     ... --report                       the last run's results, nothing run
 
+A unit that changes a file under plan/ hands off with `--modules` of the plan modules it
+changed at or above their baselines, beside its oracle (d5, 2026-10-05: step 4/5 changed
+single and __init__ unmutated, and the flip found them under their baselines). A test
+module that drives the plan is in the selection ([tool.mutmut]), or its kills are not
+counted.
+
 A module with no baseline (a new one) holds the target, 90%. mutmut keeps what it ran in
 packages/core/mutants/ and runs again only the mutants of the functions that changed: a
 run stopped and started again goes on where it stopped.
