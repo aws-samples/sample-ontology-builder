@@ -176,6 +176,12 @@ def restricted(snapshot: KnowledgeSnapshot, ids: Iterable[str]) -> KnowledgeSnap
                 d for d in snapshot.code_domains if d.id in used_codes or d.table in keep
             ],
             "metrics": [m for m in snapshot.metrics if m.table in keep],
+            "code_sets": [
+                s.model_copy(
+                    update={"columns": [c for c in s.columns if c.rsplit(".", 1)[0] in keep]}
+                )
+                for s in snapshot.code_sets
+            ],
             "terms": [
                 t
                 for t in snapshot.terms

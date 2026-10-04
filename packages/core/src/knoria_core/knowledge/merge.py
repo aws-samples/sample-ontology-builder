@@ -143,6 +143,7 @@ def replace_source(
             ]
             + fresh.unconfirmed_pairs,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
+            "code_sets": [s for s in active.code_sets if keeps(s.table)] + fresh.code_sets,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
             # Terms belong to the project's users, not to an analysis: they stay.
@@ -175,6 +176,7 @@ def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapsho
                 if d.table not in held and d.other_table not in held
             ],
             "code_domains": [d for d in fresh.code_domains if d.table not in held],
+            "code_sets": [s for s in fresh.code_sets if s.table not in held],
         }
     )
 
@@ -233,7 +235,19 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
         update["proposed_exclusion"] = old.excludes_rows_when
     if update.get("proposed_exclusion", proposed) is None and applied is None:
         update |= NO_SCOPE_PROPOSAL  # no rule left to be about anyone
-    return column.model_copy(update=update | _carried_no_value(column, old))
+    return column.model_copy(
+        update=update | _carried_no_value(column, old) | _carried_dynamics(column, old)
+    )
+
+
+def _carried_dynamics(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
+    """What the version before measured of its values' dynamics, for a column this analysis
+    did not measure (semantics.measure_semantics, before the merge, reads within a budget):
+    the values it still holds."""
+    if column.value_dynamics or not old.value_dynamics:
+        return {}
+    held = set(column.values)
+    return {"value_dynamics": {v: d for v, d in old.value_dynamics.items() if v in held}}
 
 
 def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:

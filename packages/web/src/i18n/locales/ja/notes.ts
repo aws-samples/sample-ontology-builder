@@ -74,6 +74,12 @@ export default {
       '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
   },
+  condition: {
+    entries:
+      '{{column}}の{{value}}は一度なると続く状態のため、その日に新たに{{value}}になった対象（前日は{{value}}ではない）として数えました。その日に{{value}}である対象全体を見るには、状態として尋ねてください。',
+    holders:
+      '{{column}}の{{value}}は一度なると続く状態のため、その日に{{value}}である対象全体として数えました。その日に新たになった対象だけを見るには、出来事として尋ねてください。',
+  },
   rows: {
     excluded: '{{column}} = {{value}}の行は集計から除きました。',
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',

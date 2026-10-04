@@ -3420,6 +3420,14 @@
       "title": "Semantics",
       "default": []
      },
+     "scopes": {
+      "items": {
+       "$ref": "#/components/schemas/ScopeRead"
+      },
+      "type": "array",
+      "title": "Scopes",
+      "default": []
+     },
      "semantics_budget_bytes": {
       "anyOf": [
        {
@@ -3440,6 +3448,14 @@
       },
       "type": "array",
       "title": "Label Collisions",
+      "default": []
+     },
+     "label_notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Label Notes",
       "default": []
      },
      "candidate": {
@@ -4032,11 +4048,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -4206,11 +4230,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -4512,11 +4544,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -4856,6 +4896,142 @@
     ],
     "title": "CodeDomain"
    },
+   "CodeSet": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "code_column": {
+      "type": "string",
+      "title": "Code Column"
+     },
+     "key": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "title": "Key"
+     },
+     "valid": {
+      "anyOf": [
+       {
+        "prefixItems": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "string"
+         }
+        ],
+        "type": "array",
+        "maxItems": 2,
+        "minItems": 2
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Valid"
+     },
+     "codes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Codes"
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Columns",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "table",
+     "code_column",
+     "key",
+     "codes"
+    ],
+    "title": "CodeSet",
+    "description": "A named set of codes a dictionary table lists: its rows under one key (a group id,\nand the service it is of), each code a member on the days between the row's `valid`\ncolumns (its first and last), and the columns of other tables whose values are those\ncodes, so a question may count the rows whose code is in it, or is not\n(knowledge/code_sets.py). Not a CodeDomain: that names each code of a column; this\nsays which codes belong together."
+   },
+   "CodeSetAttach": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "code_set.attach",
+      "title": "Kind",
+      "default": "code_set.attach"
+     },
+     "code_set": {
+      "type": "string",
+      "title": "Code Set"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "description": "database.table.column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code_set",
+     "column"
+    ],
+    "title": "CodeSetAttach",
+    "description": "The column's values are codes of the set (or, detached, are not): a person's\ndecision over what an analysis measured (code_sets.py), kept by every re-analysis."
+   },
+   "CodeSetDetach": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "code_set.detach",
+      "title": "Kind",
+      "default": "code_set.detach"
+     },
+     "code_set": {
+      "type": "string",
+      "title": "Code Set"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "description": "database.table.column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code_set",
+     "column"
+    ],
+    "title": "CodeSetDetach"
+   },
    "Column": {
     "properties": {
      "name": {
@@ -5116,6 +5292,25 @@
       "type": "array",
       "title": "Values",
       "default": []
+     },
+     "value_dynamics": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ValueDynamics"
+      },
+      "type": "object",
+      "title": "Value Dynamics",
+      "default": {}
+     },
+     "lifecycle": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lifecycle"
      }
     },
     "additionalProperties": false,
@@ -5259,6 +5454,17 @@
        }
       ],
       "title": "Declined No Value Marker"
+     },
+     "lifecycle": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lifecycle"
      }
     },
     "type": "object",
@@ -5762,6 +5968,34 @@
       "title": "Value",
       "description": "코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], like는 %를 쓴 패턴, is null·is not null은 비움",
       "default": ""
+     },
+     "code_set": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Code Set",
+      "description": "이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지(op not in): 그 날의 묶음으로 본다. 이때 value는 비움"
+     },
+     "reading": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entries",
+         "holders"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reading",
+      "description": "dynamics가 sticky인 값에만, =·in일 때 반드시: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 그 밖의 값에는 비움"
      }
     },
     "type": "object",
@@ -7414,11 +7648,19 @@
         },
         {
          "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
         }
        ],
        "discriminator": {
         "propertyName": "kind",
         "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
          "column.update": "#/components/schemas/ColumnUpdate",
          "concept.add": "#/components/schemas/ConceptAdd",
          "concept.bind": "#/components/schemas/ConceptBind",
@@ -7871,6 +8113,14 @@
       "type": "array",
       "title": "Code Domains"
      },
+     "code_sets": {
+      "items": {
+       "$ref": "#/components/schemas/CodeSet"
+      },
+      "type": "array",
+      "title": "Code Sets",
+      "default": []
+     },
      "concepts": {
       "items": {
        "$ref": "#/components/schemas/Concept"
@@ -8056,6 +8306,22 @@
       ],
       "title": "Metric",
       "description": "지표 id. 등록된 지표가 맞으면 이것을 쓴다"
+     },
+     "reading": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entries",
+         "holders"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reading",
+      "description": "지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움"
      },
      "aggregation": {
       "anyOf": [
@@ -8925,6 +9191,15 @@
       "type": "string",
       "title": "Reason",
       "default": ""
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "movement",
+       "dynamics"
+      ],
+      "title": "Kind",
+      "default": "movement"
      }
     },
     "type": "object",
@@ -10671,6 +10946,91 @@
     "title": "ScopeInput",
     "description": "What of the data a member may read. `tables` None: every table; else only these."
    },
+   "ScopeRead": {
+    "properties": {
+     "member": {
+      "type": "string",
+      "title": "Member"
+     },
+     "coded": {
+      "type": "string",
+      "title": "Coded"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "scope.over_budget",
+       "scope.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "member",
+     "coded",
+     "outcome"
+    ],
+    "title": "ScopeRead",
+    "description": "One containment query of an analysis: the member, the table across its family, what\nit scanned, and how it ended (`measured`, or why the family stays unmeasured)."
+   },
+   "ScopeValue": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "value": {
+      "type": "string",
+      "title": "Value"
+     },
+     "containment": {
+      "type": "number",
+      "title": "Containment"
+     },
+     "margin": {
+      "type": "number",
+      "title": "Margin"
+     },
+     "entities": {
+      "type": "integer",
+      "title": "Entities"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "value",
+     "containment",
+     "margin",
+     "entities"
+    ],
+    "title": "ScopeValue",
+    "description": "What a table's rows are of, measured: a value of another table's code column whose\nentities it holds (a game's user master and the game code its users' payments\ncarry), its containment (the share of that value's entities this table holds), the\nmargin over the next table of its family, and the entities it was measured on\n(knowledge/discriminator.py)."
+   },
    "Segment": {
     "properties": {
      "index": {
@@ -11045,6 +11405,11 @@
       "title": "Location",
       "default": ""
      },
+     "storage_format": {
+      "type": "string",
+      "title": "Storage Format",
+      "default": ""
+     },
      "columns": {
       "items": {
        "$ref": "#/components/schemas/Column"
@@ -11284,6 +11649,14 @@
       "title": "Partition Lag",
       "default": {}
      },
+     "scope_values": {
+      "items": {
+       "$ref": "#/components/schemas/ScopeValue"
+      },
+      "type": "array",
+      "title": "Scope Values",
+      "default": []
+     },
      "unverified": {
       "additionalProperties": {
        "type": "string"
@@ -11345,6 +11718,30 @@
        }
       ],
       "title": "Partition Bytes"
+     },
+     "storage_format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Format"
+     },
+     "column_bytes": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Column Bytes",
+      "default": {}
+     },
+     "column_bytes_unmeasured": {
+      "type": "string",
+      "title": "Column Bytes Unmeasured",
+      "default": ""
      },
      "sample_percent": {
       "type": "number",
@@ -11979,6 +12376,43 @@
      "count"
     ],
     "title": "ValueCount"
+   },
+   "ValueDynamics": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "sticky",
+       "transition",
+       "mixed",
+       "unknown"
+      ],
+      "title": "Kind"
+     },
+     "held_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Held Share"
+     },
+     "pairs": {
+      "type": "integer",
+      "title": "Pairs",
+      "default": 0
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "ValueDynamics",
+    "description": "What holding one value of a code column of a daily snapshot is, measured over its\nnewest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,\nthe share that held it the day before. `sticky`: a state held on (a churned user stays\nchurned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,\nheld the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:\ntoo few days, or none holding it."
    },
    "VerifiedList": {
     "properties": {

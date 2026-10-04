@@ -323,3 +323,66 @@ def test_a_probe_reads_the_movement_s_columns_on_its_newest_day_alone():
     read = {c.name for c in tree.find_all(sqlglot.exp.Column)}
     assert read == {"uid", "paid_total", "base_dt"}
     assert "'2026-07-29'" in tree.sql("trino") and "'2026-07-28'" not in tree.sql("trino")
+
+
+def test_a_table_whose_widths_overstate_is_bounded_and_measured_by_its_column_bytes():
+    """The profile measured each column's compressed bytes in one partition: the bound is
+    those of the columns read, over the newest PAIRS + 1 partitions, not rows times
+    widths. A table the widths put past the budget is then measured."""
+    GiB = 1024**3
+    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
+    known = snapshot(
+        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+    )
+    rows = query_on(known, {"dw.users": rows_over(8)})
+    measured_bytes = profiled(("uid", ["u0", "u1", "u2"])).model_copy(
+        update={"column_bytes": {"uid": 40 * 1024**2, "paid_total": 20 * 1024**2}}
+    )
+    by_widths = upper_bound(wide, ["paid_total"], profiled(("uid", ["u0", "u1", "u2"])))
+    assert by_widths is not None and by_widths > 20 * GiB
+    assert upper_bound(wide, ["paid_total"], measured_bytes) == 8 * 60 * 1024**2
+    # A column not measured: the widths, as before.
+    part = measured_bytes.model_copy(update={"column_bytes": {"uid": 40 * 1024**2}})
+    assert upper_bound(wide, ["paid_total"], part) == by_widths
+
+    measured, [read] = measure_semantics(
+        known, lambda _cap: rows, 20 * GiB, {"dw.users": measured_bytes}
+    )
+    assert (read.outcome, read.bound_bytes, read.probe_bytes) == (
+        "measured",
+        8 * 60 * 1024**2,
+        None,
+    )
+    assert measured.metrics[0].time_semantics == "cumulative"
+
+
+def test_a_bound_that_understates_never_spends_past_the_budget():
+    """Column bytes can understate (the files not read may hold more of a column): the
+    bound lets the read start, and the read is stopped past what the budget has left,
+    charged what it scanned. Spend stays within the budget."""
+    from knoria_core.analysis.athena import ScanStopped
+
+    GiB = 1024**3
+    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
+    known = snapshot(
+        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+    )
+    small = profiled(("uid", ["u0"])).model_copy(
+        update={"column_bytes": {"uid": 1024**2, "paid_total": 1024**2}}
+    )
+    spent: list[int] = []
+
+    def within(cap):
+        def run(_sql):
+            actual = 5 * GiB  # what the read really scans
+            if actual > cap:
+                spent.append(cap)
+                raise ScanStopped("past its cap", cap)
+            spent.append(actual)
+            raise AssertionError("not reached")
+
+        return run
+
+    _, [read] = measure_semantics(known, within, 2 * GiB, {"dw.users": small})
+    assert read.outcome == "semantics.failed" and read.scanned_bytes == 2 * GiB
+    assert sum(spent) <= 2 * GiB

@@ -254,10 +254,48 @@ def _excluded(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expr:
     return exp.Exists(this=rows)
 
 
+def condition(q: _Query, p: BoundPredicate) -> exp.Expr:
+    """A condition as SQL: compare's, or a code set's (in_code_set)."""
+    return in_code_set(q, p) if p.code_set is not None else compare(p, q.ref(p.column))
+
+
+def in_code_set(q: _Query, p: BoundPredicate) -> exp.Expr:
+    """정의 표 cond.code_set: the row's code is a member of the set on the row's own day,
+    a row of the dictionary at its newest partition (its statement of every code's
+    days), under the set's key, kept by its rules, whose code is the row's and whose
+    valid days hold that day. Not in it: no such row, and a row of no code (§2.3)."""
+    s = p.code_set
+    assert s is not None
+    inner = q.names("s")
+    q.reads.add(s.dictionary.id)
+    where: list[exp.Expr] = [exp.EQ(this=col(inner, s.code.name), expression=q.ref(p.column))]
+    where += [
+        exp.EQ(this=col(inner, c.name), expression=typed(c.type, v)) for c, v in s.key + s.newest
+    ]
+    where += [_rule(q, r, inner) for r in s.rules if not (q.drop_hidden and r.hidden)]
+    if s.valid is not None:
+        first, last = s.valid
+        day = (
+            as_day(s.day, q.ref(s.day))
+            if s.day is not None
+            else typed("date", str(s.dictionary.newest))
+        )
+        where.append(exp.LTE(this=as_day(first, col(inner, first.name)), expression=day))
+        where.append(exp.GTE(this=as_day(last, col(inner, last.name)), expression=day.copy()))
+    rows = exp.select("1").from_(table_ref(s.dictionary.database, s.dictionary.name, inner))
+    kept = all_of(where)
+    assert kept is not None
+    found = exp.Exists(this=rows.where(kept))
+    if p.op == "in":
+        return found
+    ref = q.ref(p.column)
+    return exp.paren(exp.or_(exp.Is(this=ref, expression=exp.Null()), exp.not_(found)))
+
+
 def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     p = f.predicate
     if isinstance(p, BoundPredicate):
-        return compare(p, q.ref(p.column))
+        return condition(q, p)
     if isinstance(p, InPeriod):
         return in_period(p.column, q.ref(p.column), p.start, p.end)
     if isinstance(p, AnyInPeriod):
@@ -491,7 +529,7 @@ def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
 
 def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     measure = m.measure
-    own = [compare(p, q.ref(p.column)) for p in m.own]
+    own = [condition(q, p) for p in m.own]
     own += [_presence(q, s) for s in m.presence]
     if m.window is not None:
         own.append(_in_window(q, m.window))
@@ -1313,6 +1351,8 @@ def _funnel(ctx: _Lowering, funnel: Funnel) -> _Rel:
             return col(alias, c.name)
 
         where: list[exp.Expr] = [exp.not_(exp.Is(this=ref(step.subject), expression=exp.Null()))]
+        if any(p.code_set is not None for p in step.filters):
+            raise Unsupported("plan.unplanned", field="code_set")  # a funnel step's: not yet
         where += [compare(p, ref(p.column)) for p in step.filters]
         if step.period is not None:
             p = step.period

@@ -74,6 +74,12 @@ export default {
       '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
   },
+  condition: {
+    entries:
+      '{{value}} in {{column}} is a state that lasts once entered, so this counts those who entered {{value}} that day (not {{value}} the day before). To see everyone holding {{value}} that day, ask for the state.',
+    holders:
+      '{{value}} in {{column}} is a state that lasts once entered, so this counts everyone holding {{value}} that day. To see only those who entered it that day, ask for the event.',
+  },
   rows: {
     excluded: 'Rows where {{column}} = {{value}} are left out of every figure.',
     inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
