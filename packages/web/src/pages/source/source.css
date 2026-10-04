@@ -2301,6 +2301,18 @@
   gap: 6px;
 }
 
+/* A confirmed rule's scope, changed in place: the button beside its label. */
+.proposal-actions.scope-change {
+  display: inline-flex;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.proposal-actions.scope-change .draft-button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
 .item-edit-row {
   display: flex;
   align-items: center;

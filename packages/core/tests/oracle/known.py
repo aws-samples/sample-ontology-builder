@@ -23,30 +23,8 @@ def lookback_from_rows(ex: Example, out: Outcome, compiler: str) -> bool:
     )
 
 
-def phase1_metric_rows_in_top(ex: Example, out: Outcome, compiler: str) -> bool:
-    """K-phase1-metric-rows_in-top (phase 1; fix unit 8e): a metric's figure with rows_in
-    on its own table, absent, under a top per group: phase 1 counts rows the rows_in
-    keeps none of."""
-    s = ex.spec
-    return (
-        compiler == "phase1"
-        and out.kind == "mismatch"
-        and s.top_per_group is not None
-        and any(
-            m.metric
-            and any(
-                not r.present
-                and r.table == next(x.table for x in ex.world.snapshot.metrics if x.id == m.metric)
-                for r in m.rows_in
-            )
-            for m in s.measures
-        )
-    )
-
-
 CLASSES = {
     "K-lookback-from-rows": lookback_from_rows,
-    "K-phase1-metric-rows_in-top": phase1_metric_rows_in_top,
 }
 
 
