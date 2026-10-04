@@ -101,17 +101,19 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # ways and either is accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
-# of the row that reached the step before, that no step before picked (row identity);
-# and a step whose normalised condition set equals an earlier step's (same table; `=` of
-# a list and `in` alike, values sorted) is reached only STRICTLY after that step's row
-# ("a repeat means again"). Rows are ordered by time, then by row identity (the verified
-# key, else all columns in order). Rows with a NULL subject or time take no step. A
-# step may read another table (its table, time, subject); a row one step took is no
-# later step's of the same table. A question condition narrows the rows of its step
-# table (O4); on no step table it is refused. A step written as a day (a DATE) is
-# reached on the day of the step before, not before it, whatever that step is written
-# as; a repeat of it needs another day (decided, §2.3, C9). A list of values is the set
-# of them (`= [buy, gift, buy]` is `in [gift, buy]`).
+# of the row that reached the step before, that no step before picked (row identity); and
+# a step whose normalised condition set equals an earlier step's (same table; `=` of a
+# list and `in` alike, values sorted) is reached only STRICTLY after that step's row ("a
+# repeat means again"). Rows are ordered by time, then by what the steps read of them
+# (subject, time, the steps' conditions' columns) in the table's column order, each by its
+# type, NULL last: never by the key or a column the question does not read, so an answer
+# is of the columns it reads (decided 2026-10-04, oracle seed 7944). Rows with a NULL
+# subject or time take no step. A step may read another table (its table, time, subject);
+# a row one step took is no later step's of the same table. A question condition narrows
+# the rows of its step table (O4); on no step table it is refused. A step written as a day
+# (a DATE) is reached on the day of the step before, not before it, whatever that step is
+# written as; a repeat of it needs another day (decided, §2.3, C9). A list of values is
+# the set of them (`= [buy, gift, buy]` is `in [gift, buy]`).
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
 # nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
@@ -1992,6 +1994,9 @@ def over_answer(ctx: Context) -> Answer:
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
+    # An outer column is read by its name (정의 표 over.inner): one named by its inner
+    # position is the inner result's, whatever table is written beside it or none.
+    spec = _as_inner_columns(spec, set(names))
     for used in [
         *(m.column for m in spec.measures if m.column),
         *(d.column for d in spec.dimensions),
@@ -2024,6 +2029,31 @@ def over_answer(ctx: Context) -> Answer:
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
     outer = spec.model_copy(update={"over": None, "period": None})
     return aggregated_answer(Context(Data(known, rows, data.readings), outer, None))
+
+
+def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:
+    """The outer fields whose column is an inner position, on table "over"."""
+
+    def own(x):
+        return x.model_copy(update={"table": "over"}) if x.column in names else x
+
+    def counted(m):
+        # A count of no column counts the inner rows, whatever table is written.
+        if m.metric or m.derive:
+            return m
+        return m.model_copy(update={"table": "over"}) if m.column is None else own(m)
+
+    measures = [
+        counted(m).model_copy(update={"filters": [own(c) for c in m.filters]})
+        for m in spec.measures
+    ]
+    return spec.model_copy(
+        update={
+            "measures": measures,
+            "dimensions": [own(d) for d in spec.dimensions],
+            "filters": [own(c) for c in spec.filters],
+        }
+    )
 
 
 def _tuples(data: Data) -> dict[str, list[tuple]]:
@@ -2871,14 +2901,17 @@ def funnel_answer(ctx: Context) -> Answer:
         ]
     written = [_normalised(t, s.filters) for (t, _, _), s in zip(read, fun.steps, strict=True)]
     repeats = [[j for j in range(n) if written[j] == written[n]] for n in range(len(written))]
-    # Each step's rows by subject, in time order then by row identity.
+    # Each step's rows by subject, in time order then by row identity: what the steps read
+    # of the table (subjects, times, the steps' conditions' columns) in its column order.
+    stepped: dict[str, set[str]] = {}
+    for (table, subject, time), step in zip(read, fun.steps, strict=True):
+        own = {c.column for c in step.filters if c.table == table}
+        stepped.setdefault(table, set()).update({subject, time, *own})
     per_step: list[dict[str, list[tuple[datetime, tuple, int, dict]]]] = []
     by_day: list[bool] = []
     for (table, subject, time), step in zip(read, fun.steps, strict=True):
         t = data.table(table)
-        identity = (
-            t.key_columns if t.key_verified and t.key_columns else [c.name for c in t.columns]
-        )
+        identity = [c.name for c in t.columns if c.name in stepped[table]]
         by_day.append(data.column(table, time).type.lower() == "date")
         seq: dict[str, list] = {}
         for i, r in kept[table]:
@@ -2889,7 +2922,7 @@ def funnel_answer(ctx: Context) -> Answer:
                 continue
             if not all(condition_holds(data, table, r, c) for c in step.filters):
                 continue
-            ident = tuple((r.get(c) is None, str(r.get(c))) for c in identity)
+            ident = tuple((r.get(c) is None, r.get(c)) for c in identity)  # typed, NULL last
             seq.setdefault(str(who), []).append((moment, ident, i, r))
         per_step.append(seq)
     reached = [0] * len(fun.steps)

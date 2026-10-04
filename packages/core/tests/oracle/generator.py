@@ -977,6 +977,16 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
         ]
     if spec.get("dimensions") and c.chance(0.3):
         spec["top"] = Top(n=1)
+    if c.chance(0.25):
+        # An outer column named by its inner position, its table left out or the inner
+        # one's written beside it (정의 표 over.inner): the inner result's all the same.
+        written = c.pick([None, table])
+        feats.add("over.named")
+        spec["measures"] = [m.model_copy(update={"table": written}) for m in spec["measures"]]
+        if written is not None and spec.get("dimensions") and c.chance(0.5):
+            spec["dimensions"] = [
+                d.model_copy(update={"table": written}) for d in spec["dimensions"]
+            ]
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
@@ -1737,6 +1747,19 @@ def _aim(
         elif spec.funnel is None:
             m = _typed_measure(c, w, table, feats, agg=agg, by_kind=kind)
             spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+    elif name == "column.named" and spec.over is not None:
+        # The outer figures' table left out, or the inner one's written beside them.
+        inner_table = next((m.table for m in spec.over.measures if m.table), PAY)
+        written = None if kind == "none" else inner_table
+        feats.add("over.named")
+        spec = spec.model_copy(
+            update={
+                "measures": [
+                    m if m.metric or m.derive else m.model_copy(update={"table": written})
+                    for m in spec.measures
+                ]
+            }
+        )
     elif name.startswith("dimension"):
         grain = name == "dimension.grain"
         if inner and spec.over is not None:
