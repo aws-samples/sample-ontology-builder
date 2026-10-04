@@ -1445,6 +1445,52 @@
 
 /* How an answer was read and counted, behind a button under it, in a window of its own
    (AnswerNotes.tsx). */
+/* How the question was read (AnswerReason): quiet, under the answer, never louder than it. */
+.answer-reason {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  max-width: 72ch;
+}
+
+.answer-reason p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  text-wrap: pretty;
+  word-break: keep-all;
+}
+
+.answer-reason p[data-open] {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+}
+
+.answer-reason button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--muted) 85%, transparent);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--muted) 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.answer-reason button:hover,
+.answer-reason button:focus-visible {
+  color: var(--ink);
+}
+
 .answer-notes-toggle {
   display: inline-flex;
   align-items: center;

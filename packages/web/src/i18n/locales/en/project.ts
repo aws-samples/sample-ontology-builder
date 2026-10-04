@@ -6,6 +6,8 @@ export default {
     table: 'Result table',
     notes: '{{count}} notes on how it was read',
     notesTitle: 'How this answer was read and counted',
+    reasonMore: 'More',
+    reasonLess: 'Less',
     shareOf: '{{part}} is {{share}} of {{whole}}',
     documentsSay: 'From the documents',
     statementKind: { definition: 'Definition', rule: 'Rule', metric: 'Metric', fact: 'Fact' },
