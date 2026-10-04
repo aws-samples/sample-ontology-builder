@@ -29,7 +29,7 @@ import type {
   Question,
 } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
-import { PipelineRail } from './PipelineRail';
+import { PipelineRail, pathKnown } from './PipelineRail';
 import { ResultTable } from './ResultTable';
 import { TrendChart } from './TrendChart';
 import './trend.css';
@@ -439,11 +439,13 @@ function Waiting({
   label,
   stage,
   step,
+  tried,
 }: {
   since: string;
   label?: string;
   stage?: Question['stage'];
   step?: Question['step'];
+  tried?: Question['tried'];
 }) {
   const { t } = useTranslation('project');
   const [now, setNow] = useState(() => Date.now());
@@ -457,11 +459,25 @@ function Waiting({
   if (seen.step !== current) setSeen({ step: current, at: now });
   const elapsed = Math.max(0, Math.round((now - new Date(since).getTime()) / 1000));
   const slow = (now - seen.at) / 1000 >= SLOW_STEP_SECONDS;
+  // Until the path is known it may be a greeting as well as a data question: only that
+  // it is being read, no path and no steps it may never take.
+  if (!stage || !pathKnown(stage, step)) {
+    return (
+      <p className="answer-reading">
+        <span className="activity-dot" aria-hidden="true" />
+        <span role="status">{label ?? t(slow ? 'answer.readingSlow' : 'answer.reading')}</span>
+        <span className="rail-seconds" aria-hidden="true">
+          {t('answer.seconds', { value: elapsed })}
+        </span>
+      </p>
+    );
+  }
   return (
     <PipelineRail
       step={step}
       stage={stage}
-      said={sayStep(t, stage, step, slow, label)}
+      tried={tried}
+      said={sayStep(t, stage, step, slow)}
       seconds={elapsed}
     />
   );
@@ -473,16 +489,13 @@ function sayStep(
   stage: Question['stage'],
   step: Question['step'],
   slow: boolean,
-  label: string | undefined,
 ): string {
   const say = (key: string) => t(key as never);
   if (step === 'review') return say('answer.step.review');
   if (stage === 'ontop') return say('paths.tryingOntop');
   if (stage === 'direct') return say('paths.tryingDirect');
   if (step === 'query') return say(slow ? 'answer.step.querySlow' : 'answer.step.query');
-  if (step === 'retry') return say('answer.step.retry');
-  // Asked, or reading the question: the tables and figures it needs are being chosen.
-  return label ?? say(slow ? 'answer.step.interpretSlow' : 'answer.step.interpret');
+  return say('answer.step.retry');
 }
 
 /** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
@@ -688,6 +701,7 @@ export function AnswerCard({
             label={repeated ? t('answer.relearning') : undefined}
             stage={question.stage}
             step={question.step}
+            tried={question.tried}
           />
         ) : asking ? (
           <ClarifyCard
