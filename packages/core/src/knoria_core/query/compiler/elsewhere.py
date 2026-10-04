@@ -15,6 +15,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.days import newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.row_identity import who
 from knoria_core.knowledge.sql import (
     PartitionRead,
     exclusions,
@@ -102,8 +103,11 @@ def join_elsewhere(
     alias = rows.names("h")
     # The other table's rows as that table counts them: its rules, its partitions.
     read = rows.names("x")
-    keys: list[exp.Expression] = [exp.alias_(col(read, child), "k")]
-    mine = rows.column(tied.table, tied.column)
+    # Each side's subjects as who they are (row_identity.who): the other reference where an
+    # identifier holds its placeholder, never the placeholder as one subject.
+    theirs = who(other, child, lambda c: col(read, c))
+    keys: list[exp.Expression] = [exp.alias_(theirs, "k")]
+    mine = who(snapshot.table(tied.table), tied.column, lambda c: rows.column(tied.table, c))
     on: list[exp.Expression] = [exp.EQ(this=col(alias, "k"), expression=mine)]
     later: Note | str = ""
     if elsewhere.date:
@@ -130,7 +134,7 @@ def join_elsewhere(
         )
         later = note(f"later.{grain}", n=elsewhere.after)
     kept = [
-        exp.not_(exp.Is(this=col(read, child), expression=exp.Null())),
+        exp.not_(exp.Is(this=theirs.copy(), expression=exp.Null())),
         *own_conditions(snapshot, other.id, elsewhere.filters, read),
         *exclusions(snapshot, other, read),
         *inherited_exclusion_conditions(snapshot, other, read, rows.names),

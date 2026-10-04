@@ -285,6 +285,11 @@ PHASE1 = {
         "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
     ),
     "measure.ratio_metrics": "비율은 등록된 지표끼리만 계산합니다.",
+    "meet.row_identity": (
+        "{column}: 이 컬럼은 행마다 다른 식별자(값이 비면 다른 컬럼)로 누구인지 말해서, 다른 표나 "
+        "다른 기간의 수치와 이 컬럼의 값으로 맞추지 않습니다. 한 표, 한 기간의 수치로 나눠 물어 "
+        "주세요."
+    ),
     "over.fields_unsupported": "안쪽 질의 위의 {fields}은(는) 아직 지원하지 않습니다.",
     "over.rows_unsupported": "안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.",
     "rows_in.no_key": "{table_label}의 행을 세는 대상과 이을 키가 없습니다.{hint}",

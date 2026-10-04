@@ -6,11 +6,13 @@ every output CAST to the type the Project declares (I14). Predicates follow §2.
 spec interpreter does: the complements (`!=`, `not in`, `not like`) keep NULL rows.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from sqlglot import exp
 
+from knoria_core.knowledge.row_identity import is_text, marker_literal, row_identity_of
+from knoria_core.knowledge.row_identity import who as row_who
 from knoria_core.query.plan.bound import BoundColumn, BoundJoin, BoundPredicate, OwnRule, ParentRule
 from knoria_core.query.plan.errors import PlanBug, Unsupported
 from knoria_core.query.plan.nodes import (
@@ -317,6 +319,14 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     raise PlanBug("bug.node", node="Filter", detail=f"no lowering for {type(p).__name__}")
 
 
+def who(q: _Query, column: BoundColumn) -> exp.Expr:
+    """A column a count, a breakdown or a tie of subjects reads, as who each row is
+    (row_identity.who: another identifier where this one holds its placeholder)."""
+    return row_who(
+        column.table.knowledge, column.name, lambda name: q.ref(replace(column, name=name))
+    )
+
+
 def _picked(q: _Query, p: Pick) -> exp.Expr:
     """The earliest (latest) date among the other rows of the counted row's subject: a
     scalar subquery, correlated on the tie (NULL when there is none)."""
@@ -333,7 +343,7 @@ def _picked(q: _Query, p: Pick) -> exp.Expr:
     for join in inner.joins:
         rows = rows.join(join)
     on = [
-        exp.EQ(this=inner.ref(theirs), expression=q.ref(mine))
+        exp.EQ(this=who(inner, theirs), expression=who(q, mine))
         for mine, theirs in zip(p.mine, p.theirs, strict=True)
     ]
     kept = all_of([*inner.where, *on])
@@ -385,7 +395,7 @@ def _found(q: _Query, s: SemiJoin) -> exp.Expr:
     source = _rows(inner, s.other)
     q.reads |= inner.reads
     on: list[exp.Expr] = [
-        exp.EQ(this=inner.ref(theirs), expression=q.ref(mine))
+        exp.EQ(this=who(inner, theirs), expression=who(q, mine))
         for mine, theirs in zip(s.mine, s.theirs, strict=True)
     ]
     if s.later is not None:
@@ -440,6 +450,36 @@ def _presence(q: _Query, s: SemiJoin) -> exp.Expr:
     return exp.paren(kept)
 
 
+def who_shown(q: _Query, column: BoundColumn, part: str, output_type: str) -> exp.Expr:
+    """정의 표 id.per_group, shown: who the row is as the identifier's own value ("value")
+    and which identifier it is ("kind"), the two together a key (never one string)."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    assert found is not None
+    mine = q.ref(column)
+    other = q.ref(replace(column, name=found.instead))
+    text = is_text(column.table.knowledge, column.name)
+    marked = exp.EQ(this=mine.copy(), expression=marker_literal(found, text))
+    if part == "kind":
+        kind = exp.Case(
+            ifs=[exp.If(this=marked, true=string(found.instead))], default=string(column.name)
+        )
+        return cast(kind, output_type)
+    # Each side cast to the key's type (text where the two differ), the whole too (I14).
+    shown = exp.Case(
+        ifs=[exp.If(this=marked, true=cast(other, output_type))], default=cast(mine, output_type)
+    )
+    return cast(shown, output_type)
+
+
+def _unless(q: _Query, column: BoundColumn, value: exp.Expr) -> exp.Expr:
+    """A name of `column`'s identifier, empty on the rows another identifier says who."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    assert found is not None
+    text = is_text(column.table.knowledge, column.name)
+    marked = exp.EQ(this=q.ref(column), expression=marker_literal(found, text))
+    return exp.Case(ifs=[exp.If(this=marked, true=exp.Null())], default=value)
+
+
 def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
     if k.presence is not None:
         # Two groups: those whose subject has rows there and those without.
@@ -447,7 +487,11 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
             ifs=[exp.If(this=_found(q, k.presence), true=string("있음"))], default=string("없음")
         )
         return cast(split, output_type)
+    if k.who is not None:
+        return who_shown(q, k.column, k.who, output_type)
     ref = q.ref(k.column)
+    if k.unless is not None:
+        return cast(_unless(q, k.unless, ref), output_type)
     if k.bins:
         return cast(_bins(ref, k.bins), output_type)
     value = bucket(k.grain, as_day(k.column, ref)) if k.grain else ref
@@ -538,7 +582,11 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
             own.append(in_period(m.time_dim, q.ref(m.time_dim), m.period.start, m.period.end))
         if m.pick is not None:
             own.append(_last_day(q, m.pick))
-    target: exp.Expr | None = q.ref(measure.target) if measure.target else None
+    target: exp.Expr | None = (
+        (who(q, measure.target) if measure.agg == "count_distinct" else q.ref(measure.target))
+        if measure.target
+        else None
+    )
     if measure.gap is not None:
         target = col(q.base, GAP)
     if m.elapsed is not None:
@@ -1530,7 +1578,9 @@ def _rank(ctx: _Lowering, node: Rank) -> _Rel:
         *(exp.Ordered(this=col(None, g)) for g in node.grain),
     ]
     number_of = exp.Window(
-        this=exp.RowNumber(), partition_by=[col(None, node.per)], order=exp.Order(expressions=order)
+        this=exp.RowNumber(),
+        partition_by=[col(None, node.per), *([col(None, node.per_kind)] if node.per_kind else [])],
+        order=exp.Order(expressions=order),
     )
     ranked = _extended(ctx, below, [("rn", number_of)])
     return _where(ctx, ranked, exp.LTE(this=col(None, "rn"), expression=number(node.n)))

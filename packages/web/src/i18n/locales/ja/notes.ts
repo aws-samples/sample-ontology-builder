@@ -40,6 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
+    other_identifier:
+      '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
     lookback_only:
       '{{names}}は質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
     lookback_only_more:
