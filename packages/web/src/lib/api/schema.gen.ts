@@ -1234,6 +1234,11 @@ export interface components {
              */
             notes: components["schemas"]["Note"][];
             /**
+             * Reason Shown
+             * @default
+             */
+            reason_shown: string;
+            /**
              * Message
              * @default
              */

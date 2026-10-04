@@ -70,3 +70,21 @@ export function nearestTime(px: number, times: number, x: (i: number) => number)
   for (let i = 1; i < times; i++) if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i;
   return best;
 }
+
+/**
+ * Which times are labelled along a chart `slot` px a label: the first and the last always,
+ * between them one a slot from the one before at least, and none within a slot of the last.
+ * The edge labels are drawn inward from their edges (the last one ends at its point), so a
+ * label nearer than a slot runs into them: "7월 27일" over "7월 28일".
+ */
+export function timeTicks(times: number, x: (i: number) => number, slot = 90): number[] {
+  if (times <= 0) return [];
+  if (times === 1) return [0];
+  const last = times - 1;
+  const picked = [0];
+  for (let i = 1; i < last; i++) {
+    if (x(i) - x(picked[picked.length - 1]) >= slot && x(last) - x(i) >= slot) picked.push(i);
+  }
+  picked.push(last);
+  return picked;
+}
