@@ -57,13 +57,11 @@ def plan_funnel(spec: BoundSpec) -> Plan:
             rows = Filter(input=rows, predicate=ranged, scope="row", source=frozenset({"period"}))
         subjects = _unique([s.subject for s in read_by])
         read = _unique([*subjects, *times, *(p.column for s in read_by for p in s.filters)])
-        key = t.knowledge.key_columns if t.knowledge.key_verified else []
-        known = {c.name: c for c in read}
-        if key and all(k in known for k in key):
-            identity = tuple(known[k] for k in key)
-        else:
-            apart = {subjects[0].name} if len(subjects) == 1 else set()
-            identity = tuple([*times, *(c for c in read if c not in times and c.name not in apart)])
+        # D7: rows of one moment by what the steps read of them, in the table's column
+        # order: an answer of the columns it reads, never of another (a key included).
+        apart = {subjects[0].name} if len(subjects) == 1 else set()
+        known = {c.name: c for c in read if c.table.id == t.id and c.name not in apart}
+        identity = tuple(known[c.name] for c in t.knowledge.columns if c.name in known)
         index[t.id] = len(tables)
         tables.append(
             FunnelRows(
