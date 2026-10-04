@@ -30,6 +30,7 @@ from knoria_core.knowledge.semantics import (
     STICKY,
     catalog_counts,
     dynamics_shown,
+    shows_dynamics,
 )
 from knoria_core.knowledge.sql import (
     DenominatorMissing,
@@ -57,7 +58,7 @@ from knoria_core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
 
-SYSTEM = f"""You write one Trino (Athena) SELECT that answers a business question.
+SYSTEM_ALL = f"""You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
 
 You get a catalog: tables (database.table) with their columns and types, the joins
@@ -103,6 +104,34 @@ Rules:
   with their SQL: follow them where the question is alike.
 - If the catalog cannot answer the question, set answerable=false and say why in Korean.
 """
+# The path's lifecycle rule: STICKY and how this path writes entries.
+LIFECYCLE = (
+    STICKY
+    + """
+  On such a column, entries are the rows holding it whose entity's row of the day before
+  does not hold it: NOT EXISTS on that row, read on the day before's partition.
+"""
+)
+# The code sets' rule, as the prompt has it (its braces written once).
+CODE_SETS = """- A column listed in a code set's `columns` is kept to the set's members (a question
+  naming the set by its `name`) by its `member_sql`, {code} the column and {day} the
+  row's own day as a DATE (its dated partition, else its date); not a member: NOT that,
+  or the column IS NULL. Never list codes instead: membership changes by day.
+"""
+# The prompt of knowledge that shows neither `dynamics` nor code sets (as before them).
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(CODE_SETS, "", 1)
+
+
+def system_for(snapshot: KnowledgeSnapshot) -> str:
+    """The rules the writer is sent for this knowledge: the lifecycle rule only where a
+    column shows `dynamics`, the code sets' only where its catalog lists some. A rule
+    about what no column shows is one more thing to read wrongly."""
+    text = SYSTEM_ALL
+    if not shows_dynamics(snapshot):
+        text = text.replace(LIFECYCLE, "", 1)
+    if not _code_sets(snapshot):
+        text = text.replace(CODE_SETS, "", 1)
+    return text
 
 
 class WrittenSql(BaseModel):
@@ -331,7 +360,7 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
         "direct",
         snapshot,
         lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
-        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
@@ -354,7 +383,7 @@ def write_sql(
     """`failed`: SQL written before for this question, and why it did not run.
     `fitted`: the catalog, fitted already (fitted_catalog)."""
     system = [
-        {"text": SYSTEM},
+        {"text": system_for(snapshot)},
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
