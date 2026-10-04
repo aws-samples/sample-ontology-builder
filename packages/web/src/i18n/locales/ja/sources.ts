@@ -225,6 +225,12 @@ export default {
       row: 'この行だけ',
     },
     scopeProposed: '分析は {{column}} ルールの範囲を{{scope}}と見ました。確認してください。',
+    scopeChange: {
+      entity: '対象全体に変更',
+      row: 'この行だけに変更',
+    },
+    scopeExplained:
+      '対象全体: その対象を指す他のテーブルの行も除きます。この行だけ: このテーブルの該当行だけを除きます。',
     noMetrics: 'このテーブルから作られた指標はありません。',
     findMetric: '指標名・同義語で検索',
     computes: '計算',
