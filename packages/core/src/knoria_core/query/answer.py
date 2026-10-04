@@ -419,7 +419,9 @@ def _by_spec(
             return asked, None
         if not spec.answerable:
             kind = "shape" if spec.unsupported else "not_answerable"
-            said = plain(spec.reason)
+            # Said to the person in their words; a reason all of the spec's own words is
+            # never an empty refusal: the refusal's kind is said then.
+            said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
             refused = result.model_copy(update={"status": "not_answerable", "message": said})
             return refused, _fell(kind, said, shape=spec.unsupported)
         # A table one of a family (one per game) the question did not pick: the member it
@@ -733,6 +735,13 @@ _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "
     "id나 값을 추측해 걸지 않았는지 확인하고 다시 답하세요."
 )
+
+
+# What the spec's refusal says when its reason has nothing for a reader (shown_reason).
+REFUSED_BY_SPEC = {
+    "not_answerable": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
+    "shape": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
+}
 
 
 def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:
