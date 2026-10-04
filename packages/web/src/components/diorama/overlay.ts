@@ -2,6 +2,18 @@
 
 export type At = (key: string) => { x: number; y: number } | null;
 
+// A label's size, measured once: read each frame between the writes, it forced a layout
+// per label per frame while the scene turned. A label is a new element when its words change.
+const sizes = new WeakMap<HTMLElement, { w: number; h: number }>();
+function sizeOf(el: HTMLElement) {
+  let size = sizes.get(el);
+  if (!size) {
+    size = { w: el.offsetWidth, h: el.offsetHeight };
+    sizes.set(el, size);
+  }
+  return size;
+}
+
 /**
  * Each label put over its anchor (`data-anchor`), as the scene now is. A name
  * (`tower:`) that would cover one placed before it is left out until there is room;
@@ -25,8 +37,7 @@ export function placeLabels(layer: HTMLDivElement | null, at: At) {
       continue;
     }
     if (key.startsWith('tower:')) {
-      const w = el.offsetWidth;
-      const h = el.offsetHeight;
+      const { w, h } = sizeOf(el);
       const box = { x0: p.x - w / 2 - 4, x1: p.x + w / 2 + 4, y0: p.y - h - 2, y1: p.y + 2 };
       const covers = taken.some(
         (b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1,
@@ -46,7 +57,7 @@ export function placeLabels(layer: HTMLDivElement | null, at: At) {
   let floor = -Infinity;
   for (const s of stacked) {
     const y = Math.max(s.y, floor);
-    floor = y + Math.max(s.el.offsetHeight, 22) + 8;
+    floor = y + Math.max(sizeOf(s.el).h, 22) + 8;
     s.el.style.opacity = '';
     s.el.style.transform = `translate3d(${column}px, ${y}px, 0)`;
     const line = layer.querySelector<SVGPathElement>(`[data-leader="${s.key}"]`);

@@ -56,6 +56,9 @@ function paint({ ctx, width, height, t }: Frame) {
  * motion.
  */
 export function AuroraField() {
-  const canvas = useAmbient(paint);
+  // Each light moves about a pixel a second, and blurs into the next: eight frames a
+  // second at half the pixels are the same picture at a fraction of the cost (and every
+  // glass blur over it is recomputed only when it changes).
+  const canvas = useAmbient(paint, [], { fps: 8, resolution: 0.5 });
   return <canvas ref={canvas} className="aurora-field" aria-hidden="true" />;
 }

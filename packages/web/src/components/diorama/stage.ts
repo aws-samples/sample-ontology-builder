@@ -94,7 +94,8 @@ export class Stage {
     this.tween('camera', 0, 1, ms, (t) => {
       this.controls.target.lerpVectors(from, view.target, t);
       this.size = size + (view.size - size) * t;
-      this.fit();
+      // The camera alone: the canvas keeps its size (resizing it each frame reallocates it).
+      this.project();
     });
   }
 
@@ -127,6 +128,13 @@ export class Stage {
     const { clientWidth: w, clientHeight: h } = this.host;
     if (!w || !h) return;
     this.renderer.setSize(w, h);
+    this.project();
+  }
+
+  /** The camera's frustum for the canvas as it is and the scene's size now. */
+  private project() {
+    const { clientWidth: w, clientHeight: h } = this.host;
+    if (!w || !h) return;
     const aspect = w / h;
     this.camera.left = (-this.size * aspect) / 2;
     this.camera.right = (this.size * aspect) / 2;
@@ -168,6 +176,13 @@ export class Stage {
   dispose() {
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
+    // The controls listen on the document the canvas is in, and leave the one it is in
+    // when they are disposed. React has taken the canvas out of the page by the time an
+    // effect cleans up, so they would leave a detached root and stay on the document,
+    // keeping this whole stage (its WebGL context too) alive: one more each opening. The
+    // canvas is put back for that moment, never painted.
+    const canvas = this.renderer.domElement;
+    if (!canvas.isConnected) document.body.appendChild(canvas);
     this.controls.dispose();
     this.scene.traverse((o) => {
       const thing = o as THREE.Mesh;
@@ -176,6 +191,8 @@ export class Stage {
       if (Array.isArray(material)) material.forEach((m) => m.dispose());
       else material?.dispose();
     });
+    // Its WebGL context given back now, not when it is collected: a page holds few.
+    this.renderer.forceContextLoss();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
