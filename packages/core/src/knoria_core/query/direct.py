@@ -22,15 +22,27 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.semantics import PER_BUCKET, READING, catalog_counts
+from knoria_core.knowledge.row_identity import row_identity_of
+from knoria_core.knowledge.semantics import (
+    PER_BUCKET,
+    READING,
+    STICKY,
+    catalog_counts,
+    dynamics_shown,
+    shows_dynamics,
+)
 from knoria_core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
     RuleOnly,
+    column_type,
+    date_form,
     exclusions,
     inherited_exclusion_conditions,
     metric_sql,
+    newest_partition,
     row_rules,
+    typed,
     with_row_rules,
 )
 from knoria_core.query.context import converse_within
@@ -45,7 +57,7 @@ from knoria_core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
 
-SYSTEM = f"""You write one Trino (Athena) SELECT that answers a business question.
+SYSTEM_ALL = f"""You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
 
 You get a catalog: tables (database.table) with their columns and types, the joins
@@ -59,6 +71,9 @@ Rules:
 - A published metric means what its SQL says: compute it the same way (its aggregate,
   its filters). A ratio metric divides its two figures after aggregating.
 {READING}
+{STICKY}
+  On such a column, entries are the rows holding it whose entity's row of the day before
+  does not hold it: NOT EXISTS on that row, read on the day before's partition.
 {PER_BUCKET}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
@@ -76,10 +91,46 @@ Rules:
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
 - ORDER BY what the question ranks by and LIMIT to at most 1000 rows.
+- A column with `who` holds a placeholder on some rows, where another column says who the
+  row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
+  THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
+  one person).
+- A column listed in a code set's `columns` is kept to the set's members (a question
+  naming the set by its `name`) by its `member_sql`, {{code}} the column and {{day}} the
+  row's own day as a DATE (its dated partition, else its date); not a member: NOT that,
+  or the column IS NULL. Never list codes instead: membership changes by day.
 - `examples`, when given, are questions of this project answered and confirmed before,
   with their SQL: follow them where the question is alike.
 - If the catalog cannot answer the question, set answerable=false and say why in Korean.
 """
+# The path's lifecycle rule: STICKY and how this path writes entries.
+LIFECYCLE = (
+    STICKY
+    + """
+  On such a column, entries are the rows holding it whose entity's row of the day before
+  does not hold it: NOT EXISTS on that row, read on the day before's partition.
+"""
+)
+# The code sets' rule, as the prompt has it (its braces written once).
+CODE_SETS = """- A column listed in a code set's `columns` is kept to the set's members (a question
+  naming the set by its `name`) by its `member_sql`, {code} the column and {day} the
+  row's own day as a DATE (its dated partition, else its date); not a member: NOT that,
+  or the column IS NULL. Never list codes instead: membership changes by day.
+"""
+# The prompt of knowledge that shows neither `dynamics` nor code sets (as before them).
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(CODE_SETS, "", 1)
+
+
+def system_for(snapshot: KnowledgeSnapshot) -> str:
+    """The rules the writer is sent for this knowledge: the lifecycle rule only where a
+    column shows `dynamics`, the code sets' only where its catalog lists some. A rule
+    about what no column shows is one more thing to read wrongly."""
+    text = SYSTEM_ALL
+    if not shows_dynamics(snapshot):
+        text = text.replace(LIFECYCLE, "", 1)
+    if not _code_sets(snapshot):
+        text = text.replace(CODE_SETS, "", 1)
+    return text
 
 
 class WrittenSql(BaseModel):
@@ -154,10 +205,16 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "label": c.label,
                         **({"code_list": c.code_domain} if c.code_domain else {}),
                         **(
+                            {"who": f"{c.name}, or {r.instead} where {c.name} = '{r.marker}'"}
+                            if (r := row_identity_of(table, c.name))
+                            else {}
+                        ),
+                        **(
                             {"values": c.values[:12]}
                             if c.values and not c.code_domain and not c.partition_key
                             else {}
                         ),
+                        **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                     }
                     for c in table.columns
                 ],
@@ -214,8 +271,72 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         "joins": joins,
         "metrics": metrics,
         "code_lists": {d.id: d.values for d in snapshot.code_domains if d.values},
+        **({"code_sets": sets} if (sets := _code_sets(snapshot)) else {}),
         "terms": [{"term": t.term, "meaning": t.meaning} for t in snapshot.terms],
     }
+
+
+def _code_sets(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
+    """Each code set a column of the catalog is of, with the condition that keeps a row
+    to its members (정의 표 cond.code_set): {code} the column, {day} the row's own day as
+    a DATE. The dictionary is read at its newest partition and by its rules."""
+    by_id = {t.id: t for t in snapshot.tables}
+    found: dict[str, dict[str, Any]] = {}
+    for s in snapshot.code_sets:
+        dictionary = by_id.get(s.table)
+        if dictionary is None or not s.columns:
+            continue
+        try:
+            kept = [
+                *exclusions(snapshot, dictionary, "s"),
+                *inherited_exclusion_conditions(snapshot, dictionary, "s", Names()),
+            ]
+        except JoinDayMismatch:
+            continue  # its rules cannot be written: the set is not offered
+        where = [f's."{s.code_column}" = {{code}}']
+        where += [render(e) for e in newest_partition(dictionary, "s")]
+        where += [
+            render(
+                sqlglot.exp.EQ(
+                    this=sqlglot.exp.column(c, "s", quoted=True),
+                    expression=typed(column_type(dictionary, c), v),
+                )
+            )
+            for c, v in s.key
+        ]
+        where += [render(r) for r in kept]
+        if s.valid is not None:
+            first, last = (_day_sql(dictionary, c) for c in s.valid)
+            where += [f"{first} <= {{day}}", f"{last} >= {{day}}"]
+        found[s.id] = {
+            "name": s.name,
+            "columns": s.columns,
+            "member_sql": (
+                f"EXISTS (SELECT 1 FROM {dictionary.database}.{dictionary.name} AS s WHERE "
+                + " AND ".join(where)
+                + ")"
+            ),
+        }
+    return found
+
+
+def _day_sql(table: TableKnowledge, name: str) -> str:
+    """The dictionary column `s.name` as a DATE, however it writes days."""
+    ref = f's."{name}"'
+    kind = column_type(table, name).lower()
+    if kind.startswith("date"):
+        return ref
+    if kind.startswith("timestamp"):
+        return f"CAST({ref} AS DATE)"
+    column = next(c for c in table.columns if c.name == name)
+    iso = f"TRY(DATE(SUBSTR(CAST({ref} AS VARCHAR), 1, 10)))"
+    compact = f"TRY(CAST(DATE_PARSE(SUBSTR(CAST({ref} AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))"
+    form = date_form(table, column)
+    if form in ("iso_date", "iso_time"):
+        return iso
+    if form in ("compact_date", "compact_time"):
+        return compact
+    return f"COALESCE({iso}, {compact})"
 
 
 def tool_spec() -> dict[str, Any]:
@@ -236,7 +357,7 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
         "direct",
         snapshot,
         lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
-        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
@@ -259,7 +380,7 @@ def write_sql(
     """`failed`: SQL written before for this question, and why it did not run.
     `fitted`: the catalog, fitted already (fitted_catalog)."""
     system = [
-        {"text": SYSTEM},
+        {"text": system_for(snapshot)},
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]

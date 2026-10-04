@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.contradiction import SPEC_CODE, in_spec
@@ -40,6 +41,7 @@ from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import QuerySpec
+from knoria_core.query.sticky import readings_said
 from knoria_core.sqltree import render
 
 __all__ = [
@@ -70,6 +72,8 @@ class PlanCompiled:
     labels: tuple[str, ...]
     code_columns: dict[str, str] = field(default_factory=dict)
     name_columns: dict[str, str] = field(default_factory=dict)
+    # 정의 표 id.per_group: d{i} -> the other identifier its breakdown's rows may be by.
+    kind_columns: dict[str, str] = field(default_factory=dict)
     # A time series longer than an answer kept its newest periods.
     newest_kept: bool = False
     # The columns after the answer's own (answer_rows takes them off), and the first day
@@ -173,6 +177,8 @@ def compile_plan(
     check_i12(plan, said.noted)
     said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)
+    # Which reading of each value held on day after day was counted (query/sticky.py).
+    said.notes.extend(n for n in readings_said(snapshot, spec) if n not in said.notes)
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
     spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
@@ -189,6 +195,13 @@ def compile_plan(
         labels=tuple(o.label for o in shown.outputs),
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
         name_columns={f"d{i}": d.name.name for i, d in dims.items() if d.name},
+        kind_columns={
+            f"d{i}": r.instead
+            for i, d in dims.items()
+            if d.grain is None
+            and not d.bins
+            and (r := row_identity_of(d.column.table.knowledge, d.column.name))
+        },
         newest_kept=_newest_kept(plan),
         carried=shown.carried,
         compared=tuple(

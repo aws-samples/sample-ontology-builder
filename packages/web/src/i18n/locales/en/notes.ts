@@ -40,6 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
+    other_identifier:
+      '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
     lookback_only:
       '{{names}}: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
     lookback_only_more:
@@ -73,6 +75,12 @@ export default {
     gap_no_subject:
       '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
+  },
+  condition: {
+    entries:
+      '{{value}} in {{column}} is a state that lasts once entered, so this counts those who entered {{value}} that day (not {{value}} the day before). To see everyone holding {{value}} that day, ask for the state.',
+    holders:
+      '{{value}} in {{column}} is a state that lasts once entered, so this counts everyone holding {{value}} that day. To see only those who entered it that day, ask for the event.',
   },
   rows: {
     excluded: 'Rows where {{column}} = {{value}} are left out of every figure.',

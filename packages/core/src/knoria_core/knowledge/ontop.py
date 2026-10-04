@@ -19,11 +19,13 @@ from knoria_core.knowledge.ontop_rows import (
     mapped_tables,
     newest_relation_name,
     newest_tables,
+    read_as,
     relation_name,
     relation_schema,
     via_day,
     via_joins,
     via_relation_name,
+    who_columns,
 )
 from knoria_core.knowledge.sql import row_rules
 
@@ -65,7 +67,10 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         # view leaves out none of the rows (it has no rule): a child row whose parent
         # the view left out would be counted as joined.
         rules = row_rules(snapshot, parent)
-        if (join.coverage or 0) >= 1.0 and not rules.own and not rules.inherited:
+        # Nor where the child reads who its rows are (who_columns): the join meets on
+        # that, and its coverage was counted on the raw values.
+        apart = any(read_as(child, c) != c for c, _ in join.pairs)
+        if (join.coverage or 0) >= 1.0 and not rules.own and not rules.inherited and not apart:
             foreign.setdefault(child.id, []).append(
                 {
                     "name": join.id,
@@ -97,6 +102,11 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 *(
                     {"name": _quoted(n), "datatype": "VARCHAR", "isNullable": True}
                     for n, _ in day_columns(snapshot, table)
+                ),
+                # Who each row is, where an identifier is empty by group, as text.
+                *(
+                    {"name": _quoted(n), "datatype": "VARCHAR", "isNullable": True}
+                    for n, _ in who_columns(table)
                 ),
             ],
             "uniqueConstraints": [

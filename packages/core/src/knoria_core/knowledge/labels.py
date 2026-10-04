@@ -98,11 +98,16 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
 
 
 # A label that reads as a sentence (an analysis that wrote a table's description as its
-# label) names nothing: where a note or an option names a table, its name stands in.
+# label) names nothing. Measured over every knowledge version kept: the tables' names
+# were at most 27 characters, the descriptions written as labels at least 50, and no
+# column, metric or concept label was either over 40 or a sentence.
 NAME_LENGTH = 40
 
 
-def _a_name(label: str) -> bool:
+def a_name(label: str) -> bool:
+    """Whether `label` names something: not empty, at most NAME_LENGTH characters, no
+    sentence. The one rule an analysis writes labels by (assemble), a person's edit is
+    held to (edit.apply_change) and a note names a table by (note_names)."""
     return (
         bool(label.strip())
         and len(label.strip()) <= NAME_LENGTH
@@ -114,7 +119,7 @@ def note_names(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     """Table id -> how a note or an asked-back option names it: table_labels' form, with
     a label that is no name (a sentence, over NAME_LENGTH) replaced by the table's name."""
     shown = table_labels(snapshot)
-    return {t.id: shown[t.id] if _a_name(t.label or t.name) else t.name for t in snapshot.tables}
+    return {t.id: shown[t.id] if a_name(t.label or t.name) else t.name for t in snapshot.tables}
 
 
 def label_collisions(tables: Iterable[TableKnowledge]) -> list[list[str]]:
