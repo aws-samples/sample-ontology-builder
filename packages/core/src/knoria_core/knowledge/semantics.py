@@ -353,7 +353,8 @@ def measure_semantics(
     coded = [
         (t.id, found, sql, upper_bound(t, [c.name for c in found], profiles.get(t.id)))
         for t in snapshot.tables
-        if (found := dynamics_columns(t)) and (sql := dynamics_query(t, found)) is not None
+        if (found := dynamics_columns(t, snapshot.code_domains))
+        and (sql := dynamics_query(t, found)) is not None
     ]
     coded.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     movement: dict[tuple[str, str], str] = {}
