@@ -1,9 +1,10 @@
 import { WebStorageStateStore } from 'oidc-client-ts';
-import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { Button } from '../components/Button';
 import { setAccessTokenSource, setUnauthorizedHandler } from '../lib/api';
+import { EntryFrame, Landing } from './Landing';
 import type { RuntimeConfig } from '../lib/config';
 
 export type Session = { name: string; signOut?: () => void };
@@ -132,12 +133,13 @@ function CognitoSession({
   // Registered during render, not in an effect: child queries start before parent effects run.
   setAccessTokenSource(() => auth.user?.access_token);
 
-  // Every page needs a user; start the hosted login instead of showing a login screen.
-  useEffect(() => {
-    if (!auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error) {
-      void auth.signinRedirect({ state: { returnTo: here() } });
-    }
-  }, [auth]);
+  // Signed out, the landing says what Knoria is; its button begins the hosted sign-in,
+  // back to the address that was opened (a link to a project opens that project).
+  const [starting, setStarting] = useState(false);
+  const signIn = () => {
+    setStarting(true);
+    auth.signinRedirect({ state: { returnTo: here() } }).catch(() => setStarting(false));
+  };
   // A request refused for its sign-in (expired, revoked): sign in again, back to here.
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -167,15 +169,30 @@ function CognitoSession({
 
   if (auth.error && !stale && !auth.activeNavigator) {
     return (
-      <div className="auth-status" role="alert">
-        <p>{t('auth.failed', { message: auth.error.message })}</p>
+      <EntryFrame>
+        <p className="entry-status" role="alert">
+          {t('auth.failed', { message: auth.error.message })}
+        </p>
         <Button variant="secondary" onClick={() => void signInAgain(auth)}>
           {t('auth.again')}
         </Button>
-      </div>
+      </EntryFrame>
     );
   }
-  if (!auth.isAuthenticated) return <p className="auth-status">{t('auth.signingIn')}</p>;
+  // The sign-in being read (from this tab, or back from the hosted sign-in), or begun
+  // again quietly after a stale one: the mark draws while it is.
+  if (auth.isLoading || stale || (auth.activeNavigator && !starting)) {
+    return (
+      <EntryFrame drawing>
+        <p className="entry-status" role="status">
+          {t('auth.signingIn')}
+        </p>
+      </EntryFrame>
+    );
+  }
+  if (!auth.isAuthenticated) {
+    return <Landing busy={starting || Boolean(auth.activeNavigator)} onSignIn={signIn} />;
+  }
 
   const profile = auth.user?.profile;
   const signOut = () => void signOutOf(auth, config);
