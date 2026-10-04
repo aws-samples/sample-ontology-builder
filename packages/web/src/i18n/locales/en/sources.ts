@@ -230,6 +230,12 @@ export default {
       row: 'this row only',
     },
     scopeProposed: 'The analysis saw the {{column}} rule as about {{scope}}. Please confirm.',
+    scopeChange: {
+      entity: 'Change to the whole entity',
+      row: 'Change to this row only',
+    },
+    scopeExplained:
+      'The whole entity: rows of other tables that refer to it are left out too. This row only: only these rows of this table are left out.',
     noMetrics: 'No metrics were made from this table.',
     findMetric: 'Find a metric by name or synonym',
     computes: 'Computes',
