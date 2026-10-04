@@ -55,6 +55,7 @@ test('signed out, the landing comes first and its button keeps where the visitor
   await page.getByRole('button', { name: /로그인하고 시작하기/ }).click();
   await expect(page.getByText('hosted sign-in')).toBeVisible();
   expect(authorize!.searchParams.get('client_id')).toBe('client-1');
+  expect(authorize!.searchParams.get('lang')).toBe('ko');
   // What it keeps for the way back (this tab's sessionStorage): the address it began at.
   const state = authorize!.searchParams.get('state')!;
   await page.goto('/');

@@ -1,6 +1,7 @@
 import { WebStorageStateStore } from 'oidc-client-ts';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import i18n from '../i18n';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { Button } from '../components/Button';
 import { setAccessTokenSource, setUnauthorizedHandler } from '../lib/api';
@@ -52,6 +53,15 @@ export async function signOutOf(
 const here = () => window.location.pathname + window.location.search + window.location.hash;
 
 /**
+ * What a sign-in is begun with: where to come back to, and the app's language for the
+ * hosted sign-in (Managed Login reads `lang`), so it speaks as the app does.
+ */
+const signinArgs = () => ({
+  state: { returnTo: here() },
+  extraQueryParams: { lang: i18n.resolvedLanguage ?? 'ko' },
+});
+
+/**
  * An address to come back to after signing in, if it is one of this app's own: read as the
  * browser reads it (which drops tabs and turns backslashes into slashes), and kept only when
  * it stays on this origin, so the sign-in cannot be made to lead elsewhere.
@@ -99,7 +109,10 @@ export function leaveCallback() {
 type SigningIn = {
   clearStaleState: () => Promise<void>;
   removeUser: () => Promise<void>;
-  signinRedirect: (args?: { state?: unknown }) => Promise<void>;
+  signinRedirect: (args?: {
+    state?: unknown;
+    extraQueryParams?: Record<string, string>;
+  }) => Promise<void>;
 };
 
 /**
@@ -115,7 +128,7 @@ export async function signInAgain(auth: SigningIn) {
     if (key.startsWith('oidc.')) sessionStorage.removeItem(key);
   }
   leaveCallback();
-  await auth.signinRedirect({ state: { returnTo: here() } });
+  await auth.signinRedirect(signinArgs());
 }
 
 export const SessionContext = createContext<Session>({ name: '' });
@@ -138,7 +151,7 @@ function CognitoSession({
   const [starting, setStarting] = useState(false);
   const signIn = () => {
     setStarting(true);
-    auth.signinRedirect({ state: { returnTo: here() } }).catch(() => setStarting(false));
+    auth.signinRedirect(signinArgs()).catch(() => setStarting(false));
   };
   // A request refused for its sign-in (expired, revoked): sign in again, back to here.
   useEffect(() => {
@@ -146,7 +159,7 @@ function CognitoSession({
       const last = Number(sessionStorage.getItem(AGAIN_KEY) ?? 0);
       if (Date.now() - last < AGAIN_AFTER_MS) return;
       sessionStorage.setItem(AGAIN_KEY, String(Date.now()));
-      void auth.signinRedirect({ state: { returnTo: here() } });
+      void auth.signinRedirect(signinArgs());
     });
     return () => setUnauthorizedHandler(() => {});
   }, [auth]);
@@ -161,7 +174,7 @@ function CognitoSession({
     if (!stale) return;
     sessionStorage.setItem(RETRIED_KEY, String(Date.now()));
     leaveCallback();
-    void auth.signinRedirect({ state: { returnTo: here() } });
+    void auth.signinRedirect(signinArgs());
   }, [stale, auth]);
   useEffect(() => {
     if (auth.isAuthenticated) sessionStorage.removeItem(RETRIED_KEY);

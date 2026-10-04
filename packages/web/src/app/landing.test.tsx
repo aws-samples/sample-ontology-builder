@@ -12,7 +12,9 @@ const auth = {
   activeNavigator: undefined as string | undefined,
   error: undefined as Error | undefined,
   user: undefined as unknown,
-  signinRedirect: vi.fn<(args?: { state?: unknown }) => Promise<void>>(async () => {}),
+  signinRedirect: vi.fn<(args?: { state?: unknown; extraQueryParams?: unknown }) => Promise<void>>(
+    async () => {},
+  ),
   clearStaleState: vi.fn(async () => {}),
   removeUser: vi.fn(async () => {}),
   revokeTokens: vi.fn(async () => {}),
@@ -61,6 +63,8 @@ test('its button begins the hosted sign-in, back to the address that was opened'
   await userEvent.click(screen.getByRole('button', { name: /로그인하고 시작하기/ }));
   expect(auth.signinRedirect).toHaveBeenCalledWith({
     state: { returnTo: '/projects/p1?open=knowledge#ask' },
+    // The hosted sign-in in the app's language.
+    extraQueryParams: { lang: 'ko' },
   });
   // On its way: said, and not begun twice.
   expect(screen.getByRole('button', { name: /로그인 화면으로 가는 중/ })).toBeDisabled();
