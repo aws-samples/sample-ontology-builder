@@ -125,11 +125,9 @@ Rules:
 - Against another period without a trend (this period against the one before, or a
   year before): the same measure twice, one with `period_shift`, and a change_rate
   `derive` between them. It needs `period`.
-- `top` only when the question asks for the first or last n (the top 5, the 3 lowest),
-  or for the one highest or lowest (가장 높은 날, 가장 적게 팔린 상품; the highest day, the
-  least sold item; 最も高い日, 一番少ない商品): n is 1. Otherwise leave it out: every
-  group is shown, in a fixed order (along time, else the first measure highest first).
-  There is no other ordering or row count to choose.
+- `top` only when the question asks for the first or last n (the top 5, the 3 lowest).
+  Otherwise leave it out: every group is shown, in a fixed order (along time, else the
+  first measure highest first). There is no other ordering or row count to choose.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges
