@@ -150,7 +150,7 @@ export default function AnswerDiorama({
       <div ref={overlay} className="diorama-overlay" aria-hidden="true">
         {labels.map((label) => (
           <span
-            key={label.key}
+            key={`${label.key}:${label.title}`}
             className={`diorama-label diorama-label-${label.kind}`}
             data-anchor={label.key}
           >
