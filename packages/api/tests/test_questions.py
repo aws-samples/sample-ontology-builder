@@ -1733,7 +1733,7 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
 
     def compared(rows: int) -> OntopRun:
         def engine(**kwargs):
-            def answer(text, snapshot):
+            def answer(text, snapshot, periods=()):
                 sql = f'SELECT guid AS "유저" FROM {table} ORDER BY 1'
                 found = kwargs["run_sql"](snapshot)(table, sql)
                 return PathAnswer(

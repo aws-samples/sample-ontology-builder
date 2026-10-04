@@ -15,7 +15,7 @@ from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, plain, texts
-from knoria_core.query.path import PathAnswer, types_for
+from knoria_core.query.path import PathAnswer, StatedPeriod, types_for
 from knoria_core.query.read import answer_read
 from knoria_core.query.sparql import (
     PROJECTION_DROPPED,
@@ -75,12 +75,16 @@ def sparql_path(
     today: date,
     translate: Translate,
     run_sql: Callable[[KnowledgeSnapshot], Callable[..., QueryResult]],
-) -> Callable[[str, KnowledgeSnapshot], PathAnswer]:
+) -> Callable[[str, KnowledgeSnapshot, tuple[StatedPeriod, ...]], PathAnswer]:
     """`run_sql(snapshot)`: the runner for the knowledge the question is read with."""
 
-    def run(question: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+    def run(
+        question: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...] = ()
+    ) -> PathAnswer:
         fitted = fitted_vocabulary(snapshot)
-        written, tokens = to_sparql(question, snapshot, client, model_id, today, fitted=fitted)
+        written, tokens = to_sparql(
+            question, snapshot, client, model_id, today, fitted=fitted, periods=periods
+        )
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
