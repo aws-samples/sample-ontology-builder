@@ -211,12 +211,25 @@ export default {
     show: '模型で見る',
     hide: '地図で見る',
     modes: '模型の見方',
-    mode: { model: 'データ模型', relations: '関係透視', concepts: '概念分解', inventory: '構成インベントリ' },
-    eyebrow: { model: 'Assemble', relations: 'Trace & check', concepts: 'Concept layers', inventory: 'Classify' },
+    mode: {
+      model: 'データ模型',
+      relations: '関係透視',
+      concepts: '概念分解',
+      inventory: '構成インベントリ',
+    },
+    eyebrow: {
+      model: 'Assemble',
+      relations: 'Trace & check',
+      concepts: 'Concept layers',
+      inventory: 'Classify',
+    },
     caption: {
-      model: '列が一枚の板、テーブルはその列を積んだ塔です。イベント・日次状態・基準情報のレーンに並びます。',
-      relations: 'キー以外はガラスになり、結合がキーからキーへ弧を描きます。人が確かめる所を数えます。',
-      concepts: '各ピースが、何についてのものか(ユーザー、決済、商品…)その概念の層へ浮かび上がります。',
+      model:
+        '列が一枚の板、テーブルはその列を積んだ塔です。イベント・日次状態・基準情報のレーンに並びます。',
+      relations:
+        'キー以外はガラスになり、結合がキーからキーへ弧を描きます。人が確かめる所を数えます。',
+      concepts:
+        '各ピースが、何についてのものか(ユーザー、決済、商品…)その概念の層へ浮かび上がります。',
       inventory: 'すべてのピースが種類ごとの枠へ飛んで整理されます。どこでも同じ分類です。',
     },
     joins: '結合',
