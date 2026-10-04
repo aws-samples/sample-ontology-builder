@@ -377,6 +377,18 @@ def leftover_command(args: argparse.Namespace) -> None:
     print(f"log -> {args.log}")
 
 
+def scan_all(table: Any, **scan: Any) -> list[dict[str, Any]]:
+    """Every item a DynamoDB scan returns, page after page: one call reads one page (up to
+    1 MB), and a table grown past it holds items no single page lists."""
+    items: list[dict[str, Any]] = []
+    while True:
+        page = table.scan(**scan)
+        items += page["Items"]
+        if "LastEvaluatedKey" not in page:
+            return items
+        scan = {**scan, "ExclusiveStartKey": page["LastEvaluatedKey"]}
+
+
 def deployed_log_group(prefix: str) -> str:
     resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
     group: str
@@ -637,13 +649,9 @@ def main() -> None:
             "FilterExpression": ChangeAttr("SK").begins_with("CHANGE#"),
             "ProjectionExpression": "PK",
         }
-        changing: set[str] = set()
-        while True:
-            page = change_table.scan(**scan_changes)
-            changing |= {i["PK"].removeprefix("PROJECT#") for i in page["Items"]}
-            if "LastEvaluatedKey" not in page:
-                break
-            scan_changes["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        changing = {
+            i["PK"].removeprefix("PROJECT#") for i in scan_all(change_table, **scan_changes)
+        }
         for change_project in sorted(changing):
             indexed = index_pending(change_table, change_project, apply=args.apply)
             print(change_project, json.dumps(indexed), "" if args.apply else "(dry run)")
@@ -663,13 +671,7 @@ def main() -> None:
             "FilterExpression": HeldAttr("SK").begins_with("CONVERSATION#"),
             "ProjectionExpression": "PK",
         }
-        holding: set[str] = set()
-        while True:
-            page = conversation_table.scan(**scan)
-            holding |= {i["PK"].removeprefix("PROJECT#") for i in page["Items"]}
-            if "LastEvaluatedKey" not in page:
-                break
-            scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        holding = {i["PK"].removeprefix("PROJECT#") for i in scan_all(conversation_table, **scan)}
         for held_project in sorted(holding):
             held_counts = hold_in_conversations(conversation_table, held_project, apply=args.apply)
             print(held_project, json.dumps(held_counts), "" if args.apply else "(dry run)")
@@ -1146,8 +1148,7 @@ def main() -> None:
 
     if args.command == "sources":
         table = boto3.resource("dynamodb").Table(settings.table_name)
-        items = table.scan(FilterExpression=Attr("SK").begins_with("SOURCE#"))["Items"]
-        for item in items:
+        for item in scan_all(table, FilterExpression=Attr("SK").begins_with("SOURCE#")):
             source = Source.model_validate_json(item["source"])
             print(source.project_id, source.id, source.kind, source.status, repr(source.name))
         return
