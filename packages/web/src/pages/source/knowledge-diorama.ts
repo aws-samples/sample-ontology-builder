@@ -386,8 +386,8 @@ export function diorama(
     }
     const top = Math.max(...towers.map((t) => t.top), 40);
     return {
-      target: new THREE.Vector3(0, top * 0.35, 0),
-      size: Math.max(ground * 0.95, top * 2.4),
+      target: new THREE.Vector3(0, top * 0.42, 0),
+      size: Math.max(ground * 0.95, top * 2.9),
     };
   };
 
