@@ -228,4 +228,44 @@ export default {
     codes: 'Code values',
     more: '{{count}} more · narrow the search',
   },
+  diorama: {
+    show: 'View as a model',
+    hide: 'View as a map',
+    modes: 'Ways to look at the model',
+    mode: {
+      model: 'Data model',
+      relations: 'Relations',
+      concepts: 'Concepts',
+      inventory: 'Inventory',
+    },
+    eyebrow: {
+      model: 'Assemble',
+      relations: 'Trace & check',
+      concepts: 'Concept layers',
+      inventory: 'Classify',
+    },
+    caption: {
+      model:
+        'Each column is a slab; a table is the tower its columns make, on lanes of events, daily states and reference tables.',
+      relations:
+        'All but the keys turn to glass, and each join arcs from key to key. What a person should check is counted.',
+      concepts:
+        'Each piece rises to the layer of the business thing it is about (users, payments, items…).',
+      inventory: 'Every piece flies into a cell of its kind: the same classes everywhere.',
+    },
+    joins: 'Joins',
+    toCheck: 'To check',
+    checks: 'Checks',
+    check: {
+      unverifiedKey: 'Tables whose key is not verified',
+      weakJoin: 'Joins matching under 95% of rows',
+      invalidMetric: 'Metrics that failed their check',
+      conceptReview: 'Concepts to check',
+      proposal: 'Proposed changes to review',
+    },
+    layerTables: '{{count}} tables',
+    metrics: 'Metrics',
+    inventory: 'Inventory',
+    pieces: 'The columns of {{tables}} tables and {{metrics}} metrics',
+  },
 } satisfies Messages<typeof ko>;
