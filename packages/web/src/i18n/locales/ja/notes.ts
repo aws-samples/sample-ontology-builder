@@ -40,7 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
-    other_identifier: '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
+    other_identifier:
+      '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
     lookback_only:
       '{{names}}は質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
     lookback_only_more:
@@ -177,6 +178,12 @@ export default {
       '名前または構造が同じテーブル {{others}} もあります。この答えは {{table}} によるものです。',
     default_scope:
       '質問が {{others}} のどれかを言っていないため、既定に定めた {{table}} で答えました(用語「{{term}}」)。',
+  },
+  figure: {
+    other_definition:
+      '{{metric}}({{table}})と同じ数値を別に定義した指標 {{other}}({{other_table}})もあります。測った日に両者の値が異なり、このプロジェクトがどちらを指すかはまだ決まっていません。',
+    project_definition:
+      'このプロジェクトの定義は {{project}}({{project_table}})です。この回答はもう一方の定義 {{metric}}({{table}})で数えました。',
   },
   filter: {
     value_unnamed:

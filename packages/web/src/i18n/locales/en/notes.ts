@@ -40,7 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
-    other_identifier: '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
+    other_identifier:
+      '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
     lookback_only:
       '{{names}}: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
     lookback_only_more:
@@ -181,6 +182,12 @@ export default {
       'Other tables share its name or its structure: {{others}}. This answer is from {{table}}.',
     default_scope:
       "The question did not say which of {{others}} it meant, so this answer is from {{table}}, set as the default (term '{{term}}').",
+  },
+  figure: {
+    other_definition:
+      '{{metric}} ({{table}}) has another definition of the same figure: {{other}} ({{other_table}}). Their values differed on the days measured, and which one this project means is not decided yet.',
+    project_definition:
+      "This project's definition is {{project}} ({{project_table}}). This answer counted the other one, {{metric}} ({{table}}).",
   },
   filter: {
     value_unnamed:

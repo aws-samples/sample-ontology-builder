@@ -49,7 +49,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: {{other}}에 행이 있는 대상과 없는 대상으로 나눴습니다.',
-    other_identifier: '{{label}}: {{other}}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다.',
+    other_identifier:
+      '{{label}}: {{other}}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다.',
     lookback_only:
       '{{names}}은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 {{start}}부터로 잡으면 보입니다.',
     lookback_only_more:
@@ -188,6 +189,12 @@ export default {
     alike: '이름이나 구조가 같은 테이블 {{others}}도 있습니다. 이 답은 {{table}} 기준입니다.',
     default_scope:
       "질문이 {{others}} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {{table}} 기준으로 답했습니다(용어 '{{term}}').",
+  },
+  figure: {
+    other_definition:
+      '{{metric}}({{table}})과(와) 같은 수치를 다르게 정의한 지표 {{other}}({{other_table}})도 있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 정해지지 않았습니다.',
+    project_definition:
+      '이 프로젝트의 정의는 {{project}}({{project_table}})입니다. 이 답은 다른 정의인 {{metric}}({{table}})으로 셌습니다.',
   },
   filter: {
     value_unnamed:
