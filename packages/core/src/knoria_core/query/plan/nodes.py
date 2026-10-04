@@ -684,6 +684,16 @@ class TimeSpine(Part):
     # period, or the rows', said (period.spine_from_rows).
     unmeasured: tuple[str, ...] = ()
 
+    @property
+    def taken(self) -> tuple[BoundTable, ...]:
+        """The snapshots read along their days, each once, in the figures' order: how many
+        buckets each was taken in is counted and carried after the answer (snapshot_taken)."""
+        found: dict[str, BoundTable] = {}
+        for f in self.figures:
+            if f.coverage.taken is not None:
+                found.setdefault(f.coverage.taken.table.id, f.coverage.taken.table)
+        return tuple(found.values())
+
     def __post_init__(self) -> None:
         if not isinstance(self.input, Combine | Meet) and not is_part(self.input):
             _refuse(self, "a calendar aligns a part, a Combine or a Meet of parts")

@@ -78,6 +78,7 @@ from knoria_core.query.plan.nodes import (
 from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 from knoria_core.query.plan.single import axis_of, ordered, part
 from knoria_core.query.readding import readds_snapshot_days
+from knoria_core.query.snapshot_taken import taken_columns
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
 _INTEGERS = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
@@ -502,7 +503,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         )
     # Every period of the question's is a row (§2.3), not only when fill asks for it.
     shown: Relation = rel
-    carried = LOOKBACK_ONLY if question_start is not None and groups else ()
+    carried = (
+        *(LOOKBACK_ONLY if question_start is not None and groups else ()),
+        *taken_columns(len(spine.taken)),
+    )
     return shown, carried
 
 

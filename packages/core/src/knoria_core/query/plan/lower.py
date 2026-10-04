@@ -8,6 +8,7 @@ spec interpreter does: the complements (`!=`, `not in`, `not like`) keep NULL ro
 
 from dataclasses import dataclass, field, replace
 from datetime import date
+from typing import Any
 
 from sqlglot import exp
 
@@ -61,6 +62,7 @@ from knoria_core.query.plan.nodes import (
     spine_of,
 )
 from knoria_core.query.plan.periods import bucket_start
+from knoria_core.query.snapshot_taken import held_days, taken_columns, taken_counts, taken_flag
 from knoria_core.sqltree import (
     Key,
     Names,
@@ -1249,8 +1251,41 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
         for f in spine.figures
     ]
     items += [*flags, aliased(col(a, HAD), HAD), *(aliased(col(a, c), c) for c in carried)]
-    columns = (*rows.columns, *(covered_name(f.name) for f in spine.figures), HAD, *carried)
+    counted = taken_columns(len(taken))
+    items += _taken_counts(spine, a, list(taken.values()), counted)
+    columns = (
+        *rows.columns,
+        *(covered_name(f.name) for f in spine.figures),
+        HAD,
+        *carried,
+        *counted,
+    )
     return _Rel(source.select(*items), columns)
+
+
+def _taken_counts(
+    spine: TimeSpine, a: str, aliases: list[str], names: tuple[str, ...]
+) -> list[exp.Expr]:
+    """Over every bucket read (those read back too) of each group, for each snapshot: of
+    the buckets within its data, how many it was taken in, how many there are, the first
+    and the last (snapshot_taken). A row of no date is no bucket."""
+    whole: dict[str, Any] = {"partition_by": [col(a, g) for g in spine.groups]}
+    day = col(a, spine.axis)
+    counts: list[exp.Expr] = []
+    for table, k in zip(spine.taken, aliases, strict=True):
+        first, last = held_days(table.knowledge)
+        flag: exp.Expr = taken_flag(
+            day,
+            col(k, "d"),
+            bucket_start(first, spine.grain) if first else None,
+            bucket_start(last, spine.grain) if last else None,
+        )
+        flag = exp.Case(
+            ifs=[exp.If(this=exp.Is(this=day.copy(), expression=exp.Null()), true=exp.Null())],
+            default=flag,
+        )
+        counts += [exp.Window(this=c, **whole) for c in taken_counts(flag, day)]
+    return [aliased(c, n) for c, n in zip(counts, names, strict=True)]
 
 
 PRESENT = "present"

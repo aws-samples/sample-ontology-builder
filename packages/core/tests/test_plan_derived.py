@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from knoria_core.query.compiler import compile_spec
+from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.plan.check import project_of
 from knoria_core.query.plan.nodes import (
@@ -229,13 +231,52 @@ def test_a_day_a_snapshot_was_not_taken_is_null_and_reads_null_after():
             ("2026-03-04", "p1"),
         ]
     }
-    rows, _ = answer(asked, taken)
+    rows, said = answer(asked, taken)
     assert rows == [
         (date(2026, 3, 2), 2, 1),
         (date(2026, 3, 3), None, 2),
         (date(2026, 3, 4), 1, None),
     ]
-    assert "empty.snapshot" in [n.code for n in compiled(asked).notes]
+    # Said from the rows (the periods counted), as phase 1 says it: never up front.
+    assert "empty.snapshot" not in [n.code for n in compiled(asked).notes]
+    assert [n.code for n in said] == ["empty.snapshot_days"]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert said == phase1_said
+
+
+def test_a_snapshot_taken_in_every_period_says_nothing_of_its_days():
+    """derived step 1 (2026-10-03): the plan said a snapshot's empty periods up front, in
+    21 of 21 specs none was empty; it is said only when the rows count one."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec(
+        [members, derived("previous")],
+        [by_day],
+        period=Period(start=date(2026, 3, 2), end=date(2026, 3, 3)),
+    )
+    taken = {"x.taken": [("2026-03-01", "p1"), ("2026-03-02", "p1"), ("2026-03-03", "p2")]}
+    before = compiled(asked)
+    rows, said = answer(asked, taken)
+    assert said == [] and "empty.snapshot" not in [n.code for n in before.notes]
+    # The counts never reach the rows shown: their columns are the outputs alone.
+    assert all(len(r) == len(before.labels) for r in rows)
+
+
+def test_a_moving_average_of_a_snapshot_with_no_whole_window_says_so_from_the_rows():
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec(
+        [members, derived("moving_average", periods=2)],
+        [by_day],
+        period=Period(start=date(2026, 3, 2), end=date(2026, 3, 4)),
+    )
+    taken = {"x.taken": [("2026-03-02", "p1"), ("2026-03-04", "p1")]}
+    _, said = answer(asked, taken)
+    assert [n.code for n in said] == ["empty.snapshot_average"]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert said == phase1_said
 
 
 def test_a_moving_average_has_a_value_only_over_a_whole_covered_window():
@@ -553,6 +594,22 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(PAYING, other, today_is=T)
     assert refused.value.code == "derive.fields"
+
+
+def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days():
+    """derived step 1 (2026-10-03, a daily figure of July on data to 07-29): the two days
+    after the newest were counted as days no snapshot was taken, beside the note that the
+    data ends there; and phase 1 said neither. Both compilers: said once, as the cover."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec([members], [by_day], period=Period(start=date(2026, 3, 2), end=date(2026, 3, 7)))
+    taken = {"x.taken": [(f"2026-03-0{d}", "p1") for d in (2, 3, 4, 5)]}
+    _, said = answer(asked, taken)
+    plan = compiled(asked)
+    assert said == [] and "empty.after_newest" in [n.code for n in plan.notes]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert phase1_said == [] and "empty.after_newest" in [n.code for n in phase1.notes]
 
 
 def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_note():
