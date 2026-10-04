@@ -46,7 +46,7 @@ def by_sql(known, engine: str, sql: str):
     return answer(
         "7월 활동 플레이어 수", known, client=FakeModel(cannot), model_id="m",
         run_sql=lambda *a: QueryResult(["n"], [["7"]], 0), today=date(2026, 7, 30),
-        later=[Path(engine=engine, run=lambda q, s: got)],
+        later=[Path(engine=engine, run=lambda q, s, p: got)],
     )  # fmt: skip
 
 

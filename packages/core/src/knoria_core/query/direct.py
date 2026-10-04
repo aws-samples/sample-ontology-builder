@@ -49,7 +49,7 @@ from knoria_core.knowledge.sql import (
 from knoria_core.query.context import converse_within
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, plain, texts
-from knoria_core.query.path import PathAnswer, types_for
+from knoria_core.query.path import PathAnswer, StatedPeriod, types_for
 from knoria_core.query.read import answer_read
 from knoria_core.query.tooluse import decoded
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
@@ -78,7 +78,10 @@ Rules:
 {PER_BUCKET}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
-- Resolve relative dates against the newest data date of the table, not today.
+- `periods`, when given, are the question's relative periods with their days, found
+  from the data's newest day: filter those days as written, never read those words of
+  the question again. Any other relative date: resolve it against the newest data date
+  of the table, not today.
 - A table with a `partition` is split into dated partitions on its `key`. A period on
   a date of its rows filters that date, and reads the same days on `key`: never its
   newest partition alone. With no period, a trend (by day, week, month) reads every
@@ -379,15 +382,19 @@ def write_sql(
     examples: list[dict[str, str]] | None = None,
     failed: tuple[str, str] | None = None,
     fitted: Fitted | None = None,
+    periods: tuple[StatedPeriod, ...] = (),
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run.
-    `fitted`: the catalog, fitted already (fitted_catalog)."""
+    `fitted`: the catalog, fitted already (fitted_catalog). `periods`: the question's
+    relative periods with the days code found (path.StatedPeriod)."""
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
     payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    if periods:
+        payload["periods"] = [p.payload() for p in periods]
     if examples:
         payload["examples"] = examples
     messages = []
@@ -458,6 +465,7 @@ def answer_directly(
     today: date,
     history: list[dict[str, str]] | None = None,
     examples: list[dict[str, str]] | None = None,
+    periods: tuple[StatedPeriod, ...] = (),
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once."""
     known = {f"{t.database}.{t.name}": t.id for t in snapshot.tables}
@@ -477,6 +485,7 @@ def answer_directly(
                 examples=examples,
                 failed=failed,
                 fitted=fitted,
+                periods=periods,
             )
         except DirectError as error:
             return PathAnswer(status="failed", message=str(error), tokens=tokens)

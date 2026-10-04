@@ -26,7 +26,7 @@ from knoria_core.query.evaluate import (
     same_result,
     tie_query,
 )
-from knoria_core.query.path import Fallthrough, PathAnswer
+from knoria_core.query.path import Fallthrough, PathRun, StatedPeriod
 from knoria_core.query.sparql import construct_refusal
 from knoria_core.query.spec import QuerySpec, spec_hash
 
@@ -122,7 +122,7 @@ class EngineResult(BaseModel):
 
 
 # A path after the QuerySpec, scored on its own: (question, snapshot) -> its answer.
-Engine = Callable[[str, KnowledgeSnapshot], PathAnswer]
+Engine = PathRun
 
 
 class PartResult(BaseModel):
@@ -544,7 +544,9 @@ def _case(
         else None
     )
     engines = {
-        name: _engine_case(engine, case, snapshot, gold, judge, answer.spec, allowed)
+        name: _engine_case(
+            engine, case, snapshot, gold, judge, answer.spec, allowed, answer._periods
+        )
         for name, engine in later
     }
     cascade_engine, cascade_match, cascade_answered = cascade(
@@ -768,11 +770,14 @@ def _engine_case(
     judge: Callable[[QueryResult], Verdict] | None = None,
     asked: QuerySpec | None = None,
     allowed: Sequence[tuple[str, QueryResult, Callable[[QueryResult], Verdict]]] = (),
+    periods: tuple[StatedPeriod, ...] = (),
 ) -> EngineResult:
     """`asked`: the question as the QuerySpec read it. A later path's SPARQL that cannot
-    compute a figure it asks is passed on, as in the cascade (construct_refusal)."""
+    compute a figure it asks is passed on, as in the cascade (construct_refusal).
+    `periods`: the relative periods the QuerySpec found the days of, as the cascade says
+    them to the path."""
     try:
-        got = engine(case.question, snapshot)
+        got = engine(case.question, snapshot, periods)
     except Exception as error:
         return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     missed = construct_refusal(asked, got.source) if got.source else ""
