@@ -272,3 +272,31 @@ test('sets that speak of one thing are gathered by it, said the same or not, and
   expect(overlapSubject('column:db.orders.channel', snapshot)).toMatch(/^컬럼 Orders · Channel/);
   expect(overlapSubject('term:VIP', snapshot)).toBe('용어 VIP');
 });
+
+test('a definition pair measured apart and undecided is a proposal whose two answers decide either side', () => {
+  const metric = (id: string, table: string) =>
+    ({ id, label: id, table, filters: [] }) as unknown as MetricKnowledge;
+  const tables = [
+    { id: 't.a', columns: [] },
+    { id: 't.b', columns: [] },
+  ] as unknown as TableKnowledge[];
+  const pair = (more: object) => ({
+    metrics: ['t.a.n', 't.b.n'] as [string, string],
+    days: [],
+    agree: false,
+    smaller: null,
+    decided: null,
+    ...more,
+  });
+  const metrics = [metric('t.a.n', 't.a'), metric('t.b.n', 't.b')];
+  const [found] = proposalsOf(tables, metrics, [pair({})]);
+  expect(found.kind).toBe('definition_pair');
+  expect(proposalChoices(found)).toEqual({
+    accept: { kind: 'definition.decide', metrics: ['t.a.n', 't.b.n'], metric: 't.a.n' },
+    reject: { kind: 'definition.decide', metrics: ['t.a.n', 't.b.n'], metric: 't.b.n' },
+  });
+  // Equal on every day, not measured, decided, or of a metric not shown: no proposal.
+  for (const more of [{ agree: true }, { agree: null }, { decided: 't.a.n' }])
+    expect(proposalsOf(tables, metrics, [pair(more)])).toEqual([]);
+  expect(proposalsOf(tables, metrics.slice(0, 1), [pair({})])).toEqual([]);
+});
