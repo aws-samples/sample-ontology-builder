@@ -12,13 +12,15 @@ index too: what a query reading the field may read.
 Protocol Buffers' wire format: only the fields read here are decoded; every other field is
 skipped by its wire type, so the statistics (they hold the data's values) are passed over
 unread. The footers are compressed in chunks by the file's codec: none, zlib, Snappy and
-zstd are read (zlib and zstd by the standard library, Snappy's block format here); LZ4 and
-LZO are not, said (UnreadCodec), and the table is left unmeasured.
+zstd are read (zlib and zstd by the standard library, Snappy by cramjam); LZ4 and LZO are
+not, said (UnreadCodec), and the table is left unmeasured.
 """
 
 import zlib
 from compression import zstd
 from dataclasses import dataclass
+
+import cramjam
 
 # The PostScript's length is the file's last byte, so the PostScript and that byte are at
 # most 256 bytes.
@@ -185,41 +187,14 @@ def decompressed(data: bytes, ps: PostScript) -> bytes:
 
 
 def snappy(src: bytes, limit: int) -> bytes:
-    """A Snappy block decompressed (its format: the length decompressed, then literals and
-    copies of what came before), at most `limit` bytes."""
-    r = _Reader(src)
-    size = r.varint()
-    if size > limit:
-        raise NotOrc("snappy block over the limit")
-    out = bytearray()
-    while r.at < len(src):
-        tag = src[r.at]
-        r.at += 1
-        kind = tag & 3
-        if kind == 0:  # a literal
-            n = tag >> 2
-            if n >= 60:
-                n = int.from_bytes(r.take(n - 59), "little")
-            out += r.take(n + 1)
-            continue
-        if kind == 1:
-            n = ((tag >> 2) & 7) + 4
-            offset = ((tag >> 5) << 8) | r.take(1)[0]
-        else:
-            n = (tag >> 2) + 1
-            offset = int.from_bytes(r.take(2 if kind == 2 else 4), "little")
-        if not 0 < offset <= len(out) or len(out) + n > size:
-            raise NotOrc("snappy copy out of bounds")
-        start = len(out) - offset
-        # A copy may overlap what it writes (a run): byte by byte where it does.
-        if offset >= n:
-            out += out[start : start + n]
-        else:
-            for i in range(n):
-                out.append(out[start + i])
-    if len(out) != size:
-        raise NotOrc("snappy block of another length")
-    return bytes(out)
+    """A Snappy block decompressed (cramjam), refused before it is when the length its
+    header says is past `limit`."""
+    try:
+        if cramjam.snappy.decompress_raw_len(src) > limit:
+            raise NotOrc("snappy block over the limit")
+        return bytes(cramjam.snappy.decompress_raw(src))
+    except cramjam.DecompressionError as error:
+        raise NotOrc("snappy block not decompressed") from error
 
 
 def footer(raw: bytes, ps: PostScript) -> Footer:
