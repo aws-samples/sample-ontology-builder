@@ -21,6 +21,7 @@ import { answerColumns, cellText, figure, type ColumnFormat } from '../../lib/an
 import { compactKo } from '../../lib/format';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { AnswerNotes } from './AnswerNotes';
+import { AnswerReason } from './AnswerReason';
 import type {
   Answer,
   ClarifyReply,
@@ -700,6 +701,7 @@ export function AnswerCard({
         ) : question.status === 'answered' && answer ? (
           <>
             <Result answer={answer} snapshot={snapshot} />
+            <AnswerReason text={answer.reason_shown ?? ''} />
             {/* What to heed and how it was read come after the answer, not before it. */}
             <AnsweredBy answer={answer} />
             <AnswerNotes notes={answer.notes ?? []} />

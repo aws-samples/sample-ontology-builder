@@ -45,6 +45,7 @@ from knoria_core.query.relative_days import resolved, stated_for_relative
 from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
+from knoria_core.query.shown_reason import shown_reason
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
@@ -88,6 +89,10 @@ class Answer(BaseModel):
     rows: list[list[str | None]] = []
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
+    # How the spec read the question, in the person's words (shown_reason): the spec's
+    # reason without its fields' names, the catalog's names as their labels. Empty: none,
+    # or an answer stored before it was kept (its spec's reason is shown then).
+    reason_shown: str = ""
     message: str = ""
     # The spec's refusal when it is the answer (not_answerable by a compiler's code).
     refusal: Refusal | None = None
@@ -448,8 +453,9 @@ def _by_spec(
         result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
             dialect="trino", pretty=True
         )
+        result.reason_shown = shown_reason(spec.reason, spec, snapshot)
         result.notes = [
-            *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
+            *([Note.model_validate(result.reason_shown)] if result.reason_shown else []),
             *period_said,
             *reading.notes,
             *compiled.notes,

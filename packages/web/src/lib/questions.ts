@@ -86,6 +86,8 @@ export type Answer = {
   column_types?: string[];
   rows: (string | null)[][];
   notes: Note[];
+  /** How the spec read the question, in the reader's words (the server's shown_reason). */
+  reason_shown?: string;
   message: string;
   clarification: Clarification | null;
   knowledge_version: number;
