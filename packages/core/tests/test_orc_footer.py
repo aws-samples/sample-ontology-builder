@@ -4,16 +4,20 @@ rows, stripes, codec, footer and content lengths), and against the stripes' own 
 (every stream of a stripe, the root's too, is its index and data). Arrow does not say a
 stream's length; that sum to the byte is the check of each."""
 
+from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.orc as orc
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from knoria_core.analysis.orc_footer import (
     POSTSCRIPT_MAX,
     NotOrc,
+    PostScript,
     UnreadCodec,
     column_bytes,
     footer,
@@ -97,12 +101,55 @@ def test_a_tail_that_is_no_orc_file_s_is_said():
         postscript(b"\x05\x08\x01PAR1")  # a PostScript's length past the tail
 
 
-def test_a_snappy_block_s_literals_and_copies_overlapping_ones_too():
+def test_a_snappy_block_is_decompressed_and_a_bad_one_said():
     # 8 bytes: the literal "abc", then a copy of 5 from 1 back (a run of its last byte).
     assert snappy(b"\x08\x08abc\x05\x01", 64) == b"abcccccc"
     with pytest.raises(NotOrc):
         snappy(b"\x08\x08abc\x05\x09", 64)  # a copy from before the start
     with pytest.raises(NotOrc):
         snappy(b"\x08\x08abc", 64)  # shorter than it says
-    with pytest.raises(NotOrc):
-        snappy(b"\x80\x01", 64)  # longer than a chunk may be
+    with pytest.raises(NotOrc, match="limit"):
+        snappy(b"\x80\x01", 64)  # longer than a chunk may be, refused before decoding
+
+
+@settings(max_examples=300, deadline=None)
+@given(data=st.binary(max_size=600), codec=st.sampled_from([0, 1, 2, 5]))
+def test_any_bytes_as_a_footer_end_in_its_result_or_the_coded_error(data, codec):
+    """Untrusted bytes: random ones, read as a footer or a stripe's, never hang, read out
+    of bounds or raise other than NotOrc."""
+    ps = PostScript(footer_length=len(data), codec=codec, block=4096, length=0)
+    for read in (footer, streams):
+        with suppress(NotOrc):
+            read(data, ps)
+    with suppress(NotOrc):
+        postscript(data)
+
+
+@settings(max_examples=50, deadline=None)
+@given(
+    cut=st.integers(min_value=0, max_value=10**6), codec=st.sampled_from(["zlib", "snappy", "zstd"])
+)
+def test_a_real_footer_cut_short_or_bit_flipped_ends_in_the_coded_error_or_its_result(
+    tmp_path_factory, cut, codec
+):
+    data = _cached(tmp_path_factory, codec)
+    ps = postscript(data[-POSTSCRIPT_MAX:])
+    end = len(data) - ps.length - 1
+    raw = data[end - ps.footer_length : end]
+    for broken in (raw[: cut % len(raw)], _flipped(raw, cut)):
+        with suppress(NotOrc):
+            footer(broken, ps)
+
+
+_FILES: dict[str, bytes] = {}
+
+
+def _cached(factory, codec: str) -> bytes:
+    if codec not in _FILES:
+        _FILES[codec] = _written(factory.mktemp(codec), codec)
+    return _FILES[codec]
+
+
+def _flipped(raw: bytes, at: int) -> bytes:
+    i = at % len(raw)
+    return raw[:i] + bytes([raw[i] ^ (1 << (at % 8))]) + raw[i + 1 :]
