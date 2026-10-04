@@ -206,7 +206,9 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
     />,
   );
   const dialog = await screen.findByRole('dialog', { name: '분석이 제안한 변경' });
-  const card = within(dialog).getByText('같은 수치의 두 정의 · Daily').closest('li') as HTMLElement;
+  // The kind line names no table: one side's table would mislead on a pair of two.
+  const card = dialog.querySelector("li.proposal[data-kind='definition_pair']") as HTMLElement;
+  expect(within(card).getByText('같은 수치의 두 정의')).toHaveClass('proposal-kind');
   expect(within(card).getByText(/최근 2일을 재 보니 1일 값이 달랐습니다/)).toBeInTheDocument();
   expect(within(card).getByText('1,388')).toHaveClass('apart');
   expect(

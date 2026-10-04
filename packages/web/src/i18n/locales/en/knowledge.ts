@@ -199,7 +199,7 @@ export default {
     noProposals: 'Nothing to review.',
     proposalsNote:
       'Where the re-analysis saw things differently from the definitions in use. The current definition stays in use until a proposal is accepted. The next re-analysis makes its proposals anew.',
-    definitionPair: 'Two definitions of one figure · {{table}}',
+    definitionPair: 'Two definitions of one figure',
     definitionWhy:
       "Two metrics of the same name count the same thing differently. Measured over the last {{days}} days, they differed on {{apart}}. Please choose which is this project's definition. Until then, every answer says another definition exists.",
     definitionDay: 'Day',

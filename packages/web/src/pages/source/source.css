@@ -2934,6 +2934,11 @@
   white-space: normal;
 }
 
+/* Its choices name a metric and a table: wrapped between words only, never mid-word. */
+.proposal[data-kind='definition_pair'] .draft-button {
+  word-break: keep-all;
+}
+
 .definition-sides {
   display: grid;
   grid-template-columns: 1fr 1fr;
