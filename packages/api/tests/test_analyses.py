@@ -280,10 +280,11 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     def identified(snapshot, profiles, query_within, budget):
         return snapshot, [RowIdentityRead(table="dw.t", scanned_bytes=30, outcome="measured")]
 
-    caps = []
+    caps, read_on = [], []
 
-    def paired(snapshot, query_within, budget):
+    def paired(snapshot, query_within, budget, *, source_id, done):
         caps.append(budget)
+        read_on.append((snapshot.edits, source_id))
         source_queries.result = QueryResult([], [], 7)
         query_within(budget)("SELECT 3")
         source_queries.result = QueryResult([], [], 0)
@@ -292,6 +293,14 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
 
     monkeypatch.setattr(analysis, "measure_row_identities", identified)
     monkeypatch.setattr(analysis, "measure_definition_pairs", paired)
+    replayed = analysis.replay
+
+    def marked(snapshot):
+        # People's corrections replayed, marked: what the pairs are read on is after it.
+        after, skipped = replayed(snapshot)
+        return after.model_copy(update={"edits": [*after.edits, {"kind": "replayed"}]}), skipped
+
+    monkeypatch.setattr(analysis, "replay", marked)
     base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
@@ -303,6 +312,10 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     assert latest["definition_pairs"] == [
         {"metrics": ["dw.a.n", "dw.b.n"], "scanned_bytes": 7, "outcome": "measured", "reason": ""}
     ]
+    # Read on the knowledge as published (merged, corrections replayed), not the fresh
+    # analysis: once, for this source.
+    [(edits, read_source)] = read_on
+    assert {"kind": "replayed"} in edits and read_source == source["id"]
 
 
 def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
