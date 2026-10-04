@@ -2926,3 +2926,50 @@
   border-radius: 2px;
   background: var(--hue, var(--viz-single));
 }
+
+/* Two definitions of one figure: the two sides, and the days they were measured on. */
+.definition-why {
+  margin: 0;
+  padding: 0 11px 6px;
+  white-space: normal;
+}
+
+.definition-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.definition-side {
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.definition-side small {
+  display: block;
+  opacity: 0.72;
+}
+
+.definition-days {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.definition-days th,
+.definition-days td {
+  padding: 2px 6px;
+  text-align: right;
+}
+
+.definition-days th:first-child,
+.definition-days td:first-child {
+  text-align: left;
+}
+
+.definition-days td.apart {
+  color: var(--warn, #f0b35a);
+}

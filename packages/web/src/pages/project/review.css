@@ -7,7 +7,8 @@
 /* The hues of what a change is (families) and of what a proposal says (kinds): the data
    palette, in its order. */
 [data-family='word'],
-[data-kind='metric'] {
+[data-kind='metric'],
+[data-kind='definition_pair'] {
   --hue: var(--viz-1);
 }
 

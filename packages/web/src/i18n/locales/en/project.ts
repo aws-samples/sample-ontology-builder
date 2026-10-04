@@ -252,6 +252,7 @@ export default {
       exclusion: 'Rows to exclude',
       no_value: 'No-value marker',
       exclusion_scope: 'Whom an exclusion is about',
+      definition_pair: 'Two definitions of one figure',
     },
     state: { accept: 'Taken (filled)', reject: 'Kept as is (ring)' },
   },
