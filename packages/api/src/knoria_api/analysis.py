@@ -40,7 +40,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
-from knoria_api.settings import SEMANTICS_BUDGET_SHARE, get_settings
+from knoria_api.settings import MOVEMENT_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import (
@@ -509,15 +509,20 @@ class Pipeline:
         # all of them within a cap of their own, a share of the run's budget.
         measuring = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "semantics")  # noqa: E731
         semantics_budget = int(run.budget_bytes * self.semantics_budget_share)
+        # The time semantics may spend MOVEMENT_SHARE of it at most: the rest is reserved for
+        # the stages after it (scope values, row identities, definition pairs), each taking
+        # what the one before left. On 2026-10-04 one movement query stopped at its cap
+        # spent the whole share, and the family pick and the person key were not measured.
+        movements_budget = int(semantics_budget * MOVEMENT_SHARE)
         fresh, movements = measure_semantics(
             fresh,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            semantics_budget,
+            movements_budget,
             profiles,
         )
         # Which code value each table of a family (one per game) holds the rows of, from
-        # what the time semantics left of their share: a term naming the code then picks
-        # the table (knowledge/discriminator.py).
+        # the reserve and what the time semantics left of theirs: a term naming the code
+        # then picks the table (knowledge/discriminator.py).
         left = semantics_budget - sum(
             (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
         )
