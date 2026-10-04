@@ -40,7 +40,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
-from knoria_api.settings import MOVEMENT_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
+from knoria_api.settings import MOVEMENT_SHARE, PAIRS_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import (
@@ -510,9 +510,8 @@ class Pipeline:
         measuring = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "semantics")  # noqa: E731
         semantics_budget = int(run.budget_bytes * self.semantics_budget_share)
         # The time semantics may spend MOVEMENT_SHARE of it at most: the rest is reserved for
-        # the stages after it (scope values, row identities, definition pairs), each taking
-        # what the one before left. On 2026-10-04 one movement query stopped at its cap
-        # spent the whole share, and the family pick and the person key were not measured.
+        # the stages after it. On 2026-10-04 one movement query stopped at its cap spent the
+        # whole share, and the family pick and the person key were not measured.
         movements_budget = int(semantics_budget * MOVEMENT_SHARE)
         fresh, movements = measure_semantics(
             fresh,
@@ -520,32 +519,37 @@ class Pipeline:
             movements_budget,
             profiles,
         )
-        # Which code value each table of a family (one per game) holds the rows of, from
-        # the reserve and what the time semantics left of theirs: a term naming the code
-        # then picks the table (knowledge/discriminator.py).
+        # The reserve and what the movements left of theirs, read cheapest first, so one
+        # stage's appetite does not starve a cheaper one (2026-10-04: the scope values took
+        # it all, and no row identity was read): the row identities (one partition a table),
+        # then the scope values (DAYS partitions a read), leaving PAIRS_SHARE of the reserve
+        # to the definition pairs read at publish (two tables over their newest days).
         left = semantics_budget - sum(
             (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
         )
-        fresh, scopes = measure_scope_values(
-            fresh,
-            lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            left,
-        )
-        # A family member reads the code sets keyed by its own scope value (code_sets.py).
-        fresh = by_scope(fresh)
+        held_for_pairs = int((semantics_budget - movements_budget) * PAIRS_SHARE)
         # Who a row is where its identifier holds its no-value marker by group (a group keyed
-        # by another identifier), from what the scope values left (row_identity.py).
-        left -= sum(s.scanned_bytes or 0 for s in scopes)
+        # by another identifier): row_identity.py.
         fresh, identities = measure_row_identities(
             fresh,
             profiles,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
             left,
         )
-        fresh = verify_identities(verify_exclusions(fresh, query), query)
-        # What the row identities left, for the definition pairs read on the knowledge as
-        # published (below), measured once whatever the publish tries.
         left -= sum(r.scanned_bytes or 0 for r in identities)
+        # Which code value each table of a family (one per game) holds the rows of: a term
+        # naming the code then picks the table (knowledge/discriminator.py).
+        fresh, scopes = measure_scope_values(
+            fresh,
+            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            max(0, left - held_for_pairs),
+        )
+        # A family member reads the code sets keyed by its own scope value (code_sets.py).
+        fresh = by_scope(fresh)
+        fresh = verify_identities(verify_exclusions(fresh, query), query)
+        # What is left, for the definition pairs read on the knowledge as published (below),
+        # measured once whatever the publish tries.
+        left -= sum(s.scanned_bytes or 0 for s in scopes)
         paired: dict = {}
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
