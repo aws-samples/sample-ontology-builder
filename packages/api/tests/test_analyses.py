@@ -222,8 +222,9 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
     cap = latest["budget_bytes"] // 4
-    assert caps == [cap] and latest["semantics_budget_bytes"] == cap
-    assert source_queries.limits[source_queries.sql.index("SELECT 1")] == cap
+    # The movement queries have half of it; the other half is reserved for what follows.
+    assert caps == [cap // 2] and latest["semantics_budget_bytes"] == cap
+    assert source_queries.limits[source_queries.sql.index("SELECT 1")] == cap // 2
     stages = latest["scanned_by_stage"]
     assert stages["profile"] >= latest["budget_bytes"] and stages["semantics"] == 7
     assert latest["scanned_bytes"] == sum(stages.values())
@@ -316,6 +317,45 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     # analysis: once, for this source.
     [(edits, read_source)] = read_on
     assert {"kind": "replayed"} in edits and read_source == source["id"]
+
+
+def test_movement_queries_that_spend_all_of_theirs_leave_the_stages_after_their_reserve(
+    client, source, as_user, monkeypatch, source_queries
+):
+    """One movement query stopped at its cap spent the whole measuring share (2026-10-04):
+    the family pick and the person key were not measured. The movements may spend half;
+    the scope values, then the row identities, then the pairs, read the reserved half and
+    whatever the stage before left of it, each read stopped past it as always."""
+    from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.semantics import MovementRead
+
+    caps = {}
+
+    def spent_all(snapshot, query_within, budget, profiles):
+        caps["movements"] = budget
+        read = MovementRead(
+            table="dw.t", columns=1, bound_bytes=budget * 9, scanned_bytes=budget,
+            outcome="semantics.failed",
+        )  # fmt: skip
+        return snapshot, [read]
+
+    def scoped(snapshot, query_within, budget):
+        caps["scopes"] = budget
+        source_queries.result = QueryResult([], [], 3)
+        query_within(budget)("SELECT 4")
+        source_queries.result = QueryResult([], [], 0)
+        return snapshot, []
+
+    monkeypatch.setattr(analysis, "measure_semantics", spent_all)
+    monkeypatch.setattr(analysis, "measure_scope_values", scoped)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    share = latest["semantics_budget_bytes"]
+    assert caps["movements"] == share // 2
+    assert caps["scopes"] == share - share // 2  # the reserve, whole
+    assert source_queries.limits[source_queries.sql.index("SELECT 4")] == caps["scopes"]
 
 
 def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
