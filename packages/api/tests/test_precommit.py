@@ -341,3 +341,51 @@ def test_a_change_to_what_the_api_types_are_made_from_has_them_checked():
     assert precommit.api_types_due(["packages/web/src/lib/api/schema.gen.ts"])
     assert precommit.api_types_due(["scripts/api_types.py"])
     assert not precommit.api_types_due(["packages/web/src/pages/Home.tsx", "docs/BRIEF.md"])
+
+
+class Ran:
+    """subprocess.run as prettier answers: the files it would write, listed."""
+
+    def __init__(self, listed: str = "", code: int = 0):
+        self.calls: list[list[str]] = []
+        self.listed, self.code = listed, code
+
+    def __call__(self, command, **_):
+        self.calls.append(command)
+        return subprocess.CompletedProcess(command, self.code, self.listed, "")
+
+
+def test_a_staged_web_source_prettier_would_write_is_refused():
+    ran = Ran("src/i18n/locales/ko/notes.ts\n", code=1)
+    staged = ["packages/web/src/i18n/locales/ko/notes.ts", "packages/web/src/app.tsx", "a.py"]
+    assert precommit.prettier_problems(staged, run=ran) == [
+        "packages/web/src/i18n/locales/ko/notes.ts"
+    ]
+    # Run as CI's lint is, over the web's sources only (paths from packages/web).
+    assert ran.calls == [
+        [
+            "pnpm", "--dir", "packages/web", "exec", "prettier", "--list-different",
+            "src/i18n/locales/ko/notes.ts", "src/app.tsx",
+        ]
+    ]  # fmt: skip
+    assert precommit.prettier_problems(staged, run=Ran()) == []
+
+
+def test_no_staged_web_source_runs_no_prettier():
+    ran = Ran()
+    staged = ["scripts/precommit.py", "packages/web/package.json", "packages/web/e2e/a.spec.ts"]
+    assert precommit.prettier_problems(staged, run=ran) == [] and ran.calls == []
+
+
+@pytest.mark.skipif(shutil.which("pnpm") is None, reason="the web's tools are not installed")
+def test_prettier_itself_lists_a_mis_formatted_web_source(tmp_path):
+    web = ROOT / "packages" / "web"
+    if not (web / "node_modules").exists():
+        pytest.skip("the web's dependencies are not installed in this worktree")
+    bad = web / "src" / "zz_precommit_probe.ts"
+    bad.write_text("export const  a = {b:1}\n", encoding="utf-8")
+    try:
+        found = precommit.prettier_problems(["packages/web/src/zz_precommit_probe.ts"])
+    finally:
+        bad.unlink()
+    assert found == ["packages/web/src/zz_precommit_probe.ts"]
