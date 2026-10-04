@@ -271,6 +271,17 @@ _API_TYPES_FROM = re.compile(
 )
 
 
+# What the mutation gate's tests are derived from: the core's tests, the selection itself.
+_SELECTION_FROM = re.compile(
+    r"^(packages/core/tests/.*\.py$|packages/core/pyproject\.toml$|scripts/mutation_gate\.py$)"
+)
+
+
+def selection_due(paths: list[str]) -> bool:
+    """Whether the staged change may make the mutation gate's tests other than derived."""
+    return any(_SELECTION_FROM.match(p) for p in paths)
+
+
 def api_types_due(paths: list[str]) -> bool:
     """A staged change the committed API types are made from: they are checked (no test
     module imports what the schema reads)."""
@@ -368,6 +379,10 @@ def main(argv: list[str]) -> int:
             return 1
     if api_types_due(paths):
         check = ["uv", "run", "python", "scripts/api_types.py", "--check"]
+        if subprocess.run(check, cwd=ROOT).returncode:
+            return 1
+    if selection_due(paths):
+        check = ["uv", "run", "python", "scripts/mutation_gate.py", "--check-selection"]
         if subprocess.run(check, cwd=ROOT).returncode:
             return 1
     tests = tests_for(paths)
