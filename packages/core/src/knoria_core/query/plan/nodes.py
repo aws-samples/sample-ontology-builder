@@ -844,8 +844,8 @@ class Keep(Part):
 @dataclass(frozen=True, kw_only=True)
 class FunnelRows(Part):
     """One table's rows a funnel's steps read (D7): its rules, the question's conditions
-    and period, each row told apart (`identity`: the verified key, else what the steps
-    read of it)."""
+    and period, each row told apart (`identity`: what the steps read of it, in the table's
+    column order; never the key or a column the question does not read)."""
 
     rows: Plan
     table: BoundTable

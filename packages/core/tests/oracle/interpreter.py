@@ -101,17 +101,19 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # ways and either is accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
-# of the row that reached the step before, that no step before picked (row identity);
-# and a step whose normalised condition set equals an earlier step's (same table; `=` of
-# a list and `in` alike, values sorted) is reached only STRICTLY after that step's row
-# ("a repeat means again"). Rows are ordered by time, then by row identity (the verified
-# key, else all columns in order). Rows with a NULL subject or time take no step. A
-# step may read another table (its table, time, subject); a row one step took is no
-# later step's of the same table. A question condition narrows the rows of its step
-# table (O4); on no step table it is refused. A step written as a day (a DATE) is
-# reached on the day of the step before, not before it, whatever that step is written
-# as; a repeat of it needs another day (decided, §2.3, C9). A list of values is the set
-# of them (`= [buy, gift, buy]` is `in [gift, buy]`).
+# of the row that reached the step before, that no step before picked (row identity); and
+# a step whose normalised condition set equals an earlier step's (same table; `=` of a
+# list and `in` alike, values sorted) is reached only STRICTLY after that step's row ("a
+# repeat means again"). Rows are ordered by time, then by what the steps read of them
+# (subject, time, the steps' conditions' columns) in the table's column order, each by its
+# type, NULL last: never by the key or a column the question does not read, so an answer
+# is of the columns it reads (decided 2026-10-04, oracle seed 7944). Rows with a NULL
+# subject or time take no step. A step may read another table (its table, time, subject);
+# a row one step took is no later step's of the same table. A question condition narrows
+# the rows of its step table (O4); on no step table it is refused. A step written as a day
+# (a DATE) is reached on the day of the step before, not before it, whatever that step is
+# written as; a repeat of it needs another day (decided, §2.3, C9). A list of values is
+# the set of them (`= [buy, gift, buy]` is `in [gift, buy]`).
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
 # nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
@@ -2839,14 +2841,17 @@ def funnel_answer(ctx: Context) -> Answer:
         ]
     written = [_normalised(t, s.filters) for (t, _, _), s in zip(read, fun.steps, strict=True)]
     repeats = [[j for j in range(n) if written[j] == written[n]] for n in range(len(written))]
-    # Each step's rows by subject, in time order then by row identity.
+    # Each step's rows by subject, in time order then by row identity: what the steps read
+    # of the table (subjects, times, the steps' conditions' columns) in its column order.
+    stepped: dict[str, set[str]] = {}
+    for (table, subject, time), step in zip(read, fun.steps, strict=True):
+        own = {c.column for c in step.filters if c.table == table}
+        stepped.setdefault(table, set()).update({subject, time, *own})
     per_step: list[dict[str, list[tuple[datetime, tuple, int, dict]]]] = []
     by_day: list[bool] = []
     for (table, subject, time), step in zip(read, fun.steps, strict=True):
         t = data.table(table)
-        identity = (
-            t.key_columns if t.key_verified and t.key_columns else [c.name for c in t.columns]
-        )
+        identity = [c.name for c in t.columns if c.name in stepped[table]]
         by_day.append(data.column(table, time).type.lower() == "date")
         seq: dict[str, list] = {}
         for i, r in kept[table]:
@@ -2857,7 +2862,7 @@ def funnel_answer(ctx: Context) -> Answer:
                 continue
             if not all(condition_holds(data, table, r, c) for c in step.filters):
                 continue
-            ident = tuple((r.get(c) is None, str(r.get(c))) for c in identity)
+            ident = tuple((r.get(c) is None, r.get(c)) for c in identity)  # typed, NULL last
             seq.setdefault(str(who), []).append((moment, ident, i, r))
         per_step.append(seq)
     reached = [0] * len(fun.steps)
