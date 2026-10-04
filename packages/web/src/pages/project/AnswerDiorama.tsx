@@ -14,6 +14,8 @@ import '../source/diorama.css';
 
 const EDGE = new THREE.Color('#aed7de');
 const LINK = new THREE.Color('#9dc9d4');
+// The step tabs over the top of the canvas, and the caption at its top left: kept clear.
+const FRAME = { pad: 0.08, top: 0.16 };
 
 /**
  * How one answer was made, as a model a reader steps through (answer-diorama.ts): the
@@ -65,7 +67,7 @@ export default function AnswerDiorama({
       order: (i) => model.place('read', i).y / 120,
     });
     stage.move((at) => atoms.update(at));
-    stage.look(model.view('read'), 0);
+    stage.fitTo(model.bounds('read'), 0, FRAME);
     const show = buildExtras(stage, model);
     for (const tower of model.towers) {
       stage.anchor(`tower:${tower.id}`, () =>
@@ -114,7 +116,7 @@ export default function AnswerDiorama({
     );
     s.stage.move((at) => s.atoms.update(at));
     s.show(next, s.stage.still ? 0 : 700);
-    s.stage.look(model.view(next), s.stage.still ? 0 : 1300);
+    s.stage.fitTo(model.bounds(next), s.stage.still ? 0 : 1300, FRAME);
     s.step = next;
     setStep(next);
   };

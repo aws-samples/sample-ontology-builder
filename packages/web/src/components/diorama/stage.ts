@@ -98,6 +98,39 @@ export class Stage {
     });
   }
 
+  /**
+   * The camera moved to hold `box` whole as it is looked at now: its centre in the middle
+   * of the frame and `pad` of the frame left around it, with `top` (of the height) and
+   * `right` (of the width) kept clear for what is written over the canvas there.
+   */
+  fitTo(box: THREE.Box3, ms: number, { pad = 0.08, top = 0, right = 0 } = {}) {
+    const { clientWidth: w, clientHeight: h } = this.host;
+    if (!w || !h || box.isEmpty()) return;
+    this.camera.updateMatrixWorld();
+    const across = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const centre = box.getCenter(new THREE.Vector3());
+    let x = 0;
+    let y = 0;
+    for (const cx of [box.min.x, box.max.x])
+      for (const cy of [box.min.y, box.max.y])
+        for (const cz of [box.min.z, box.max.z]) {
+          const d = new THREE.Vector3(cx, cy, cz).sub(centre);
+          x = Math.max(x, Math.abs(d.dot(across)));
+          y = Math.max(y, Math.abs(d.dot(up)));
+        }
+    const tall = 1 - 2 * pad - top;
+    const wide = (1 - 2 * pad - right) * (w / h);
+    const size = Math.max((2 * y) / tall, (2 * x) / wide, 1);
+    // The content's middle at the middle of what is left clear: the camera looks a little
+    // above it when the top is kept, a little right of it when the right is.
+    const target = centre
+      .clone()
+      .addScaledVector(up, (top * size) / 2)
+      .addScaledVector(across, (right * size * (w / h)) / 2);
+    this.look({ target, size }, ms);
+  }
+
   /** Which atom-like thing is nearest a click, among the points `points` names. */
   pick(clientX: number, clientY: number, points: { key: string; at: THREE.Vector3 }[]) {
     const rect = this.renderer.domElement.getBoundingClientRect();
