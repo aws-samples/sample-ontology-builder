@@ -80,6 +80,19 @@ def ratios(sql: str) -> list[Ratio]:
     return found
 
 
+def outputs(sql: str) -> list[Counted]:
+    """What each output column of `sql` (Trino) counts, followed through subqueries and
+    CTEs as a ratio's sides are; [] when it cannot be parsed."""
+    try:
+        tree = parse_one(sql, dialect=DIALECT)
+    except SqlglotError:
+        return []
+    root = build_scope(tree)
+    if root is None or not isinstance(root.expression, exp.Select):
+        return []
+    return [_counted(projection, root) for projection in root.expression.expressions]
+
+
 def _divided(node: exp.Expression, scope: Scope, depth: int = 0) -> tuple[exp.Div, Scope] | None:
     """The division a projection's value is, and the scope it is computed in: itself, or
     the subquery's or CTE's column it passes on (the plan's outer SELECT "m0" FROM (…))."""
