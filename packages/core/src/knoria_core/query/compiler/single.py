@@ -103,8 +103,14 @@ def numbers_only(measure: Measure, table: TableKnowledge) -> None:
         and not is_number(column_type(table, measure.column))
     ):
         raise CompileError(
-            f"{measure.label}: {measure.aggregation}은(는) 숫자에만 쓸 수 있는데 "
-            f"{measure.column}은(는) 숫자가 아닙니다."
+            "measure.not_number",
+            measure=measure.label,
+            aggregation=measure.aggregation,
+            column=measure.column,
+            column_label=next(
+                (c.label or c.name for c in table.columns if c.name == measure.column),
+                measure.column,
+            ),
         )
 
 
@@ -279,6 +285,11 @@ class OneTable:
         pick = pick or default_pick
         alias = self.names("a")
         found = tie(self.snapshot, self.base.id, table.id, per, self.counted, "날짜를 고를")
+        if found is None and table.id == self.base.id:
+            # Picked among the counted rows' own table with no subject to pick it per: one
+            # date, the same for every row, not each row's (sg advanced-011). Refused, as the
+            # plan refuses a table tied to itself (point.tie).
+            raise CompileError("point.tie", table=table.id, subject=table.id)
         conditions: list[exp.Expression] = []
         whose = note("all")
         if found:
@@ -430,7 +441,7 @@ class OneTable:
                 self.notes += [n for n in (found.said, found.pruned, found.unknown) if n]
                 continue
             if not dimension.column:
-                raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
+                raise CompileError("dimension.no_column", dimension=dimension.label)
             ref: exp.Expression = self.rows.column(dimension.table, dimension.column)
             table = self.snapshot.table(dimension.table)
             found = row_identity_of(table, dimension.column)
@@ -525,10 +536,7 @@ class OneTable:
         )
         if column.role != "time" and not column.type.lower().startswith(("date", "timestamp")):
             said = labelled(self.snapshot, dimension.table, dimension.column)
-            raise CompileError(
-                f"{dimension.label}: {said}은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 "
-                "않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요."
-            )
+            raise CompileError("time.not_time", column=dimension.column, column_label=said)
 
     def _output(self, value: exp.Expression, name: str) -> None:
         """A grouped output column."""
@@ -806,7 +814,7 @@ class OneTable:
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
-            raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
+            raise CompileError("measure.incomplete", measure=measure.label, hint="")
         numbers_only(measure, self.base)
         target: exp.Expression | None = (
             self.who(self.base.id, measure.column, measure.aggregation) if measure.column else None
@@ -814,7 +822,8 @@ class OneTable:
         if measure.gap:
             # Read from the rows below, each carrying its time since the one before.
             if measure.table != self.base.id:
-                raise CompileError(f"{measure.label}: 간격은 측정값 테이블의 행 사이에서 셉니다.")
+                # Each part is compiled on its measures' own table (measure_parts).
+                raise AssertionError(f"{measure.label}: a gap read off another table")
             name = f"gap{len(self.gaps)}"
             self.gaps.append((name, measure.gap, measure.filters))
             target = col(self.rows.alias, name)
@@ -836,15 +845,16 @@ class OneTable:
         if target is None and measure.aggregation not in {"count", "first", "last"}:
             # Its own conditions would give it the 1 each kept row counts as: a constant.
             raise CompileError(
-                f"{measure.label}: {measure.aggregation}에는 값을 읽을 컬럼(column)이 필요합니다. "
-                "행 수를 세려면 count를 쓰세요."
+                "measure.needs_column", measure=measure.label, aggregation=measure.aggregation
             )
         if own:
             target = kept_by(own, target)
         if measure.aggregation in {"first", "last"}:
             # The value on the earliest (latest) row of each group: its first purchase's type.
             if not measure.column or not measure.by:
-                raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
+                raise CompileError(
+                    "measure.by", measure=measure.label, aggregation=measure.aggregation
+                )
             order = self.rows.column(self.base.id, measure.by)
             picked = "min_by(:v, :o)" if measure.aggregation == "first" else "max_by(:v, :o)"
             return fragment(picked, v=target, o=order)
@@ -923,10 +933,7 @@ class OneTable:
             )
         kept = {(m.table, m.subject, repr(m.filters), m.present) for m in spec.rows_in}
         if any((t, sub, f, not p) in kept for t, sub, f, p in kept):
-            raise CompileError(
-                "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 "
-                "그 테이블의 rows_in으로 나누는 기준(dimension)을 쓰세요."
-            )
+            raise CompileError("rows_in.opposite")
         for rows_in in spec.rows_in:
             # Of the counted table itself too: a row of no subject is neither with rows
             # nor without, and is left out.
@@ -1043,9 +1050,7 @@ class OneTable:
         if not self.gaps:
             return self.rows.source()
         if spec.during or spec.windows or any(m.window for m in spec.measures):
-            raise CompileError(
-                "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
-            )
+            raise CompileError("gap.with_during_window")
         read = Rows(snapshot, base, self.names, alias=self.names("g"))
         kept = [
             *exclusions(snapshot, base, read.alias),

@@ -58,6 +58,11 @@ class Fallthrough(BaseModel):
     # The shape the model named when the spec could not say it.
     shape: str = ""
     sql: str = ""
+    # A doubt's difference (query/review.py), the question's words for it and, for a
+    # condition, the column it is on: what the answer's gate reads of a doubt.
+    difference: str = ""
+    stated: str = ""
+    column: str = ""
 
 
 @dataclass(frozen=True)

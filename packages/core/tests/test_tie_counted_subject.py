@@ -144,3 +144,73 @@ def test_a_tie_through_the_counted_identifier_itself_is_kept():
     sql = compile_spec(known, spec).sql
     assert '"member_id"' in sql.split("LEFT JOIN")[-1] and "region_cd" not in sql
     compile_plan(known, spec)
+
+
+SPEND = Measure(table="club.visits", column="fee", aggregation="sum", label="요금")
+
+
+def _spend(rows_in: RowsIn = FIRST_YESTERDAY) -> QuerySpec:
+    """A sum counted, no identifier: the rule is about whom the rows elsewhere are, not
+    what is counted (sg advanced-011 counted revenue by a product code, 32 rows for 20)."""
+    return QuerySpec(answerable=True, measures=[SPEND], rows_in=[rows_in])
+
+
+def _with_fee(*tables):
+    visits = VISITS.model_copy(
+        update={"columns": [*VISITS.columns, column("fee", "double", "measure")]}
+    )
+    return [visits, *tables]
+
+
+def test_a_population_is_not_tied_to_the_counted_rows_through_a_code_whatever_is_counted():
+    for role in ("dictionary", "dimension"):
+        regions = REGIONS.model_copy(update={"role": role})
+        known = snapshot(
+            _with_fee(MASTERS, regions),
+            [
+                join("club.visits", "club.regions", ("region_cd", "region_cd")),
+                join("club.masters", "club.regions", ("home_region_cd", "region_cd")),
+            ],
+        )
+        _refused_on_both(known, _spend())
+
+
+def test_a_population_tied_through_its_own_identifier_off_its_key_is_kept():
+    """An event table keyed by its row (a visit) whose subject is the member it names: the
+    rows elsewhere tie through that identifier, as every stored tie of the reports does."""
+    signups = table(
+        "club.signups",
+        [
+            column("signup_id", "string", "identifier"),
+            column("member_id", "string", "identifier"),
+            column("first_visit_dt", "date", "time"),
+        ],
+        grain_columns=["signup_id"],
+        key_columns=["signup_id"],
+        key_verified=True,
+    )
+    members = table(
+        "club.members",
+        [column("member_id", "string", "identifier")],
+        role="dimension",
+        grain_columns=["member_id"],
+        key_columns=["member_id"],
+        key_verified=True,
+    )
+    known = snapshot(
+        _with_fee(signups, members),
+        [
+            join("club.visits", "club.members", ("member_id", "member_id")),
+            join("club.signups", "club.members", ("member_id", "member_id")),
+        ],
+    )
+    spec = _spend(
+        RowsIn(
+            table="club.signups",
+            filters=[
+                Condition(table="club.signups", column="first_visit_dt", op="=", value="2026-07-28")
+            ],
+        )
+    )
+    assert "member_id" in compile_spec(known, spec).sql
+    compile_plan(known, spec)

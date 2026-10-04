@@ -46,6 +46,7 @@ from knoria_core.sqltree import all_of, fragment, number, select, string, subque
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
+# The grain of the period after, as phase 1 tells the model of it.
 _GRAIN_WORD = {"day": "일", "week": "주", "month": "달"}
 
 
@@ -85,10 +86,15 @@ def join_elsewhere(
         # The period after the question's has no rows yet: nothing could come back.
         after = grain_start(period.start, elsewhere.grain, elsewhere.after)
         if after > newest:
+            # Said to the model's retry: answer the period that has ended, and say so.
             raise CompileError(
-                f"{table_label(snapshot, other.id)}의 데이터가 {newest}까지라, {period.start}~"
-                f"{period.end}의 {elsewhere.after}{_GRAIN_WORD[elsewhere.grain]} 뒤({after}~)는 "
-                "아직 없습니다. 끝난 기간으로 답하고 그렇다고 말하세요."
+                "rows_in.not_yet",
+                table=other.id,
+                table_label=table_label(snapshot, other.id),
+                newest=str(newest),
+                hint=f", {period.start}~{period.end}의 {elsewhere.after}"
+                f"{_GRAIN_WORD[elsewhere.grain]} 뒤({after}~)는 아직 없습니다. 끝난 기간으로 "
+                "답하고 그렇다고 말하세요.",
             )
     tied = tie_or_refuse(
         snapshot, rows.base.id, other.id, elsewhere.subject, counted, "행이 있는지 볼"
@@ -106,7 +112,9 @@ def join_elsewhere(
     later: Note | str = ""
     if elsewhere.date:
         if elsewhere.of is None:
-            raise CompileError("다음 기간을 보려면 이 행의 날짜(of)가 필요합니다.")
+            raise CompileError(
+                "rows_in.of", table=other.id, table_label=table_label(snapshot, other.id)
+            )
         grain = elsewhere.grain
         keys.append(
             exp.alias_(bucket(grain, as_day(other, elsewhere.date, col(read, elsewhere.date))), "p")

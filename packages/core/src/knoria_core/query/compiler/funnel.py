@@ -13,8 +13,10 @@ of one moment and one order is not a purchase and a repeat. A step is an earlier
 again when it reads the same table, subject and time under the same conditions however
 written (`=` of several values is `in`, the values in any order); steps of one table
 under other conditions (a view, then a sign-up) take another row of the same moment or
-later. Rows are told apart by the table's verified key, else by their number among the
-rows alike in everything the steps read, which are the same to every step. A step
+later. Rows of one moment are told apart and ordered by what the steps read of them (the
+subject, the time, the steps' conditions' columns), in the table's column order: rows
+alike in all of it are the same to every step, and an answer is of the columns it reads,
+never of another (a verified key, a column the question does not name). A step
 written as a day (a DATE) is reached on the day of the step before, and not before it:
 of the step before's moment only its day is compared, a time carried from a step before
 that one too, and a day step again is a later day. Each table's rules and the question's
@@ -55,35 +57,28 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     funnel = spec.funnel
     assert funnel is not None
     if spec.dimensions:
-        raise CompileError("퍼널을 다른 기준으로 나누는 것은 아직 지원하지 않습니다.")
+        raise CompileError("funnel.fields", fields="dimensions")
     if spec.rows_in:
-        raise CompileError("퍼널의 대상을 다른 테이블의 행으로 거르는 것은 아직 지원하지 않습니다.")
+        raise CompileError("funnel.fields", fields="rows_in")
     step_tables = {(s.table or funnel.table) for s in funnel.steps}
     stray = [f for f in spec.filters if f.table not in step_tables]
     if stray:
-        raise CompileError(
-            "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: "
-            + ", ".join(f"{f.table}.{f.column}" for f in stray)
-        )
+        raise CompileError("funnel.filter_table", table=stray[0].table)
     read: list[tuple[Step, TableKnowledge, str, str]] = []
     for step in funnel.steps:
         table = snapshot.table(step.table or funnel.table)
         subject = step.subject or funnel.subject
         time = step.time or (funnel.time if table.id == funnel.table else None)
         if time is None:
-            raise CompileError(
-                f"{step.label}: 다른 테이블의 단계에는 그 테이블의 시간 컬럼이 필요합니다."
-            )
+            raise CompileError("funnel.step_time", step=step.label)
         for c in (subject, time):
             try:
                 has_column(snapshot, table.id, c)
             except CompileError:
-                raise CompileError(f"{step.label}: {table.id}에 없는 컬럼 {c}") from None
+                raise CompileError("column.unknown", table=table.id, column=c) from None
         for c in step.filters:
             if c.table != table.id:
-                raise CompileError(
-                    f"{step.label}: 단계의 조건은 그 단계 테이블의 컬럼이어야 합니다."
-                )
+                raise CompileError("funnel.step_filter", step=step.label, table=table.id)
         read.append((step, table, subject, time))
     ctes: list[tuple[str, exp.Select]] = []
     # Each table's rows, numbered once for every step that reads them.
@@ -234,9 +229,9 @@ def _numbered(
     names: Names,
 ) -> exp.Select:
     """The rows of one table the steps read, the ones its rules and the question keep, each
-    with a number that tells it from the others of its subject: by the table's verified
-    key, else among the rows alike in all the steps read of them (rows alike are the same
-    to every step, whichever each takes)."""
+    with a number that tells it from the others of its subject: by what the steps read of
+    it, in the table's column order (rows alike in all of it are the same to every step,
+    whichever each takes)."""
     table = read[0][1]
     alias = names("t")
     subjects = list(dict.fromkeys(subject for _, _, subject, _ in read))
@@ -244,10 +239,10 @@ def _numbered(
     own = [f for f in spec.filters if f.table == table.id]
     conditions = [*own, *(c for step, *_ in read for c in step.filters)]
     columns = list(dict.fromkeys([*subjects, *times, *(c.column for c in conditions)]))
-    key = [k for k in table.key_columns if table.key_verified]
+    stepped = {*subjects, *times, *(c.column for step, *_ in read for c in step.filters)}
     # One subject's rows apart from the others', unless steps name different ones.
     apart = subjects[:1] if len(subjects) == 1 else []
-    order = key or [*times, *(c for c in columns if c not in {*times, *apart})]
+    order = [c.name for c in table.columns if c.name in stepped and c.name not in apart]
     number_of = exp.Window(
         this=exp.RowNumber(),
         partition_by=[col(alias, c) for c in apart],

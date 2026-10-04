@@ -210,6 +210,14 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
         )
         measures.append(measure)
+    if spec.time_sense != "unstated" and not read:
+        # A sense of time stated, and no figure has a time to read it by (a count of a
+        # table of no time, figures made of others): read as all of it, "over the period"
+        # would be answered with everything (d5, 2026-10-03). Refused before either
+        # compiler; the plan's I1 is never reached by a question.
+        named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
+        said = note("sense.no_time", measure=", ".join(named))
+        return SenseReading(spec, refused=said.text, code=said.code)
     return SenseReading(
         spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
     )

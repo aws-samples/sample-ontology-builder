@@ -31,16 +31,20 @@ def test_a_sense_settle_read_is_consumed_by_the_measures_it_was_read_for():
         compile_plan(PAYING, reading.spec, today_is=TODAY)
 
 
-def test_a_sense_no_metric_was_read_by_still_trips_i1():
+def test_a_sense_no_figure_has_a_time_for_is_refused_coded_before_either_compiler():
     """A figure of a table of neither events nor days' states (the subjects themselves):
-    no sense of time is its own, settle reads none for it, and the plan's I1 says so."""
+    no sense of time is its own. Read as all of it, "over the period" would be answered
+    with everything; refused, coded sense.no_time, before either compiler (d5,
+    2026-10-03, in place of e5's "still trips I1": a question never reaches a PlanBug).
+    Not read at all, the stated sense is still a field no plan node took (I1)."""
     from test_plan_resolve import SHOP
 
     users = Measure(table="dw.users", aggregation="count", label="가입자")
-    reading = by_sense(SHOP, QuerySpec(answerable=True, measures=[users], time_sense="period"))
-    assert reading.read == ()
+    asked = QuerySpec(answerable=True, measures=[users], time_sense="period")
+    reading = by_sense(SHOP, asked)
+    assert reading.code == "sense.no_time" and "가입자" in reading.refused
     with pytest.raises(PlanBug, match="time_sense"):
-        compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+        compile_plan(SHOP, asked, today_is=TODAY)
 
 
 def test_the_period_asked_of_an_event_table_s_own_figure_is_what_its_aggregation_reads():
