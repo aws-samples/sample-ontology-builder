@@ -60,6 +60,7 @@ export default {
     sense_missing: '{{metric}}: {{sense}} 기준으로 센 지표가 없습니다({{have}} 기준만 있습니다).',
   },
   sense: {
+    no_time: '{{measure}}에는 기간을 읽을 시간이 없습니다.',
     event_period:
       '{{measure}}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
     snapshot_state:
@@ -163,6 +164,8 @@ export default {
   },
   compare: {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
+    unknown: '{{n}}개 그룹은 {{measures}} 값이 없어 비교하지 않았습니다.',
+    none_kept: '조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.',
   },
   over: {
     population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',

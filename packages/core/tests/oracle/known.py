@@ -6,9 +6,6 @@ main's code (a2fab2cc), so each is a defect the oracle had not drawn yet, not on
 world made. A class leaves this list with its fix.
 """
 
-import hashlib
-import json
-
 from oracle.causes import without_lookback
 from oracle.engine import Outcome, differ
 from oracle.generator import Example
@@ -24,29 +21,6 @@ def lookback_from_rows(ex: Example, out: Outcome, compiler: str) -> bool:
     return plain is not None and differ(ex.world.snapshot, plain, ex.world.rows, compiler).kind == (
         "match"
     )
-
-
-def drawn(ex: Example) -> str:
-    """A digest of one draw: its spec and its rows."""
-    text = json.dumps(
-        [
-            ex.spec.model_dump(mode="json"),
-            {t: [list(map(str, r)) for r in rows] for t, rows in sorted(ex.world.rows.items())},
-        ],
-        sort_keys=True,
-    )
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
-
-
-# K-funnel-one-moment (both compilers; fix unit 4f): of two rows of one subject at one
-# moment, the interpreter orders them by every column, so a column no step reads decides
-# which step takes which row (4f, 2026-10-04: the tie order, not a reused row). Pinned to
-# its draws until the fix: a predicate on the reading would also hide a reused row.
-FUNNEL_ONE_MOMENT = frozenset({"bfd0271a6759bd7f"})  # the base world's survey seed 7944
-
-
-def funnel_one_moment(ex: Example, out: Outcome, compiler: str) -> bool:
-    return ex.spec.funnel is not None and out.kind == "mismatch" and drawn(ex) in FUNNEL_ONE_MOMENT
 
 
 def phase1_metric_rows_in_top(ex: Example, out: Outcome, compiler: str) -> bool:
@@ -72,7 +46,6 @@ def phase1_metric_rows_in_top(ex: Example, out: Outcome, compiler: str) -> bool:
 
 CLASSES = {
     "K-lookback-from-rows": lookback_from_rows,
-    "K-funnel-one-moment": funnel_one_moment,
     "K-phase1-metric-rows_in-top": phase1_metric_rows_in_top,
 }
 

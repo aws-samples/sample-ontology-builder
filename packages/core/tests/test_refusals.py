@@ -39,7 +39,7 @@ from test_plan_routed import PER_DAY
 from test_query_semantics import column, join, snapshot, table
 from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
-BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1")
+BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1", "REVIEW")
 TODAY = date(2026, 7, 30)
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 ORDERS = "dw.orders"
@@ -296,6 +296,16 @@ def test_each_block_is_written_sorted_by_code():
 def test_the_codes_both_compilers_raise_are_listed_by_name_and_held_by_a_block():
     assert set(refusals.KO) >= refusals.SHARED
     assert not refusals.SHARED & set(refusals.PHASE1)  # phase 1's own are its alone
+
+
+def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
+    """The gate (answer.refused_by_doubt) refuses as review.<difference>, nothing else."""
+    from knoria_core.query.review import REFUSED_KINDS
+
+    assert set(refusals.REVIEW) == {f"review.{kind}" for kind in REFUSED_KINDS}
+    assert not refusals.SHARED & set(refusals.REVIEW)
+    for words in refusals.REVIEW.values():
+        assert "{problem}" in words
 
 
 def _phase1_code(knowledge: KnowledgeSnapshot, spec: QuerySpec) -> str:

@@ -62,6 +62,7 @@ KO = {
         "{metric}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 "
         "이름의 지표도 있습니다)."
     ),
+    "sense.no_time": "{measure}에는 기간을 읽을 시간이 없습니다.",
     "sense.snapshot_state": (
         "{measure}: 날마다의 상태를 담은 표의 값이라 그날 상태로만 셉니다. {sense} 기준으로 "
         "센 지표는 없습니다."
@@ -189,6 +190,8 @@ KO = {
     "shift.year_ago": "1년 전은 {start}~{end}로 계산했습니다.",
     "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",
     "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
+    "compare.unknown": "{n}개 그룹은 {measures} 값이 없어 비교하지 않았습니다.",
+    "compare.none_kept": "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.",
     "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
     "over.population": "대상은 {measures}이(가) 있는 {by}만입니다.",
     "over.table_ignored": "{what}: 적힌 테이블 {table}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.",
@@ -357,3 +360,15 @@ def note(code: str, **params: Note | str | int | float) -> Note:
 
 def texts(notes: list[Note]) -> list[str]:
     return [n.text for n in notes]
+
+
+def compared_unknown(measures: list[str], count: object) -> list[Note]:
+    """What a compare of figures not known says, on both compilers: how many groups were
+    compared with nothing; with no group kept, no row carries the count, so it is said
+    without one (a count of no rows is not known)."""
+    if not measures:
+        return []
+    if count is None:
+        return [note("compare.none_kept")]
+    n = int(float(count or 0))
+    return [note("compare.unknown", n=n, measures=", ".join(measures))] if n else []
