@@ -22,6 +22,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from prompt_ab import CORE, reports, staged_changes
 
@@ -271,6 +272,32 @@ _API_TYPES_FROM = re.compile(
 )
 
 
+# The web's sources CI formats with prettier (`mise run lint`: prettier --check src).
+WEB_SRC = "packages/web/src/"
+FORMATTED = frozenset({".ts", ".tsx", ".js", ".jsx", ".css", ".json", ".md", ".html"})
+
+
+def prettier_problems(
+    paths: list[str], run: Callable[..., Any] = subprocess.run, root: Path = ROOT
+) -> list[str]:
+    """The staged web sources prettier would write otherwise, a merge's too (what it
+    stages is staged): CI's lint refuses them, so the commit does. None staged: no run."""
+    web = [p.removeprefix("packages/web/") for p in paths if p.startswith(WEB_SRC)]
+    web = [p for p in web if Path(p).suffix in FORMATTED]
+    if not web:
+        return []
+    out = run(
+        ["pnpm", "--dir", "packages/web", "exec", "prettier", "--list-different", *web],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if out.returncode == 0:
+        return []
+    listed = [f"packages/web/{line.strip()}" for line in out.stdout.splitlines() if line.strip()]
+    return listed or [(out.stderr or "prettier did not run").strip()[:300]]
+
+
 def api_types_due(paths: list[str]) -> bool:
     """A staged change the committed API types are made from: they are checked (no test
     module imports what the schema reads)."""
@@ -356,6 +383,10 @@ def main(argv: list[str]) -> int:
     if named := identifier_problems(listed):
         print(f"precommit: a line names an identifier of {listed}: {', '.join(named)}")
         print("precommit: put a neutral name in its place (the list itself is never committed)")
+        return 1
+    if unformatted := prettier_problems(staged_files()):
+        print(f"precommit: prettier would write {', '.join(unformatted)}")
+        print("precommit: run `pnpm --dir packages/web exec prettier --write` on them")
         return 1
     paths = staged()
     if not paths:
