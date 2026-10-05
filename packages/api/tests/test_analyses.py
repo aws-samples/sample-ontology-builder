@@ -272,6 +272,7 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
             "members": ["dw.a"],
             "coded": "dw.c",
             "scanned_bytes": 5,
+            "estimate": None,
             "outcome": "measured",
             "reason": "",
         }
@@ -319,7 +320,13 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     assert caps == [left]
     assert source_queries.limits[source_queries.sql.index("SELECT 3")] == left
     assert latest["definition_pairs"] == [
-        {"metrics": ["dw.a.n", "dw.b.n"], "scanned_bytes": 7, "outcome": "measured", "reason": ""}
+        {
+            "metrics": ["dw.a.n", "dw.b.n"],
+            "scanned_bytes": 7,
+            "estimate": None,
+            "outcome": "measured",
+            "reason": "",
+        }
     ]
     # Read on the knowledge as published (merged, corrections replayed), not the fresh
     # analysis: once, for this source.

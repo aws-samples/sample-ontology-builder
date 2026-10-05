@@ -40,6 +40,7 @@ from knoria_core.knowledge.semantics import namesakes
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.compiler.knowledge import date_of
 from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
 from knoria_core.query.subjects import same_subject
 
@@ -157,6 +158,8 @@ class PairRead(BaseModel):
 
     metrics: tuple[str, str]
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "pair.unmeasurable", "pair.over_budget", "pair.failed"]
     reason: str = ""
 
@@ -209,23 +212,30 @@ def measure_definition_pairs(
         if query is None:
             keep(unmeasured, PairRead(metrics=ids, outcome="pair.unmeasurable"))
             continue
-        if left <= 0:
-            keep(unmeasured, PairRead(metrics=ids, outcome="pair.over_budget"))
-            continue
         sql, read = query
+        estimated = read_estimate(snapshot, sql)
+        if left <= 0:
+            keep(unmeasured, PairRead(metrics=ids, estimate=estimated, outcome="pair.over_budget"))
+            continue
         try:
             result = query_within(left)(sql)
         except QueryFailed as error:
             spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
             left -= spent or 0
             failed = PairRead(
-                metrics=ids, scanned_bytes=spent, outcome="pair.failed", reason=str(error)[:300]
+                metrics=ids,
+                scanned_bytes=spent,
+                estimate=estimated,
+                outcome="pair.failed",
+                reason=str(error)[:300],
             )
             done[ids] = (unmeasured, failed)
             keep(unmeasured, failed)
             continue
         left -= result.scanned_bytes
-        measured = PairRead(metrics=ids, scanned_bytes=result.scanned_bytes, outcome="measured")
+        measured = PairRead(
+            metrics=ids, scanned_bytes=result.scanned_bytes, estimate=estimated, outcome="measured"
+        )
         done[ids] = (measured_pair(pair, read(result.rows)), measured)
         keep(*done[ids])
     return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
