@@ -423,6 +423,10 @@
   "after": "평균: 안쪽 질의(over) 위의 측정값은(는) 안쪽 결과의 컬럼으로 씁니다: table \"over\", column \"d0\"…(안쪽 dimensions의 순서) 또는 \"m0\"…(안쪽 measures의 순서). 지금은 table 'over', column 'm7'입니다.",
   "before": "[spec.over_measure] 평균: 안쪽 질의(over) 위의 측정값은(는) 안쪽 결과의 컬럼으로 씁니다: table \"over\", column \"d0\"…(안쪽 dimensions의 순서) 또는 \"m0\"…(안쪽 measures의 순서). 지금은 table 'over', column 'm7'입니다."
  },
+ "plan:spec.parts_answerable": {
+  "after": "독립된 질문들(parts)은 answerable이 false일 때만 적습니다. 한 번에 답할 수 있으면 parts를 비우세요.",
+  "before": null
+ },
  "plan:table.unknown": {
   "after": "없는 테이블 dw.nothing입니다. 카탈로그의 테이블(database.table)만 씁니다.",
   "before": "없는 테이블 dw.nothing입니다. 카탈로그의 테이블(database.table)만 씁니다."
