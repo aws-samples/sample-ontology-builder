@@ -51,7 +51,7 @@ from knoria_core.analysis.profile import (
     literal,
     names_nothing,
 )
-from knoria_core.query.evaluate import wilson
+from knoria_core.stats import wilson
 
 log = logging.getLogger(__name__)
 
@@ -1436,6 +1436,11 @@ def dictionary_sql(table: TableProfile, where: str = "") -> str:
     )
 
 
+def _reads_other(group: dict[str, int], picked: dict[str, int], values: set[str]) -> bool:
+    """Whether `group` reads another dictionary row than `picked` for one of `values`."""
+    return any(v in group and group[v] != picked.get(v) for v in values)
+
+
 def _ascii_identifier(profile: ColumnProfile) -> bool:
     return all(v.value.isascii() and " " not in v.value for v in profile.values)
 
@@ -1521,8 +1526,12 @@ def scoped_candidates(
     `joined` holds (child column, parent table) pairs already related by a plain key.
 
     A child of numbers takes its group only when the evidence picks it: the Wilson lower
-    bound of the group's share of its values above the share of every group not within
-    it (5 of 5 against 1 of 5 picks; 3 of 3 against another 3 of 3, or 2 of 3, does not). Numbers
+    bound of the group's share of its values above the share of every rival, a group
+    that would read another dictionary row (another label) for a value it holds (5 of 5
+    against 1 of 5 picks; 3 of 3 against another 3 of 3, or 2 of 3, does not). A group
+    holding a code twice is no rival: no value is read through it, its row not one (an
+    attribute of every row, a use flag of Y, holds every code twice over; counted, every
+    column of numbers would be ambiguous, 324 such groups on one warehouse's dictionary). Numbers
     are codes of many groups alike (10001), so neither the first group nor the smallest
     is taken for it: the column takes none, appended to `ambiguous` (DOMAIN_AMBIGUOUS
     and the column), and stays a plain code.
@@ -1554,9 +1563,11 @@ def scoped_candidates(
         identifier = all(_ascii_identifier(dictionary.columns[i]) for i in scope)
         return (int(in_partition), int(identifier))
 
-    groups: dict[tuple[tuple[int, ...], tuple[str, ...], int], set[str]] = defaultdict(set)
+    # Each group: its codes, each with the dictionary row it reads (a code twice in one
+    # group reads two: the group is duplicated, and no key into it).
+    groups: dict[tuple[tuple[int, ...], tuple[str, ...], int], dict[str, int]] = defaultdict(dict)
     duplicated: set[tuple[tuple[int, ...], tuple[str, ...], int]] = set()
-    for row in rows:
+    for at, row in enumerate(rows):
         for scope in scopes:
             scope_values = tuple(
                 v for i in scope if (v := row[i]) is not None and not no_value(v, marked[i])
@@ -1570,7 +1581,7 @@ def scoped_candidates(
                 key = (scope, scope_values, c_index)
                 if code in groups[key]:
                     duplicated.add(key)
-                groups[key].add(code)
+                groups[key][code] = at
     found = []
     for child in columns:
         if child.table_id == table_id or not child.complete or len(child.values) < 2:
@@ -1578,26 +1589,30 @@ def scoped_candidates(
         if (str(child), table_id) in joined:
             continue
         best = None
-        shares: list[tuple[float, frozenset[str]]] = []
+        shares: list[tuple[float, dict[str, int]]] = []
         for key, group in groups.items():
             if key in duplicated:
                 continue
             if short_numbers(child.values) and all(v.lstrip("-").isdigit() for v in group):
                 continue
-            shared = len(child.values & group)
+            shared = len(child.values & group.keys())
             share = shared / len(child.values)
             if shared:
-                shares.append((share, frozenset(group)))
+                shares.append((share, group))
             if shared >= 2 and share >= 0.9:
                 rank = (share, preference(key[0]), -len(group))
                 if best is None or rank > best[0]:
                     best = (rank, key, shared, share)
         if best and all(v.lstrip("-").isdigit() for v in child.values):
-            # A group within the one picked (the same group named by another column, its
-            # id or its name; one of its rows) says nothing else of the column: no rival.
-            picked = frozenset(groups[best[1]])
+            # A rival reads another row than the picked group for a value the column holds
+            # (another label): a group reading the same rows (the same group named by its
+            # id or its name, a level of a hierarchy over or under it) is no rival.
+            picked = groups[best[1]]
             low = wilson(best[2], len(child.values))[0]
-            if any(share >= low for share, group in shares if not group <= picked):
+            if any(
+                share >= low and _reads_other(group, picked, child.values)
+                for share, group in shares
+            ):
                 if ambiguous is not None:
                     ambiguous.append(f"{DOMAIN_AMBIGUOUS} {child}")
                 best = None

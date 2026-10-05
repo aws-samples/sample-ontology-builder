@@ -32,7 +32,7 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
-from knoria_core.query.evaluate import wilson
+from knoria_core.stats import wilson
 
 HELD = 0.9
 GROUPS_MAX = 30
