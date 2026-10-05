@@ -223,18 +223,26 @@ class ReadEstimate(BaseModel):
     measured: bool
     # The one table it reads; None when it reads several (no one table's sample).
     table: str | None
+    # That table's file layout when it was read (TableKnowledge.file_layout): a sample
+    # holds for it alone.
+    layout: str | None = None
 
 
-def read_estimate(snapshot: KnowledgeSnapshot, sql: str) -> ReadEstimate:
-    """The estimate of a measuring read's SQL, as a question's is made (estimate)."""
-    found = estimate(snapshot, sql)
+def read_estimate(
+    snapshot: KnowledgeSnapshot, sql: str, found: Estimate | None = None
+) -> ReadEstimate:
+    """The estimate of a read's SQL (a measuring read's, an answer's), as a question's is
+    made (estimate; `found` when it is made already)."""
+    found = found or estimate(snapshot, sql)
     tables = {r.table for r in found.reads}
+    layout = {t.id: t.file_layout for t in snapshot.tables}
     known = bool(found.reads) and all(r.bytes is not None for r in found.reads)
     return ReadEstimate(
         sql_digest=hashlib.sha256(sql.encode()).hexdigest()[:16],
         bytes=found.bytes if known and not found.unparsed else None,
         measured=bool(found.reads) and all(r.measured for r in found.reads),
         table=next(iter(tables)) if len(tables) == 1 else None,
+        layout=layout.get(next(iter(tables))) if len(tables) == 1 else None,
     )
 
 
