@@ -104,6 +104,29 @@ def invoke(function: str, payload: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def lost_in_candidate(project_id: str, active: int, candidate: int, settings: Any) -> int:
+    """Read only: the person edits of version `active` that `candidate` lost, each named;
+    1 if any (a re-analysis that dropped a person's ruling is not handed off)."""
+    from knoria_api.artifacts import S3ArtifactStore
+    from knoria_api.knowledge_store import DynamoKnowledgeRepository, find_version, load_snapshot
+    from knoria_core.knowledge.edit import lost_edits
+
+    repo = DynamoKnowledgeRepository(settings.table_name)
+    store = S3ArtifactStore(settings.artifact_bucket)
+    snapshots = []
+    for number in (active, candidate):
+        version = find_version(repo, project_id, number)
+        if version is None:
+            print(f"v{number} of {project_id} is not found")
+            return 1
+        snapshots.append(load_snapshot(store, version))
+    lost = lost_edits(snapshots[0], snapshots[1])
+    print(f"edits v{active} {len(snapshots[0].edits)}, lost in v{candidate} {len(lost)}")
+    for said in lost:
+        print(f"  LOST {said}")
+    return 1 if lost else 0
+
+
 def write_report(path: str, report: object, command: str) -> None:
     """A report kept whole or not at all: what the worker returned is a report (its cases),
     written beside its place and renamed into it. Otherwise the run fails, saying so, and
@@ -1055,26 +1078,7 @@ def main() -> None:
         return
 
     if args.command == "carried":
-        # Read only: a re-analysis that dropped a person's ruling is not handed off.
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.knowledge_store import (
-            DynamoKnowledgeRepository,
-            find_version,
-            load_snapshot,
-        )
-        from knoria_core.knowledge.edit import lost_edits
-
-        repo = DynamoKnowledgeRepository(settings.table_name)
-        artifacts = S3ArtifactStore(settings.artifact_bucket)
-        active, candidate = (
-            load_snapshot(artifacts, find_version(repo, args.project_id, n))
-            for n in (args.active, args.candidate)
-        )
-        lost = lost_edits(active, candidate)
-        print(f"edits v{args.active} {len(active.edits)}, lost in v{args.candidate} {len(lost)}")
-        for line in lost:
-            print(f"  LOST {line}")
-        sys.exit(1 if lost else 0)
+        sys.exit(lost_in_candidate(args.project_id, args.active, args.candidate, settings))
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.
