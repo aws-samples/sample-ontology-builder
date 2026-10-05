@@ -4,19 +4,22 @@
     uv run python scripts/ci_status.py green SHA  # exit 0: a pipeline of SHA on main succeeded
 
 The token (read_api) is the machine's, never the repository's: GITLAB_TOKEN in
-~/.config/knoria/gitlab.env, as the AWS profile is in aws.env. It is never printed.
+~/.config/knoria/gitlab.env, as the AWS profile is in aws.env. It is never printed, nor put
+on a command line (curl reads the header from stdin). The company GitLab's API is behind
+the corporate sign-in as well: the Midway cookie (~/.midway/cookie, `mwinit`) goes with it.
 """
 
 import json
 import os
+import subprocess
 import sys
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 API = os.environ.get("KNORIA_GITLAB_API", "https://gitlab.aws.dev/api/v4")
 PROJECT = os.environ.get("KNORIA_GITLAB_PROJECT", "kr-prototyping/knoria")
 TOKEN_FILE = Path.home() / ".config" / "knoria" / "gitlab.env"
+COOKIE = Path(os.environ.get("KNORIA_MIDWAY_COOKIE", Path.home() / ".midway" / "cookie"))
 # A pipeline that said something of its commit. Running, pending and created ones are still
 # to come; a canceled one (a newer push to main cancels the one before it) or a skipped one
 # said nothing, so the one before it is read.
@@ -24,7 +27,8 @@ VERDICTS = frozenset({"success", "failed"})
 
 
 def token() -> str:
-    if value := os.environ.get("GITLAB_TOKEN"):
+    # Its own name: a GITLAB_TOKEN another tool sets in the shell is not this one.
+    if value := os.environ.get("KNORIA_GITLAB_TOKEN"):
         return value
     if TOKEN_FILE.is_file():
         for line in TOKEN_FILE.read_text().splitlines():
@@ -38,9 +42,19 @@ def pipelines(**query: str) -> list[dict]:
     """main's pipelines, newest first, filtered by `query` (sha=...)."""
     params = urllib.parse.urlencode({"ref": "main", "order_by": "id", "sort": "desc", **query})
     url = f"{API}/projects/{urllib.parse.quote(PROJECT, safe='')}/pipelines?{params}"
-    request = urllib.request.Request(url, headers={"PRIVATE-TOKEN": token()})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+    read = subprocess.run(
+        ["curl", "-sS", "-L", "--max-time", "30", "-b", str(COOKIE), "-H", "@-", url],
+        input=f"PRIVATE-TOKEN: {token()}\n",
+        capture_output=True,
+        text=True,
+    )
+    try:
+        found = json.loads(read.stdout)
+    except json.JSONDecodeError:
+        sys.exit(f"ci-status: GitLab sent no JSON (curl {read.returncode}): `mwinit`, then retry")
+    if not isinstance(found, list):
+        sys.exit(f"ci-status: GitLab refused the read: {str(found.get('message', found))[:200]}")
+    return found
 
 
 def main(argv: list[str]) -> int:
