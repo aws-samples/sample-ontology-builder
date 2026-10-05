@@ -556,12 +556,13 @@ def _mapped(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 
 
 def test_ontop_sql_is_taken_from_its_one_native_node():
-    from knoria_core.query.sparql import TranslationError, native_sql
+    from knoria_core.query.sparql import TranslationError, native_head, native_sql
 
-    (
-        "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]\n"
-        'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"\n'
-    )
+    head = "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]"
+    sql = 'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"'
+    assert native_sql(f"{head}\n{sql}\n") == sql
+    # The head above it: Ontop's own mapping of the SQL's columns to the variables.
+    assert native_head(f"{head}\n{sql}\n") == head
     with pytest.raises(TranslationError):
         native_sql("ans1(t)\nUNION\n  NATIVE [a]\nSELECT 1\n  NATIVE [b]\nSELECT 2")
 
