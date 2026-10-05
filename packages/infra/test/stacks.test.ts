@@ -888,7 +888,7 @@ describe('the steward image context', () => {
       'pnpm-lock.yaml': 'l',
       'package.json': '{}',
       '.git/HEAD': 'h',
-      '.github/ci.yml': 'g',
+      '.gitlab-ci.yml': 'g',
       'docs/a.md': 'd',
       'scripts/s.py': 's',
       'packages/core/src/c.py': 'c',
@@ -927,7 +927,7 @@ describe('the steward image context', () => {
     for (const left of [
       'pnpm-lock.yaml',
       '.git',
-      '.github',
+      '.gitlab-ci.yml',
       'docs',
       'scripts',
       'packages/web',
