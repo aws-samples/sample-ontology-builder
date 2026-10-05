@@ -189,6 +189,8 @@ def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
         ("game", "C")
     ]
     assert [(r.outcome, r.members, r.coded) for r in reads] == [("measured", MEMBERS, "dw.sales")]
+    # Its estimate kept beside what it scanned: several tables, no one table's sample.
+    assert reads[0].estimate is not None and reads[0].estimate.table is None
 
     def failing(sql: str) -> QueryResult:
         raise QueryFailed("stopped")

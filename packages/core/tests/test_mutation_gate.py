@@ -195,10 +195,47 @@ def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
     assert gate.main(["--modules", "periods"]) == 0 and ran == [["periods"]]
 
 
-def test_every_plan_test_module_is_one_a_mutant_runs():
-    """A plan test file left out of [tool.mutmut] would kill nothing, silently."""
+def test_every_test_importing_the_plan_is_one_a_mutant_runs_and_no_other():
+    """A test of the plan left out of [tool.mutmut] would kill nothing, silently (three were,
+    each found late): the list written is the one derived from the imports."""
     core = Path(__file__).parents[1]
     config = tomllib.loads((core / "pyproject.toml").read_text())["tool"]["mutmut"]
-    selected = set(config["pytest_add_cli_args_test_selection"])
-    written = {f"tests/{p.name}" for p in (core / "tests").glob("test_plan_*.py")}
-    assert written - selected == {"tests/test_plan_types.py"}
+    assert config["pytest_add_cli_args_test_selection"] == gate.selection()
+
+
+def test_a_new_test_importing_the_plan_is_selected_by_its_import_whatever_its_name(tmp_path):
+    tests = tmp_path / "packages/core/tests"
+    (tests / "oracle").mkdir(parents=True)
+    for name, text in {
+        "test_new.py": "from knoria_core.query.plan import compile_plan\n",
+        "test_nodes.py": "from knoria_core.query.plan.nodes import Scan\n",
+        "test_by_name.py": "from knoria_core.query import (\n    notes,\n    plan,\n)\n",
+        "test_other.py": "from knoria_core.query.compiler import compile_spec\n",
+        "test_plan_types.py": "from knoria_core.query.plan import compile_plan\n",
+        "test_trino_conformance.py": "from knoria_core.query.plan import compile_plan\n",
+        "oracle/test_survey.py": "from knoria_core.query.plan import compile_plan\n",
+    }.items():
+        (tests / name).write_text(text)
+    assert gate.selection(tmp_path) == [
+        "tests/test_by_name.py",
+        "tests/test_new.py",
+        "tests/test_nodes.py",
+    ]
+
+
+def test_the_selection_is_written_in_place_and_checked_against_the_derived_one(
+    tmp_path, monkeypatch, capsys
+):
+    text = (Path(__file__).parents[1] / "pyproject.toml").read_text()
+    written = gate.with_selection(text, ["tests/test_a.py", "tests/test_b.py"])
+    assert gate.written_selection(written) == ["tests/test_a.py", "tests/test_b.py"]
+    assert written.replace("tests/test_a.py", "x") != text  # the rest of the file is kept
+    config = tmp_path / "pyproject.toml"
+    config.write_text(written)
+    monkeypatch.setattr(gate, "PYPROJECT", config)
+    monkeypatch.setattr(gate, "selection", lambda: ["tests/test_a.py", "tests/test_c.py"])
+    assert gate.main(["--check-selection"]) == 1
+    said = capsys.readouterr().out
+    assert "tests/test_c.py imports the plan" in said and "tests/test_b.py is in" in said
+    assert gate.main(["--write-selection"]) == 0
+    assert gate.main(["--check-selection"]) == 0

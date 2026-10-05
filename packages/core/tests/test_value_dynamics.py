@@ -120,13 +120,14 @@ def test_the_values_are_measured_within_the_budget_behind_the_metrics_movement()
 
         return run
 
-    measured, reads = measure_semantics(snap, within, 10_000, {})
+    measured, reads = measure_semantics(snap, within, 10_000)
     [read] = reads
     assert read.kind == "dynamics" and read.outcome == "measured" and read.scanned_bytes == 400
+    assert read.estimate is not None and read.estimate.table == tbl.id
     [col] = [c for c in measured.tables[0].columns if c.name == "user_type"]
     assert col.value_dynamics["CHURN"].kind == "sticky"
     # No budget left: not read, the column as it was.
-    unread, reads = measure_semantics(snap, within, 0, {})
+    unread, reads = measure_semantics(snap, within, 0)
     assert reads[0].outcome == "semantics.over_budget"
     assert unread.tables[0].columns[2].value_dynamics == {}
 
@@ -164,7 +165,7 @@ def test_the_values_measured_are_the_dictionary_s_so_a_rare_one_the_sample_misse
 
         return run
 
-    measured, _ = measure_semantics(snap, within, 10_000, {})
+    measured, _ = measure_semantics(snap, within, 10_000)
     [col] = [c for c in measured.tables[0].columns if c.name == "user_type"]
     assert col.value_dynamics["RETURN"].kind == "transition"
     assert col.value_dynamics["NRU"].kind == "unknown"  # a code no row holds: said nothing of

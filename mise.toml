@@ -139,6 +139,8 @@ run = [
   "uv run pytest -q packages/core/tests/test_plan_types.py",
   # The web app's API types are the API's (made from its schema).
   "uv run python scripts/api_types.py --check",
+  # The mutation gate's tests are every core test of the plan (derived).
+  "uv run python scripts/mutation_gate.py --check-selection",
   "pnpm -r lint",
 ]
 
