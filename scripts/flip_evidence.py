@@ -43,6 +43,7 @@ from knoria_core.query import refusals
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.notes import Note
 from knoria_core.query.plan import PlanCompiled, compile_plan
+from knoria_core.query.plan.errors import PlanBug
 from knoria_core.query.plan.shadow import shapes_of
 from knoria_core.query.settle import by_sense, settle
 from knoria_core.query.spec import QuerySpec
@@ -91,10 +92,13 @@ class Table:
     # Phase 1's reader notes the plan says in its basis, and the plan's basis notes.
     to_basis: Counter[str] = field(default_factory=Counter)
     basis: Counter[str] = field(default_factory=Counter)
+    # The plan's own bugs (PlanBug) on a spec read, whatever its shape would have been: a
+    # crash, never a refusal (2026-10-05: counted as refused, one went unseen).
+    crashed: Counter[str] = field(default_factory=Counter)
 
     @property
     def blocks(self) -> bool:
-        return bool(self.lost)
+        return bool(self.lost or self.crashed)
 
     def lines(self, shape: str) -> list[str]:
         out = [f"{self.specs} specs the plan answers as {shape}"]
@@ -116,7 +120,16 @@ class Table:
         out += [f"  {code} {how}: {n}" for (code, how), n in sorted(self.gained.items())]
         out.append(f"basis (said in the answer's read, listed only): {sum(self.basis.values())}")
         out += [f"  {code}: {n}" for code, n in sorted(self.basis.items())]
-        out.append("verdict: " + ("BLOCKED by a lost note" if self.blocks else "no note lost"))
+        out.append(f"crashed (the plan's PlanBug, any shape): {sum(self.crashed.values())}")
+        out += [f"  {code}: {n}" for code, n in sorted(self.crashed.items())]
+        verdict = (
+            "BLOCKED by a lost note"
+            if self.lost
+            else "BLOCKED by a PlanBug"
+            if self.crashed
+            else "no note lost"
+        )
+        out.append("verdict: " + verdict)
         return out
 
 
@@ -154,7 +167,9 @@ def compare(first: list[Note], planned: PlanCompiled, table: Table) -> None:
 
 
 def specs(pattern: str) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
-    """Each answerable spec the reports kept, once."""
+    """Each answerable spec the reports kept, once: two that differ only in their words
+    (reason, chat, unsupported) are one spec, as the shape corpus and the replay lists
+    count them (b6's key)."""
     seen: set[str] = set()
     for path in sorted(glob.glob(pattern)):
         for case in json.loads(Path(path).read_text(encoding="utf-8"))["cases"]:
@@ -162,7 +177,10 @@ def specs(pattern: str) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
             raw = json.loads(raw) if isinstance(raw, str) else raw
             if not raw or not raw.get("answerable"):
                 continue
-            key = json.dumps(raw, sort_keys=True)
+            key = json.dumps(
+                {k: v for k, v in raw.items() if k not in ("reason", "chat", "unsupported")},
+                sort_keys=True,
+            )
             if key not in seen:
                 seen.add(key)
                 yield case, raw
@@ -191,6 +209,9 @@ def tabulate(
             planned = compile_plan(
                 snapshot, reading.spec, today_is=today, question=question, sense_read=reading.read
             )
+        except PlanBug as error:  # the plan's own bug: a crash, said apart, never dropped
+            table.crashed[error.code] += 1
+            continue
         except Exception as error:  # either refuses it: the shape's switch does not answer it
             code = getattr(error, "code", "")
             if code in UNKNOWN:
