@@ -95,7 +95,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 - **어디서 돌리나(2026-10-05부터):** 회사 GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`만 돈다. GitHub는 push만 받는 거울이고 CI가 없다(Actions 분이 바닥나 사용자가 정했다). `origin`은 GitLab에서 받고, GitLab과 GitHub 두 곳에 push한다.
 - **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise run ci-setup`, push된 커밋의 훅 점검, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
-- **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다.
+- **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다. 회사 GitLab API는 사내 로그인 뒤에 있어 Midway 쿠키(`~/.midway/cookie`)가 함께 간다. 읽기가 "no JSON"으로 실패하면 `mwinit` 뒤 다시 한다.
 - **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
   - 배포, model-smoke, 배포된 릴리스를 상대로 한 rollback-check는 AWS가 필요하다. 이 셋은 OIDC(이 저장소를 신뢰하는 역할)를 만든 뒤에 붙인다.
 - **롤백 읽기 ref:** GitLab 프로젝트 변수 `KNORIA_ROLLBACK_REF`에 릴리스 태그를 둔다(예: `release-4`).
