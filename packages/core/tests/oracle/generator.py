@@ -1814,13 +1814,6 @@ def _aim(
                 ]
             }
         )
-    elif name == "dimension.grain_own" and spec.over is None and spec.funnel is None:
-        # A time bucket and, beside it, its own column's raw value as a breakdown.
-        d = _typed_dimension(c, w, table, feats, kind=kind, grain=True)
-        if d.column and all((x.table, x.column) != (d.table, d.column) for x in spec.dimensions):
-            raw = d.model_copy(update={"time_grain": None, "fill": False, "label": "o_raw"})
-            feats.add("dimension.grain_own")
-            spec = spec.model_copy(update={"dimensions": [*spec.dimensions, raw, d]})
     elif name.startswith("dimension"):
         grain = name == "dimension.grain"
         if inner and spec.over is not None:

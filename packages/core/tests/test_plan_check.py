@@ -999,7 +999,6 @@ def _bugs() -> set[str]:
     test_plan_compile)."""
     return {
         "bug.unconsumed",
-        "bug.spine_own_time",  # test_plan_derived (a calendar crossed with its own column)
         "bug.period_column",
         "bug.path",
         "bug.snapshot_days",
@@ -1026,18 +1025,6 @@ def plan_refusals() -> set[str]:
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
     return {
         _refusal(QuerySpec(answerable=False, reason="모름")),
-        # A time bucket beside its own column's raw value, read along (§2.3, oracle 5319).
-        _refusal(
-            spec(
-                measures=[amount(), Measure(label="직전", derive=Derived(op="previous", of=0))],
-                dimensions=[
-                    Dimension(table="dw.orders", column="ordered_on", label="날"),
-                    Dimension(
-                        table="dw.orders", column="ordered_on", label="월", time_grain="month"
-                    ),
-                ],
-            )
-        ),
         # Parts beside a figure: a split question read as answerable (customer-018).
         _refusal(spec(measures=[amount()], parts=["매출은?", "건수는?"])),
         # A relative period whose days were not found yet (relative_days.resolved).

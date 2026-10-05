@@ -516,27 +516,6 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_i9(plan)
     check_i13(plan)
     check_i16(plan)
-    check_spine_groups(plan)
-
-
-def check_spine_groups(plan: Part) -> None:
-    """A calendar crosses its buckets only with groups apart from its time column: a key
-    on that column itself (its raw value, another bucket of it) decides the bucket, and
-    crossed with the calendar makes groups no row can be of (COMPILER-DESIGN §2.3)."""
-    for spine in (n for n in walk(plan) if isinstance(n, TimeSpine)):
-        keys = {k.name: k for a in walk(spine.input) if isinstance(a, Aggregate) for k in a.grain}
-        axis = keys.get(spine.axis)
-        if axis is None:
-            continue
-        on = (axis.column.table.id, axis.column.name, axis.column.via)
-        for name in spine.groups:
-            key = keys.get(name)
-            if (
-                key is not None
-                and key.presence is None
-                and ((key.column.table.id, key.column.name, key.column.via) == on)
-            ):
-                raise PlanBug("bug.spine_own_time", axis=axis.label, group=key.label)
 
 
 def _tables(sql: str) -> set[str]:
