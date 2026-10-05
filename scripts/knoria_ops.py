@@ -569,6 +569,12 @@ def main() -> None:
                 action="store_true",
                 help="the compared runs ran on different builds (kept with the decision)",
             )
+    carried = commands.add_parser(
+        "carried", help="the person edits of the active version a candidate lost (exit 1)"
+    )
+    carried.add_argument("project_id")
+    carried.add_argument("active", type=int)
+    carried.add_argument("candidate", type=int)
     comparing = commands.add_parser("compare-versions")
     comparing.add_argument(
         "--other-days", action="store_true", help="compare runs asked on different days"
@@ -1047,6 +1053,28 @@ def main() -> None:
             print("warning: a report does not say the build it ran on (kept before it was)")
         print("\n".join(render(compared)))
         return
+
+    if args.command == "carried":
+        # Read only: a re-analysis that dropped a person's ruling is not handed off.
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.knowledge_store import (
+            DynamoKnowledgeRepository,
+            find_version,
+            load_snapshot,
+        )
+        from knoria_core.knowledge.edit import lost_edits
+
+        repo = DynamoKnowledgeRepository(settings.table_name)
+        artifacts = S3ArtifactStore(settings.artifact_bucket)
+        active, candidate = (
+            load_snapshot(artifacts, find_version(repo, args.project_id, n))
+            for n in (args.active, args.candidate)
+        )
+        lost = lost_edits(active, candidate)
+        print(f"edits v{args.active} {len(active.edits)}, lost in v{args.candidate} {len(lost)}")
+        for line in lost:
+            print(f"  LOST {line}")
+        sys.exit(1 if lost else 0)
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.

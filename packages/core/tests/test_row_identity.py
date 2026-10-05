@@ -623,3 +623,19 @@ def test_the_same_reads_give_the_same_identity_however_a_run_splits_the_concepts
     assert again.tables[0].row_identities == on_merged.tables[0].row_identities
     assert len([sql for sql in asked if "alt_ref" in sql]) == 1  # the merged query, once
     assert [r.outcome for r in reads] == ["measured"]
+
+
+def test_a_candidate_that_lost_a_person_s_edit_is_named_one_that_kept_it_is_not():
+    """A re-analysis that drops a person's ruling in silence is not handed off: an edit
+    the active version holds is shown in a candidate when applying it again changes
+    nothing; a candidate without its effect has it named (edit.lost_edits)."""
+    from knoria_core.knowledge.edit import lost_edits
+
+    said = RowIdentityAdd(table="dw.sales", column="account_ref", marker="0", instead="alt_ref")
+    active = recorded(knowing(), [said])
+    kept, _ = replay(knowing().model_copy(update={"edits": active.edits}))
+    assert lost_edits(active, kept) == []
+    # The edits not replayed: the identity is gone, and the edit is named.
+    assert lost_edits(active, knowing()) == [
+        "row_identity.add dw.sales.account_ref: not in the candidate"
+    ]
