@@ -25,6 +25,7 @@ import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import {
   isRunning,
+  pollEvery,
   questionsApi,
   sending,
   type ClarifyReply,
@@ -236,8 +237,8 @@ function Questions({
       },
       initialData: running,
       initialDataUpdatedAt: questions.dataUpdatedAt,
-      staleTime: 1000,
-      refetchInterval: 2000,
+      staleTime: 0,
+      refetchInterval: () => pollEvery(running.asked_at),
     })),
   });
   const compare = useMutation({
