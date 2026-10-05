@@ -3,12 +3,16 @@ calendar by code, never written by the model (BRIEF; e5, 2026-10-02: customer-00
 -007 had their days written by the model, a week early and a day late). The model names
 its kind (QuerySpec.period_relative); this resolves it, on the answer path before either
 compiler, with plan.periods.relative_days (the definition table of §2.1), against the
-data clock: the newest day the knowledge holds of the measure's table, else today. The
-spec the compilers read, and the one stored, says its days; the answer says them with
-the words asked ("지난주(07-20~07-26) 기준입니다").
+clock its kind is found from (`clock_of`): a period by name on the asked day, one
+anchored to now on the data clock. The spec the compilers read, and the one stored, says
+its days; the answer says them with the words asked ("지난주(07-20~07-26) 기준입니다"),
+and of a period by name the data does not wholly hold, the part it does.
 
-A question that says a relative period and a spec that writes its days instead is read
-once more, asked to name the kind (`stated_for_relative`).
+Stated days are the question's own words naming a year (Period.quote, checked as the plan
+checks it: plan.periods.check_quote). A spec writing days the question does not state so
+(a relative phrase, a month or a day without its year, or no quote at all) is read once
+more, asked to name the kind (`days_not_stated`); read so twice, the QuerySpec path does
+not answer it (period.unstated): its days would be the model's.
 """
 
 import re
@@ -16,8 +20,10 @@ from datetime import date
 
 from knoria_core.knowledge.days import newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.sql import coverage
 from knoria_core.query.notes import Note, note
-from knoria_core.query.plan.periods import relative_days
+from knoria_core.query.plan.errors import ResolveError
+from knoria_core.query.plan.periods import check_quote, relative_days
 from knoria_core.query.spec import Period, QuerySpec, RelativePeriod
 
 # Words that say a period relative to now, in the languages questions are asked in.
@@ -44,6 +50,23 @@ def stated_for_relative(question: str, spec: QuerySpec) -> bool:
     )
 
 
+def days_not_stated(question: str, spec: QuerySpec) -> bool:
+    """The spec writes days the question does not state: for a relative phrase, or with no
+    quote of the question's words naming their year (2026-10-05: "7월" written as
+    07-01..07-29, the data's days, not the question's)."""
+    if stated_for_relative(question, spec):
+        return True
+    if not spec.answerable or spec.period is None or spec.period_relative is not None:
+        return False
+    if spec.period.quote is None:
+        return True
+    try:
+        check_quote(spec.period.quote, question)
+    except ResolveError:
+        return True
+    return False
+
+
 def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
     """The day a relative period is said from: the newest the knowledge holds of the first
     measure's table (its metric's), else today."""
@@ -57,6 +80,29 @@ def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> dat
     return today
 
 
+# Periods by name: a month, a day, a range of days, said without their year.
+NAMED = frozenset({"named", "named_range"})
+
+
+def clock_of(r: RelativePeriod, snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
+    """The day a relative period's days are found from, by its kind (d5, 2026-10-05):
+
+    | kind                                   | clock                                    |
+    |----------------------------------------|------------------------------------------|
+    | named, named_range (7월, 7월 3일,       | the asked day (`today`: the real day     |
+    | 7월 1일~15일): a period by name         | live, the case's as_of in eval); the     |
+    |                                        | data's newest day never narrows it, the  |
+    |                                        | cover note says the part held (§2.1)     |
+    | today, yesterday, this/last week,      | the data clock (data_clock: the newest   |
+    | this/last month, this/last year,       | day of the measure's table, else today;  |
+    | last_n_days, last_n_months: anchored   | 7b853377, 2026-10-03)                    |
+    | to now                                 |                                          |
+
+    One question, one meaning whichever compiler answers it: both read the days found here.
+    """
+    return today if r.relative in NAMED else data_clock(snapshot, spec, today)
+
+
 def _asked(r: RelativePeriod) -> Note:
     if r.relative in ("last_n_days", "last_n_months"):
         return note(f"relative.{r.relative}", n=r.n or 0)
@@ -64,6 +110,14 @@ def _asked(r: RelativePeriod) -> Note:
         if r.day is None:
             return note("relative.named_month", month=r.month or 0)
         return note("relative.named_day", month=r.month or 0, day=r.day)
+    if r.relative == "named_range":
+        return note(
+            "relative.named_range",
+            month=r.month or 0,
+            day=r.day or 0,
+            to_month=r.to_month or 0,
+            to_day=r.to_day or 0,
+        )
     return note(f"relative.{r.relative}")
 
 
@@ -74,7 +128,11 @@ def resolved(
     r = spec.period_relative
     if r is None:
         return spec, []
-    start, end = relative_days(r, data_clock(snapshot, spec, today))
-    said = note("period.relative", asked=_asked(r), start=str(start), end=str(end))
+    start, end = relative_days(r, clock_of(r, snapshot, spec, today))
+    said = [note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
+    if r.relative in NAMED and (covered := coverage(start, end, data_clock(snapshot, spec, today))):
+        # A period by name past the data's newest day: the part it holds (the one cover
+        # note, knowledge.sql.coverage), kept unless the compiler says its own (answer).
+        said.append(note(covered[0], **covered[1]))
     period = Period(start=start, end=end, column=r.column)
-    return spec.model_copy(update={"period": period, "period_relative": None}), [said]
+    return spec.model_copy(update={"period": period, "period_relative": None}), said

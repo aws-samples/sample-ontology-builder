@@ -24,6 +24,27 @@ gate until it is removed.
                                        they rose (a reviewed change of the JSON)
     ... --report                       the last run's results, nothing run
 
+The tests a mutant runs are every core test module that imports the plan (knoria_core.
+query.plan or a module of it, as precommit.tests_for reads imports), but those NOT_RUN
+names: test_plan_types, which runs mypy (minutes a mutant, and it judges types, not
+answers); the oracle package, whose surveys run only with KNORIA_ORACLE=1; and the two
+sweeps over every compiler's answers, trino_conformance and figures_metamorphic (13-16 s a
+run, which each of the thousands of mutants reaching the compilers would run again; the
+normal suite and the oracle hold them). The list is derived, written to
+[tool.mutmut] (`--write-selection`), and lint and the commit hook fail when it is not the
+derived one (`--check-selection`): a test of the plan left out would kill nothing, silently
+(alike_tables, code_values and row_identity were, each found late). Any change to the list
+makes mutmut run every mutant again.
+
+    ... --write-selection              the derived list written to packages/core/pyproject
+    ... --check-selection              exit 1 when the written list is not the derived one
+
+A unit that changes a file under plan/ hands off with `--modules` of the plan modules it
+changed at or above their baselines, beside its oracle (d5, 2026-10-05: step 4/5 changed
+single and __init__ unmutated, and the flip found them under their baselines). A test
+module that drives the plan is in the selection ([tool.mutmut]), or its kills are not
+counted.
+
 A module with no baseline (a new one) holds the target, 90%. mutmut keeps what it ran in
 packages/core/mutants/ and runs again only the mutants of the functions that changed: a
 run stopped and started again goes on where it stopped.
@@ -312,6 +333,46 @@ def raised(
 
 
 # ======================================================================================
+# The tests a mutant runs
+# ======================================================================================
+
+PYPROJECT = CORE / "pyproject.toml"
+# Of the tests importing the plan, those a mutant does not run, and why (the docstring).
+NOT_RUN = (
+    "tests/test_plan_types.py",
+    "tests/oracle/",
+    "tests/test_trino_conformance.py",
+    "tests/test_figures_metamorphic.py",
+)
+_SELECTION = re.compile(r"(pytest_add_cli_args_test_selection = \[\n)(.*?)(\])", re.S)
+
+
+def selection(root: Path = ROOT) -> list[str]:
+    """Every core test module importing the plan, as mutmut names it from packages/core."""
+    from precommit import tests_for
+
+    plan = f"{PLAN}/__init__.py"
+    core = root / "packages" / "core"
+    return sorted(
+        found
+        for test in tests_for([plan], root)
+        if test.startswith("packages/core/tests/")
+        and not (found := str((root / test).relative_to(core))).startswith(NOT_RUN)
+    )
+
+
+def written_selection(text: str) -> list[str]:
+    found = _SELECTION.search(text)
+    assert found, "no pytest_add_cli_args_test_selection in [tool.mutmut]"
+    return re.findall(r'"([^"]+)"', found.group(2))
+
+
+def with_selection(text: str, tests: Sequence[str]) -> str:
+    listed = "".join(f'    "{t}",\n' for t in tests)
+    return _SELECTION.sub(lambda m: m.group(1) + listed + m.group(3), text, count=1)
+
+
+# ======================================================================================
 # mutmut
 # ======================================================================================
 
@@ -353,7 +414,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--modules", help="these modules (comma-separated), not the changed")
     parser.add_argument("--raise-baseline", action="store_true")
     parser.add_argument("--report", action="store_true", help="read the last run, run none")
+    parser.add_argument("--write-selection", action="store_true")
+    parser.add_argument("--check-selection", action="store_true")
     args = parser.parse_args(argv)
+    if args.write_selection or args.check_selection:
+        text = PYPROJECT.read_text()
+        derived, listed = selection(), written_selection(text)
+        if args.write_selection:
+            PYPROJECT.write_text(with_selection(text, derived))
+            print(f"mutation: {len(derived)} test modules selected")
+            return 0
+        if derived != listed:
+            for t in sorted(set(derived) - set(listed)):
+                print(f"mutation: {t} imports the plan and is not in [tool.mutmut]")
+            for t in sorted(set(listed) - set(derived)):
+                print(f"mutation: {t} is in [tool.mutmut] and does not import the plan")
+            print("mutation: the selection is derived; run: mise run mutation --write-selection")
+            return 1
+        return 0
     baseline = json.loads(BASELINE.read_text())["modules"] if BASELINE.exists() else {}
     modules: set[str] | None = None
     if args.modules:

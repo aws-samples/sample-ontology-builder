@@ -256,6 +256,49 @@ def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice()
     assert asked is not None
 
 
+def test_with_a_default_a_joining_table_decides_the_member_only_if_the_question_picked_it():
+    """2026-10-05, customer-015: a path read a game's own table and, through it, that game's
+    user master, the question naming no game; the table it chose decided the member. With a
+    default, a joining table decides only if the question picked it: else the default is
+    answered and said, another member asked back. Without one, as before."""
+    from knoria_core.knowledge.model import JoinKnowledge
+
+    def own(game: str, width: int) -> TableKnowledge:
+        # Each game's own, of its own shape: no family of their own.
+        return TableKnowledge(
+            id=f"dw.{game}_character_mst", source_id="s", database="dw",
+            name=f"{game}_character_mst", role="snapshot", label="캐릭터 마스터",
+            columns=columns(width),
+        )  # fmt: skip
+
+    joins = [
+        JoinKnowledge(
+            id=f"{g}c->u",
+            child_table=f"dw.{g}_character_mst",
+            parent_table=f"dw.{g}_user_mst",
+            pairs=[("c00", "c00")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+        for g in ("alpha", "bravo")
+    ]
+    tables = [*(master(g) for g in GAMES), own("alpha", 6), own("bravo", 12)]
+    plain = knowing(tables=tables).model_copy(update={"joins": joins})
+    known = knowing(default("alpha"), tables=tables).model_copy(update={"joins": joins})
+    bravo = {"dw.bravo_character_mst", "dw.bravo_user_mst"}
+    alpha = {"dw.alpha_character_mst", "dw.alpha_user_mst"}
+    # No default: the joining table decides, as before.
+    assert family_gate(plain, "어제 캐릭터 AU", bravo) == (None, None)
+    # A default: another member through a table the question did not pick is asked back;
+    asked, _ = family_gate(known, "어제 캐릭터 AU", bravo)
+    assert asked is not None
+    # the default through one is answered, said to be the default;
+    asked, said = family_gate(known, "어제 캐릭터 AU", alpha)
+    assert asked is None and said is not None and said.code == "table.default_scope"
+    # a joining table the question names decides it.
+    assert family_gate(known, "bravo_character_mst 기준 어제 캐릭터 AU", bravo) == (None, None)
+
+
 def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them():
     """A member's label has words the others' lack (a game's Korean name): the question
     saying one picks it; two members sharing it (a game and its region's) are the ones

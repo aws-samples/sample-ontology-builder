@@ -14,7 +14,7 @@ from knoria_core.query.read import ReadRule, answer_read
 from knoria_core.query.sparql import rules_said
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query import JULY, FakeModel
+from test_query import JULY_ASKED, FakeModel
 from test_scope_rules import KEPT, REVENUE, WHOLE
 
 
@@ -63,7 +63,7 @@ def test_a_member_kept_from_a_rule_reads_it_applied_and_neither_it_nor_its_table
 
 
 def test_the_partitions_read_are_what_the_sql_keeps_and_how_the_note_says_they_were_chosen():
-    read = _answered(WHOLE, REVENUE.model_copy(update={"period": JULY}))
+    read = _answered(WHOLE, REVENUE.model_copy(update={"period": JULY_ASKED}), "2026년 7월 매출")
     by_table = {p.table: (p.key, p.start, p.end, p.how) for p in read.periods}
     # The period is on the payment time, whose lag to the partitions was never measured:
     # every partition is read, and the note says why.
@@ -110,14 +110,14 @@ def test_a_question_s_conditions_are_read_and_the_rules_and_partitions_are_not_a
 
     spec = REVENUE.model_copy(
         update={
-            "period": JULY,
+            "period": JULY_ASKED,
             "filters": [
                 Condition(table="dw.sales", column="country_cd", op="in", value=["KR", "JP"])
             ],
         }
     )
     # The question says the codes: a named code the question does not say is refused.
-    read = _answered(WHOLE, spec, "KR, JP 매출")
+    read = _answered(WHOLE, spec, "2026년 7월 KR, JP 매출")
     said = [(f.table, f.column, f.op, f.values) for f in read.filters]
     assert said == [("dw.sales", "country_cd", "in", ["KR", "JP"])]
     # The rules' columns, the partitions' keys: said as rules and periods, not here.

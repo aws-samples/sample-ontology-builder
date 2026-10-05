@@ -150,6 +150,7 @@ def create_app(
             app.state.artifacts,
             knowledge=app.state.knowledge,
             semantics_budget_share=settings.semantics_budget_share,
+            questions=app.state.questions,
         )
         if profile_fn:
             pipeline.profile_fn = profile_fn

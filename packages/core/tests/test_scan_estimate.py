@@ -55,6 +55,7 @@ def test_a_read_keeps_its_key_s_days_and_counts_the_columns_it_reads():
     assert sales.bytes == 12 * (GB + 2 * GB)  # uid and amt read; memo not
     # The rule's parent, read on each counted row's day: the same 12 days, upper bound.
     assert (flags.partitions, flags.measured, flags.bytes) == (12, False, 120 * GB)
+    assert sales.by_days and flags.by_days  # kept by days, measured or not
     assert found.refusing_bytes == 18 * GB  # 36 GB times its validated floor, 0.5
 
 
@@ -86,3 +87,43 @@ def test_a_read_of_every_partition_is_not_said_to_fit_a_narrower_period():
     [read] = found.reads
     assert read.partitions == 212 and not read.by_days
     assert fits(found, 9 * GB) is None  # a narrower period reads as much
+
+
+def test_a_key_s_bounds_are_its_days_whichever_way_they_are_written():
+    """`< 08-01` is to 07-31, the form a month is most often written in: read, not taken
+    for every partition (2026-10-05: an exclusive bound counted all 212 days, unmeasured,
+    so the cost cap did not hold the read)."""
+
+    def days(where):
+        r = estimate(SNAPSHOT, f"SELECT SUM(t0.amt) FROM dw.sales AS t0 WHERE {where}").reads[0]
+        return r.start, r.end, r.partitions, r.measured
+
+    from datetime import date
+
+    july = (date(2026, 7, 1), date(2026, 7, 31), 31, True)
+    assert days("t0.dt >= '2026-07-01' AND t0.dt < '2026-08-01'") == july
+    assert days("t0.dt > '2026-06-30' AND t0.dt <= '2026-07-31'") == july
+    assert days("t0.dt BETWEEN '2026-07-01' AND '2026-07-31'") == july
+    assert days("t0.dt >= DATE '2026-07-01' AND t0.dt < DATE '2026-08-01'") == july
+    # An open end is the table's own (its first or newest partition).
+    assert days("t0.dt >= '2026-07-20'") == (date(2026, 7, 20), date(2026, 7, 31), 12, True)
+
+
+def test_a_measuring_read_keeps_its_estimate_one_table_s_by_its_columns_and_its_digest():
+    """A table's scan_floor is read from its measuring reads: of one table, estimated by
+    its columns' bytes, one sample per distinct SQL text."""
+    from knoria_core.query.scan_estimate import read_estimate
+
+    one = "SELECT SUM(amt) FROM dw.sales WHERE dt BETWEEN '2026-07-01' AND '2026-07-12'"
+    read = read_estimate(SNAPSHOT, one)
+    assert (read.table, read.measured, read.bytes) == ("dw.sales", True, 12 * 2 * GB)
+    assert read_estimate(SNAPSHOT, one).sql_digest == read.sql_digest
+    other = one.replace("07-12", "07-13")
+    assert read_estimate(SNAPSHOT, other).sql_digest != read.sql_digest
+    # Two tables, one of them whole: no one table's sample, not by its columns.
+    both = read_estimate(SNAPSHOT, SQL)
+    assert (both.table, both.measured, both.bytes) == (None, False, 36 * GB + 120 * GB)
+    # A table of no size: nothing estimated; SQL that does not parse: nothing either.
+    blind = SNAPSHOT.model_copy(update={"tables": [table("sales")]})
+    assert read_estimate(blind, one).bytes is None
+    assert read_estimate(SNAPSHOT, "SELECT FROM WHERE").bytes is None

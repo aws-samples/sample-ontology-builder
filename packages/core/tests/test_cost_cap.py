@@ -15,9 +15,13 @@ from knoria_core.query.spec import Period
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country
 
+JUNE_10_21 = "2026년 6월 10일부터 21일까지"
+
 
 def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent():
-    spec = by_country(period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21)))
+    spec = by_country(
+        period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21), quote=JUNE_10_21)
+    )
     model = FakeModel(spec.model_dump(mode="json"))
     ran: list[str] = []
     asked: list[str] = []
@@ -31,7 +35,7 @@ def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent()
         raise AssertionError("a later path read a question the cap stopped")
 
     found = answer(
-        "6월 10일부터 21일까지 국가별 매출",
+        f"{JUNE_10_21} 국가별 매출",
         SNAPSHOT,
         client=model,
         model_id="m",
@@ -71,7 +75,9 @@ def _sized(column_bytes: dict[str, int] | None, partition_bytes: int, floor: flo
 def _asked(snapshot, plan=None):
     from knoria_core.query.plan.shadow import OFF, SHAPES, PlanUse
 
-    spec = by_country(period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21)))
+    spec = by_country(
+        period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21), quote=JUNE_10_21)
+    )
     ran: list[str] = []
 
     def run_sql(base_table, sql, *checked):
@@ -81,7 +87,7 @@ def _asked(snapshot, plan=None):
         return result_rows()
 
     found = answer(
-        "6월 10일부터 21일까지 국가별 매출",
+        f"{JUNE_10_21} 국가별 매출",
         snapshot,
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",
@@ -119,3 +125,22 @@ def test_an_upper_bound_alone_never_refuses_the_question_runs():
     # Whole partitions of 10 GB, the columns read not measured: an upper bound, so it runs.
     found, ran = _asked(_sized(None, 10 * 1024**3))
     assert found.status == "answered" and len(ran) == 1
+
+
+def test_an_answer_keeps_its_estimate_beside_what_it_scanned_a_sample_of_the_floor():
+    """The QuerySpec path's estimate of its SQL is kept on the answer, beside what the SQL
+    scanned: a sample of the table's scan floor (knowledge/scan_floor.py)."""
+    import hashlib
+
+    from knoria_core.query.scan_estimate import read_estimate
+
+    sized = _sized({"country_cd": 2 * 1024**2, "amt": 1024**2}, 10 * 1024**3)
+    found, ran = _asked(sized)
+    assert found.status == "answered" and found.estimate is not None
+    assert found.estimate.sql_digest == hashlib.sha256(ran[0].encode()).hexdigest()[:16]
+    assert found.estimate == read_estimate(sized, ran[0])
+    # It reads the sales and the country dictionary, of no size: no one table's sample.
+    assert (found.estimate.table, found.estimate.bytes) == (None, None)
+    # Refused before it runs, or not answered by this path: none is kept.
+    refused, _ = _asked(_sized({"country_cd": 2 * 1024**4, "amt": 1024**4}, 10 * 1024**5, 1.0))
+    assert refused.estimate is None

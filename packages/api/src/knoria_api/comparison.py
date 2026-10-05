@@ -105,6 +105,7 @@ def compare_reports(
     active_key: str = "",
     candidate_key: str = "",
     other_days: bool = False,
+    other_builds: bool = False,
 ) -> Comparison:
     if active.project_id != candidate.project_id:
         raise ValueError("두 평가의 프로젝트가 다릅니다.")
@@ -114,6 +115,15 @@ def compare_reports(
         raise ValueError(
             f"두 평가를 물은 날이 다릅니다({active.today} / {candidate.today}). "
             "같은 날로 다시 평가하거나(--today), 다른 날끼리 비교함을 밝히세요(--other-days)."
+        )
+    # Run on different builds, a flip may be the code's, not the knowledge's: not compared
+    # as alike unless the operator says so (other_builds). A report naming none (kept
+    # before the build was said) compares as before, said in the condition.
+    builds = [active.commit, candidate.commit]
+    if all(builds) and builds[0] != builds[1] and not other_builds:
+        raise ValueError(
+            f"두 평가를 돌린 빌드가 다릅니다({builds[0][:12]} / {builds[1][:12]}). "
+            "같은 빌드로 다시 평가하거나, 다른 빌드끼리 비교함을 밝히세요(--other-builds)."
         )
     before = {c.id: c for c in active.cases if c.status != "no_gold"}
     after = {c.id: c for c in candidate.cases if c.status != "no_gold"}
@@ -157,6 +167,14 @@ def compare_reports(
         "only_candidate": sorted(after.keys() - before.keys()),
         "gold_by": gold_by,
         "gold_differs": gold_differs,
+        # Runs asked on different days, compared because the operator said so: kept with
+        # the comparison (and the promotion decided on it).
+        "other_days": bool(
+            other_days and active.today and candidate.today and active.today != candidate.today
+        ),
+        # The builds each ran on ("" unknown), and whether the operator compared two.
+        "builds": builds,
+        "other_builds": bool(other_builds and all(builds) and builds[0] != builds[1]),
     }
     return Comparison(
         condition=condition,
@@ -177,6 +195,11 @@ def render(comparison: Comparison) -> list[str]:
     ]
     if condition.get("verdict") == "mixed":
         lines.append("  (one report was not read by type: its answers are judged by v1)")
+    if condition.get("other_days"):
+        lines.append("  (asked on different days, compared as the operator said: --other-days)")
+    if condition.get("other_builds"):
+        builds = " / ".join(c[:12] for c in condition["builds"])
+        lines.append(f"  (run on different builds, {builds}, as the operator said: --other-builds)")
 
     def row(name: str, x: Score | None, y: Score | None) -> None:
         if x is None or y is None:

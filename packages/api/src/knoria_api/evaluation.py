@@ -6,6 +6,7 @@ compiler, Athena); its gold query runs where the gold query's tables live.
 
 import hashlib
 import logging
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
@@ -241,6 +242,10 @@ class EvaluationReport(BaseModel):
     # Whether its compound questions were split in parts: the deployed setting, or the
     # operator's for this run (knoria_ops evaluate --split). None: kept before this was.
     split_questions: bool | None = None
+    # The build it ran on (Settings.commit, KNORIA_COMMIT): a run another build makes may
+    # answer otherwise, so two compare only as runs of one (compare_reports). "": kept
+    # before this was, or a build deployed without one.
+    commit: str = ""
 
     @property
     def scored(self) -> int:
@@ -377,29 +382,50 @@ def evaluate(
     ontop: Engine | None = None,
     direct: Engine | None = None,
     today: date | None = None,
+    later_at: Callable[[date], dict[str, Engine]] | None = None,
+    commit: str = "",
 ) -> EvaluationReport:
     """Each path scored on its own, and the cascade from them: the QuerySpec's answer,
     or when it passed the question on, the first later path that answered.
 
     `today`: the day every case is asked on unless it names its own (as_of); None: the
     run's first day, where the users are. One day for the whole run, and said in the
-    report, so two runs compare only when they were asked on the same day."""
+    report, so two runs compare only when they were asked on the same day.
+
+    `later_at(day)`: the later paths (by name) as they are asked on `day`; each case's are
+    of its own day (`as_of`, else the run's), as its QuerySpec is (2026-10-05: a case of
+    07-29 told the later paths the run's day as today). Without it, `ontop` and `direct`
+    are asked as they are, whatever the case's day."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
     day = today or today_here()
-    later = [p for p in (("ontop", ontop), ("direct", direct)) if p[1] is not None]
+    fixed = {name: e for name, e in (("ontop", ontop), ("direct", direct)) if e is not None}
+    built: dict[date, dict[str, Engine]] = {}
+    lock = threading.Lock()
+
+    def at(asked: date) -> list[tuple[str, Engine]]:
+        if later_at is None:
+            return list(fixed.items())
+        with lock:
+            if asked not in built:
+                built[asked] = later_at(asked)
+            return list(built[asked].items())
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(
-            pool.map(lambda c: _case(runner, project_id, snapshot, c, later, day), cases)
+            pool.map(
+                lambda c: _case(runner, project_id, snapshot, c, at(c.as_of or day), day), cases
+            )
         )
     return EvaluationReport(
         project_id=project_id,
         knowledge_version=snapshot.version,
         started_at=started,
         cases=results,
-        paths=["queryspec", *(name for name, _ in later)],
+        paths=["queryspec", *(name for name, _ in at(day))],
         split_questions=runner.split_questions,
         today=day,
+        commit=commit,
     )
 
 

@@ -146,6 +146,20 @@ SNAPSHOT = KnowledgeSnapshot(
     ],
 )
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+# July as a question states it: the words naming its year, which the answer path asks of
+# stated days (relative_days.days_not_stated).
+JULY_ASKED = JULY.model_copy(update={"quote": "2026년 7월"})
+
+
+def stated(spec: QuerySpec, question: str = "질문") -> tuple[QuerySpec, str]:
+    """A spec of stated days with the words a question says them in, and that question:
+    the answer path asks stated days for their quote (relative_days.days_not_stated)."""
+    period = spec.period
+    if period is None or period.quote is not None:
+        return spec, question
+    quote = f"{period.start}~{period.end}"
+    said = spec.model_copy(update={"period": period.model_copy(update={"quote": quote})})
+    return said, f"{quote} {question}"
 
 
 def by_country(**extra) -> QuerySpec:
@@ -178,7 +192,9 @@ def test_a_time_series_reads_in_time_order():
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(metric="dw.sales.payers", label="결제 유저")],
-        dimensions=[Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day")],
+        dimensions=[
+            Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day")
+        ],
         period=JULY,
     )
     compile_spec(SNAPSHOT, spec)
@@ -1827,9 +1843,9 @@ PATH_DAY = date(2026, 9, 24)
 SHAPE = {"answerable": False, "reason": "표현할 수 없음", "unsupported": "집계한 값을 다시 집계"}
 
 
-def ask(model, run_sql, later=(), heard=None):
+def ask(model, run_sql, later=(), heard=None, question="질문"):
     return answer(
-        "질문",
+        question,
         SNAPSHOT,
         client=model,
         model_id="m",
@@ -2771,7 +2787,9 @@ def test_a_month_so_far_is_set_against_the_same_days_of_the_month_before():
 
 
 def test_periods_without_rows_are_filled_with_zero_and_carried_by_running_totals():
-    daily = Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day", fill=True)
+    daily = Dimension(
+        table="dw.sales", column="payment_time", label="일", time_grain="day", fill=True
+    )
     revenue = Measure(metric="dw.sales.revenue", label="매출")
     spec = QuerySpec(
         answerable=True,
@@ -2865,7 +2883,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
             time="payment_time",
             steps=[step("신규", "NEW"), step("복귀", "RET"), step("유지", "KEEP")],
         ),
-        period=JULY,
+        period=JULY_ASKED,
     )
     compiled = compile_spec(SNAPSHOT, spec)
 
@@ -2879,7 +2897,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
         types=("integer", "varchar", "bigint", "double"),
     )
     result = answer(
-        "퍼널",
+        "2026년 7월 퍼널",
         SNAPSHOT,
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",

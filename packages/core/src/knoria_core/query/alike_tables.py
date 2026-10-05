@@ -304,8 +304,9 @@ def family_gate(
     its SQL read: the question to ask back when it read one member of a family that the
     question did not pick (_picked: a term it used or names refers to it, its words name
     it), that the tables it read joining it do not decide (each joins it and no other
-    member: one game's own table), and that is not the family's default; the members the
-    question narrowed to (or all) its options. Else the default's note when it read the
+    member: one game's own table; in a family with a default, one the question picked
+    too), and that is not the family's default; the members the question narrowed to (or
+    all) its options. Else the default's note when it read the
     default for a question naming none. The one decision every path's answer passes."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     words = (question or "").lower()
@@ -338,6 +339,12 @@ def family_gate(
             for j in snapshot.joins
             if j.parent_table == table_id and j.child_table in tables - set(ids)
         }
+        if table_id in defaults:
+            # A family with a default: a joining table decides only if the question picked
+            # it (its name, or a term it used or names): one the path chose itself would
+            # choose the member for it (2026-10-05, customer-015: a game's own table read,
+            # its member then decided by it, not by the question).
+            joining = {c for c in joining if c in termed or snapshot.table(c).name.lower() in words}
         if joining and all(
             not any(j.child_table == child and j.parent_table in others for j in snapshot.joins)
             for child in joining

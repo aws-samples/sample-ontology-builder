@@ -5,6 +5,7 @@ description = "Knoria knowledge model, source analysis and query compilation"
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.43.100",
+    "cramjam>=2.13.0",
     "openpyxl>=3.1.5",
     "pypdf>=6.19.0",
     "pypdfium2>=5.13.0",
@@ -31,10 +32,22 @@ only_mutate = ["src/knoria_core/query/plan/*"]
 # Equivalent mutants, not made: a node invariant's refusal text (`_refuse(node, "why")`)
 # is a developer's diagnostic; which invariant refuses is its PlanBug code, the tests'.
 do_not_mutate_patterns = ['^\s*_refuse\(\w+, "[^"]*"\)\s*$']
-# The plan's own tests (every tests/test_plan_*.py but test_plan_types, which runs mypy),
-# and the phase 1 semantic cases the adapter answers through them. The oracle's surveys
-# are not a mutant's (KNORIA_ORACLE=1).
+# Every core test module importing the plan but those scripts/mutation_gate.py NOT_RUN names
+# (why there): derived, written by `mise run mutation --write-selection`, and checked by
+# lint and the commit hook. Never edited by hand.
 pytest_add_cli_args_test_selection = [
+    "tests/test_alike_tables.py",
+    "tests/test_code_values.py",
+    "tests/test_compare_unknown.py",
+    "tests/test_cost_cap.py",
+    "tests/test_cover_before_first_partition.py",
+    "tests/test_denominator_missing.py",
+    "tests/test_direct_snapshot_days.py",
+    "tests/test_exclusion_scope_row.py",
+    "tests/test_join_days.py",
+    "tests/test_key_days.py",
+    "tests/test_ontop_periods.py",
+    "tests/test_over_columns.py",
     "tests/test_plan_adapter.py",
     "tests/test_plan_cardinality.py",
     "tests/test_plan_check.py",
@@ -56,4 +69,15 @@ pytest_add_cli_args_test_selection = [
     "tests/test_plan_sense.py",
     "tests/test_plan_shadow.py",
     "tests/test_plan_shapes.py",
+    "tests/test_post_aggregation_order.py",
+    "tests/test_query_combinations_time.py",
+    "tests/test_query_semantics.py",
+    "tests/test_ratios.py",
+    "tests/test_refusals.py",
+    "tests/test_relative_days.py",
+    "tests/test_row_identity.py",
+    "tests/test_rule_only.py",
+    "tests/test_subject_tie_callers.py",
+    "tests/test_tie_counted_subject.py",
+    "tests/test_window_anchor.py",
 ]

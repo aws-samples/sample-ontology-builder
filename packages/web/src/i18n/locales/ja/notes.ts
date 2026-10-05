@@ -108,6 +108,8 @@ export default {
     range: '{{start}}〜{{end}}の値です。',
     relative: '{{asked}}（{{start}}〜{{end}}）の値です。',
     covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',
+    unstated:
+      '質問の期間を質問が述べた日付として読めませんでした。年を入れた日付(2026年7月)か、先月・直近7日のように聞き直してください。',
     read_back:
       '{{measures}}：質問期間の前の{{start}}〜{{end}}も読んで計算しました。表示する行は質問期間のものだけです。',
     snapshot_last:
@@ -204,6 +206,7 @@ export default {
     last_n_months: '直近 {{n}} か月',
     named_month: '{{month}}月',
     named_day: '{{month}}月{{day}}日',
+    named_range: '{{month}}月{{day}}日〜{{to_month}}月{{to_day}}日',
   },
   scan: {
     all_partitions:
@@ -230,7 +233,7 @@ export default {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',
     retried_relative_days:
-      '最初の解釈が相対的な期間の日付を直接書いたため、その種類で解釈し直しました。',
+      '最初の解釈が質問の述べていない期間の日付を直接書いたため、解釈し直しました。',
     retried_compile: '最初の解釈をクエリにできなかったため、解釈し直しました。',
     retried_run: '最初のクエリが実行できなかったため、解釈し直しました。',
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',

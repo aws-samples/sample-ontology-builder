@@ -110,6 +110,9 @@ def _analysis() -> Pipeline:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         semantics_budget_share=settings.semantics_budget_share,
+        questions=DynamoQuestionRepository(
+            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+        ),
     )
 
 
@@ -224,15 +227,22 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     # One day for the run, every path's (the operator's `today`, else the run's first day
     # where the users are): two runs asked on different days are not compared as alike.
     day = date.fromisoformat(event["today"]) if event.get("today") else today_here()
-    ontop = (
-        ontop_engine(runner, project_id, settings.ontop_function_name, today=day)
-        if runner.translate is not None
-        else None
+
+    def later_at(asked: date) -> dict[str, Any]:
+        """The later paths as a case of `asked` is asked them (its `as_of`, its today)."""
+        paths: dict[str, Any] = {}
+        if runner.translate is not None:
+            paths["ontop"] = ontop_engine(
+                runner, project_id, settings.ontop_function_name, today=asked
+            )
+        [paths["direct"]] = [
+            p.run for p in runner.later(project_id, EVERYTHING, today=asked) if p.engine == "direct"
+        ]
+        return paths
+
+    report = evaluate(
+        runner, project_id, cases, today=day, later_at=later_at, commit=settings.commit
     )
-    [direct] = [
-        p.run for p in runner.later(project_id, EVERYTHING, today=day) if p.engine == "direct"
-    ]
-    report = evaluate(runner, project_id, cases, ontop=ontop, direct=direct, today=day)
     # Named by the version too: an operator evaluates the active one and a candidate.
     key = (
         f"projects/{project_id}/evaluations/"
@@ -242,11 +252,11 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     return {
         "key": key,
         "matched": report.matched,
-        "ontop_matched": report.ontop_matched if ontop else None,
+        "ontop_matched": report.ontop_matched if runner.translate is not None else None,
         "direct_matched": report.direct_matched,
         "cascade_matched": report.cascade_matched,
         "matched_v2": report.matched_v2,
-        "ontop_matched_v2": report.ontop_matched_v2 if ontop else None,
+        "ontop_matched_v2": report.ontop_matched_v2 if runner.translate is not None else None,
         "direct_matched_v2": report.direct_matched_v2,
         "cascade_matched_v2": report.cascade_matched_v2,
         "cascade_v2": report.cascade_v2,
@@ -471,11 +481,16 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
             EvaluationReport.model_validate_json(runner.artifacts.get_json(k), context=STORED)
             for k in (active_key, candidate_key)
         ]
-        comparison = compare_reports(
-            *stored,
-            active_key=active_key,
-            candidate_key=candidate_key,
-        ).model_dump(mode="json")
+        try:
+            comparison = compare_reports(
+                *stored,
+                active_key=active_key,
+                candidate_key=candidate_key,
+                other_days=bool(event.get("other_days")),
+                other_builds=bool(event.get("other_builds")),
+            ).model_dump(mode="json")
+        except ValueError as error:  # another project, or days the operator did not say
+            return {"refused": str(error)}
         evaluations = [*dict.fromkeys([*evaluations, candidate_key])]
     try:
         promoted = promote_version(
