@@ -53,6 +53,20 @@ def test_a_note_of_the_same_meaning_in_another_code_is_listed_not_lost():
     assert table.same == {("period.partition_lag", "scan.lag"): 1} and not table.gained
 
 
+def test_the_data_s_newest_day_said_in_either_code_or_in_both_is_one_meaning():
+    """{covered_until, after_newest} is one fact (render._one_cover): phase 1's said by
+    the other code is the same, and the plan's said twice counts once, gained."""
+    after = note("empty.after_newest", table="t", newest="2026-07-29")
+    covered = note("period.covered_until", start="2026-07-01", newest="2026-07-29")
+    table = Table()
+    compare([after], planned(covered), table)
+    assert not table.blocks and table.same == {("empty.after_newest", "period.covered_until"): 1}
+    table = Table()
+    compare([], planned(after, covered), table)
+    assert table.same == {("empty.after_newest", "period.covered_until"): 1}
+    assert sum(table.gained.values()) == 1
+
+
 def test_a_note_only_the_plan_says_is_checked_against_its_sql():
     table = Table()
     compare([], planned(july("period.range")), table)
