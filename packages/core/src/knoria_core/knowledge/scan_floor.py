@@ -12,7 +12,11 @@ A sample counts once per distinct SQL text, not per day the same SQL ran again: 
 query on another day says little more. One analysis reads a table once a kind, so the
 samples are pooled over the versions (TableKnowledge.scan_floor_samples, carried from the
 version before at each publish): the days differ between runs, so their texts are other
-reads. Pooling only lowers a least ratio, so it never makes a floor less safe. A sample
+reads. The pool is carried from the source's newest version, candidate or active: a
+candidate's reads were reads, whatever was decided of its answers. A version discarded for
+a defect of its measurements (its sizes or bounds wrong: VersionDecision.
+measurement_defect) takes its samples out of every pool (d5, 2026-10-05). Pooling only
+lowers a least ratio, so it never makes a floor less safe. A sample
 holds for the file layout it was read under (format and stripe or row group size: the
 engine reads a small ORC stripe whole): one of another layout is dropped. A floor is
 proposed where MIN_SQL distinct texts of MIN_SHAPES kinds of read say it (d5's ruling,
@@ -82,6 +86,7 @@ def samples(reads: Iterable[tuple[str, str, MeasuringRead]]) -> list[tuple[str, 
                     ratio=read.scanned_bytes / e.bytes,
                     seen=seen,
                     layout=e.layout,
+                    version=getattr(read, "version", None),
                 ),
             )
         )
@@ -95,6 +100,8 @@ class AnsweredRead:
     scanned_bytes: int | None
     estimate: ReadEstimate | None
     outcome: str
+    # The knowledge version it was answered on.
+    version: int | None = None
 
 
 def answered(questions: Iterable[tuple[str, object]]) -> list[tuple[str, str, MeasuringRead]]:
@@ -105,7 +112,12 @@ def answered(questions: Iterable[tuple[str, object]]) -> list[tuple[str, str, Me
         if e is None:
             continue
         status = "measured" if getattr(answer, "status", "") == "answered" else "unanswered"
-        read = AnsweredRead(getattr(answer, "scanned_bytes", None), e, status)
+        read = AnsweredRead(
+            getattr(answer, "scanned_bytes", None),
+            e,
+            status,
+            getattr(answer, "knowledge_version", None),
+        )
         found.append(("answer", f"answer:{question_id}", read))
     return found
 
@@ -116,12 +128,18 @@ def propose_floors(
     run: str,
     source_id: str,
     previous: KnowledgeSnapshot | None = None,
+    version: int | None = None,
+    dropped: frozenset[int] = frozenset(),
 ) -> KnowledgeSnapshot:
-    """The source's tables, each with its samples pooled (those `previous` held under the
-    table's layout, and `reads`: this run's, the stored answers') and the floor they
-    propose; scan_floor itself is left as it is."""
+    """The source's tables, each with its samples pooled (those `previous`, the source's
+    newest version, held under the table's layout, and `reads`: this run's, of `version`,
+    and the stored answers') and the floor they propose, less those measured under a
+    version in `dropped` (discarded for a measurement defect); scan_floor itself is left
+    as it is."""
     by_table: dict[str, list[FloorSample]] = {}
     for table_id, sample in samples(reads):
+        if sample.version is None:
+            sample = sample.model_copy(update={"version": version})
         by_table.setdefault(table_id, []).append(sample)
     held = {t.id: t.scan_floor_samples for t in previous.tables} if previous else {}
     tables = []
@@ -133,6 +151,8 @@ def propose_floors(
         for sample in [*held.get(table.id, []), *by_table.get(table.id, [])]:
             if sample.layout != table.file_layout:
                 continue  # read under another layout: it says nothing of this one
+            if sample.version in dropped:
+                continue  # measured under a version whose measurements were wrong
             kept = pool.get(sample.sql_digest)
             if kept is None or sample.ratio < kept.ratio:
                 pool[sample.sql_digest] = sample

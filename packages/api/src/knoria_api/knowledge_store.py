@@ -60,6 +60,9 @@ class VersionDecision(BaseModel):
     replaced: int | None = None
     # A promotion over versions published since this one was made, dropping them.
     forced: bool = False
+    # A discard for a defect of its measurements (its sizes or bounds were wrong): the scan
+    # floor's samples measured under it are dropped from every pool (scan_floor.py).
+    measurement_defect: bool = False
     # The active version's evaluation and this one's, scored under one condition
     # (knoria_api.comparison): the condition, both scores, the cases that flipped.
     comparison: dict[str, Any] | None = None
@@ -511,8 +514,10 @@ def discard_version(
     by: str,
     reason: str,
     evaluations: Sequence[str] = (),
+    measurement_defect: bool = False,
 ) -> KnowledgeVersion:
-    """Mark candidate `number` discarded, recorded; its files stay, to be looked at."""
+    """Mark candidate `number` discarded, recorded; its files stay, to be looked at.
+    `measurement_defect`: discarded because its measurements were wrong, not its answers."""
     if not reason.strip():
         raise DecisionRefused("이유를 적어 주세요.")
     target = find_version(knowledge, project_id, number)
@@ -526,6 +531,7 @@ def discard_version(
         at=datetime.now(UTC),
         reason=reason,
         evaluations=list(evaluations),
+        measurement_defect=measurement_defect,
     )
     discarded = target.model_copy(
         update={"status": "discarded", "decisions": [*target.decisions, decision]}
