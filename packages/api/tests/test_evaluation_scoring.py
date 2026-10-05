@@ -4,6 +4,8 @@ answer asking back between tables the case allows is right, counted apart from t
 answers; and an answer matching one of the reviewer's other answers is a match, the
 report naming which."""
 
+from datetime import date
+
 import pytest
 
 from knoria_api.evaluation import EvalAlternative, EvalCase, StoredResult, evaluate, gold_key
@@ -188,3 +190,44 @@ def test_a_case_a_compiler_refused_records_the_refusal_s_code_and_values(
         "metric.unknown",
         {"metric": "game_dw.sales_txn.nope"},
     )
+
+
+def test_each_case_s_later_paths_are_asked_on_its_own_day(app, project_id, source_queries):
+    """A case of 07-29 tells the later paths 07-29 as today, as its QuerySpec reads it; the
+    others the run's day (2026-10-05: one day for every path told a case of 07-29 the
+    run's). Each day's paths are made once."""
+    from knoria_core.query.path import PathAnswer
+
+    source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
+    made: list[date] = []
+    told: dict[str, date] = {}
+
+    def later_at(day):
+        made.append(day)
+
+        def direct(question, snapshot, periods=()):
+            told[question] = day
+            return PathAnswer(status="not_answerable", message="-")
+
+        return {"direct": direct}
+
+    plain = EvalCase(id="plain", question="건수", gold_sql="SELECT count(*) FROM game_dw.sales_txn")
+    dated = plain.model_copy(
+        update={"id": "dated", "question": "그날 건수", "as_of": date(2026, 7, 29)}
+    )
+    again = dated.model_copy(update={"id": "again", "question": "그날 건수 다시"})
+    report = evaluate(
+        app.state.question_runner,
+        project_id,
+        [plain, dated, again],
+        workers=1,
+        today=date(2026, 10, 5),
+        later_at=later_at,
+    )
+    assert report.paths == ["queryspec", "direct"]
+    assert told == {
+        "건수": date(2026, 10, 5),
+        "그날 건수": date(2026, 7, 29),
+        "그날 건수 다시": date(2026, 7, 29),
+    }
+    assert sorted(made) == [date(2026, 7, 29), date(2026, 10, 5)]
