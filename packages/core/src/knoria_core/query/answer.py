@@ -50,7 +50,14 @@ from knoria_core.query.read import Read, answer_read
 from knoria_core.query.refusals import KO
 from knoria_core.query.relative_days import resolved, stated_for_relative
 from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
-from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
+from knoria_core.query.scan_estimate import (
+    QUESTION_SCAN_BUDGET_BYTES,
+    Estimate,
+    ReadEstimate,
+    estimate,
+    fits,
+    read_estimate,
+)
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
@@ -106,6 +113,9 @@ class Answer(BaseModel):
     elapsed_ms: dict[str, int] = {}
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
+    # What the QuerySpec path's estimate said its SQL scans, beside what it scanned: a
+    # sample of the table's scan floor (knowledge/scan_floor.py). None: not answered by it.
+    estimate: ReadEstimate | None = None
     # What a path wrote before its SQL when that is not the SQL (Ontop's SPARQL).
     source: str = ""
     # The paths that did not answer, and why, before the one that did.
@@ -535,6 +545,7 @@ def _by_spec(
                 "column_types": column_types,
                 "rows": rendered,
                 "scanned_bytes": rows.scanned_bytes,
+                "estimate": read_estimate(snapshot, compiled.sql, sized),
                 "read": answer_read(snapshot, shown, [*result.notes, *compiled.basis]),
             }
         )
