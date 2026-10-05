@@ -185,3 +185,56 @@ def test_a_pair_of_shapes_is_tabulated_as_one(tmp_path, monkeypatch, capsys):
     assert "1 specs the plan answers as first_last,over" in capsys.readouterr().out
     assert main(["--shape", "over", *common]) == 0
     assert "0 specs the plan answers as over" in capsys.readouterr().out
+
+
+def test_a_planbug_is_said_apart_and_blocks_the_table(tmp_path, monkeypatch, capsys):
+    import flip_evidence
+
+    from knoria_core.query.plan.errors import PlanBug
+
+    path = dumped(tmp_path)
+    report = tmp_path / "report-1.json"
+    spec = {
+        "answerable": True,
+        "measures": [{"metric": None, "label": "n", "aggregation": "count"}],
+    }
+    report.write_text(json.dumps({"cases": [{"question": "n", "spec": spec}]}))
+
+    def crashing(*_a, **_k):
+        raise PlanBug("bug.unconsumed", fields="parts")
+
+    monkeypatch.setattr(
+        flip_evidence,
+        "by_sense",
+        lambda s, spec: SimpleNamespace(refused=None, spec=spec, read=None),
+    )
+    monkeypatch.setattr(flip_evidence, "compile_spec", lambda *a: SimpleNamespace(notes=[]))
+    monkeypatch.setattr(flip_evidence, "compile_plan", crashing)
+    assert (
+        main(["--shape", "over", "--today", "2026-10-05", "--project", str(path), str(report)]) == 1
+    )
+    out = capsys.readouterr().out
+    assert "crashed (the plan's PlanBug, any shape): 1" in out and "bug.unconsumed: 1" in out
+    assert out.strip().endswith("verdict: BLOCKED by a PlanBug")
+
+
+def test_specs_differing_only_in_their_words_are_one(tmp_path):
+    import flip_evidence
+
+    spec = {"answerable": True, "measures": [{"metric": None, "label": "n"}]}
+    report = tmp_path / "report-1.json"
+    report.write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {"question": "n", "spec": {**spec, "reason": "one way"}},
+                    {"question": "n", "spec": {**spec, "reason": "another", "chat": ""}},
+                    {
+                        "question": "n",
+                        "spec": {**spec, "measures": [{"metric": None, "label": "m"}]},
+                    },
+                ]
+            }
+        )
+    )
+    assert len(list(flip_evidence.specs(str(report)))) == 2
