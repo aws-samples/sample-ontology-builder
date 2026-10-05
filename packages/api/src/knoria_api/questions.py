@@ -65,6 +65,7 @@ from knoria_api.question_store import (
     update,
 )
 from knoria_api.settings import get_settings
+from knoria_api.small_talk import reply as small_talk_reply
 from knoria_api.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from knoria_api.verified_store import (
     InMemoryVerifiedRepository,
@@ -1699,6 +1700,21 @@ def ask(
         asked_at=now,
         status="running",
     )
+    said = small_talk_reply(body.question)
+    if said is not None:
+        # A greeting or a thanks alone: replied to here, no worker, no model, no catalog.
+        active = knowledge.active(project_id)
+        replied = Answer(
+            question=body.question,
+            status="chat",
+            message=said,
+            knowledge_version=active.version if active else 0,
+        )
+        question = question.model_copy(
+            update={"status": "chat", "answer": replied, "error": said, "finished_at": now}
+        )
+        questions.put(question)
+        return question
     return _start(questions, starter, question)
 
 
