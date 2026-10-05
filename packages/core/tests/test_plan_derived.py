@@ -681,3 +681,46 @@ def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
         assert code in said and "across.dates" not in said, sorted(said)
         named = str(said[code].params["tables"])
         assert "events" in named and "visits" in named
+
+
+def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
+    """COMPILER-DESIGN §2.3 (d5, 2026-10-05; oracle 5319): the calendar's groups by buckets
+    runs over the breakdowns apart from its time column; one on the column itself (its
+    raw day beside its month) decides the bucket, and the calendar made groups no row is
+    of (a day of none in a month of rows, 0). The rows' groups, then, and no calendar."""
+    from knoria_core.query.plan.nodes import TimeSpine
+
+    raw = Dimension(table="x.events", column="day", label="날")
+    asked = spec([ROWS], [raw, month()], period=None)
+    rows = {"x.events": [event(date(2026, 2, 3), "A", 1.0), event(None, "A", 1.0)]}
+    got, _ = answer(asked, rows)
+    assert sorted(got, key=str) == sorted(
+        [(date(2026, 2, 3), date(2026, 2, 1), 1), (None, None, 1)], key=str
+    )
+    assert not nodes(compiled(asked), TimeSpine)
+    # A figure read along time asks a calendar it cannot have here: refused, coded.
+    along = asked.model_copy(update={"measures": [ROWS, derived("previous")]})
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(along)
+    assert refused.value.code == "time.own_grouped"
+    # Phase 1 alike: the rows' groups, no calendar, and the same refusal.
+    from knoria_core.query.compiler import CompileError, compile_spec
+    from knoria_core.query.compiler.result import answer_rows as phase1_rows
+
+    p1 = compile_spec(KNOWN, asked)
+    own, _ = phase1_rows(p1, [list(r) for r in _ran(loaded(KNOWN, rows), p1.sql)])
+    assert sorted((tuple(_plain(v) for v in r) for r in own), key=str) == sorted(got, key=str)
+    with pytest.raises(CompileError, match=r"^\[time\.own_grouped\]"):
+        compile_spec(KNOWN, along)
+
+
+def test_a_calendar_crossed_with_its_own_column_is_a_plan_bug(monkeypatch):
+    """The invariant behind it (check.check_spine_groups): a calendar built so anyway."""
+    from knoria_core.query.plan import derived as derived_rules
+    from knoria_core.query.plan.errors import PlanBug
+
+    monkeypatch.setattr(derived_rules, "own_time_key", lambda rows, axis: None)
+    raw = Dimension(table="x.events", column="day", label="날")
+    with pytest.raises(PlanBug) as bug:
+        compiled(spec([ROWS], [raw, month()], period=None))
+    assert bug.value.code == "bug.spine_own_time"
