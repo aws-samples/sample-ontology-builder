@@ -24,8 +24,8 @@ if [ -n "$accepted" ] && [ "${sha#"$accepted"}" = "$sha" ]; then
 fi
 
 # A red main is fixed forward before anything else lands on it.
-ci=$(uv run python scripts/ci_status.py last) || fail "no finished pipeline on main ($ci)"
-[ "${ci%% *}" = success ] || fail "main's last finished pipeline is ${ci}: fix it forward first"
+ci=$(uv run python scripts/ci_status.py last) || fail "no pipeline verdict on main ($ci)"
+[ "${ci%% *}" = success ] || fail "main's last pipeline verdict is ${ci}: fix it forward first"
 
 # The branch's commits pass the hooks, whatever made them: refused before the merge.
 uv run python scripts/precommit.py --range "HEAD..$sha" || fail "a commit of $ref fails the hooks"
