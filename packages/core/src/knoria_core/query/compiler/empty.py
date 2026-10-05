@@ -76,13 +76,16 @@ class Covered:
         counted: bool = False,
         before: date | None = None,
         beside: frozenset[str] = frozenset(),
+        from_rows: exp.Expression | None = None,
     ) -> None:
         """`counted`: the periods each snapshot was taken in are counted in the query and
         said from its rows (result.Taken), not said beforehand as a snapshot's. `before`:
         the periods from that day to the question's first are read back in full, as the
         question asked of each; the question's own periods are read within its period.
         `beside`: the tables whose figures share the calendar (with no period, a table's
-        first day bounds its periods where another may start before it)."""
+        first day bounds its periods where another may start before it). `from_rows`: the
+        rows' first period, where periods were laid before it to be read back: a table of
+        no first day measured covers none before it."""
         self.snapshot = snapshot
         self.counted = counted
         self.names = names
@@ -90,6 +93,7 @@ class Covered:
         self.period = period
         self.before = before
         self.beside = beside
+        self.from_rows = from_rows
         # Table -> the alias of the periods it was taken in, joined on `bucket`.
         self.taken: dict[str, str] = {}
         self.joins: list[tuple[exp.Expression, exp.Expression]] = []
@@ -122,6 +126,16 @@ class Covered:
                     self.notes.append(
                         note("empty.snapshot", table=table_label(self.snapshot, table_id))
                     )
+                newest = newest_day(table)
+                if self.period is not None and (newest is None or newest >= self.period.start):
+                    # The periods past its newest day (or before its first) are the data's
+                    # cover, said as such: no snapshot was missed there. A period wholly
+                    # after it is said once, as no data (period.no_data), not twice.
+                    for said in outside(
+                        self.snapshot, table_id, self.before or self.period.start, self.period.end
+                    ):
+                        if said not in self.notes:
+                            self.notes.append(said)
             return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
         if self.period is None:
             # D6: a period before the table's first day is not covered, a period asked or
@@ -129,7 +143,9 @@ class Covered:
             beside = [self.snapshot.table(t) for t in sorted(self.beside - {table_id})]
             first = covered_from(table, beside)
             if first is None:
-                return None
+                if self.from_rows is None:
+                    return None
+                return exp.GTE(this=bucket.copy(), expression=self.from_rows.copy())
             said = note(
                 "empty.before_earliest",
                 table=table_label(self.snapshot, table_id),

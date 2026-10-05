@@ -74,8 +74,10 @@ def spec(*filters, start="2026-07-28", end="2026-07-28", **extra):
 
 
 def planned(s: QuerySpec):
+    """The answer's own columns of each row (the counts carried after them cut)."""
     c = compile_plan(KNOWN, s, today_is=date(2026, 7, 29))
-    return [tuple(_plain(v) for v in r) for r in _ran(loaded(KNOWN, ROWS), c.sql)], c
+    own = slice(0, -len(c.carried) or None)
+    return [tuple(_plain(v) for v in r[own]) for r in _ran(loaded(KNOWN, ROWS), c.sql)], c
 
 
 def test_entries_are_those_holding_it_whose_day_before_did_not():

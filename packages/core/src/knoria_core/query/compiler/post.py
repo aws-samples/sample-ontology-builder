@@ -43,15 +43,20 @@ from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import (
     COMPARED_UNKNOWN,
     LOOKBACK_ONLY,
-    PERIODS_READ,
     Compiled,
     CompileError,
-    Taken,
     distinct_points,
 )
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.readding import readds_snapshot_days
+from knoria_core.query.snapshot_taken import (
+    Taken,
+    held_days,
+    taken_columns,
+    taken_counts,
+    taken_flag,
+)
 from knoria_core.query.spec import Derived, Dimension, Measure, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
@@ -308,10 +313,16 @@ PRESENT = "present"
 
 
 def _calendar(
-    grain: str, period: Period | None, rows: exp.Select, names: Names, time: str = "d0"
+    grain: str,
+    period: Period | None,
+    rows: exp.Select,
+    names: Names,
+    time: str = "d0",
+    before: int = 0,
 ) -> exp.Select:
     """Every period of the grain from the question's start to its end, or from the rows'
-    first to their last: one row `d` (a DATE) each."""
+    first to their last (`before` periods before the rows' first too, read back only): one
+    row `d` (a DATE) each."""
     step = _STEPS[grain]
     unnested = names("u")
     if period:
@@ -334,9 +345,10 @@ def _calendar(
         exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, time)), "high"),
     ).from_(subquery(rows, alias))
     ends = names("b")
+    low = f"date_add('{grain}', {-before}, {ends}.low)" if before else f"{ends}.low"
     days = fragment(
         f"SELECT {unnested}.d FROM {ends} CROSS JOIN "
-        f"UNNEST(sequence({ends}.low, {ends}.high, {step})) AS {unnested}(d)"
+        f"UNNEST(sequence({low}, {ends}.high, {step})) AS {unnested}(d)"
     )
     table = days.find(exp.Table)
     table.replace(subquery(bounds, ends))
@@ -348,6 +360,20 @@ def _flag(covered: exp.Expression | None) -> exp.Expression:
     if covered is None:
         return number(1)
     return exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0))
+
+
+def _own_grouped(spec: QuerySpec, time_at: int) -> bool:
+    """A breakdown beside the time bucket on its own column, its raw value."""
+    timed = spec.dimensions[time_at]
+    return any(
+        i != time_at
+        and d.table == timed.table
+        and d.column == timed.column
+        and not d.time_grain
+        and not d.bins
+        and d.rows_in is None
+        for i, d in enumerate(spec.dimensions)
+    )
 
 
 def on_own_time(snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int) -> bool:
@@ -489,6 +515,13 @@ def post_query(
         any(d.fill for d in spec.dimensions) or own_time or (spec.over is not None and bool(along))
     )
     reads_back = [m for m in along if _reads_back(m.derive)]
+    # A breakdown on the bucketed column itself (its raw value) decides the bucket: no
+    # calendar crossed with it (§2.3; oracle 5319, 2026-10-05), and none to read along.
+    if time_at is not None and _own_grouped(spec, time_at):
+        if along or any(d.fill for d in spec.dimensions):
+            timed = spec.dimensions[time_at]
+            raise CompileError("time.own_grouped", column=timed.column, grain=grain)
+        filled = False
     spine = grain is not None and (bool(reads_back) or filled)
     lookback = max(
         [
@@ -615,7 +648,17 @@ def post_query(
                 g=string(grain),
                 d=string(str(spec.period.start)),
             )
-        calendar = _calendar(grain, read, first[2], names, time)
+        # A calendar of the rows (no first day measured): a figure read back from its
+        # first period reads the periods before it, which no row holds and a figure's data
+        # may cover (§2.3 rule 3), laid first and cut away from the rows' first.
+        from_rows = lookback if read is None and not spec.period else 0
+        if from_rows:
+            question_start = exp.Subquery(
+                this=exp.select(fragment("min(CAST(:d AS DATE))", d=col(None, time))).from_(
+                    subquery(first[2], names("f"))
+                )
+            )
+        calendar = _calendar(grain, read, first[2], names, time, before=from_rows)
         # Unless the period is on the date it is bucketed by, rows of no such date are a
         # group of their own (after the dated ones): the calendar holds one bucket of
         # none, a row only where rows have none.
@@ -638,7 +681,7 @@ def post_query(
             # Every group of the rest of the breakdown has every period: the groups of the
             # question's rows, not of the periods read back before them.
             groups = names("o")
-            if question_start is not None:
+            if question_start is not None and extended:
                 values = _asked_groups(first[2], others, time, question_start, names)
                 side = LOOKBACK_ONLY
             else:
@@ -684,6 +727,7 @@ def post_query(
             counted=True,
             before=read.start if extended and read else None,
             beside=frozenset(t for m in measures if (t := _counted_on(snapshot, m))),
+            from_rows=question_start if from_rows else None,
         )
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.
@@ -745,8 +789,13 @@ def post_query(
     taken: list[Taken] = []
     if covered is not None and grain is not None:
         for j, (table_id, alias) in enumerate(covered.taken.items()):
-            missing = exp.Is(this=col(alias, "d"), expression=exp.Null())
-            was = exp.Case(ifs=[exp.If(this=missing, true=number(0))], default=number(1))
+            since, until = held_days(snapshot.table(table_id))
+            was = taken_flag(
+                col(periods, "d"),
+                col(alias, "d"),
+                grain_start(since, grain, 0) if since else None,
+                grain_start(until, grain, 0) if until else None,
+            )
             level1.append(aliased(was, f"tk{j}"))
             averages = [
                 (len(dims) + i, m.label, m.derive.periods or 1)
@@ -756,11 +805,11 @@ def post_query(
                 and _counted_on(snapshot, measures[m.derive.of]) == table_id
             ]
             label = table_label(snapshot, table_id)
-            taken.append(Taken(table=label, grain=grain, averages=averages))
+            taken.append(Taken(table=label, grain=grain, averages=tuple(averages)))
         # A part's own note of a snapshot's days is said from the rows instead.
         labels = {t.table for t in taken}
         notes = [n for n in notes if n.code != "empty.snapshot" or n.params["table"] not in labels]
-    days = [*(f"sd{j}" for j in range(len(taken))), *PERIODS_READ] if taken else []
+    days = list(taken_columns(len(taken)))
     if covered is not None:
         source = covered.join(source)
         notes.extend(n for n in covered.notes if n not in notes)
@@ -802,15 +851,12 @@ def post_query(
         # Over every period read, before the rows are cut to the question's.
         whole = {"partition_by": [col(None, f"d{i}") for i in range(count) if i != time_at]}
         read_at = col(None, f"d{time_at}")
-        level2 += [
-            *(
-                aliased(windowed(fragment("sum(:a)", a=col(None, f"tk{j}")), **whole), f"sd{j}")
-                for j in range(len(taken))
-            ),
-            aliased(windowed(fragment("count(*)"), **whole), "sdn"),
-            aliased(windowed(fragment("min(:a)", a=read_at), **whole), "sdf"),
-            aliased(windowed(fragment("max(:a)", a=read_at.copy()), **whole), "sdl"),
+        tallies = [
+            windowed(c, **whole)
+            for j in range(len(taken))
+            for c in taken_counts(col(None, f"tk{j}"), read_at)
         ]
+        level2 += [aliased(c, n) for c, n in zip(tallies, taken_columns(len(taken)), strict=True)]
     level3: list[exp.Expression] = [col(None, d) for d in dims]
     for index, m in enumerate(measures):
         d = m.derive
@@ -941,8 +987,15 @@ def post_query(
     level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, names("v")))
     cut: list[exp.Expression] = []
     if question_start is not None and time_at is not None:
-        # The periods read before the question's were for the figures of level 2 only.
-        cut.append(exp.GTE(this=col(None, f"d{time_at}"), expression=question_start))
+        # The periods read before the question's were for the figures of level 2 only; the
+        # bucket of rows of no date is none of them, a group of its own (kept).
+        bucket = col(None, f"d{time_at}")
+        cut.append(
+            exp.or_(
+                exp.Is(this=bucket, expression=exp.Null()),
+                exp.GTE(this=bucket.copy(), expression=question_start),
+            )
+        )
     if "had" in carried:
         cut.append(exp.EQ(this=col(None, "had"), expression=number(1)))
     if cut:

@@ -670,7 +670,10 @@ class TimeSpine(Part):
     and last buckets (None: the rows' first and last). `question_start`: the buckets
     before it are read back only (their groups are no answer's, named beside it), from
     a Combine of the question's part and the lookback's, or from one part reading both
-    (rewrite.share_scans). A row of no date is kept, off the calendar."""
+    (rewrite.share_scans). `back_from_rows`: with no calendar of its own (the rows' first
+    and last), the buckets laid before the rows' first, read back by a window over them
+    and cut away (§2.3 rule 3: a figure's data may cover the bucket before, which no row
+    holds). A row of no date is kept, off the calendar."""
 
     input: Project | Combine | Meet
     axis: str
@@ -683,6 +686,17 @@ class TimeSpine(Part):
     # The tables whose first day was never measured: the calendar is the question's
     # period, or the rows', said (period.spine_from_rows).
     unmeasured: tuple[str, ...] = ()
+    back_from_rows: int = 0
+
+    @property
+    def taken(self) -> tuple[BoundTable, ...]:
+        """The snapshots read along their days, each once, in the figures' order: how many
+        buckets each was taken in is counted and carried after the answer (snapshot_taken)."""
+        found: dict[str, BoundTable] = {}
+        for f in self.figures:
+            if f.coverage.taken is not None:
+                found.setdefault(f.coverage.taken.table.id, f.coverage.taken.table)
+        return tuple(found.values())
 
     def __post_init__(self) -> None:
         if not isinstance(self.input, Combine | Meet) and not is_part(self.input):
@@ -698,10 +712,17 @@ class TimeSpine(Part):
             _refuse(self, "the buckets read back are before the question's, on the calendar")
         if (self.start is None) != (self.end is None):
             _refuse(self, "a calendar has both ends or neither")
+        if self.back_from_rows and self.start is not None:
+            _refuse(self, "the buckets before the rows are laid only on a calendar of the rows")
 
     @property
     def read_back(self) -> bool:
         return self.question_start is not None
+
+    @property
+    def reads_before(self) -> bool:
+        """Buckets laid before the answer's, for windows only: cut away by a Trim."""
+        return self.read_back or self.back_from_rows > 0
 
 
 WindowOp = Literal["previous", "change_rate", "moving_average", "running_total"]
@@ -736,17 +757,20 @@ class Window(Part):
 
 @dataclass(frozen=True, kw_only=True)
 class Trim(Part):
-    """The calendar cut to the question's buckets (from `start`): the ones read back
-    before them were for the windows below. Still a calendar."""
+    """The calendar cut to the question's buckets (from `start`; None: from the rows'
+    first): the ones read back before them were for the windows below. Still a
+    calendar."""
 
     input: SpineAligned
-    start: date
+    start: date | None
 
     def __post_init__(self) -> None:
         if not isinstance(self.input, _SPINE_ALIGNED):
             _refuse(self, "a trim cuts a calendar")
         spine = spine_of(self.input)
-        if spine.question_start != self.start:
+        if self.start is None and not spine.back_from_rows:
+            _refuse(self, "a trim of the rows' first bucket cuts buckets laid before them")
+        if self.start is not None and spine.question_start != self.start:
             _refuse(self, "a trim cuts the calendar where the question's buckets start")
 
 
@@ -772,7 +796,7 @@ def _answers_only(node: object, what: Part) -> None:
         if isinstance(below, Trim):
             return
         below = getattr(below, "input", None)
-    if isinstance(below, TimeSpine) and below.read_back:
+    if isinstance(below, TimeSpine) and below.reads_before:
         _refuse(what, "the answer's figures read the question's buckets only (Trim first)")
 
 
