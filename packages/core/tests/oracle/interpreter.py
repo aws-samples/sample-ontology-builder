@@ -1654,6 +1654,18 @@ class DimRead:
     grain: str | None = None
 
 
+def _own_bucketed(dimensions: list[Dimension], timed: Dimension) -> bool:
+    """A breakdown beside the time bucket on its own column's raw value."""
+    return any(
+        d is not timed
+        and not d.time_grain
+        and d.bins is None
+        and d.rows_in is None
+        and (d.table, d.column) == (timed.table, timed.column)
+        for d in dimensions
+    )
+
+
 def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRead]:
     tables = {f.table for f in figures}
     out = []
@@ -2259,6 +2271,19 @@ def aggregated_answer(ctx: Context) -> Answer:
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
     )
+    # §2.3 (d5, 2026-10-05; oracle 5319): the calendar's groups are the breakdowns apart
+    # from its time column. One on the bucketed column's raw value decides the bucket: the
+    # rows' groups, no calendar; a figure read along it, or every period filled, refused.
+    if t_i is not None and _own_bucketed(spec.dimensions, dims[t_i].dim):
+        along = any(
+            x.derive.op in READ_BACK_OPS
+            or x.derive.op == "running_total"
+            or (x.derive.op == "change_rate" and x.derive.other is None)
+            for x in derived
+        )
+        if fill or along:
+            raise Undefined("time.own_grouped", dims[t_i].dim.column or "")
+        spine = reads_back = False
     calendar_walked = spine or reads_back
     if fill and len(dims) != 1 and "spine_fill_only" in data.readings:
         raise uncovered("dimension.fill_many")
