@@ -82,6 +82,7 @@ from knoria_core.query.plan.nodes import (
     covers,
     is_part,
     own_scans,
+    own_time_key,
     scans,
     spine_of,
     walk,
@@ -522,21 +523,12 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
 def check_spine_groups(plan: Part) -> None:
     """A calendar crosses its buckets only with groups apart from its time column: a key
     on that column itself (its raw value, another bucket of it) decides the bucket, and
-    crossed with the calendar makes groups no row can be of (COMPILER-DESIGN §2.3)."""
+    crossed with the calendar makes groups no row can be of (COMPILER-DESIGN §2.3), the
+    column of any figure's bucket (nodes.own_time_key)."""
     for spine in (n for n in walk(plan) if isinstance(n, TimeSpine)):
-        keys = {k.name: k for a in walk(spine.input) if isinstance(a, Aggregate) for k in a.grain}
-        axis = keys.get(spine.axis)
-        if axis is None:
-            continue
-        on = (axis.column.table.id, axis.column.name, axis.column.via)
-        for name in spine.groups:
-            key = keys.get(name)
-            if (
-                key is not None
-                and key.presence is None
-                and ((key.column.table.id, key.column.name, key.column.via) == on)
-            ):
-                raise PlanBug("bug.spine_own_time", axis=axis.label, group=key.label)
+        found = own_time_key(spine.input, spine.axis)
+        if found is not None and found[1].name in spine.groups:
+            raise PlanBug("bug.spine_own_time", axis=found[0].label, group=found[1].label)
 
 
 def _tables(sql: str) -> set[str]:

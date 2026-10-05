@@ -25,7 +25,7 @@ figure that is no sum or count of rows is refused, and a snapshot's counts are n
 across its days.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
@@ -73,6 +73,7 @@ from knoria_core.query.plan.nodes import (
     Window,
     WindowFigure,
     WindowOp,
+    own_time_key,
     walk_own,
 )
 from knoria_core.query.plan.periods import bucket_start, shifted_bucket
@@ -281,24 +282,6 @@ def _unplanned(spec: BoundSpec, base: _Aggregated, calendar: bool) -> None:
     off = _off_own_time(base)
     if off is not None:
         raise Unsupported("plan.unplanned", field=f"{off.source}")
-
-
-def own_time_grouped(keys: Sequence[GrainKey], axis: GrainKey | None) -> GrainKey | None:
-    """A key of the breakdown on the time bucket's own column (its raw value, or another
-    bucket of it), which decides the bucket; None: every other key is apart from it."""
-    if axis is None:
-        return None
-    on = (axis.column.table.id, axis.column.name, axis.column.via)
-    return next(
-        (
-            k
-            for k in keys
-            if k is not axis
-            and k.presence is None
-            and (k.column.table.id, k.column.name, k.column.via) == on
-        ),
-        None,
-    )
 
 
 def _off_own_time(base: _Aggregated) -> BoundMeasure | None:
@@ -590,16 +573,19 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     # (D9, the interpreter's dated_columns): a bucket of one is not its figures' time.
     # A breakdown on the bucketed column itself (its raw value, its date, another bucket
     # of it) decides the bucket: crossed with the calendar it makes groups no row can be
-    # of (COMPILER-DESIGN §2.3; oracle 5319, 2026-10-05). Then no calendar: the rows'.
-    own_grouped = own_time_grouped(keys, axis)
+    # of (COMPILER-DESIGN §2.3; oracle 5319, 2026-10-05). The bucket is each figure's own
+    # date, and one calendar serves them all: any figure's (4302, 6817). Then no
+    # calendar: the rows'.
+    own_grouped = own_time_key(base.rows, axis.name) if axis is not None else None
     if own_grouped is not None:
         asking = next(
             (d.source for d in spec.derived if d.along_time),
             next((f"{d.source}.fill" for d in spec.dimensions if d.fill), None),
         )
         if asking is not None:
-            assert axis is not None and axis.grain is not None
-            raise Unsupported("time.own_grouped", column=axis.column.name, grain=axis.grain)
+            on = own_grouped[0]
+            assert on.grain is not None
+            raise Unsupported("time.own_grouped", column=on.column.name, grain=on.grain)
     calendar = (
         axis is not None
         and own_grouped is None
