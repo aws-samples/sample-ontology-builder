@@ -584,3 +584,42 @@ def test_the_first_of_each_group_is_ranked_within_who_the_group_is(compiler):
     got = _planned(spec, known) if compiler == "plan" else _phase_one(spec, known)
     # u1 as an account reference is one group (A or B, one kept), u1 as another reference another.
     assert len(got) == 5 and {r[:2] for r in got} == {r[:2] for r in expected}
+
+
+def test_the_same_reads_give_the_same_identity_however_a_run_splits_the_concepts():
+    """Measured on the knowledge as merged (the publish loop): a run that put the two ids
+    in two concepts has them merged into the published one, which says they are of one
+    thing, and the identity is read as before. Read on the run's own split, none is. The
+    query is read once, whatever the publish tries (`done`)."""
+    from knoria_core.knowledge.merge import replace_source
+
+    published = knowing()
+    [person] = published.concepts
+    split = [
+        person.model_copy(update={"name": "account_main", "identifiers": [person.identifiers[0]]}),
+        person.model_copy(update={"name": "account_alt", "identifiers": [person.identifiers[1]]}),
+    ]
+    fresh = published.model_copy(update={"concepts": split, "version": 2})
+    merged = replace_source(published, fresh, "s")
+    asked: list[str] = []
+
+    def within(cap):
+        def query(sql):
+            asked.append(sql)
+            found = answer([("segment", "A", 500, 0, 0), ("segment", "B", 400, 400, 400)])
+            if "f:account_ref:alt_ref" in sql:
+                return found
+            # The split run's query counts no other id beside the marker: none answered.
+            return QueryResult(found.columns[:4], [r[:4] for r in found.rows], 0)
+
+        return query
+
+    done: dict = {}
+    on_merged, _ = measure_row_identities(merged, {SALES.id: profile()}, within, 10**9, done)
+    on_split, _ = measure_row_identities(fresh, {SALES.id: profile()}, within, 10**9)
+    assert [i.instead for i in on_merged.tables[0].row_identities] == ["alt_ref"]
+    assert on_split.tables[0].row_identities == []
+    again, reads = measure_row_identities(merged, {SALES.id: profile()}, within, 10**9, done)
+    assert again.tables[0].row_identities == on_merged.tables[0].row_identities
+    assert len([sql for sql in asked if "alt_ref" in sql]) == 1  # the merged query, once
+    assert [r.outcome for r in reads] == ["measured"]
