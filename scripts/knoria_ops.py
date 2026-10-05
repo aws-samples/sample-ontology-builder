@@ -104,6 +104,109 @@ def invoke(function: str, payload: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def warehouse_copy(args: argparse.Namespace, settings: Any) -> int:
+    """A customer's warehouse copied once into our account, one step a run (PLAN:
+    docs/local/warehouse-copy): the manifest (every object, listed with their session),
+    the copy (batches of the manifest in parallel, resumable), our catalog, the
+    verification (objects and bytes, then rows per partition, source against copy: any
+    difference stops), the new project, and the delete. Returns the exit code."""
+    worker = deployed_function("AnalysisWorker")
+    ids = {"project_id": args.project, "source_id": args.source, "import_id": args.import_id}
+    if args.step in ("manifest", "catalog", "connect", "delete"):
+        action = {"manifest": "copy_manifest", "catalog": "copy_catalog",
+                  "connect": "copy_connect", "delete": "copy_delete"}[args.step]  # fmt: skip
+        payload = {**ids, "name": args.name} if args.step == "connect" else ids
+        done = invoke(worker, {"action": action, **payload})
+        print(json.dumps(done, ensure_ascii=False))
+        return 1 if "failed" in done or done.get("refused") else 0
+    manifest = _manifest(settings.copies_bucket, args.import_id)
+    if args.step == "run":
+        return _copy_run(worker, ids, manifest, args)
+    return _copy_verify(worker, manifest, args, settings.copies_bucket)
+
+
+def _manifest(bucket: str, import_id: str) -> list[dict[str, Any]]:
+    body = boto3.client("s3").get_object(Bucket=bucket, Key=f"{import_id}/manifest.jsonl")
+    return [json.loads(line) for line in body["Body"].read().decode().splitlines() if line]
+
+
+def _copy_run(
+    worker: str, ids: dict[str, Any], manifest: list[dict[str, Any]], args: argparse.Namespace
+) -> int:
+    """The manifest copied in batches of at most --batch-gb, --workers at a time; a batch
+    whose run failed is said and copied again by the next run (what is done is skipped)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    limit = int(args.batch_gb * 1024**3)
+    batches: list[list[dict[str, Any]]] = [[]]
+    for obj in manifest:
+        size = sum(o["size"] for o in batches[-1])
+        if batches[-1] and size + obj["size"] > limit:
+            batches.append([])
+        batches[-1].append({k: obj[k] for k in ("bucket", "key", "size", "etag")})
+
+    def one(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        try:
+            done = invoke(worker, {"action": "copy_objects", **ids, "objects": batch})
+        except SystemExit as error:  # the worker raised: the batch as failed
+            return [{"key": o["key"], "size": o["size"], "outcome": "failed",
+                     "reason": str(error)[:200]} for o in batch]  # fmt: skip
+        results: list[dict[str, Any]] = done.get("objects", [])
+        return results
+
+    outcomes: dict[str, int] = {}
+    copied_bytes = 0
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        for n, results in enumerate(pool.map(one, batches), 1):
+            for r in results:
+                outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
+                copied_bytes += r["size"] if r["outcome"] != "failed" else 0
+            if args.log:
+                with open(args.log, "a", encoding="utf-8") as log:
+                    log.write(json.dumps({"batch": n, "results": results}) + "\n")
+            print(f"batch {n}/{len(batches)}: {outcomes}", flush=True)
+    total = sum(o["size"] for o in manifest)
+    print(f"objects {len(manifest)}, bytes {copied_bytes}/{total}, {outcomes}")
+    return 1 if outcomes.get("failed") else 0
+
+
+def _copy_verify(
+    worker: str, manifest: list[dict[str, Any]], args: argparse.Namespace, bucket: str
+) -> int:
+    """The copy against the source: each table's objects and bytes (the manifest against
+    our bucket), then its rows per partition (Athena on each side). Any difference: 1."""
+    from knoria_core.sources.warehouse_copy import copy_key
+
+    listed: dict[str, int] = {}
+    pages = boto3.client("s3").get_paginator("list_objects_v2")
+    for page in pages.paginate(Bucket=bucket, Prefix=f"{args.import_id}/"):
+        for o in page.get("Contents", []):
+            listed[o["Key"]] = o["Size"]
+    missing = [
+        o
+        for o in manifest
+        if listed.get(copy_key(args.import_id, o["bucket"], o["key"])) != o["size"]
+    ]
+    total = sum(o["size"] for o in manifest)
+    print(f"objects {len(manifest)}, bytes {total}; not copied whole: {len(missing)}")
+    if missing:
+        return 1
+    cap = int(args.max_gb * 1024**3)
+    source = invoke(worker, {"action": "copy_counts", "project_id": args.project,
+                             "source_id": args.source, "max_scanned_bytes": cap})  # fmt: skip
+    copy = invoke(worker, {"action": "copy_counts", "project_id": args.copy_project,
+                           "source_id": args.copy_source, "max_scanned_bytes": cap})  # fmt: skip
+    differ = sorted(
+        t
+        for t in set(source["counts"]) | set(copy["counts"])
+        if source["counts"].get(t) != copy["counts"].get(t)
+    )
+    rows = sum(n for c in source["counts"].values() if "failed" not in c for n in c.values())
+    print(f"tables {len(source['counts'])}, rows {rows}, differ {len(differ)}; scanned "
+          f"{source['scanned_bytes']} + {copy['scanned_bytes']}")  # fmt: skip
+    return 1 if differ else 0
+
+
 def write_report(path: str, report: object, command: str) -> None:
     """A report kept whole or not at all: what the worker returned is a report (its cases),
     written beside its place and renamed into it. Otherwise the run fails, saying so, and
@@ -575,6 +678,22 @@ def main() -> None:
     counting.add_argument("project_id")
     counting.add_argument("source_id")
     counting.add_argument("--out", required=True, help="a JSON file (local: it names tables)")
+    copying = commands.add_parser(
+        "warehouse-copy", help="a customer's warehouse copied once into our account"
+    )
+    copying.add_argument(
+        "step", choices=["manifest", "run", "catalog", "verify", "connect", "delete"]
+    )
+    copying.add_argument("import_id", help="the import's id (its prefix and kcopy_ database)")
+    copying.add_argument("--project", help="the copied project (manifest, run, catalog, verify)")
+    copying.add_argument("--source", help="the copied source (manifest, run, catalog, verify)")
+    copying.add_argument("--copy-project", help="the copy's project (verify)")
+    copying.add_argument("--copy-source", help="the copy's source (verify)")
+    copying.add_argument("--name", help="the new project's name (connect)")
+    copying.add_argument("--workers", type=int, default=8)
+    copying.add_argument("--batch-gb", type=float, default=4.0)
+    copying.add_argument("--max-gb", type=float, default=50.0, help="a count query's scan cap")
+    copying.add_argument("--log", help="a local JSON lines file of what each batch did")
     comparing = commands.add_parser("compare-versions")
     comparing.add_argument(
         "--other-days", action="store_true", help="compare runs asked on different days"
@@ -1078,6 +1197,9 @@ def main() -> None:
             f"unread {sorted({u for t in tables for u in t['unread']})}"
         )
         return
+
+    if args.command == "warehouse-copy":
+        sys.exit(warehouse_copy(args, settings))
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.
