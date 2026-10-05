@@ -81,3 +81,12 @@ def test_a_proposal_is_of_the_latest_run_and_another_source_s_table_keeps_its_ow
     after = propose_floors(before, [], "run-2", "s")
     assert after.tables[0].scan_floor_proposal is None  # re-derived: no sample this run
     assert next(t for t in after.tables if t.id == "dw.elsewhere").scan_floor_proposal == theirs
+
+
+def test_a_floor_is_never_above_the_least_ratio_it_was_read_from():
+    # 2/3 rounds to 0.666667, above the ratio; floored, 0.666666.
+    reads = [("movement", read("dw.sales", f"m{i}", 2000, estimated=3000)) for i in range(3)]
+    reads += [("dynamics", read("dw.sales", f"d{i}", 3000, estimated=3000)) for i in range(2)]
+    p = propose_floors(known(), reads, "run-1", "s").tables[0].scan_floor_proposal
+    assert p is not None and p.floor == p.low == 0.666666 and p.floor <= 2 / 3
+    assert p.high == 1.0
