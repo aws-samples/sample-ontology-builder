@@ -134,7 +134,7 @@ def test_all_text_table_needs_no_loss_check():
 
 
 def test_safe_identifier():
-    assert safe_identifier("  payment Amt (KRW) ", "c") == "paymt_amt_krw"
+    assert safe_identifier("  Payment Amount (KRW) ", "c") == "payment_amount_krw"
     assert safe_identifier("금액", "col_3") == "col_3"
     assert safe_identifier("9lives", "c") == "_9lives"
 
