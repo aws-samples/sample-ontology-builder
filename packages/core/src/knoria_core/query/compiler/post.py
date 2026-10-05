@@ -313,10 +313,16 @@ PRESENT = "present"
 
 
 def _calendar(
-    grain: str, period: Period | None, rows: exp.Select, names: Names, time: str = "d0"
+    grain: str,
+    period: Period | None,
+    rows: exp.Select,
+    names: Names,
+    time: str = "d0",
+    before: int = 0,
 ) -> exp.Select:
     """Every period of the grain from the question's start to its end, or from the rows'
-    first to their last: one row `d` (a DATE) each."""
+    first to their last (`before` periods before the rows' first too, read back only): one
+    row `d` (a DATE) each."""
     step = _STEPS[grain]
     unnested = names("u")
     if period:
@@ -339,9 +345,10 @@ def _calendar(
         exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, time)), "high"),
     ).from_(subquery(rows, alias))
     ends = names("b")
+    low = f"date_add('{grain}', {-before}, {ends}.low)" if before else f"{ends}.low"
     days = fragment(
         f"SELECT {unnested}.d FROM {ends} CROSS JOIN "
-        f"UNNEST(sequence({ends}.low, {ends}.high, {step})) AS {unnested}(d)"
+        f"UNNEST(sequence({low}, {ends}.high, {step})) AS {unnested}(d)"
     )
     table = days.find(exp.Table)
     table.replace(subquery(bounds, ends))
@@ -612,7 +619,17 @@ def post_query(
                 g=string(grain),
                 d=string(str(spec.period.start)),
             )
-        calendar = _calendar(grain, read, first[2], names, time)
+        # A calendar of the rows (no first day measured): a figure read back from its
+        # first period reads the periods before it, which no row holds and a figure's data
+        # may cover (§2.3 rule 3), laid first and cut away from the rows' first.
+        from_rows = lookback if read is None and not spec.period else 0
+        if from_rows:
+            question_start = exp.Subquery(
+                this=exp.select(fragment("min(CAST(:d AS DATE))", d=col(None, time))).from_(
+                    subquery(first[2], names("f"))
+                )
+            )
+        calendar = _calendar(grain, read, first[2], names, time, before=from_rows)
         # Unless the period is on the date it is bucketed by, rows of no such date are a
         # group of their own (after the dated ones): the calendar holds one bucket of
         # none, a row only where rows have none.
@@ -635,7 +652,7 @@ def post_query(
             # Every group of the rest of the breakdown has every period: the groups of the
             # question's rows, not of the periods read back before them.
             groups = names("o")
-            if question_start is not None:
+            if question_start is not None and extended:
                 values = _asked_groups(first[2], others, time, question_start, names)
                 side = LOOKBACK_ONLY
             else:
@@ -681,6 +698,7 @@ def post_query(
             counted=True,
             before=read.start if extended and read else None,
             beside=frozenset(t for m in measures if (t := _counted_on(snapshot, m))),
+            from_rows=question_start if from_rows else None,
         )
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.

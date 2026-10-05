@@ -735,3 +735,35 @@ def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
         (date(2026, 4, 1), None, None),
         (date(2026, 5, 1), 10.0, None),
     ]
+
+
+# Sales measured from 2/10; visits never measured, so the calendar is the rows' (§2.3).
+SALES_AND_VISITS = snapshot(
+    [SALES.model_copy(update={"earliest_date": "2026-02-10", "newest_date": "2026-04-20"}), VISITS],
+    metrics=[REVENUE],
+)
+
+
+def test_a_figure_read_back_from_the_rows_first_month_reads_the_month_its_data_covers():
+    """§2.3 rule 3: the month before a calendar of the rows is read back too. Its sales
+    data covers February (from 2/10), of no sale: 0; the visits' first day is not known,
+    so the month before their rows is not either (oracle seeds 4398, 9459, 2026-10-04)."""
+    visits = Measure(table="x.visits", aggregation="count", label="방문")
+    asked = spec(
+        [
+            REV,
+            visits,
+            derived("previous", "직전 매출"),
+            Measure(label="직전 방문", derive=Derived(op="previous", of=1)),
+        ],
+        [by("month")],
+        period=None,
+    )
+    rows = {
+        "x.sales": [sale(date(2026, 3, 5), "KR", 30.0), sale(date(2026, 4, 3), "KR", 50.0)],
+        "x.visits": [(date(2026, 4, 9), "u1")],
+    }
+    assert run(SALES_AND_VISITS, asked, rows) == [
+        (date(2026, 3, 1), 30.0, 0, 0.0, None),
+        (date(2026, 4, 1), 50.0, 1, 30.0, 0),
+    ]
