@@ -612,6 +612,16 @@ def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days
     assert phase1_said == [] and "empty.after_newest" in [n.code for n in phase1.notes]
 
 
+def test_a_period_wholly_after_a_snapshot_s_newest_day_is_said_once_as_no_data():
+    """2026-10-05 (live golden f762ce60…): a week asked after the data's newest day had
+    phase 1 say it twice, as no data and as blanks after the newest day."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec([members], [by_day], period=Period(start=date(2026, 3, 10), end=date(2026, 3, 12)))
+    phase1 = [n.code for n in compile_spec(KNOWN, asked).notes]
+    assert "period.no_data" in phase1 and "empty.after_newest" not in phase1
+
+
 def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_note():
     """The count of groups not compared (cmpu) is carried after the answer's columns; a
     plan that reads periods back and carries it is not one that carries the groups only
