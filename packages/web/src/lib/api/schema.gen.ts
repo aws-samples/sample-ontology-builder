@@ -4643,6 +4643,27 @@ export interface components {
             within: "question" | "ever";
         };
         /**
+         * ScanFloorProposal
+         * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+         *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
+         *     columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+         *     is not set from it until the samples are read and ruled on.
+         */
+        ScanFloorProposal: {
+            /** Floor */
+            floor: number | null;
+            /** Samples */
+            samples: number;
+            /** Shapes */
+            shapes: string[];
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Run */
+            run: string;
+        };
+        /**
          * ScopeInput
          * @description What of the data a member may read. `tables` None: every table; else only these.
          */
@@ -4962,6 +4983,7 @@ export interface components {
             };
             /** Scan Floor */
             scan_floor?: number | null;
+            scan_floor_proposal?: components["schemas"]["ScanFloorProposal"] | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */
