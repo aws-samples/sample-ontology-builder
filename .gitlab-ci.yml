@@ -1,7 +1,13 @@
-# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it.
+# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it. CI runs
+# here, on the company GitLab (origin); GitHub is a push mirror with no CI (2026-10-05).
 # No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
+workflow:
+  # A newer push to main cancels the pipeline of the one before it.
+  auto_cancel:
+    on_new_commit: interruptible
+
 gate:
   # mise 2026.1.7 (Debian 13), pinned by digest as supply-pins pins images. Its entrypoint
   # is mise itself: the runner's shell starts only with it cleared.
@@ -9,15 +15,40 @@ gate:
     name: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
     entrypoint: [""]
   timeout: 90m
+  interruptible: true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
-    GIT_DEPTH: 0 # the rollback read archives a ref of this history
+    GIT_DEPTH: 0 # the hooks step reads every pushed commit; the rollback read archives a ref
     MISE_TRUSTED_CONFIG_PATHS: $CI_PROJECT_DIR
+    # A precompiled CPython (python-build-standalone), never one built on the runner: a
+    # build without libbz2 was cached once and every run then failed on import _bz2.
+    MISE_PYTHON_COMPILE: "false"
+    # The standard (GIL) build: mise's default pick was the freethreaded one, whose
+    # lib/python3.14t layout it then refused ("missing a `lib` directory").
+    MISE_PYTHON_PRECOMPILED_FLAVOR: install_only_stripped
     # KNORIA_ROLLBACK_REF, a release ref to read this tree's stored objects with (offline),
     # is a project CI variable; unset: skipped.
   script:
     - mise install
+    # The interpreter has the modules the suite needs: a gap here is the environment's,
+    # said as such, not a hundred test errors.
+    - >
+      mise exec -- python -c "import bz2, lzma, sqlite3, ssl, ctypes, zlib; import sys; print('python', sys.version)"
+      || { echo "the CI Python lacks a standard module (bz2/lzma/sqlite3/ssl/ctypes): an environment gap, not the code"; exit 1; }
     - mise run ci-setup
+    # Every commit of the pushed range, as the hooks read it: a commit made past them
+    # (--no-verify) turns main red here, which stops merges and deploys. A push whose old
+    # tip is not an ancestor of the new one (a first push, a history rewrite) reads the
+    # whole new history.
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        range="$CI_MERGE_REQUEST_DIFF_BASE_SHA..$CI_COMMIT_SHA"
+      elif git merge-base --is-ancestor "${CI_COMMIT_BEFORE_SHA:-0}" "$CI_COMMIT_SHA" 2>/dev/null; then
+        range="$CI_COMMIT_BEFORE_SHA..$CI_COMMIT_SHA"
+      else
+        range="$CI_COMMIT_SHA"
+      fi
+      mise exec -- uv run python scripts/precommit.py --range "$range"
     - mise run ci
