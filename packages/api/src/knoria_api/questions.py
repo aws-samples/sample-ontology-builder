@@ -768,6 +768,10 @@ class QuestionRunner:
             )
 
         def unmeasured(found: Answer) -> Answer:
+            # An answer that read no data (a reply in words, one asked back, a refusal)
+            # says nothing of the newest data: it never waits for it to be measured.
+            if not found.sql:
+                return found
             if pins is not None:
                 return _with_unmeasured(found, snapshot, newest)
             return _with_unmeasured(found, snapshot, measured() if measured else kept)

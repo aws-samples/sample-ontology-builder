@@ -402,3 +402,32 @@ def test_a_stale_hint_of_the_newest_data_never_moves_the_days_code_finds():
         today=D(2026, 10, 5),
     )
     assert alone.spec.period == Period(start=D(2026, 7, 19), end=D(2026, 7, 19))
+
+
+def test_a_month_by_name_with_a_stale_hint_says_the_part_held_on_the_measured_day():
+    """79's check (2026-10-05): "7월" asked on 10-05, the model shown 07-20 as the data's
+    last day, the data measured to 07-29: July whole, said held to 07-29, never 07-20."""
+
+    def held_until(day: str):
+        tables = [
+            t.model_copy(update={"latest_partition": {k: day for k in t.latest_partition}})
+            if t.latest_partition
+            else t
+            for t in SNAPSHOT.tables
+        ]
+        return SNAPSHOT.model_copy(update={"tables": tables})
+
+    hinted, measured = held_until("2026-07-20"), held_until("2026-07-29")
+    july = by_country(period_relative=RelativePeriod(relative="named", month=7))
+    found = answer(
+        "7월 국가별 매출",
+        hinted,
+        client=FakeModel(july.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *a: result_rows(),
+        today=D(2026, 10, 5),
+        fresh=lambda over: measured,
+    )
+    assert found.spec.period == Period(start=D(2026, 7, 1), end=D(2026, 7, 31))
+    covered = [n.text for n in found.notes if n.code == "period.covered_until"]
+    assert covered == ["데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다."]
