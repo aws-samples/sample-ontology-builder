@@ -362,20 +362,6 @@ def _flag(covered: exp.Expression | None) -> exp.Expression:
     return exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0))
 
 
-def _own_grouped(spec: QuerySpec, time_at: int) -> bool:
-    """A breakdown beside the time bucket on its own column, its raw value."""
-    timed = spec.dimensions[time_at]
-    return any(
-        i != time_at
-        and d.table == timed.table
-        and d.column == timed.column
-        and not d.time_grain
-        and not d.bins
-        and d.rows_in is None
-        for i, d in enumerate(spec.dimensions)
-    )
-
-
 def on_own_time(snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int) -> bool:
     """Whether the time bucket buckets each figure by its own date (§2.3 rule 1: then
     the answer is a calendar, every bucket a row). Figures of an inner query's rows
@@ -515,13 +501,6 @@ def post_query(
         any(d.fill for d in spec.dimensions) or own_time or (spec.over is not None and bool(along))
     )
     reads_back = [m for m in along if _reads_back(m.derive)]
-    # A breakdown on the bucketed column itself (its raw value) decides the bucket: no
-    # calendar crossed with it (§2.3; oracle 5319, 2026-10-05), and none to read along.
-    if time_at is not None and _own_grouped(spec, time_at):
-        if along or any(d.fill for d in spec.dimensions):
-            timed = spec.dimensions[time_at]
-            raise CompileError("time.own_grouped", column=timed.column, grain=grain)
-        filled = False
     spine = grain is not None and (bool(reads_back) or filled)
     lookback = max(
         [

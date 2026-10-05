@@ -98,9 +98,6 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # An outer column named by its inner position with no table, or another, written beside
     # it (정의 표 over.inner): read as the inner result's on both compilers.
     ("over", "column.named"): (("none", "other"), ("outer",)),
-    # A time bucket beside a breakdown on its own column (its raw value): the rows' groups,
-    # no calendar crossed with them (§2.3; oracle 5319, 2026-10-05).
-    ("single", "dimension.grain_own"): (TIMES, ("outer",)),
 }
 
 
@@ -239,10 +236,7 @@ def _fields(
             parents = [j for j in scope.snapshot.joins if j.child_table == table]
             if r.table == table and table is not None and not parents:
                 yield "rows_in.own", "dated" if r.date else "undated", "filter"
-    raw = {(d.table, d.column) for d in dimensions if d.column and not d.time_grain and not d.bins}
     for d in dimensions:
-        if d.time_grain and (d.table, d.column) in raw:
-            yield "dimension.grain_own", scope.kind(d.table, d.column), where
         name = "dimension.bins" if d.bins else "dimension.grain" if d.time_grain else "dimension"
         if d.rows_in is not None:
             conditions += d.rows_in.filters

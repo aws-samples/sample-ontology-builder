@@ -49,7 +49,6 @@ PLAN = {
     "bug.scope": "sql과 checked_sql이 규칙 밖에서 다릅니다: {detail}",
     "bug.semi_rules": "{table}의 행을 그 테이블의 규칙 {rules}개 없이 읽습니다(I10).",
     "bug.snapshot_days": "{measure}: 스냅샷의 건수를 여러 기준일에 걸쳐 더합니다.",
-    "bug.spine_own_time": "달력 {axis}이(가) 같은 컬럼의 기준 {group}과(와) 곱해졌습니다.",
     "bug.unconsumed": "계획이 spec 필드를 쓰지 않았습니다: {fields}",
     "column.unknown": "{table}에 없는 컬럼 {column}",
     "compare.index": "비교 조건이 없는 측정값({measure})을 가리킵니다.",
@@ -262,12 +261,6 @@ PLAN = {
         "{column_label}은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 "
         "컬럼을 고르거나 time_grain을 비우세요."
     ),
-    # A time bucket beside its own column's raw value (§2.3): no calendar, so none read
-    # along it, nor every period filled.
-    "time.own_grouped": (
-        "{column}을(를) 시간 단위({grain})로도, 그 값 그대로도 나누어 달력이 없습니다: 기간을 "
-        "이어 읽는 값(직전·이동평균·누적)이나 모든 기간 채우기는 답하지 않습니다."
-    ),
     "top.no_measure": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
     "top_per_group.index": (
         "그룹별 상위 조건이 없는 기준({dimension})이나 측정값({measure})을 가리킵니다."
@@ -388,7 +381,6 @@ SHARED = frozenset(
         "spec.parts_answerable",
         "table.unknown",
         "time.ambiguous",
-        "time.own_grouped",
         "time.not_time",
         "top.no_measure",
         "top_per_group.index",
