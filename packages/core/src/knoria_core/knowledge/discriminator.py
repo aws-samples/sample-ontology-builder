@@ -41,6 +41,7 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.knowledge.labels import table_families
 from knoria_core.knowledge.model import KnowledgeSnapshot, ScopeValue, TableKnowledge
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.stats import wilson
 
 # The Wilson lower bound a value's containment in a member must reach, and its margin over
@@ -217,6 +218,8 @@ class ScopeRead(BaseModel):
     members: list[str] = []
     coded: str
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "scope.over_budget", "scope.failed"]
     reason: str = ""
 
@@ -242,9 +245,15 @@ def measure_scope_values(
             sql = containment_query(family, coded)
             if sql is None:
                 continue
+            estimated = read_estimate(snapshot, sql)
             if left <= 0:
                 reads.append(
-                    ScopeRead(members=members, coded=coded.table.id, outcome="scope.over_budget")
+                    ScopeRead(
+                        members=members,
+                        coded=coded.table.id,
+                        estimate=estimated,
+                        outcome="scope.over_budget",
+                    )
                 )
                 continue
             try:
@@ -257,6 +266,7 @@ def measure_scope_values(
                         members=members,
                         coded=coded.table.id,
                         scanned_bytes=spent,
+                        estimate=estimated,
                         outcome="scope.failed",
                         reason=str(error)[:300],
                     )
@@ -268,6 +278,7 @@ def measure_scope_values(
                     members=members,
                     coded=coded.table.id,
                     scanned_bytes=result.scanned_bytes,
+                    estimate=estimated,
                     outcome="measured",
                 )
             )

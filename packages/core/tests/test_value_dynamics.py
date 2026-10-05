@@ -123,6 +123,7 @@ def test_the_values_are_measured_within_the_budget_behind_the_metrics_movement()
     measured, reads = measure_semantics(snap, within, 10_000, {})
     [read] = reads
     assert read.kind == "dynamics" and read.outcome == "measured" and read.scanned_bytes == 400
+    assert read.estimate is not None and read.estimate.table == tbl.id
     [col] = [c for c in measured.tables[0].columns if c.name == "user_type"]
     assert col.value_dynamics["CHURN"].kind == "sticky"
     # No budget left: not read, the column as it was.

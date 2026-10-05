@@ -9461,6 +9461,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -9874,6 +9884,16 @@
        }
       ],
       "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "outcome": {
       "type": "string",
@@ -10615,6 +10635,49 @@
     "title": "ReadCounted",
     "description": "One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's\nlabels: the aggregate, the column, the tables its rows are read from, the rows it alone\nkeeps (as the SQL writes them), or the SQL itself when it is none of these."
    },
+   "ReadEstimate": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes"
+     },
+     "measured": {
+      "type": "boolean",
+      "title": "Measured"
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "bytes",
+     "measured",
+     "table"
+    ],
+    "title": "ReadEstimate",
+    "description": "What one measuring read of an analysis was estimated to scan, kept beside what it\nscanned: the samples a table's scan_floor is derived from, where the read is of one\ntable and its estimate is by the columns read (scanned / bytes, per distinct SQL)."
+   },
    "ReadFilter": {
     "properties": {
      "table": {
@@ -11246,6 +11309,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -11439,6 +11512,16 @@
        }
       ],
       "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "outcome": {
       "type": "string",
