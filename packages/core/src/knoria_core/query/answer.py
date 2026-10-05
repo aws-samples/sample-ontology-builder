@@ -60,6 +60,7 @@ from knoria_core.query.scan_estimate import (
     read_estimate,
 )
 from knoria_core.query.settle import SenseReading, by_sense, settle
+from knoria_core.query.shown_reason import shown_reason
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
@@ -113,6 +114,10 @@ class Answer(BaseModel):
     rows: list[list[str | None]] = []
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
+    # How the spec read the question, in the person's words (shown_reason): the spec's
+    # reason without its fields' names, the catalog's names as their labels. Empty: none,
+    # or an answer stored before it was kept (its spec's reason is shown then).
+    reason_shown: str = ""
     message: str = ""
     # The spec's refusal when it is the answer (not_answerable by a compiler's code).
     refusal: Refusal | None = None
@@ -466,7 +471,9 @@ def _by_spec(
             return asked, None
         if not spec.answerable:
             kind = "shape" if spec.unsupported else "not_answerable"
-            said = plain(spec.reason)
+            # Said to the person in their words; a reason all of the spec's own words is
+            # never an empty refusal: the refusal's kind is said then.
+            said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
             refused = result.model_copy(update={"status": "not_answerable", "message": said})
             return refused, _fell(kind, said, shape=spec.unsupported)
         # A table one of a family (one per game) the question did not pick: the member it
@@ -502,11 +509,12 @@ def _by_spec(
         result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
             dialect="trino", pretty=True
         )
+        result.reason_shown = shown_reason(spec.reason, spec, snapshot)
         # The cover of a period by name is the compiler's where it says one (its newest
         # day is of the tables it reads), else the one resolved said (relative_days).
         covers = {n.code for n in compiled.notes} & _COVERS
         result.notes = [
-            *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
+            *([Note.model_validate(result.reason_shown)] if result.reason_shown else []),
             *(n for n in period_said if not (covers and n.code in _COVERS)),
             *reading.notes,
             *compiled.notes,
@@ -788,6 +796,13 @@ _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "
     "id나 값을 추측해 걸지 않았는지 확인하고 다시 답하세요."
 )
+
+
+# What the spec's refusal says when its reason has nothing for a reader (shown_reason).
+REFUSED_BY_SPEC = {
+    "not_answerable": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
+    "shape": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
+}
 
 
 def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:

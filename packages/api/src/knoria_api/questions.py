@@ -363,7 +363,7 @@ class QuestionRunner:
             finished = {"status": "failed", "error": str(error)[:1000]}
         # What the answer's step owns, and nothing else: what the person did meanwhile
         # (remembered, confirmed, compared) is theirs, read again as it is.
-        finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": ""}
+        finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
         said = finished.get("answer")
         if isinstance(said, Answer):
             # Spent whether or not it is kept: said once, by the path that answered.
@@ -388,6 +388,7 @@ class QuestionRunner:
                 "finished_at": finished["finished_at"],
                 "stage": "",
                 "step": "",
+                "tried": [],
             }
             self._finish(question, finished)
             self._drop_parts(parts, finished["error"])
@@ -510,8 +511,9 @@ class QuestionRunner:
         chosen = chosen_of(turns, question)
         scope = self.scopes(question.project_id, question.asked_by)
 
-        # The path now trying and its step, for the person watching the question run.
-        live = {"stage": "", "step": ""}
+        # The path now trying and its step, for the person watching the question run, and
+        # the paths tried before it that did not answer.
+        live: dict[str, Any] = {"stage": "", "step": "", "tried": []}
 
         def shown() -> None:
             # The path and step alone, read again once: a step seen late is no loss.
@@ -527,7 +529,14 @@ class QuestionRunner:
                 log.info("question.step_unshown")
 
         def on_path(engine: str) -> None:
-            live.update(stage=engine, step="")
+            # The QuerySpec begins every cascade: one begun again (a wider table pick) has
+            # tried nothing yet.
+            tried: list[str]
+            if engine == "queryspec":
+                tried = []
+            else:
+                tried = [*live["tried"], live["stage"]] if live["stage"] else live["tried"]
+            live.update(stage=engine, step="", tried=tried)
             shown()
 
         def on_step(step: str) -> None:

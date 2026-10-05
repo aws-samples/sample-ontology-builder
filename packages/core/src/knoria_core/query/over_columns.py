@@ -11,6 +11,8 @@ from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import InnerQuery, QuerySpec
 
 _OUTPUT = re.compile(r"^([dm])(\d+)$")
+# What an outer query names its inner result's columns by (d0, m0): the spec's words.
+INNER_NAME = _OUTPUT
 
 SAID = (
     '{what}: 안쪽 질의(over) 위의 {kind}은(는) 안쪽 결과의 컬럼으로 씁니다: table "over", '

@@ -124,3 +124,43 @@ def test_a_step_shown_while_the_answer_runs_takes_nothing_written_meanwhile(app,
     assert seen["mid"].remembered == [1] and seen["mid"].stage == "ontop"
     stored = questions.get("p", "question-1")
     assert stored.remembered == [1] and stored.stage == ""  # the finish clears its own
+
+
+def test_the_paths_tried_are_shown_as_the_cascade_falls_through_and_cleared_at_the_end(
+    app, monkeypatch
+):
+    runner = app.state.question_runner
+    questions = runner.questions
+    questions.put(asked())
+    monkeypatch.setattr(runner, "snapshot", lambda *_args: None)
+    monkeypatch.setattr(runner, "scopes", lambda *_args: None)
+    monkeypatch.setattr(runner, "later", lambda *_args: ())
+    seen: list[tuple[str, str, list[str]]] = []
+
+    def ask(*_args, on_path, on_step, **_kwargs):
+        def look():
+            q = questions.get("p", "question-1")
+            seen.append((q.stage, q.step, q.tried))
+
+        on_path("queryspec")
+        on_step("interpret")
+        look()
+        on_path("ontop")
+        look()
+        on_path("direct")
+        look()
+        # A cascade begun again (a wider table pick) has tried nothing yet.
+        on_path("queryspec")
+        look()
+        return answer()
+
+    monkeypatch.setattr(runner, "ask", ask)
+    runner.run({"project_id": "p", "question_id": "question-1"})
+    assert seen == [
+        ("queryspec", "interpret", []),
+        ("ontop", "", ["queryspec"]),
+        ("direct", "", ["queryspec", "ontop"]),
+        ("queryspec", "", []),
+    ]
+    stored = questions.get("p", "question-1")
+    assert stored.status == "answered" and stored.stage == "" and stored.tried == []

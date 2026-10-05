@@ -443,6 +443,28 @@ def _unwrapped(found: Any, depth: int = 0) -> Any:
     return found if depth == 0 else None
 
 
+# The names the question is sent to the model with (question_payload): the model may write
+# them in its reason, and the reason shown says them in words (shown_reason).
+PAYLOAD_KEYS = ("today", "question", "data_until", "answered")
+
+
+def question_payload(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    today: date,
+    answered: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """The question as the model reads it, with the day and the data's last day."""
+    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    newest = _newest_data(snapshot)
+    if newest:
+        # Relative dates ("this year", "last month") count from here, not from today.
+        payload["data_until"] = newest
+    if answered:
+        payload["answered"] = answered
+    return payload
+
+
 def to_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -463,13 +485,7 @@ def to_spec(
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
-    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
-    newest = _newest_data(snapshot)
-    if newest:
-        # Relative dates ("this year", "last month") count from here, not from today.
-        payload["data_until"] = newest
-    if answered:
-        payload["answered"] = answered
+    payload = question_payload(question, snapshot, today, answered)
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
