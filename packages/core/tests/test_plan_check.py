@@ -1025,6 +1025,8 @@ def plan_refusals() -> set[str]:
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
     return {
         _refusal(QuerySpec(answerable=False, reason="모름")),
+        # Parts beside a figure: a split question read as answerable (customer-018).
+        _refusal(spec(measures=[amount()], parts=["매출은?", "건수는?"])),
         # A relative period whose days were not found yet (relative_days.resolved).
         _refusal(
             spec(
