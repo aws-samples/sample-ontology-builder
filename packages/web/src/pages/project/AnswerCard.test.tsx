@@ -57,8 +57,13 @@ test('an answer the model wrote the SQL for says so, and a running question says
 test('a running question says the step it is on, as the answer reports it', () => {
   const running = (over: Partial<Question>) =>
     question({ status: 'running', answer: null, stage: 'queryspec', ...over });
+  // Before the path is known it may be a greeting: only that it is read, no path, no steps.
   const { rerender } = render(<AnswerCard question={running({ step: 'interpret' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('질문을 해석하는 중');
+  expect(screen.getByRole('status')).toHaveTextContent('질문을 읽는 중');
+  expect(screen.queryByText('QuerySpec')).not.toBeInTheDocument();
+  rerender(<AnswerCard question={running({ stage: '', step: '' })} />);
+  expect(screen.getByRole('status')).toHaveTextContent('질문을 읽는 중');
+  expect(screen.queryByText('QuerySpec')).not.toBeInTheDocument();
 
   rerender(<AnswerCard question={running({ step: 'query' })} />);
   expect(screen.getByRole('status')).toHaveTextContent('데이터를 조회하는 중');

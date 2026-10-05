@@ -134,6 +134,8 @@ class Question(BaseModel):
     # (interpret, retry, query, review; empty while a later path reads and runs).
     stage: str = ""
     step: str = ""
+    # The paths tried before the one now trying that did not answer, in order.
+    tried: list[str] = []
     # When the worker began it: its deadline counts from here, or from asked_at before
     # (an invoke can wait in Lambda's queue).
     started_at: datetime | None = None
@@ -304,6 +306,18 @@ def _pause(attempt: int) -> None:
     time.sleep(random.uniform(0, 0.05 * 2**attempt))
 
 
+def stored_json(question: Question) -> str:
+    """The question as it is stored: as served, and its answer's plan_crash record, which
+    is never served (operators read it: shadow-report)."""
+    body = question.model_dump_json()
+    crash = question.answer.plan_crash if question.answer is not None else None
+    if crash is None:
+        return body
+    data = json.loads(body)
+    data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
+    return json.dumps(data, ensure_ascii=False)
+
+
 def _without_rows(question: Question) -> str:
     """The item's `question` beside a body kept in S3: the question without its rows, for
     a release before bodies moved, which reads only the item. Without its answer when
@@ -314,7 +328,7 @@ def _without_rows(question: Question) -> str:
             "ontop": question.ontop and question.ontop.model_copy(update={"rows": []}),
         }
     )
-    body = kept.model_dump_json()
+    body = stored_json(kept)
     if len(body.encode()) > INLINE_MOST:
         body = kept.model_copy(update={"answer": None, "ontop": None}).model_dump_json()
     return body
@@ -332,7 +346,7 @@ class DynamoQuestionRepository:
         self._bodies = bodies
 
     def put(self, question: Question) -> None:
-        body = question.model_dump_json()
+        body = stored_json(question)
         item: dict[str, Any] = {
             "PK": f"PROJECT#{question.project_id}",
             "SK": f"QUESTION#{question.id}",

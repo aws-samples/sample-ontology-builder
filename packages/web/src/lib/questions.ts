@@ -86,6 +86,8 @@ export type Answer = {
   column_types?: string[];
   rows: (string | null)[][];
   notes: Note[];
+  /** How the spec read the question, in the reader's words (the server's shown_reason). */
+  reason_shown?: string;
   message: string;
   clarification: Clarification | null;
   knowledge_version: number;
@@ -133,6 +135,8 @@ export type Question = {
   /** While it runs: the path now trying, and its step (empty while a later path runs). */
   stage?: Engine | '';
   step?: Step | '';
+  /** While it runs: the paths tried before the one now trying, that did not answer. */
+  tried?: Engine[];
   answer: Answer | null;
   error: string;
   term_answer: {

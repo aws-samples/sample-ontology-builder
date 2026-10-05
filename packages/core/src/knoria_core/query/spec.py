@@ -321,11 +321,11 @@ class Dimension(BaseModel):
 
 
 class Period(BaseModel):
-    # A period of stated days. `quote` is the part of the question that says them: the
-    # plan compiler checks it (a substring of the question, stating a year) when it is
-    # given. The model is not asked for it yet, as the answer path compiles with the
-    # phase 1 compiler: the schema the model reads leaves it out, and a spec without one
-    # is read as before.
+    # A period of stated days. `quote` is the part of the question that says them, a
+    # substring of it stating a year: the answer path sends a spec without one back
+    # (relative_days.days_not_stated), and the plan compiler checks it. A stored spec
+    # without one (written before 2026-10-05, or resolved from a relative period) is read
+    # as it is.
     start: date
     end: date = Field(description="포함")
     column: ColumnRef | None = Field(
@@ -335,7 +335,13 @@ class Period(BaseModel):
             "말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
         ),
     )
-    quote: SkipJsonSchema[str | None] = None
+    quote: str | None = Field(
+        default=None,
+        description=(
+            "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 "
+            "날짜(7월)는 period가 아니라 period_relative"
+        ),
+    )
 
 
 RelativeKind = Literal[
@@ -350,13 +356,15 @@ RelativeKind = Literal[
     "last_n_days",
     "last_n_months",
     "named",
+    "named_range",
 ]
 
 
 class RelativePeriod(BaseModel):
     """A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
     on the calendar by the plan compiler (plan/periods.py), never written by the model.
-    `named` is a month, or a day of it, said without its year."""
+    `named` is a month, or a day of it, said without its year; `named_range` a range of
+    days said without its year ("7월 1일~15일")."""
 
     relative: RelativeKind
     n: int | None = Field(
@@ -365,10 +373,19 @@ class RelativePeriod(BaseModel):
         le=3660,
         description="last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수",
     )
-    month: int | None = Field(default=None, ge=1, le=12, description="named일 때 그 달")
-    day: int | None = Field(
-        default=None, ge=1, le=31, description="named일 때 그 날. 없으면 그 달 전체"
+    month: int | None = Field(
+        default=None, ge=1, le=12, description="named일 때 그 달, named_range일 때 첫날의 달"
     )
+    day: int | None = Field(
+        default=None,
+        ge=1,
+        le=31,
+        description="named일 때 그 날(없으면 그 달 전체), named_range일 때 첫날",
+    )
+    to_month: int | None = Field(
+        default=None, ge=1, le=12, description="named_range일 때 마지막 날의 달"
+    )
+    to_day: int | None = Field(default=None, ge=1, le=31, description="named_range일 때 마지막 날")
     column: ColumnRef | None = None
 
 

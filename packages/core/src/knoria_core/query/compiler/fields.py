@@ -27,6 +27,8 @@ def refuse_contradictions(spec: QuerySpec) -> None:
     way."""
     if spec.answerable and spec.clarify is not None:
         raise CompileError("spec.clarify_answerable")
+    if spec.answerable and spec.parts:
+        raise CompileError("spec.parts_answerable")
     _period(spec.period)
     if spec.over is not None:
         _period(spec.over.period)

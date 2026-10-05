@@ -15,9 +15,13 @@ from knoria_core.query.spec import Period
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country
 
+JUNE_10_21 = "2026년 6월 10일부터 21일까지"
+
 
 def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent():
-    spec = by_country(period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21)))
+    spec = by_country(
+        period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21), quote=JUNE_10_21)
+    )
     model = FakeModel(spec.model_dump(mode="json"))
     ran: list[str] = []
     asked: list[str] = []
@@ -31,7 +35,7 @@ def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent()
         raise AssertionError("a later path read a question the cap stopped")
 
     found = answer(
-        "6월 10일부터 21일까지 국가별 매출",
+        f"{JUNE_10_21} 국가별 매출",
         SNAPSHOT,
         client=model,
         model_id="m",
@@ -71,7 +75,9 @@ def _sized(column_bytes: dict[str, int] | None, partition_bytes: int, floor: flo
 def _asked(snapshot, plan=None):
     from knoria_core.query.plan.shadow import OFF, SHAPES, PlanUse
 
-    spec = by_country(period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21)))
+    spec = by_country(
+        period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21), quote=JUNE_10_21)
+    )
     ran: list[str] = []
 
     def run_sql(base_table, sql, *checked):
@@ -81,7 +87,7 @@ def _asked(snapshot, plan=None):
         return result_rows()
 
     found = answer(
-        "6월 10일부터 21일까지 국가별 매출",
+        f"{JUNE_10_21} 국가별 매출",
         snapshot,
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",

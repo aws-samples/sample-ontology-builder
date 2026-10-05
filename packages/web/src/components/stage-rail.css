@@ -136,6 +136,28 @@
     0 0 12px rgb(87 196 216 / 60%);
 }
 
+.rail-stations [data-state='passed'] .rail-node {
+  border-color: rgb(var(--glass-edge-rgb) / 30%);
+  background-color: rgb(var(--glass-rgb));
+}
+
+/* A path passed by: crossed, quietly. */
+.rail-stations [data-state='passed'] .rail-node::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 9px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: rgb(var(--glass-edge-rgb) / 45%);
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+.rail-stations [data-state='passed'] small {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
 .rail-stations [data-state='now'] .rail-node {
   border-color: rgb(87 196 216);
   box-shadow:
@@ -182,4 +204,15 @@
   color: var(--muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+}
+
+/* A question read before its path is known (AnswerCard's Waiting): only that it is read. */
+.answer-reading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 2px 4px;
+  color: var(--ink);
+  font-size: var(--text-sm);
 }

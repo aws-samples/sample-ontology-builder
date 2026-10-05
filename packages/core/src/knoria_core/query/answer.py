@@ -4,19 +4,20 @@ import hashlib
 import json
 import logging
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
-from knoria_core.query.alike_tables import family_choice, family_gate
+from knoria_core.query.alike_tables import chosen_notes, family_choice, family_gate
 from knoria_core.query.code_set_choice import code_set_choice
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
@@ -48,7 +49,7 @@ from knoria_core.query.plan.shadow import (
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.refusals import KO
-from knoria_core.query.relative_days import resolved, stated_for_relative
+from knoria_core.query.relative_days import days_not_stated, resolved
 from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from knoria_core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
@@ -59,6 +60,7 @@ from knoria_core.query.scan_estimate import (
     read_estimate,
 )
 from knoria_core.query.settle import SenseReading, by_sense, settle
+from knoria_core.query.shown_reason import shown_reason
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
@@ -82,6 +84,16 @@ def _refusal(code: str, params: dict[str, Any]) -> Refusal:
     )
 
 
+class PlanCrash(BaseModel):
+    """A plan.crash of one spec: what was compiled, the exception's type and words, and the
+    frames of the plan compiler it passed through (file:function:line), to reproduce it."""
+
+    spec_hash: str
+    spec: QuerySpec
+    error: str
+    frames: list[str] = []
+
+
 class Answer(BaseModel):
     question: str
     status: str  # answered | needs_clarification | not_answerable | failed | chat | split
@@ -102,6 +114,10 @@ class Answer(BaseModel):
     rows: list[list[str | None]] = []
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
+    # How the spec read the question, in the person's words (shown_reason): the spec's
+    # reason without its fields' names, the catalog's names as their labels. Empty: none,
+    # or an answer stored before it was kept (its spec's reason is shown then).
+    reason_shown: str = ""
     message: str = ""
     # The spec's refusal when it is the answer (not_answerable by a compiler's code).
     refusal: Refusal | None = None
@@ -125,6 +141,12 @@ class Answer(BaseModel):
     # What the answering path read (read.py); None: not recorded (an answer stored before
     # it was, or one that did not answer).
     read: Read | None = None
+    # The plan compiler's crash on this question's spec (plan.crash), kept with the answer
+    # so one occurrence is read back by its spec_hash (shadow-report): the spec as it was
+    # compiled, never in the logs. Never served either (its frames are the server's): the
+    # question store writes it (question_store.stored_json). None: no crash, or an answer
+    # stored before this was.
+    plan_crash: PlanCrash | None = Field(default=None, exclude=True)
     # The relative periods the QuerySpec path found the days of, for the paths after it
     # (said to them as facts); not stored or shown.
     _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
@@ -241,6 +263,7 @@ def _compiled(
     except Exception as error:  # the plan failing never fails the answer
         planned = None
         shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+        shadow.crash = _crash(shadow.spec_hash, spec, error)
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
     if planned is not None and shadow.shapes and set(shadow.shapes) <= use.shapes:
         shadow.ran = "plan"
@@ -285,6 +308,7 @@ def _routed(
         return None, str(error), shadow, _refusal(error.code, error.params), str(error)
     except Exception as error:  # the plan's mistake: refused, said, never another reading
         shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+        shadow.crash = _crash(shadow.spec_hash, spec, error)
         shadow.plan_ms = int((time.monotonic() - started) * 1000)
         return None, _ROUTED_CRASH, shadow, None, _ROUTED_CRASH
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
@@ -350,8 +374,11 @@ def _by_spec(
     plan: PlanUse = OFF,
     split: bool = True,
     part: bool = False,
+    chosen: Sequence[str] = (),
 ) -> tuple[Answer, Fallthrough | None]:
-    """The QuerySpec path, and why a later path should try when it did not answer."""
+    """The QuerySpec path, and why a later path should try when it did not answer.
+    `chosen`: the members of a family (one per game) the person picked earlier in the
+    conversation, for a question that names none (alike_tables.family_choice)."""
     result = Answer(
         question=question,
         status="failed",
@@ -392,9 +419,18 @@ def _by_spec(
             failed, why = (None, error.raw), "unreadable"
             continue
         spec = authored.spec
-        if not attempt and stated_for_relative(question, spec):
-            # The question says a relative period; its days are code's to find, never
-            # the model's (relative_days): read once more, naming its kind.
+        if not authored.replayed and days_not_stated(question, spec):
+            # Days the question does not state (a relative phrase, a date without its
+            # year, no quote of its words): code's to find, never the model's
+            # (relative_days). Read once more, naming its kind; read so twice, not answered
+            # here: the days would be the model's.
+            if attempt:
+                if doubted:
+                    return doubted
+                said = note("period.unstated")
+                return result.model_copy(update={"message": said.text}), _fell(
+                    "period.unstated", said.text
+                )
             failed, why = (spec, _RELATIVE_DAYS), "relative_days"
             continue
         try:
@@ -435,18 +471,20 @@ def _by_spec(
             return asked, None
         if not spec.answerable:
             kind = "shape" if spec.unsupported else "not_answerable"
-            said = plain(spec.reason)
+            # Said to the person in their words; a reason all of the spec's own words is
+            # never an empty refusal: the refusal's kind is said then.
+            said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
             refused = result.model_copy(update={"status": "not_answerable", "message": said})
             return refused, _fell(kind, said, shape=spec.unsupported)
         # A table one of a family (one per game) the question did not pick: the member it
         # names, else the family's default, else asked back; never one picked silently.
-        spec, chosen = family_choice(snapshot, spec, question)
-        if chosen is None:
+        spec, asking = family_choice(snapshot, spec, question, chosen)
+        if asking is None:
             # Of the code sets one name calls, the one the question named (code_set_choice).
-            spec, chosen = code_set_choice(snapshot, spec, question)
+            spec, asking = code_set_choice(snapshot, spec, question)
         result.spec = spec
-        if chosen is not None:
-            asked = grounded_options(chosen, snapshot)
+        if asking is not None:
+            asked = grounded_options(asking, snapshot)
             return result.model_copy(
                 update={
                     "status": "needs_clarification",
@@ -457,6 +495,8 @@ def _by_spec(
         compiled, refused, shadow, refusal, said = _compiled(
             snapshot, spec, question, today, plan, sense_read=reading.read
         )
+        if shadow and shadow.crash and result.plan_crash is None:
+            result.plan_crash = shadow.crash  # one record per question, its first crash
         if compiled is None:
             if shadow:
                 shadow.write()
@@ -469,9 +509,13 @@ def _by_spec(
         result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
             dialect="trino", pretty=True
         )
+        result.reason_shown = shown_reason(spec.reason, spec, snapshot)
+        # The cover of a period by name is the compiler's where it says one (its newest
+        # day is of the tables it reads), else the one resolved said (relative_days).
+        covers = {n.code for n in compiled.notes} & _COVERS
         result.notes = [
-            *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
-            *period_said,
+            *([Note.model_validate(result.reason_shown)] if result.reason_shown else []),
+            *(n for n in period_said if not (covers and n.code in _COVERS)),
             *reading.notes,
             *compiled.notes,
         ]
@@ -741,14 +785,24 @@ _CONSTANT = (
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
 )
+_COVERS = frozenset({"period.covered_until", "period.no_data"})
 _RELATIVE_DAYS = (
-    "질문이 상대로 말한 기간(어제, 지난주, 최근 N일·N주·N개월, 올해 같은)의 날짜를 period에 직접 "
-    "적었습니다. 날짜는 쓰지 말고 period_relative에 그 종류만 적으세요(period는 null)."
+    "질문이 연도와 함께 날짜로 말하지 않은 기간의 날짜를 period에 적었습니다. period에는 질문이 "
+    "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "
+    "지난주, 최근 N일·N주·N개월, 올해)이나 연도 없는 날짜(7월, 7월 3일)는 날짜를 쓰지 말고 "
+    "period_relative에 그 종류만 적으세요(period는 null)."
 )
 _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "
     "id나 값을 추측해 걸지 않았는지 확인하고 다시 답하세요."
 )
+
+
+# What the spec's refusal says when its reason has nothing for a reader (shown_reason).
+REFUSED_BY_SPEC = {
+    "not_answerable": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
+    "shape": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
+}
 
 
 def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:
@@ -914,7 +968,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         except NotReadOnly:
             tables = set()
     used = given.spec.used_terms if given.spec else []
-    asked, said = family_gate(snapshot, question, tables, used)
+    chosen = tuple(options.get("chosen") or ())
+    asked, said = family_gate(snapshot, question, tables, used, chosen)
     if asked is not None:
         asked = grounded_options(asked, snapshot)
         unpicked = Fallthrough(
@@ -947,8 +1002,11 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         read=given.read,
         by_spec=given.engine == "queryspec",
     )
-    added = [n for n in [*([said] if said else []), *defined] if n not in given.notes]
-    return given.model_copy(update={"notes": [*given.notes, *added]}) if added else given
+    notes = chosen_notes(snapshot, given.notes, tables, chosen)
+    added = [n for n in [*([said] if said else []), *defined] if n not in notes]
+    if added or notes != given.notes:
+        return given.model_copy(update={"notes": [*notes, *added]})
+    return given
 
 
 def _cascade(
@@ -970,6 +1028,7 @@ def _cascade(
     start_by: float | None = None,
     split: bool = True,
     part: bool = False,
+    chosen: Sequence[str] = (),
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -1009,6 +1068,7 @@ def _cascade(
         plan=plan,
         split=split,
         part=part,
+        chosen=chosen,
     )
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
@@ -1111,4 +1171,19 @@ def _cascade(
     return _gated(
         first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
         fell,
+    )
+
+
+def _crash(spec_hash: str, spec: QuerySpec, error: Exception) -> PlanCrash:
+    """The record of a plan.crash: the spec compiled and the plan's frames it raised in."""
+    frames = [
+        f"{f.filename.rsplit('/', 1)[-1]}:{f.name}:{f.lineno}"
+        for f in traceback.extract_tb(error.__traceback__)
+        if "/query/plan/" in f.filename
+    ]
+    return PlanCrash(
+        spec_hash=spec_hash,
+        spec=spec,
+        error=f"{type(error).__name__}: {error}"[:500],
+        frames=frames,
     )

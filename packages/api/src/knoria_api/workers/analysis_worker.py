@@ -240,7 +240,9 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         ]
         return paths
 
-    report = evaluate(runner, project_id, cases, today=day, later_at=later_at)
+    report = evaluate(
+        runner, project_id, cases, today=day, later_at=later_at, commit=settings.commit
+    )
     # Named by the version too: an operator evaluates the active one and a candidate.
     key = (
         f"projects/{project_id}/evaluations/"
@@ -265,6 +267,7 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         # in a report kept before the options were stored (likely right, not checked).
         "today": report.today.isoformat() if report.today else None,
         "clarify_matched": report.clarify_matched,
+        "answered_after_pick": report.answered_after_pick,
         "clarify_unverified": report.clarify_unverified,
         # Split where the gold is one question: wrong, counted apart.
         "false_splits": report.false_splits,
@@ -485,6 +488,7 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
                 active_key=active_key,
                 candidate_key=candidate_key,
                 other_days=bool(event.get("other_days")),
+                other_builds=bool(event.get("other_builds")),
             ).model_dump(mode="json")
         except ValueError as error:  # another project, or days the operator did not say
             return {"refused": str(error)}
