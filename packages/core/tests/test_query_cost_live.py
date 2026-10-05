@@ -12,7 +12,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 import sqlglot
 from sqlglot import exp
 
@@ -22,8 +21,9 @@ from knoria_core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from aliases import repeated_checks
+from live_corpus import live_corpus, require_live
 
-LIVE = Path(__file__).parents[3] / "docs/local/golden/live.json"
+LIVE = live_corpus()
 
 # e945403 over the same 81 compiled questions (/tmp/c2_cost.py, 2026-09-27): table reads
 # per query, mean and most; EXISTS per query, most.
@@ -59,8 +59,8 @@ def _weights() -> list[tuple[str, int, int, str]]:
     return found
 
 
-@pytest.mark.skipif(not LIVE.exists(), reason="the live corpus is local only")
 def test_the_real_questions_read_each_rule_once_and_not_much_more_than_before():
+    require_live(LIVE)
     weights = _weights()
     assert weights
     repeated = [key for key, _, _, sql in weights if repeated_checks(sql)]
