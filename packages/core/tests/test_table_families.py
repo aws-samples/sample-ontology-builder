@@ -182,7 +182,7 @@ def _through_a_later_path(known: KnowledgeSnapshot, question: str, engine: str, 
     cannot = {"answerable": False, "unsupported": "재집계", "reason": "표현 못 함"}
     later = Path(
         engine=engine,
-        run=lambda q, s: PathAnswer(status="answered", sql=sql, columns=["n"], rows=[["7"]]),
+        run=lambda q, s, p: PathAnswer(status="answered", sql=sql, columns=["n"], rows=[["7"]]),
     )
     return answer(
         question, known, client=FakeModel(cannot), model_id="m",

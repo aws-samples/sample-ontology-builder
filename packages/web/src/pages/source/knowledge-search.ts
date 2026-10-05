@@ -156,7 +156,9 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
       break;
     case 'proposals': {
       const touched = [
-        ...proposalsOf(scope.tables, scope.metrics).flatMap((p) => (p.table ? [p.table.id] : [])),
+        ...proposalsOf(scope.tables, scope.metrics, scope.snapshot.definition_pairs).flatMap((p) =>
+          p.table ? [p.table.id] : [],
+        ),
         ...scope.pending.flatMap((set) =>
           set.changes.flatMap((change) => {
             const c = change as {

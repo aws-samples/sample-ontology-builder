@@ -14,9 +14,11 @@ shown. What the rows are read over is decided here once:
 """
 
 from dataclasses import replace
+from datetime import timedelta
 from itertools import pairwise
 from typing import Literal
 
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.sql import partition_pin, spine_range
 from knoria_core.query.plan.bound import (
     BoundBetween,
@@ -33,7 +35,7 @@ from knoria_core.query.plan.bound import (
     SpecPath,
     TimedMeasure,
 )
-from knoria_core.query.plan.errors import Unsupported
+from knoria_core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from knoria_core.query.plan.nodes import (
     NOT_SNAPSHOT,
     AggMeasure,
@@ -95,6 +97,17 @@ _SQL_TYPES = {
 }
 
 
+def who_type(column: BoundColumn) -> str:
+    """The type of who a row is by `column` (id.per_group): the column's, where the other
+    identifier is of it too, else text."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    other = next(
+        (c.type for c in column.table.knowledge.columns if found and c.name == found.instead), None
+    )
+    mine = sql_type(column.type)
+    return mine if other is not None and sql_type(other) == mine else "VARCHAR"
+
+
 def sql_type(knowledge_type: str) -> str:
     kind = knowledge_type.lower()
     base = kind.split("(")[0].strip()
@@ -114,7 +127,9 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.between is not None:
         return "BIGINT"  # whole days, hours or minutes
-    target = sql_type(m.target.type) if m.target else "BIGINT"
+    if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
+        raise PlanBug("bug.no_target", measure=m.label)
+    target = sql_type(m.target.type)
     if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
         return "BIGINT"
     return target
@@ -269,7 +284,8 @@ def _empty(
     past = until if period is not None and until is not None and until < period.end else None
     before = since if period is not None and since is not None and period.start < since else None
     if m.agg not in _ADDING:
-        return Empty(covered=False, past_data=past, before_data=before)
+        # Empty in a group of none of its rows whatever covers it: only its notes.
+        return Empty(past_data=past, before_data=before)
     if axis is not None:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
         assert axis.grain is not None
@@ -424,17 +440,38 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
     for d in spec.dimensions:
         if d.rows_in is not None:
             continue  # read beside the others, below
+        column = _bucket_column(d, figures)
+        # 정의 표 id.per_group: a breakdown by who the rows are is two keys, never the
+        # placeholder as one group.
+        who = (
+            row_identity_of(column.table.knowledge, column.name)
+            if d.grain is None and not d.bins
+            else None
+        )
         keys.append(
             GrainKey(
                 name=f"d{d.index}",
                 label=d.label,
-                column=_bucket_column(d, figures),
+                column=column,
                 grain=d.grain,
                 dimension=d.index,
                 bins=d.bins,
                 source=frozenset({d.source}),
+                who="value" if who else None,
             )
         )
+        if who is not None:
+            keys.append(
+                GrainKey(
+                    name=f"d{d.index}_kind",
+                    label=d.label,
+                    column=column,
+                    grain=None,
+                    dimension=d.index,
+                    source=frozenset({d.source}),
+                    who="kind",
+                )
+            )
         if d.name is not None:
             keys.append(
                 GrainKey(
@@ -444,6 +481,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                     grain=None,
                     dimension=d.index,
                     source=frozenset({d.source}),
+                    unless=column if who else None,
                 )
             )
     for d in spec.dimensions:
@@ -612,7 +650,25 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
     table)."""
     other = r.other
     period = None
-    if spec.period is not None and r.time is not None and not r.every_row:
+    if r.day_before and r.time is not None:
+        # The counted rows' days, each moved one back: the question's period, or with
+        # none the day before the newest it reads (entries, query/sticky.py).
+        back = timedelta(days=1)
+        if spec.period is not None:
+            start, end = spec.period.start - back, spec.period.end - back
+        elif other.newest is not None:
+            start = end = other.newest - back
+        else:
+            raise ResolveError("condition.entries_where", column=r.time.name)
+        period = BoundPeriod(
+            start=start,
+            end=end,
+            asked=None,
+            clock=end,
+            covered_until=other.newest,
+            column=r.time,
+        )
+    elif spec.period is not None and r.time is not None and not r.every_row:
         period = replace(spec.period, column=r.time, covered_until=other.newest)
     own = BoundSpec(
         tables=(other,),
@@ -728,7 +784,15 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
     measures: list[AggMeasure] = []
     outputs: list[Output] = []
     for k in keys:
-        kind = "DATE" if k.grain else "VARCHAR" if k.presence or k.bins else sql_type(k.column.type)
+        kind = (
+            "DATE"
+            if k.grain
+            else "VARCHAR"
+            if k.presence or k.bins or k.who == "kind"
+            else who_type(k.column)
+            if k.who == "value"
+            else sql_type(k.column.type)
+        )
         outputs.append(
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )

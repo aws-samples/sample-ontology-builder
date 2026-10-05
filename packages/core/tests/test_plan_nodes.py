@@ -233,3 +233,86 @@ def test_what_a_plan_consumed_is_every_source_its_nodes_and_parts_carry():
         source=frozenset({"top"}),
     )
     assert consumed(top) == {"period", "dimensions[0]", "measures[0]", "top"}
+
+
+def _named(make, node: str, what: str):
+    """A refusal that says which node broke its invariant, and how."""
+    with pytest.raises(PlanBug) as refused:
+        make()
+    said = refused.value.text
+    assert refused.value.code == "bug.node" and said.startswith(f"{node}: ") and what in said, said
+
+
+def test_a_figure_over_buckets_read_back_is_refused_naming_the_node_that_reads_them():
+    shown = _shown()
+    back = _back(shown)
+    share = (DerivedFigure(name="m1", op="share", of="m0"),)
+    _named(lambda: Derive(input=back, figures=share), "Derive", "Trim first")
+    _named(
+        lambda: Rank(input=Window(input=back, figures=()), by="m0", per="d1", n=1, grain=()),
+        "Rank",
+        "Trim first",
+    )
+    _named(lambda: Keep(input=back, compared=()), "Keep", "Trim first")
+
+
+def test_a_moving_average_of_one_period_is_a_window_of_its_own_bucket():
+    spine = _spine(_shown())
+    one = WindowFigure(name="m1", op="moving_average", of="m0", periods=1)
+    assert Window(input=spine, figures=(one,)).figures == (one,)
+    none = WindowFigure(name="m1", op="moving_average", of="m0", periods=0)
+    _named(lambda: Window(input=spine, figures=(none,)), "Window", "number of periods")
+
+
+def _drawn(kind: str, seed: int, typed: bool = True):
+    """The first node of `kind` in a plan the oracle's generator draws, from `seed` on: the
+    first draw that plans one (the generator's worlds change, a seed's draw with them)."""
+    from oracle.generator import RandomChooser, example, typed_example
+
+    from knoria_core.query.plan import PlanRefusal, compile_plan
+    from knoria_core.query.plan.nodes import walk
+
+    for at in range(seed, seed + 200):
+        ex = (typed_example if typed else example)(RandomChooser(at))
+        try:
+            plan = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27)).plan
+        except PlanRefusal:
+            continue
+        found = next((n for n in walk(plan) if type(n).__name__ == kind), None)
+        if found is not None:
+            return found
+    raise AssertionError(f"no draw from seed {seed} plans a {kind}")
+
+
+def test_a_window_holds_some_days_and_its_anchor_is_not_the_row_s_own_date():
+    window = _drawn("InWindow", 20)
+    same = window.start_days
+    _named(lambda: replace(window, end_days=same), "InWindow", "some days")
+    own = replace(window.anchor, column=window.column, picked=None)
+    _named(lambda: replace(window, anchor=own), "InWindow", "own date")
+
+
+def test_rows_elsewhere_are_tied_by_columns_on_each_side_and_broken_down_both_ways():
+    semi = _drawn("SemiJoin", 0)
+    _named(lambda: replace(semi, mine=(), theirs=()), "SemiJoin", "as many columns")
+    _named(lambda: replace(semi, use="breakdown", present=False), "SemiJoin", "those without")
+
+
+def test_a_date_picked_elsewhere_is_tied_by_columns_and_read_off_that_table():
+    pick = _drawn("Pick", 19)
+    _named(lambda: replace(pick, mine=(), theirs=()), "Pick", "as many columns")
+    elsewhere = (
+        replace(pick.column, table=pick.subject) if pick.subject.id != pick.table.id else None
+    )
+    if elsewhere is not None:
+        _named(lambda: replace(pick, column=elsewhere), "Pick", "its own table")
+
+
+def test_a_funnel_s_steps_read_its_tables_and_steps_before_them():
+    funnel = _drawn("Funnel", 1)
+    step = funnel.steps[0]
+    beyond = replace(step, rows=len(funnel.tables))
+    _named(lambda: replace(funnel, steps=(beyond, *funnel.steps[1:])), "Funnel", "")
+    last = len(funnel.steps) - 1
+    again = replace(funnel.steps[last], again=(last,))
+    _named(lambda: replace(funnel, steps=(*funnel.steps[:last], again)), "Funnel", "")

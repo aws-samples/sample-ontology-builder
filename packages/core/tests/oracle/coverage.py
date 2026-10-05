@@ -28,6 +28,7 @@ from oracle.generator import (
     example,
     first_value_over_example,
     over_example,
+    own_retention_example,
     ranged_example,
     shaped_example,
     snapshot_day_example,
@@ -77,6 +78,9 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         # Who a row elsewhere belongs to when it points at two: named by the counted
         # columns, or two equally near (refused).
         "rows_in.choice": (("named", "tied"), ("filter",)),
+        # Rows of the counted table itself, of its own subject (D8): dated, a retention;
+        # undated, a question of nothing (refused by both).
+        "rows_in.own": (("dated", "undated"), ("filter",)),
     },
     "funnel": {"funnel.time": (TIMES, ("order",))},
 }
@@ -229,6 +233,9 @@ def _fields(
             conditions += r.filters
             if r.date:
                 yield "rows_in.date", scope.kind(r.table, r.date), "filter"
+            parents = [j for j in scope.snapshot.joins if j.child_table == table]
+            if r.table == table and table is not None and not parents:
+                yield "rows_in.own", "dated" if r.date else "undated", "filter"
     for d in dimensions:
         name = "dimension.bins" if d.bins else "dimension.grain" if d.time_grain else "dimension"
         if d.rows_in is not None:
@@ -423,6 +430,7 @@ DRAWS: list[tuple[str, Callable[[Chooser], Example]]] = [
     ("two_subjects", two_subjects_example),
     ("two_subjects", two_subjects_example),
     ("snapshot_day", snapshot_day_example),
+    ("own_retention", own_retention_example),
 ]
 
 

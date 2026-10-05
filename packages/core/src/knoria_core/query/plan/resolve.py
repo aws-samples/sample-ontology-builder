@@ -43,6 +43,7 @@ from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
     BoundBetween,
+    BoundCodeSet,
     BoundColumn,
     BoundCompare,
     BoundDerived,
@@ -92,7 +93,16 @@ from knoria_core.query.spec import (
     RowsIn,
     Window,
 )
-from knoria_core.query.subjects import Untied, counted_columns, tie
+from knoria_core.query.sticky import conditions as sticky_conditions
+from knoria_core.query.sticky import problems as reading_problems
+from knoria_core.query.sticky import sticky_values
+from knoria_core.query.subjects import (
+    Untied,
+    counted_columns,
+    own_key,
+    own_rows_ask_nothing,
+    tie,
+)
 from knoria_core.query.windows import degenerate, said
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
@@ -401,7 +411,55 @@ def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPred
 
 
 def _condition(snapshot: KnowledgeSnapshot, counted: str, c: Condition) -> BoundPredicate:
-    return predicate(_reached(snapshot, counted, c.table, c.column), c.op, c.value)
+    column = _reached(snapshot, counted, c.table, c.column)
+    if c.code_set is not None:
+        return _in_code_set(snapshot, counted, column, c)
+    return predicate(column, c.op, c.value)
+
+
+def _in_code_set(
+    snapshot: KnowledgeSnapshot, counted: str, column: BoundColumn, c: Condition
+) -> BoundPredicate:
+    """The column's code in the code set (not in it), a member on the counted row's own
+    day (정의 표 cond.code_set): its dated partition's (a snapshot's day), else its one
+    time column's (an event's), else the dictionary's newest."""
+    found = next((s for s in snapshot.code_sets if s.id == c.code_set), None)
+    if found is None:
+        raise ResolveError("filter.code_set_unknown", code_set=c.code_set)
+    if c.op not in ("in", "not in") or c.value not in ("", []):
+        raise ResolveError("filter.code_set_op", column=column.name, op=c.op)
+    if f"{c.table}.{c.column}" not in found.columns:
+        raise ResolveError(
+            "filter.code_set_column", code_set=found.name, column=f"{c.table}.{c.column}"
+        )
+    dictionary = _table(snapshot, found.table)
+    read = bound_table(dictionary)
+
+    def of(name: str) -> BoundColumn:
+        return bound_column(dictionary, name)
+
+    counted_table = _table(snapshot, counted)
+    times = [c.name for c in counted_table.columns if c.role == "time"]
+    day = next(iter(counted_table.temporal_partition_keys), None) or (
+        times[0] if len(times) == 1 else None
+    )
+    if found.valid is not None and day is None and read.newest is None:
+        raise ResolveError("filter.code_set_day", code_set=found.name, table=counted)
+    return BoundPredicate(
+        column,
+        c.op,
+        (),
+        BoundCodeSet(
+            id=found.id,
+            dictionary=read,
+            code=of(found.code_column),
+            key=tuple((of(k), v) for k, v in found.key),
+            newest=tuple((of(k), v) for k, v in read.latest),
+            rules=table_rules(snapshot, dictionary),
+            valid=(of(found.valid[0]), of(found.valid[1])) if found.valid else None,
+            day=bound_column(counted_table, day) if day else None,
+        ),
+    )
 
 
 # ======================================================================================
@@ -611,7 +669,14 @@ def _measure(
         table = _table(snapshot, metric.table)
         agg, column, metric_time = metric.aggregation, metric.target_column, metric.time_column
         metric_conditions = [
-            Condition(table=table.id, column=f.column, op=f.op, value=f.value)
+            # Read by the measure's reading (query/sticky.py): its entries or its holders.
+            Condition(
+                table=table.id,
+                column=f.column,
+                op=f.op,
+                value=f.value,
+                reading=m.reading if sticky_values(snapshot, _bare(table.id, f)) else None,
+            )
             for f in metric.filters
         ]
         conditions = list(m.filters)
@@ -672,9 +737,21 @@ def _measure(
             raise ResolveError("measure.by", measure=m.label, aggregation=agg)
         by = bound_column(table, m.by)
     filters = tuple(_condition(snapshot, table.id, c) for c in conditions)
-    presences = tuple(
-        rows_in(snapshot, spec, table.id, r, f"{source}.rows_in[{j}]", reading)
-        for j, r in enumerate(m.rows_in)
+    presences = (
+        tuple(
+            rows_in(snapshot, spec, table.id, r, f"{source}.rows_in[{j}]", reading)
+            for j, r in enumerate(m.rows_in)
+        )
+        + tuple(
+            _entered(snapshot, table.id, c, f"{source}.filters[{j}]")
+            for j, c in enumerate(conditions)
+            if c.reading == "entries"
+        )
+        + tuple(
+            _entered(snapshot, table.id, c, f"{source}.metric")
+            for c in metric_conditions
+            if c.reading == "entries"
+        )
     )
     metric_filters = tuple(_condition(snapshot, table.id, c) for c in metric_conditions)
     divided = None
@@ -941,6 +1018,9 @@ def resolve(
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
     _unplanned(spec)
+    for code, values in reading_problems(snapshot, spec):
+        raise ResolveError(code, **values)
+    _entries_placed(spec)
     if spec.funnel is not None:
         return _funnel(snapshot, spec, today, question)
     if not (spec.measures or spec.dimensions):
@@ -1035,6 +1115,10 @@ def _one(
     presences = tuple(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)
         for i, r in enumerate(spec.rows_in)
+    ) + tuple(
+        _entered(snapshot, base, c, f"filters[{i}]")
+        for i, c in zip(paths, spec.filters, strict=True)
+        if c.reading == "entries"
     )
     named = frozenset(counted_columns(snapshot, spec, base))
     windows = tuple(
@@ -1104,6 +1188,49 @@ def _rules_read(
     for r in elsewhere:
         found.setdefault(r.other.id, r.rules)
     return tuple(found.items())
+
+
+def _bare(table: str, f: Any) -> Condition:
+    return Condition(table=table, column=f.column, op=f.op, value=f.value)
+
+
+def _entries_placed(spec: QuerySpec) -> None:
+    """Entries are read of the question's or a measure's own conditions (where a row is
+    counted); anywhere else (another table's rows, a window's anchor) they would be the
+    entries of rows the question does not count."""
+    placed = {id(c) for c in spec.filters} | {id(c) for m in spec.measures for c in m.filters}
+    for c in sticky_conditions(spec):
+        if c.reading == "entries" and id(c) not in placed:
+            raise ResolveError("condition.entries_where", column=c.column)
+
+
+def _entered(
+    snapshot: KnowledgeSnapshot, counted: str, c: Condition, source: SpecPath
+) -> BoundRowsIn:
+    """A condition's entries (query/sticky.py): the counted row holds the value (the
+    condition itself, kept as a filter), and the same entity's row of the day before does
+    not; the counted table's own column, followed per entity along its dated partition."""
+    table = _table(snapshot, counted)
+    key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    entity = [k for k in table.key_columns if k != key]
+    if c.table != counted or key is None or not entity or not table.key_verified:
+        raise ResolveError("condition.entries_where", column=c.column)
+    day = bound_column(table, key)
+    ties = tuple(bound_column(table, k) for k in entity)
+    return BoundRowsIn(
+        source=source,
+        other=bound_table(table),
+        subject=bound_table(table),
+        mine=ties,
+        theirs=ties,
+        filters=(_condition(snapshot, counted, c),),
+        rules=table_rules(snapshot, table),
+        present=False,
+        within="question",
+        time=day,
+        span=BoundSpan(day, day, -1, 0),
+        day_before=True,
+    )
 
 
 def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
@@ -1437,9 +1564,16 @@ def rows_in(
     subject = _table(snapshot, r.subject) if r.subject else None
     named = frozenset(counted_columns(snapshot, spec, counted))
     subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
-    if counted == subject_id and other.id == subject_id:
+    dated = bool(r.date) or r.start_days is not None or r.end_days is not None
+    if own_rows_ask_nothing(counted, other.id, subject_id, dated):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
-    if counted == subject_id:
+    if counted == subject_id == other.id:
+        # Its own rows of a later period (a retention): tied by its own key (D8).
+        own = own_key(other)
+        if own is None:
+            raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
+        mine = theirs = [own]
+    elif counted == subject_id:
         theirs, keys = _tied(snapshot, other.id, subject_id, None)
         mine, _ = _tied(snapshot, counted, subject_id, keys)
     else:

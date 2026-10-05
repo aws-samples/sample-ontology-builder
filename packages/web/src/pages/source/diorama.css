@@ -1,0 +1,292 @@
+/* The knowledge diorama (KnowledgeDiorama.tsx): a model on the canvas, words over it. */
+.diorama {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 520px;
+  overflow: hidden;
+  border-radius: inherit;
+  background:
+    radial-gradient(120% 90% at 60% 40%, rgb(var(--teal-rgb) / 0.1), transparent 60%),
+    radial-gradient(90% 70% at 20% 90%, rgb(var(--blue-rgb) / 0.08), transparent 60%);
+}
+
+.diorama-stage {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+
+.diorama-stage:active {
+  cursor: grabbing;
+}
+
+.diorama-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.diorama-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: nowrap;
+  transition: opacity var(--duration-fast, 0.2s) ease-out;
+  will-change: transform;
+}
+
+.diorama-label-tower {
+  translate: -50% -100%;
+  padding: 2px 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--ink);
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-label-layer {
+  flex-direction: row;
+  gap: 6px;
+  align-items: baseline;
+  translate: 0 -50%;
+}
+
+.diorama-label-layer b {
+  font-size: var(--text-md, 1.14rem);
+}
+
+.diorama-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.diorama-leaders path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--brand) 55%, transparent);
+  stroke-width: 1;
+}
+
+.diorama:not([data-mode='concepts']) .diorama-leaders {
+  display: none;
+}
+
+.diorama-label-cell {
+  translate: 0 -2px;
+}
+
+.diorama-label b {
+  color: var(--ink);
+  font-size: var(--text-lg, 1.43rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.diorama-label-cell b::before {
+  content: '×';
+  margin-right: 1px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.diorama-label span,
+.diorama-label small {
+  color: var(--muted);
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-label-tower span {
+  color: var(--ink);
+}
+
+.diorama-modes {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--glass-fill);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+
+.diorama-modes button {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.diorama-modes button[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.diorama-modes small {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.diorama-mode-lit {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--primary) 80%, transparent);
+  box-shadow: inset 0 0 0 1px rgb(var(--shine-rgb) / 0.18);
+}
+
+.diorama-caption {
+  position: absolute;
+  top: 64px;
+  left: 16px;
+  max-width: 320px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.diorama-eyebrow {
+  margin: 0 0 6px;
+  color: var(--brand);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.diorama-caption p {
+  margin: 0;
+}
+
+.diorama-counts {
+  display: grid;
+  gap: 4px;
+  margin: 18px 0 0;
+}
+
+.diorama-counts div {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.diorama-counts dt {
+  min-width: 64px;
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-counts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 2.2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.diorama-counts [data-tone='warning'] dd {
+  color: var(--warning-ink);
+}
+
+.diorama-card {
+  position: absolute;
+  top: 72px;
+  right: 20px;
+  width: 280px;
+  padding: 16px 18px;
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  background: var(--glass-fill);
+  backdrop-filter: blur(16px) saturate(1.2);
+  color: var(--muted);
+}
+
+.diorama-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diorama-card li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.diorama-card li b {
+  color: var(--warning-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.diorama-card li[data-zero] b {
+  color: var(--muted);
+}
+
+.diorama-card p {
+  margin: 0;
+}
+
+.diorama-total {
+  margin: 4px 0 6px !important;
+  color: var(--ink);
+  font-size: 2.2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.diorama-label-bar {
+  translate: -50% -100%;
+  align-items: center;
+  text-align: center;
+}
+
+.diorama-label-bar b {
+  font-size: var(--text-md, 1.14rem);
+}
+
+.diorama-label-axis {
+  translate: -50% 4px;
+  color: var(--muted);
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-fine {
+  margin-top: 8px !important;
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+  font-size: var(--text-xs, 0.857rem);
+}
+
+.diorama-answer {
+  min-height: 560px;
+  border-radius: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diorama-label {
+    transition: none;
+  }
+}

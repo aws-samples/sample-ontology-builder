@@ -1,10 +1,10 @@
 {
   "modules": {
     "__init__": {
-      "equivalent": 0,
-      "killed": 209,
-      "lived": 30,
-      "score": 87.45
+      "equivalent": 3,
+      "killed": 281,
+      "lived": 15,
+      "score": 94.93
     },
     "bound": {
       "equivalent": 0,
@@ -44,9 +44,9 @@
     },
     "nodes": {
       "equivalent": 0,
-      "killed": 202,
-      "lived": 19,
-      "score": 91.4
+      "killed": 224,
+      "lived": 6,
+      "score": 97.39
     },
     "periods": {
       "equivalent": 0,
@@ -73,10 +73,10 @@
       "score": 81.43
     },
     "single": {
-      "equivalent": 0,
-      "killed": 1137,
-      "lived": 323,
-      "score": 77.88
+      "equivalent": 2,
+      "killed": 1241,
+      "lived": 319,
+      "score": 79.55
     }
   },
   "target": 90.0

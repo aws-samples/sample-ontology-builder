@@ -197,6 +197,84 @@ test('a measured no-value marker waits for a person: confirmed or declined as a 
   expect(within(item as HTMLElement).getByRole('button', { name: /거절/ })).toBeInTheDocument();
 });
 
+test('a column left out of every count is picked from its values; with none seen, typed and why', async () => {
+  const user = userEvent.setup();
+  const seen = {
+    ...sales,
+    columns: [
+      ...sales.columns.filter((c) => c.name !== 'country_cd'),
+      { ...column('country_cd', '국가코드', 'code'), values: ['KR', 'JP', 'TEST'] },
+    ],
+  };
+  renderView('tables', { ...snapshot, tables: [seen, country] });
+  await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
+  await user.click(within(inspector()).getByRole('tab', { name: /컬럼/ }));
+  await user.click(within(inspector()).getAllByRole('button', { name: /국가코드/ })[0]);
+  await user.click(within(inspector()).getByRole('button', { name: 'country_cd 편집' }));
+  const dialog = screen.getByRole('dialog');
+  const leave = within(dialog).getByRole('switch', { name: '이 값인 행은 모든 집계에서 빼기' });
+  expect(leave).not.toBeChecked();
+  expect(within(dialog).queryByRole('textbox', { name: '뺄 값' })).not.toBeInTheDocument();
+  await user.click(leave);
+  const values = within(dialog).getByRole('group', { name: '뺄 값' });
+  expect(
+    within(values)
+      .getAllByRole('radio')
+      .map((r) => r.getAttribute('value')),
+  ).toEqual(['KR', 'JP', 'TEST']);
+  await user.click(within(values).getByRole('radio', { name: 'TEST' }));
+  expect(values).toHaveTextContent('"TEST"인 행이 이 테이블의 모든 지표와 질문에서 빠집니다.');
+  // Off again, nothing is left out.
+  await user.click(leave);
+  expect(within(dialog).queryByRole('group', { name: '뺄 값' })).not.toBeInTheDocument();
+  await user.click(leave);
+  expect(
+    within(within(dialog).getByRole('group', { name: '뺄 값' })).getByRole('radio', {
+      name: 'TEST',
+    }),
+  ).not.toBeChecked();
+  await user.click(within(dialog).getByRole('button', { name: '취소' }));
+
+  // A column whose values the analysis did not see: typed, with the reason said.
+  await user.click(within(inspector()).getAllByRole('button', { name: /결제금액/ })[0]);
+  await user.click(within(inspector()).getByRole('button', { name: 'amount 편집' }));
+  const typed = screen.getByRole('dialog');
+  await user.click(within(typed).getByRole('switch', { name: '이 값인 행은 모든 집계에서 빼기' }));
+  expect(typed).toHaveTextContent('분석이 이 컬럼에서 본 값이 없어');
+  expect(within(typed).getByRole('textbox', { name: '뺄 값' })).toBeInTheDocument();
+});
+
+test("a table's no-value proposals are one line, opened to confirm some and decline the rest", async () => {
+  const user = userEvent.setup();
+  const marked = {
+    ...sales,
+    columns: [
+      ...sales.columns.filter((c) => c.name !== 'free_yn'),
+      ...['a', 'b', 'c', 'd'].map((n, i) => ({
+        ...column(`${n}_cd`, `${n.toUpperCase()}코드`, 'code'),
+        proposed_no_value_marker: '-',
+        proposed_no_value_share: 0.1 + i / 10,
+      })),
+    ],
+  };
+  renderView('tables', { ...snapshot, tables: [marked, country] });
+  await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
+  const facts = inspector();
+  const summary = within(facts).getByRole('button', { name: /4건/ });
+  expect(summary).toHaveAttribute('aria-expanded', 'false');
+  expect(within(facts).queryByRole('checkbox')).not.toBeInTheDocument();
+  await user.click(summary);
+  const boxes = within(facts).getAllByRole('checkbox');
+  expect(boxes).toHaveLength(4);
+  await user.click(boxes[3]);
+  await user.click(within(facts).getByRole('button', { name: '선택한 3개 확인' }));
+  expect(within(facts).getAllByText('변경에 담김')).toHaveLength(3);
+  await user.click(boxes[3]);
+  await user.click(within(facts).getByRole('button', { name: '선택한 1개 거절' }));
+  expect(within(facts).getAllByText('변경에 담김')).toHaveLength(4);
+  expect(screen.getByText('변경 4개')).toBeInTheDocument();
+});
+
 test('whom an exclusion is about, as the analysis proposed it, waits to be confirmed', async () => {
   const user = userEvent.setup();
   const scoped = {
@@ -230,6 +308,50 @@ test('whom an exclusion is about, as the analysis proposed it, waits to be confi
     .getByText('보류코드 = Z 인 행 빼기')
     .closest('li') as HTMLElement;
   expect(within(held).getByText(/분석이 본 범위: 대상 전체/)).toBeInTheDocument();
+});
+
+test('a confirmed scope is changed in place, to the other scope, with what each one means', async () => {
+  const user = userEvent.setup();
+  const scoped = {
+    ...sales,
+    columns: [
+      ...sales.columns.filter((c) => c.name !== 'free_yn'),
+      {
+        ...column('mark_cd', '표시코드', 'code'),
+        excludes_rows_when: 'X',
+        exclusion_scope: 'entity' as const,
+      },
+      {
+        ...column('held_cd', '보류코드', 'code'),
+        excludes_rows_when: 'Z',
+        exclusion_scope: 'row' as const,
+      },
+    ],
+  };
+  renderView('tables', { ...snapshot, tables: [scoped, country] });
+  await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
+  const facts = inspector();
+  expect(
+    within(facts).getByText(
+      '대상 전체: 그 대상을 가리키는 다른 테이블의 행도 뺍니다. 이 행만: 이 테이블의 해당 행만 뺍니다.',
+    ),
+  ).toBeInTheDocument();
+  const toRow = within(facts).getByRole('button', { name: '이 행만으로 바꾸기' });
+  const toEntity = within(facts).getByRole('button', { name: '대상 전체로 바꾸기' });
+  expect(toRow.closest('.exclusion')).toHaveTextContent('표시코드 = X');
+  expect(toEntity.closest('.exclusion')).toHaveTextContent('보류코드 = Z');
+  // Each drafts the rule again with the other scope, for the review and apply as today.
+  await user.click(toRow);
+  await user.click(toEntity);
+  expect(within(facts).getAllByRole('button', { name: '변경에 담김' })).toHaveLength(2);
+  expect(screen.getByText('변경 2개')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /^검토하고 / }));
+  expect(
+    screen.getByText(/mark_cd = X인 행을 모든 집계에서 뺌 \(이 행에 대한 규칙/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/held_cd = Z인 행을 모든 집계에서 뺌 \(대상 전체에 대한 규칙/),
+  ).toBeInTheDocument();
 });
 
 test('a card opens its table, a second click drills into its columns and their joins', async () => {

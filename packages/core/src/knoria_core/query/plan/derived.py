@@ -31,6 +31,7 @@ from datetime import date, timedelta
 
 from knoria_core.knowledge.days import covered_from
 from knoria_core.knowledge.model import TableKnowledge
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.sql import spine_range
 from knoria_core.query.plan.bound import (
     BoundColumn,
@@ -42,7 +43,7 @@ from knoria_core.query.plan.bound import (
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
-from knoria_core.query.plan.lower import LOOKBACK_ONLY
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
     AggMeasure,
     Aggregate,
@@ -76,6 +77,7 @@ from knoria_core.query.plan.nodes import (
 )
 from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 from knoria_core.query.plan.single import axis_of, ordered, part
+from knoria_core.query.readding import readds_snapshot_days
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
 _INTEGERS = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
@@ -327,11 +329,11 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
                 "table_label": m.table.label or m.table.name,
                 "hint": " 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.",
             }
-            if m.agg == "count_distinct" and not _one_day_each(bound, day_keys):
-                raise Unsupported("derive.snapshot_days", **where, **said)
-            if d.op == "running_total" and axis is not None and axis in day_keys:
-                raise Unsupported("derive.snapshot_days", **where, **said)
-            if d.op == "share" and any(k.dimension != d.within for k in day_keys):
+            sums = (d.op == "running_total" and axis is not None and axis in day_keys) or (
+                d.op == "share" and any(k.dimension != d.within for k in day_keys)
+            )
+            one_day = _one_day_each(bound, day_keys)
+            if readds_snapshot_days(m.agg, one_day_each=one_day, sums_its_day=sums):
                 raise Unsupported("derive.snapshot_days", **where, **said)
 
 
@@ -532,6 +534,14 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
     if d.within is None:
         return ()
     dimension: BoundDimension = spec.dimensions[d.within]
+    column = dimension.column
+    if (
+        dimension.grain is None
+        and not dimension.bins
+        and row_identity_of(column.table.knowledge, column.name)
+    ):
+        # 정의 표 id.per_group: which identifier the value is, a group of its own with it.
+        return (f"d{dimension.index}", f"d{dimension.index}_kind")
     return (f"d{dimension.index}",)
 
 
@@ -599,6 +609,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             input=rel,
             by=f"m{top.measure}",
             per=f"d{top.dimension}",
+            per_kind=f"d{top.dimension}_kind" if f"d{top.dimension}_kind" in grain else None,
             n=top.n,
             grain=grain,
             source=frozenset({"top_per_group"}),
@@ -621,6 +632,9 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
                 source=frozenset({found.source if found else _base(spec)[i].source}),
             )
         )
+    if spec.compare:
+        # How many groups had a compared figure of no value known, carried last.
+        carried = (*carried, COMPARED_UNKNOWN)
     return Project(input=rel, outputs=tuple(outputs), carried=carried), keys
 
 

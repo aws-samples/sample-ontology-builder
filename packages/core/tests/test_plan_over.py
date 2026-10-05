@@ -137,8 +137,13 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_
     from knoria_core.query.plan.shadow import shapes_of
     from knoria_core.query.spec import Derived
 
-    ex = over_example(RandomChooser(8))
-    assert any(m.derive for m in ex.spec.measures) and ex.spec.dimensions
+    # The first draw of the shape: a figure of two outer ones, by a group (the draws move
+    # as the generator grows, so the seed is searched, not fixed).
+    ex = next(
+        e
+        for e in (over_example(RandomChooser(seed)) for seed in range(500))
+        if any(m.derive for m in e.spec.measures) and e.spec.dimensions
+    )
     for compiler in ("phase1", "plan"):
         assert differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler).kind == "match"
     planned = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27))

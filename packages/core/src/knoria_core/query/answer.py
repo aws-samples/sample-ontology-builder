@@ -10,23 +10,32 @@ from datetime import date
 from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, PrivateAttr, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
 from knoria_core.query.alike_tables import family_choice, family_gate
+from knoria_core.query.code_set_choice import code_set_choice
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
+from knoria_core.query.definition_notes import definition_notes
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
-from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
+from knoria_core.query.path import (
+    Fallthrough,
+    Path,
+    PathAnswer,
+    StatedPeriod,
+    parallel_types,
+    stated_periods,
+)
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
@@ -38,8 +47,9 @@ from knoria_core.query.plan.shadow import (
 )
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
+from knoria_core.query.refusals import KO
 from knoria_core.query.relative_days import resolved, stated_for_relative
-from knoria_core.query.review import read_of, review
+from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -105,6 +115,9 @@ class Answer(BaseModel):
     # What the answering path read (read.py); None: not recorded (an answer stored before
     # it was, or one that did not answer).
     read: Read | None = None
+    # The relative periods the QuerySpec path found the days of, for the paths after it
+    # (said to them as facts); not stored or shown.
+    _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -124,6 +137,7 @@ class _Ready:
     # How many columns after the answer's own `rows` takes off (what they say is a note).
     carried: int = 0
     name_columns: dict[str, str] = field(default_factory=dict)
+    kind_columns: dict[str, str] = field(default_factory=dict)
     code_columns: dict[str, str] = field(default_factory=dict)
     # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
     labels: list[str] = field(default_factory=list)
@@ -142,6 +156,7 @@ def _phase1(compiled: Compiled) -> _Ready:
         rows=lambda rows: phase1_rows(compiled, rows),
         carried=len(phase1_carried(compiled)),
         name_columns=compiled.name_columns,
+        kind_columns=compiled.kind_columns,
         code_columns=compiled.code_columns,
         labels=compiled.labels,
         newest_kept=compiled.newest_kept,
@@ -160,6 +175,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         rows=lambda rows: plan_compiler.answer_rows(compiled, rows),
         carried=len(compiled.carried),
         name_columns=compiled.name_columns,
+        kind_columns=compiled.kind_columns,
         code_columns=compiled.code_columns,
         labels=list(compiled.labels) if funnel else [],
         newest_kept=compiled.newest_kept,
@@ -376,6 +392,7 @@ def _by_spec(
         except ResolveError as error:
             failed, why = (spec, str(error)), "relative_days"
             continue
+        result._periods = stated_periods(period_said)
         spec = settle(snapshot, spec)
         # Each metric among its namesakes as the question's sense of time says (events,
         # a day's state, a total to date); a sense no metric has is the answer itself,
@@ -414,6 +431,9 @@ def _by_spec(
         # A table one of a family (one per game) the question did not pick: the member it
         # names, else the family's default, else asked back; never one picked silently.
         spec, chosen = family_choice(snapshot, spec, question)
+        if chosen is None:
+            # Of the code sets one name calls, the one the question named (code_set_choice).
+            spec, chosen = code_set_choice(snapshot, spec, question)
         result.spec = spec
         if chosen is not None:
             asked = grounded_options(chosen, snapshot)
@@ -539,7 +559,7 @@ def _by_spec(
         started = time.monotonic()
         verdict, used = review(
             question,
-            read_of(spec, snapshot),
+            read_of(spec, snapshot, found.read),
             result.sql,
             texts(result.notes),
             columns,
@@ -554,7 +574,7 @@ def _by_spec(
         found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
         if verdict.answers:
             return found, None
-        doubt = _fell("doubted", plain(verdict.problem), sql=result.sql)
+        doubt = _doubted("queryspec", verdict, result.sql)
         if attempt:
             return found, doubt
         # Doubted once: the engine reads the question again with the doubt before any other
@@ -585,6 +605,10 @@ def _render(
     for index, dimension in enumerate(spec.dimensions):
         columns.append(dimension.label)
         layout.append(("value", None))
+        if f"d{index}" in compiled.kind_columns:
+            # Which identifier the value is (정의 표 id.per_group).
+            columns.append(f"{dimension.label} 식별자")
+            layout.append(("value", None))
         if f"d{index}" in compiled.name_columns:
             columns.append(_name_label(dimension.label))
             layout.append(("value", None))
@@ -720,6 +744,69 @@ def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthro
     return Fallthrough(engine="queryspec", kind=kind, reason=reason, shape=shape, sql=sql)
 
 
+def _doubted(engine: str, verdict: Review, sql: str) -> Fallthrough:
+    return Fallthrough(
+        engine=engine,
+        kind="doubted",
+        reason=plain(verdict.problem),
+        sql=sql,
+        difference=verdict.kind or "",
+        stated=verdict.stated,
+        column=verdict.column,
+    )
+
+
+def refused_by_doubt(doubt: Fallthrough | None, read: Read | None) -> Refusal | None:
+    """An answer doubted in a difference no doubted answer was found right in (review.py's
+    REFUSED_KINDS: a condition missing or extra, another figure) is refused with its
+    doubt, not served. An extra condition that is a rule the answer applied is the
+    project's own definition; one the gate cannot tell from such a rule (no column named,
+    a hidden rule, SQL that says nothing of its rules) is served with its doubt."""
+    if doubt is None or doubt.difference not in REFUSED_KINDS:
+        return None
+    if doubt.difference == "condition_extra" and not _not_a_rule(doubt.column, read):
+        return None
+    return _refusal(f"review.{doubt.difference}", {"stated": doubt.stated, "problem": doubt.reason})
+
+
+def _not_a_rule(column: str, read: Read | None) -> bool:
+    """Whether a condition on `column` (database.table.column, or its tail) is surely none
+    of the rules the answer applied."""
+    if not column or read is None or read.rules is None:
+        return False
+    if any(rule.how == "hidden" for rule in read.rules):
+        return False
+    said = _dotted(column)
+    for rule in read.rules:
+        named = _dotted(f"{rule.table}.{rule.column}")
+        tail = min(len(said), len(named))
+        if said[-tail:] == named[-tail:]:
+            return False
+    return True
+
+
+def _dotted(name: str) -> list[str]:
+    return [part.strip('"`[] ').lower() for part in name.split(".")]
+
+
+def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
+    """`answer` served, or, doubted in a difference refused_by_doubt refuses, not answerable
+    with the doubt's words: its SQL kept, its rows not shown."""
+    refusal = refused_by_doubt(doubt, answer.read) if answer.status == "answered" else None
+    if refusal is None:
+        return answer
+    return answer.model_copy(
+        update={
+            "status": "not_answerable",
+            "message": KO[refusal.code].format(**refusal.params),
+            "refusal": refusal,
+            "columns": [],
+            "column_types": [],
+            "rows": [],
+        }
+    )
+
+
 def _picked_none(
     compiled: _Ready,
     ran: QueryResult,
@@ -803,7 +890,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     question did not pick, and that is not the family's default, is asked back instead,
     whichever path gave it, the path's answer kept as a fall-through; one read from the
     default says so. The QuerySpec path decided it before compiling (family_choice): for
-    its answers this is the backstop."""
+    its answers this is the backstop. A figure with another definition says which
+    (definition_notes), whichever path counted it."""
     given = _cascade(question, snapshot, **options)
     if given.status != "answered" or not given.sql:
         return given
@@ -840,9 +928,16 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "fallthrough": [*given.fallthrough, unpicked],
             }
         )
-    if said is not None and said not in given.notes:
-        return given.model_copy(update={"notes": [*given.notes, said]})
-    return given
+    # The figure's other definition, when it has one (query/definition_notes.py).
+    defined = definition_notes(
+        snapshot,
+        spec=given.spec,
+        sql=given.sql,
+        read=given.read,
+        by_spec=given.engine == "queryspec",
+    )
+    added = [n for n in [*([said] if said else []), *defined] if n not in given.notes]
+    return given.model_copy(update={"notes": [*given.notes, *added]}) if added else given
 
 
 def _cascade(
@@ -906,11 +1001,12 @@ def _cascade(
     )
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
-        return first.model_copy(update={"fallthrough": [fell] if fell else []})
+        return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     passed = [fell]
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
+    kept_doubt: Fallthrough | None = None
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer."""
@@ -946,7 +1042,7 @@ def _cascade(
         started = time.monotonic()
         refused = ""
         try:
-            got = path.run(question, snapshot)
+            got = path.run(question, snapshot, first._periods)
         except (ContextTooLarge, ModelBusy) as error:
             got, refused = PathAnswer(status="failed", message=str(error)), error.code
         except Exception as error:  # a later path failing is reported, not raised
@@ -971,7 +1067,11 @@ def _cascade(
                 step("review")
                 verdict, used = review(
                     question,
-                    {"path": path.engine, **({"sparql": got.source} if got.source else {})},
+                    {
+                        "path": path.engine,
+                        **({"sparql": got.source} if got.source else {}),
+                        **({"rules_applied": r} if (r := rules_applied(got.read)) else {}),
+                    },
                     got.sql,
                     [*got.notes, *texts(cut)],
                     got.columns,
@@ -981,23 +1081,23 @@ def _cascade(
                 )
                 tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
                 if not verdict.answers:
-                    doubt = Fallthrough(
-                        engine=path.engine,
-                        kind="doubted",
-                        reason=plain(verdict.problem),
-                        sql=got.sql,
-                    )
+                    doubt = _doubted(path.engine, verdict, got.sql)
             if doubt is None:
                 return by(path, got, cut)
             passed.append(doubt)
             # Kept for want of a better one: better than none when no path after answers.
-            kept = kept or (path, got, cut)
+            if kept is None:
+                kept, kept_doubt = (path, got, cut), doubt
             continue
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
         kind = refused or kind
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
         passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
     if first.status != "answered" and kept is not None:
-        # Doubted, yet the only answer: it stands, with every reason, its own doubt too.
-        return by(*kept)
-    return first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed})
+        # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
+        # unless its doubt refuses it.
+        return _gated(by(*kept), kept_doubt)
+    return _gated(
+        first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
+        fell,
+    )

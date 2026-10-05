@@ -25,7 +25,7 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
   group, top/offset; every node has its place in it (PLACE)
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import date
 from itertools import pairwise
 
@@ -88,6 +88,7 @@ from knoria_core.query.plan.nodes import (
     walk_own,
 )
 from knoria_core.query.plan.periods import shifted_period
+from knoria_core.query.readding import readds_snapshot_days
 from knoria_core.sqltree import DIALECT
 
 
@@ -359,9 +360,10 @@ def _asked_conditions(part: Part) -> frozenset[str]:
 # ======================================================================================
 
 
-def _figures_of(plan: Part) -> dict[str, tuple[TimedAgg | TimelessAgg, bool]]:
-    """Each output of the plan's parts: its measure, and whether it is a ratio."""
-    found: dict[str, tuple[TimedAgg | TimelessAgg, bool]] = {}
+def _figures_of(plan: Part) -> dict[str, tuple[TimedAgg | TimelessAgg, bool, Project]]:
+    """Each output of the plan's parts: its measure, whether it is a ratio, and the part
+    that aggregates it (a drill-across's parts each their own)."""
+    found: dict[str, tuple[TimedAgg | TimelessAgg, bool, Project]] = {}
     for n in walk(plan):
         if not is_part(n):
             continue
@@ -370,15 +372,18 @@ def _figures_of(plan: Part) -> dict[str, tuple[TimedAgg | TimelessAgg, bool]]:
         for o in n.outputs:
             name = o.value.above if isinstance(o.value, Ratio) else o.value
             if name in measures:
-                found.setdefault(o.name, (measures[name], isinstance(o.value, Ratio)))
+                found.setdefault(o.name, (measures[name], isinstance(o.value, Ratio), n))
     return found
 
 
-def _one_day_each(plan: Part, grouped: Aggregate, day: str | None) -> bool:
-    keys = [k for k in grouped.grain if k.grain and k.column.name == day and not k.column.via]
+def _one_day_each(part: Project, day: str | None) -> bool:
+    """Whether each group of the part's figures is of one of the snapshot's days: broken
+    down by that day, day by day; else its rows read one day."""
+    assert isinstance(part.input, Aggregate)
+    keys = [k for k in part.input.grain if k.grain and k.column.name == day and not k.column.via]
     if keys:
         return keys[0].grain == "day"
-    days = {s.table.id: s.days for s in own_scans(plan)}
+    days = {s.table.id: s.days for s in own_scans(part)}
     return all(
         not isinstance(d, Within | Each) or (isinstance(d, Within) and d.start == d.end)
         for d in days.values()
@@ -386,41 +391,50 @@ def _one_day_each(plan: Part, grouped: Aggregate, day: str | None) -> bool:
 
 
 def check_i5(plan: Part) -> None:
+    """Each figure added up again is read on the part that aggregates it: its own groups
+    and its own rows (the refusal's reading, plan/derived._refuse_readding)."""
     figures = _figures_of(plan)
-    grouped = _aggregate(plan)
-    if grouped is None:
-        return
 
-    def readd(name: str, what: str, summed: list[GrainKey]) -> None:
+    def readd(
+        name: str, what: str, *, along: str | None = None, within: Collection[str] | None = None
+    ) -> None:
+        """The operation adds over the grain key `along` (a running total), or over every
+        key but those `within` (a share); a sum of two figures over none."""
         if name not in figures:
             return
-        m, ratio = figures[name]
+        m, ratio, part = figures[name]
         additivity = m.measure.additivity
         if ratio or additivity.kind == "non_additive":
             raise PlanBug("bug.additive", measure=m.measure.label, what=what)
         if additivity.kind != "semi_additive":
             return
         day = additivity.along
-        if m.measure.agg == "count_distinct" and not _one_day_each(plan, grouped, day):
-            raise PlanBug("bug.additive", measure=m.measure.label, what=what)
-        if any(k.grain and k.column.name == day and not k.column.via for k in summed):
+        assert isinstance(part.input, Aggregate)
+        sums = any(
+            (k.name == along or (within is not None and k.name not in within))
+            and k.grain
+            and k.column.name == day
+            and not k.column.via
+            for k in part.input.grain
+        )
+        one_day = _one_day_each(part, day)
+        if readds_snapshot_days(m.measure.agg, one_day_each=one_day, sums_its_day=sums):
             raise PlanBug("bug.additive", measure=m.measure.label, what=what)
 
-    keys = {k.name: k for k in grouped.grain}
     for n in walk(plan):
         if isinstance(n, Window):
-            axis = keys[spine_of(n).axis]
+            axis = spine_of(n).axis
             for f in n.figures:
                 if f.op == "running_total":
-                    readd(f.of, "running_total", [axis])
+                    readd(f.of, "running_total", along=axis)
         elif isinstance(n, Derive):
             for d in n.figures:
                 if d.op == "share":
-                    readd(d.of, "share", [k for name, k in keys.items() if name not in d.within])
+                    readd(d.of, "share", within=d.within)
                 elif d.op == "sum":
-                    readd(d.of, "sum", [])
+                    readd(d.of, "sum")
                     if d.other is not None:
-                        readd(d.other, "sum", [])
+                        readd(d.other, "sum")
 
 
 def check_i10(plan: Part, spec: BoundSpec) -> None:

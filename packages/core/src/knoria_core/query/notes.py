@@ -49,6 +49,9 @@ KO = {
         "여러 기간에 든 행도 한 번만 셉니다."
     ),
     "groups.elsewhere": "{label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다.",
+    "groups.other_identifier": (
+        "{label}: {other}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다."
+    ),
     "metric.caveat": "{metric}: {text}",
     "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",
     "metric.sense_missing": (
@@ -78,6 +81,16 @@ KO = {
         "{measure}: {per} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다."
     ),
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
+    # Which of a sticky value's two readings was counted (query/sticky.py).
+    "condition.entries": (
+        "{column}의 {value}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {value}이(가) "
+        "된 대상(전날은 {value}이(가) 아님)으로 셌습니다. 그날 {value}인 대상 전체를 보려면 "
+        "상태로 물어 주세요."
+    ),
+    "condition.holders": (
+        "{column}의 {value}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 {value}인 대상 "
+        "전체로 셌습니다. 그날 새로 {value}이(가) 된 대상만 보려면 사건으로 물어 주세요."
+    ),
     "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
     "rows.inherited_day": "{table}은(는) {day} 기준의 상태로 읽었습니다.",
@@ -190,6 +203,8 @@ KO = {
     "shift.year_ago": "1년 전은 {start}~{end}로 계산했습니다.",
     "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",
     "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
+    "compare.unknown": "{n}개 그룹은 {measures} 값이 없어 비교하지 않았습니다.",
+    "compare.none_kept": "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.",
     "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
     "over.population": "대상은 {measures}이(가) 있는 {by}만입니다.",
     "over.table_ignored": "{what}: 적힌 테이블 {table}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.",
@@ -201,6 +216,17 @@ KO = {
     "table.default_scope": (
         "질문이 {others} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {table} 기준으로 "
         "답했습니다(용어 '{term}')."
+    ),
+    # Two definitions of one figure (knowledge/definitions.py): the other one named, never
+    # its value (no second query).
+    "figure.other_definition": (
+        "{metric}({table})과(와) 같은 수치를 다르게 정의한 지표 {other}({other_table})도 "
+        "있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 "
+        "정해지지 않았습니다."
+    ),
+    "figure.project_definition": (
+        "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
+        "{metric}({table})으로 셌습니다."
     ),
     "filter.value_unnamed": (
         "{table}.{column}: 값 {values}은(는) 지식이 이름으로 확인하지 못한 코드입니다. 이름으로 "
@@ -358,3 +384,15 @@ def note(code: str, **params: Note | str | int | float) -> Note:
 
 def texts(notes: list[Note]) -> list[str]:
     return [n.text for n in notes]
+
+
+def compared_unknown(measures: list[str], count: object) -> list[Note]:
+    """What a compare of figures not known says, on both compilers: how many groups were
+    compared with nothing; with no group kept, no row carries the count, so it is said
+    without one (a count of no rows is not known)."""
+    if not measures:
+        return []
+    if count is None:
+        return [note("compare.none_kept")]
+    n = int(float(count or 0))
+    return [note("compare.unknown", n=n, measures=", ".join(measures))] if n else []

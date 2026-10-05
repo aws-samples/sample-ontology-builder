@@ -14,7 +14,8 @@ from knoria_core.analysis.link import (
     no_value,
 )
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
-from knoria_core.knowledge.labels import distinct_table_labels
+from knoria_core.knowledge.code_sets import code_sets
+from knoria_core.knowledge.labels import a_name, distinct_table_labels
 from knoria_core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
@@ -81,14 +82,41 @@ def _measured(column: ColumnProfile) -> frozenset[str]:
 
 
 def _table_label(meaning: TableInterpretation | None, name: str) -> str:
-    """The table's short name: the model's, else the name before a description's dash
-    ("매출 거래 — ..."), else the table's own name, never a description's sentence."""
+    """The table's short name: the model's when it is one (labels.a_name), else the name
+    before a description's dash ("매출 거래 — ..."), else the table's own name, never a
+    description's sentence."""
     if meaning is None:
         return ""
-    if meaning.label:
+    if a_name(meaning.label):
         return meaning.label
     head, dash, _ = meaning.description.partition(" — ")
-    return head if dash and head else name
+    return head if dash and a_name(head) else name
+
+
+def _described(label: str, description: str) -> str:
+    """The description, or a label that is no name written where the description was
+    left empty (a model that put the one in the other's place)."""
+    return description or ("" if a_name(label) else label)
+
+
+def label_notes(interpretations: dict[str, InterpretationResult]) -> list[str]:
+    """Each label the model gave that is no name (labels.a_name), coded, by where: the
+    analysis wrote its description, or its derived name, in its place (assemble)."""
+    notes = []
+    for table_id, result in sorted(interpretations.items()):
+        meaning = result.interpretation
+        if meaning is None:
+            continue
+        named = [("table", table_id, meaning.label)]
+        named += [("column", f"{table_id}.{c.column}", c.label) for c in meaning.columns]
+        named += [("metric", f"{table_id}.{_slug(m.name)}", m.label) for m in meaning.metrics]
+        named += [("concept", _slug(c.name) or "entity", c.label) for c in meaning.concepts]
+        notes += [
+            f"[label.not_a_name] {kind} {where}"
+            for kind, where, label in named
+            if label.strip() and not a_name(label)
+        ]
+    return notes
 
 
 def label_column(
@@ -257,8 +285,8 @@ def assemble(
                 ColumnKnowledge(
                     name=column.name,
                     type=column.type,
-                    label=known.label if known else "",
-                    description=known.description if known else "",
+                    label=known.label if known and a_name(known.label) else "",
+                    description=_described(known.label, known.description) if known else "",
                     source_description=column.description,
                     role=known.role if known else "other",
                     synonyms=known.synonyms if known else [],
@@ -278,7 +306,9 @@ def assemble(
                 database=source_table.database,
                 name=source_table.name,
                 label=_table_label(meaning, source_table.name),
-                description=meaning.description if meaning else source_table.description,
+                description=_described(meaning.label, meaning.description)
+                if meaning
+                else source_table.description,
                 role=meaning.role if meaning else "other",
                 grain=meaning.grain if meaning else "",
                 grain_columns=meaning.grain_columns if meaning else [],
@@ -289,6 +319,8 @@ def assemble(
                 else {},
                 rows=profile.partition_rows if profile else None,
                 partition_bytes=profile.partition_bytes if profile else None,
+                storage_format=profile.storage_format if profile else None,
+                column_bytes=profile.column_bytes if profile else {},
                 columns=columns,
                 names=_names(profile, keyed.get(table_id, {}), columns, meaning),
             )
@@ -297,7 +329,8 @@ def assemble(
             continue
         for concept in meaning.concepts:
             name = _slug(concept.name) or "entity"
-            merged = concepts.setdefault(name, Concept(name=name, label=concept.label))
+            label = concept.label if a_name(concept.label) else name
+            merged = concepts.setdefault(name, Concept(name=name, label=label))
             merged.synonyms = sorted(set(merged.synonyms) | set(concept.synonyms))
             merged.identifiers = sorted(
                 set(merged.identifiers) | {f"{table_id}.{c}" for c in concept.identifier_columns}
@@ -312,8 +345,8 @@ def assemble(
                 MetricKnowledge(
                     id=f"{table_id}.{_slug(metric.name)}",
                     name=_slug(metric.name),
-                    label=metric.label,
-                    description=metric.description,
+                    label=metric.label if a_name(metric.label) else _slug(metric.name),
+                    description=_described(metric.label, metric.description),
                     synonyms=metric.synonyms,
                     table=table_id,
                     aggregation=metric.aggregation,
@@ -363,6 +396,14 @@ def assemble(
             for a in shared_axes or []
         ],
         code_domains=list(code_domains.values()),
+        # The sets of codes the dictionaries list, on the columns holding their codes.
+        code_sets=code_sets(
+            list(code_domains.values()),
+            profiles,
+            dictionary_rows,
+            catalog.captured_at.date(),
+            code_of,
+        ),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
         metrics=metrics,
     )

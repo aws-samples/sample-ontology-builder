@@ -37,9 +37,34 @@ from test_plan_check import MADE_BY, plan_refusals
 from test_plan_resolve import SHOP
 from test_plan_routed import PER_DAY
 from test_query_semantics import column, join, snapshot, table
+from test_row_identity import SALES, _known_with_identity, knowing
 from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
-BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1")
+BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1", "REVIEW")
+
+
+def _met_on_who() -> tuple[KnowledgeSnapshot, QuerySpec]:
+    """Sales and returns by an account reference its table knows another identifier for
+    (test_row_identity): figures of two tables met on it would meet two persons."""
+    from knoria_core.knowledge.model import SharedAxis
+
+    returns = SALES.model_copy(update={"id": "dw.returns", "name": "returns"})
+    axis = SharedAxis(
+        id="a", table="dw.sales", column="account_ref", other_table="dw.returns",
+        other_column="account_ref", shared=2, overlap=1.0,
+    )  # fmt: skip
+    sales = _known_with_identity().table("dw.sales")
+    known = knowing(sales, returns).model_copy(update={"shared_axes": [axis]})
+    spec = _asked(
+        measures=[
+            Measure(table="dw.sales", aggregation="count", label="paid"),
+            Measure(table="dw.returns", aggregation="count", label="returned"),
+        ],
+        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
+    )
+    return known, spec
+
+
 TODAY = date(2026, 7, 30)
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 ORDERS = "dw.orders"
@@ -166,6 +191,7 @@ PHASE1_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
         ),
     ),
     "measure.ratio_metrics": (SHOP, _asked(measures=[_amount(divide_by="dw.orders.ordered")])),
+    "meet.row_identity": _met_on_who(),
     "over.fields_unsupported": (
         SHOP,
         _asked(
@@ -298,6 +324,16 @@ def test_the_codes_both_compilers_raise_are_listed_by_name_and_held_by_a_block()
     assert not refusals.SHARED & set(refusals.PHASE1)  # phase 1's own are its alone
 
 
+def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
+    """The gate (answer.refused_by_doubt) refuses as review.<difference>, nothing else."""
+    from knoria_core.query.review import REFUSED_KINDS
+
+    assert set(refusals.REVIEW) == {f"review.{kind}" for kind in REFUSED_KINDS}
+    assert not refusals.SHARED & set(refusals.REVIEW)
+    for words in refusals.REVIEW.values():
+        assert "{problem}" in words
+
+
 def _phase1_code(knowledge: KnowledgeSnapshot, spec: QuerySpec) -> str:
     with pytest.raises(CompileError) as refused:
         compile_spec(knowledge, spec)
@@ -395,7 +431,7 @@ def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
     _, ratio = PHASE1_MADE["measure.ratio_metrics"]
     later = LaterPath(
         "direct",
-        lambda q, s: PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]]),
+        lambda q, s, p: PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]]),
     )
     found = _answered(ratio, later=[later])
     assert found.status == "answered" and found.refusal is None

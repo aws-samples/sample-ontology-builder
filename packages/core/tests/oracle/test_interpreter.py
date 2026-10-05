@@ -158,6 +158,53 @@ def test_the_top_days_are_the_highest_shown_in_time_order():
     assert [r[1] for r in values(S.SHOP, second, S.DAYS)] == [100.0]
 
 
+def _people(*dates):
+    """People of a signup date (time), a joined date written as text (time) when asked,
+    and a last-seen timestamp of no time role."""
+    columns = [
+        S.column("person_id", "string", "identifier"),
+        S.column("signup_on", "date", "time"),
+        *([S.column("joined_txt", "string", "time")] if "joined_txt" in dates else []),
+        S.column("seen_at", "timestamp", "attribute"),
+    ]
+    rows = [
+        ("a", date(2026, 7, 2), datetime(2026, 8, 5, 10))
+        if "joined_txt" not in dates
+        else ("a", date(2026, 7, 2), "2026-07-03", datetime(2026, 8, 5, 10))
+    ]
+    knowledge = S.snapshot([S.table("dw.people", columns, role="dimension")])
+    return knowledge, {"dw.people": rows}
+
+
+PEOPLE = Measure(table="dw.people", aggregation="count", label="사람")
+SUMMER = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+
+
+def test_a_date_of_no_time_role_is_no_candidate_for_a_period_with_no_column():
+    """§2.1: the table's one date is of the time role. A timestamp of another role (a
+    last-seen time) is not a second candidate, and two of the time role are ambiguous."""
+    knowledge, rows = _people()
+    assert values(knowledge, q(measures=[PEOPLE], period=SUMMER), rows) == [(1,)]
+    knowledge, rows = _people("joined_txt")
+    with pytest.raises(Undefined, match=r"time\.ambiguous") as ambiguous:
+        interpret(knowledge, q(measures=[PEOPLE], period=SUMMER), rows)
+    assert "seen_at" not in str(ambiguous.value)
+
+
+def test_a_period_is_on_the_table_s_own_time_bucket_whatever_its_column_s_role():
+    """§2.1 "같은 테이블의 시간 차원": broken down by the month of a timestamp of no time
+    role, the period is on that timestamp, and the breakdown by it is along the figures'
+    own time (2026-10-04, seed 7001 of the base world)."""
+    knowledge, rows = _people("joined_txt")
+    by_seen = Dimension(table="dw.people", column="seen_at", label="월", time_grain="month")
+    spec = q(measures=[PEOPLE], dimensions=[by_seen], period=SUMMER)
+    # The figures' own time: every bucket of the period is a row, July's of none (§2.3).
+    assert values(knowledge, spec, rows) == [(date(2026, 7, 1), 0)]
+    august = SUMMER.model_copy(update={"start": date(2026, 8, 1), "end": date(2026, 8, 31)})
+    spec = spec.model_copy(update={"period": august})
+    assert values(knowledge, spec, rows) == [(date(2026, 8, 1), 1)]
+
+
 def test_two_figures_of_one_table_each_by_its_own_date():
     spec = q(
         measures=[
@@ -1006,3 +1053,47 @@ def test_a_window_of_each_row_against_itself_is_undefined():
         )
         with pytest.raises(Undefined, match="window"):
             interpret(S.PAYING, spec, S.PAY_ROWS)
+
+
+def test_a_compare_reads_a_covered_empty_count_as_zero_and_an_unknown_value_as_nothing():
+    """Ruled 2026-10-03 (D6): an additive figure of a group with no rows, where coverage is
+    known, is 0 for certain, compared as 0 (its row kept, required); a figure whose value is
+    unknown (a sum of values all NULL) satisfies no compare, so its row is never kept."""
+    from knoria_core.query.spec import MeasureCompare
+
+    clubs = S.table(
+        "x.clubs",
+        [S.column("club_id", "string", "identifier"), S.column("stored", "bigint", "measure")],
+        role="dimension",
+        grain_columns=["club_id"],
+        key_columns=["club_id"],
+        key_verified=True,
+    )
+    members = S.table(
+        "x.members",
+        [
+            S.column("member_id", "string", "identifier"),
+            S.column("club_id", "string", "identifier"),
+        ],
+        grain_columns=["member_id"],
+        key_columns=["member_id"],
+        key_verified=True,
+    )
+    known = S.snapshot([clubs, members], [S.join("x.members", "x.clubs", ("club_id", "club_id"))])
+    rows = {
+        "x.clubs": [("c1", 2), ("c2", None), ("c3", 3)],
+        "x.members": [("m1", "c1"), ("m2", "c1"), ("m3", "c2")],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="x.clubs", column="stored", aggregation="sum", label="저장"),
+            Measure(
+                table="x.members", column="member_id", aggregation="count_distinct", label="셈"
+            ),
+        ],
+        dimensions=[Dimension(table="x.clubs", column="club_id", label="클럽")],
+        compare=[MeasureCompare(measure=0, op="!=", other=1)],
+    )
+    answer = interpret(known, spec, rows)
+    assert [(r.values, r.required) for r in answer.rows] == [(("c3", 3, 0), True)]

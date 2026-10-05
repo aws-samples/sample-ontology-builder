@@ -5,6 +5,7 @@ description = "Knoria knowledge model, source analysis and query compilation"
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.43.100",
+    "cramjam>=2.13.0",
     "openpyxl>=3.1.5",
     "pypdf>=6.19.0",
     "pypdfium2>=5.13.0",
@@ -32,14 +33,20 @@ only_mutate = ["src/knoria_core/query/plan/*"]
 # is a developer's diagnostic; which invariant refuses is its PlanBug code, the tests'.
 do_not_mutate_patterns = ['^\s*_refuse\(\w+, "[^"]*"\)\s*$']
 # The plan's own tests (every tests/test_plan_*.py but test_plan_types, which runs mypy),
-# and the phase 1 semantic cases the adapter answers through them. The oracle's surveys
-# are not a mutant's (KNORIA_ORACLE=1).
+# the phase 1 semantic cases the adapter answers through them, and the notes and refusals
+# compile_plan reads off the question (alike tables, a code's unchecked values), and who
+# each row is (row identity: the plan's breakdown, ties and ranks by it). The oracle's
+# surveys are not a mutant's (KNORIA_ORACLE=1).
 pytest_add_cli_args_test_selection = [
+    "tests/test_alike_tables.py",
+    "tests/test_code_values.py",
     "tests/test_plan_adapter.py",
     "tests/test_plan_cardinality.py",
     "tests/test_plan_check.py",
+    "tests/test_plan_code_set.py",
     "tests/test_plan_compile.py",
     "tests/test_plan_derived.py",
+    "tests/test_plan_entered.py",
     "tests/test_plan_lag.py",
     "tests/test_plan_nodes.py",
     "tests/test_plan_numbers.py",
@@ -54,4 +61,5 @@ pytest_add_cli_args_test_selection = [
     "tests/test_plan_sense.py",
     "tests/test_plan_shadow.py",
     "tests/test_plan_shapes.py",
+    "tests/test_row_identity.py",
 ]

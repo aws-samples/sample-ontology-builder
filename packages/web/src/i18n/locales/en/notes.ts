@@ -40,6 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
+    other_identifier:
+      '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
     lookback_only:
       '{{names}}: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
     lookback_only_more:
@@ -73,6 +75,12 @@ export default {
     gap_no_subject:
       '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
+  },
+  condition: {
+    entries:
+      '{{value}} in {{column}} is a state that lasts once entered, so this counts those who entered {{value}} that day (not {{value}} the day before). To see everyone holding {{value}} that day, ask for the state.',
+    holders:
+      '{{value}} in {{column}} is a state that lasts once entered, so this counts everyone holding {{value}} that day. To see only those who entered it that day, ask for the event.',
   },
   rows: {
     excluded: 'Rows where {{column}} = {{value}} are left out of every figure.',
@@ -152,7 +160,11 @@ export default {
     year_ago: 'A year before is {{start}}–{{end}}.',
   },
   top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
-  compare: { kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.' },
+  compare: {
+    kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.',
+    unknown: '{{n}} groups have no value of {{measures}} and were not compared.',
+    none_kept: 'No group meets the condition. Groups with no value were not compared.',
+  },
   over: {
     twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
     population: 'Subjects: only the {{by}} with {{measures}}.',
@@ -170,6 +182,12 @@ export default {
       'Other tables share its name or its structure: {{others}}. This answer is from {{table}}.',
     default_scope:
       "The question did not say which of {{others}} it meant, so this answer is from {{table}}, set as the default (term '{{term}}').",
+  },
+  figure: {
+    other_definition:
+      '{{metric}} ({{table}}) has another definition of the same figure: {{other}} ({{other_table}}). Their values differed on the days measured, and which one this project means is not decided yet.',
+    project_definition:
+      "This project's definition is {{project}} ({{project_table}}). This answer counted the other one, {{metric}} ({{table}}).",
   },
   filter: {
     value_unnamed:

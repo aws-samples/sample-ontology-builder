@@ -55,6 +55,7 @@ function ProposalCard({
   onOpen,
   accept,
   reject,
+  rejectTone = 'reject',
   children,
 }: {
   proposal: Proposal;
@@ -63,6 +64,8 @@ function ProposalCard({
   onOpen: () => void;
   accept: string;
   reject: string;
+  /** Two answers alike (either side of a pair): the second is no rejection. */
+  rejectTone?: 'accept' | 'reject';
   children?: ReactNode;
 }) {
   const draft = useDraft();
@@ -88,7 +91,7 @@ function ProposalCard({
         <DraftButton change={choices.accept} tone="accept">
           {accept}
         </DraftButton>
-        <DraftButton change={choices.reject} tone="reject">
+        <DraftButton change={choices.reject} tone={rejectTone}>
           {reject}
         </DraftButton>
       </div>
@@ -222,7 +225,87 @@ function Card({
         </ProposalCard>
       );
     }
+    case 'definition_pair':
+      return <DefinitionPairCard proposal={proposal} onFocus={onFocus} />;
   }
+}
+
+/** Days shown of a pair's measurement: the newest, those that differ first. */
+const DAYS_SHOWN = 5;
+
+/**
+ * Two definitions of one figure, measured apart: each side, the days they were measured on
+ * (the newest that differ), and the choice of which is the project's. What it says of the
+ * sizes is the smaller count, never a subset (containment is not measured).
+ */
+function DefinitionPairCard({
+  proposal,
+  onFocus,
+}: {
+  proposal: Extract<Proposal, { kind: 'definition_pair' }>;
+  onFocus: Go;
+}) {
+  const { t } = useTranslation('knowledge');
+  const { pair, metrics, tables } = proposal;
+  const where = tables.map((table, i) => (table ? tableTitle(table) : metrics[i].table));
+  const apart = pair.days.filter((d) => d.values[0] !== d.values[1]);
+  const shown = [...apart, ...pair.days.filter((d) => d.values[0] === d.values[1])]
+    .slice(0, DAYS_SHOWN)
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const smaller = metrics.find((m) => m.id === pair.smaller);
+  const value = (v: number | null) => (v === null ? '–' : fullKo(v));
+  const [first, second] = metrics;
+  return (
+    <ProposalCard
+      proposal={proposal}
+      kind={t('lists.definitionPair')}
+      title={<strong>{first.label}</strong>}
+      onOpen={() => onFocus({ kind: 'table', id: first.table, tab: 'metrics', item: first.id })}
+      accept={t('lists.definitionPick', { metric: first.label, table: where[0] })}
+      reject={t('lists.definitionPick', { metric: second.label, table: where[1] })}
+      rejectTone="accept"
+    >
+      <p className="inspector-note definition-why">
+        {t('lists.definitionWhy', { days: pair.days.length, apart: apart.length })}
+      </p>
+      <div className="definition-sides">
+        {metrics.map((m, i) => (
+          <div key={m.id} className="definition-side">
+            <strong>{m.label}</strong>
+            <small>
+              {where[i]}
+              {m.description ? ` · ${m.description}` : ''}
+            </small>
+          </div>
+        ))}
+      </div>
+      <table className="definition-days">
+        <thead>
+          <tr>
+            <th>{t('lists.definitionDay')}</th>
+            <th>{first.label}</th>
+            <th>{second.label}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((d) => (
+            <tr key={d.day}>
+              <td>{d.day}</td>
+              {d.values.map((v, i) => (
+                <td key={i} className={d.values[0] !== d.values[1] ? 'apart' : undefined}>
+                  {value(v)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="inspector-note definition-why">
+        {t('lists.definitionSummary', { days: pair.days.length, apart: apart.length })}
+        {smaller ? ` · ${t('lists.definitionSmaller', { metric: smaller.label })}` : ''}
+      </p>
+    </ProposalCard>
+  );
 }
 
 /** What the latest analysis saw differently from the knowledge in use. */

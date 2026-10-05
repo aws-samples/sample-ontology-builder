@@ -40,20 +40,21 @@ def _previous_month(day: date) -> date:
     return (day.replace(day=1) - timedelta(days=1)).replace(day=1)
 
 
-_NEEDS = {"last_n_days": ("n",), "last_n_months": ("n",), "named": ("month",)}
+# The one field a kind needs, and the fields it takes (no kind takes all three).
+_NEEDS = {"last_n_days": "n", "last_n_months": "n", "named": "month"}
 _TAKES = {"last_n_days": {"n"}, "last_n_months": {"n"}, "named": {"month", "day"}}
 
 
 def _fields_as_asked(period: RelativePeriod) -> None:
-    needs = _NEEDS.get(period.relative, ())
+    needs = _NEEDS.get(period.relative)
     takes = _TAKES.get(period.relative, set())
     given = {f for f in ("n", "month", "day") if getattr(period, f) is not None}
-    if any(getattr(period, f) is None for f in needs) or given - takes:
+    if (needs is not None and getattr(period, needs) is None) or given - takes:
         raise ResolveError(
             "period.relative_fields",
             relative=period.relative,
-            needs=", ".join(needs) or "없음",
-            extra=", ".join(sorted({"n", "month", "day"} - takes)) or "없음",
+            needs=needs or "없음",
+            extra=", ".join(sorted({"n", "month", "day"} - takes)),
         )
 
 

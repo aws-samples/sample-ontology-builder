@@ -76,12 +76,64 @@ def _words_of(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
     return {w for w in [*name_words(table.name), *name_words(table.label)] if len(w) > 2}
 
 
-def _picked(snapshot: KnowledgeSnapshot, ids: list[str], words: str, termed: set[str]) -> list[str]:
+def named_values(
+    snapshot: KnowledgeSnapshot, words: str, spec: QuerySpec | None = None
+) -> set[tuple[str, str, str]]:
+    """(table, column, value) the question names a value by: the refers of the project's
+    terms it says or its spec used, and its spec's conditions of one value or a list."""
+    used = set(spec.used_terms) if spec else set()
+    refs = {
+        (ref.table, ref.column, value)
+        for term in snapshot.terms
+        if term.term in used
+        or any(w.strip() and w.lower() in words for w in [term.term, *term.synonyms])
+        for ref in term.refers
+        if ref.table and ref.column
+        for value in ref.values
+    }
+
+    def conditions(found: Any) -> None:
+        if isinstance(found, dict):
+            if {"table", "column", "op", "value"} <= found.keys() and found["op"] in ("=", "in"):
+                values = found["value"] if isinstance(found["value"], list) else [found["value"]]
+                refs.update((found["table"], found["column"], str(v)) for v in values)
+            for value in found.values():
+                conditions(value)
+        elif isinstance(found, list):
+            for value in found:
+                conditions(value)
+
+    if spec is not None:
+        conditions(json.loads(spec.model_dump_json()))
+    return refs
+
+
+def _scoped(
+    snapshot: KnowledgeSnapshot, ids: list[str], refs: set[tuple[str, str, str]]
+) -> set[str]:
+    """The members whose measured scope value (knowledge/discriminator.py) the question
+    names: a term's or a condition's table, column and value."""
+    return {
+        i
+        for i in ids
+        for v in snapshot.table(i).scope_values
+        if (v.table, v.column, v.value) in refs
+    }
+
+
+def _picked(
+    snapshot: KnowledgeSnapshot,
+    ids: list[str],
+    words: str,
+    termed: set[str],
+    scoped: set[str] | None = None,
+) -> list[str]:
     """The members of a family the question picks: the one a term it used refers to, or
     its words name (the table's name, or a word of its name or label the others lack);
     else the several a word of theirs fewer than all members have (a game two of them
     belong to); else none. A term picks only through what it refers to, never through
-    the words of its meaning."""
+    the words of its meaning; a code value a term or a condition names picks the member
+    measured to hold it (`scoped`), after those."""
     one = [
         i
         for i in ids
@@ -91,6 +143,11 @@ def _picked(snapshot: KnowledgeSnapshot, ids: list[str], words: str, termed: set
     ]
     if len(one) == 1:
         return one
+    # Failing a person's term and the question's words, a value it names that a member
+    # was measured to hold (its scope value), one member's alone.
+    measured = sorted((scoped or set()) & set(ids))
+    if not one and len(measured) == 1:
+        return measured
     common = set.intersection(*(_words_of(snapshot, i) for i in ids))
     some = [i for i in ids if any(w in words for w in _words_of(snapshot, i) - common)]
     return some if 0 < len(some) < len(ids) else []
@@ -209,6 +266,7 @@ def family_choice(
         return spec, None
     words = (question or "").lower()
     termed = _termed(snapshot, spec)
+    refs = named_values(snapshot, words, spec)
     defaults = _defaults(snapshot)
     shown = note_names(snapshot)
     for table_id in _read(snapshot, spec):
@@ -219,7 +277,7 @@ def family_choice(
         read = _read(snapshot, spec)
         if sum(i in read for i in ids) > 1:
             continue  # several members on purpose: a figure per member, as asked
-        picked = _picked(snapshot, ids, words, termed)
+        picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs))
         if picked == [table_id]:
             continue
         target = picked[0] if len(picked) == 1 else None
@@ -260,6 +318,7 @@ def family_gate(
         for ref in term.refers
         if ref.table
     }
+    refs = named_values(snapshot, words)
     defaults = _defaults(snapshot)
     shown = note_names(snapshot)
     said: Note | None = None
@@ -270,7 +329,7 @@ def family_gate(
         ids = [t.id for t in family]
         if sum(i in tables for i in ids) > 1:
             continue  # several members on purpose
-        picked = _picked(snapshot, ids, words, termed)
+        picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs))
         if picked == [table_id]:
             continue
         others = [i for i in ids if i != table_id]

@@ -88,6 +88,14 @@ def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
     return None
 
 
+def _reads_entries(spec: QuerySpec, measure: Measure) -> bool:
+    """Whether the measure counts a sticky value's entries: its own conditions or the
+    question's say so, or its reading of its metric."""
+    return measure.reading == "entries" or any(
+        c.reading == "entries" for c in [*measure.filters, *spec.filters]
+    )
+
+
 def _over_a_period(
     snapshot: KnowledgeSnapshot,
     valid: dict[str, MetricKnowledge],
@@ -155,6 +163,10 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         chosen = valid.get(measure.metric or "")
         if chosen is None:
             own = _own_sense(snapshot, measure.table) if not measure.metric else None
+            if own == "day_state" and _reads_entries(spec, measure):
+                # Its entries are the events of each day (query/sticky.py): over a
+                # period, what happened then.
+                own = "period"
             if own is not None and spec.time_sense == own:
                 read.append(index)
             elif own is not None and spec.time_sense != "unstated":
