@@ -12,9 +12,9 @@ from knoria_core.knowledge.dynamics import (
     dynamics_query,
     kind_of,
     read_dynamics,
-    wilson,
 )
 from knoria_core.knowledge.semantics import PAIRS, measure_semantics
+from knoria_core.stats import wilson
 
 NEWEST = date(2026, 7, 29)
 DAYS = [(NEWEST - timedelta(days=n)).isoformat() for n in range(PAIRS + 1)][::-1]
