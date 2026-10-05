@@ -1,0 +1,80 @@
+"""A warehouse copied once into our account (sources/warehouse_copy.py): each object read
+in parts with the customer's session and written as a multipart upload with ours, its
+source ETag kept; done once (a copy of the same size and ETag is skipped); a copy whose
+source changed under it leaves nothing; the engine's markers are not copied."""
+
+import sys
+from pathlib import Path
+
+import boto3
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import test_partition_bytes
+from test_partition_bytes import BUCKET
+
+from knoria_core.sources import warehouse_copy
+from knoria_core.sources.warehouse_copy import (
+    clients,
+    copy_key,
+    copy_location,
+    copy_object,
+    listed,
+)
+
+aws = test_partition_bytes.aws  # mocked S3 (the source lake, and our copies bucket)
+COPIES = "copies"
+
+
+@pytest.fixture
+def buckets(aws):
+    s3 = boto3.client("s3")
+    s3.create_bucket(
+        Bucket=COPIES, CreateBucketConfiguration={"LocationConstraint": aws.region_name}
+    )
+    return s3
+
+
+def _put(s3, key, body):
+    s3.put_object(Bucket=BUCKET, Key=key, Body=body)
+
+
+def test_a_table_s_objects_are_listed_as_the_engine_reads_them_and_copied_under_the_import(
+    aws, buckets
+):
+    _put(buckets, "events/part_day=2026-09-01/0.orc", b"a" * 100)
+    _put(buckets, "events/part_day=2026-09-01/_SUCCESS", b"")
+    [obj] = listed(buckets, f"s3://{BUCKET}/events/part_day=2026-09-01")
+    customer_s3, our_s3 = clients(aws)
+    assert copy_object(customer_s3, our_s3, obj, COPIES, "imp1").outcome == "copied"
+    key = copy_key("imp1", BUCKET, obj.key)
+    got = buckets.get_object(Bucket=COPIES, Key=key)
+    assert got["Body"].read() == b"a" * 100 and got["Metadata"]["source-etag"] == obj.etag
+    assert copy_location(COPIES, "imp1", f"s3://{BUCKET}/events/") == (
+        f"s3://{COPIES}/imp1/{BUCKET}/events/"
+    )
+    # Run again: the copy holds it already, nothing is read or written.
+    assert copy_object(customer_s3, our_s3, obj, COPIES, "imp1").outcome == "done"
+
+
+def test_a_large_object_is_copied_in_parts_to_the_byte(aws, buckets, monkeypatch):
+    monkeypatch.setattr(warehouse_copy, "PART", 5 * 1024 * 1024)
+    body = bytes(range(256)) * (11 * 1024 * 1024 // 256 + 3)  # three parts, the last short
+    _put(buckets, "big/0.orc", body)
+    [obj] = listed(buckets, f"s3://{BUCKET}/big/")
+    customer_s3, our_s3 = clients(aws)
+    assert copy_object(customer_s3, our_s3, obj, COPIES, "imp1").outcome == "copied"
+    copied = buckets.get_object(Bucket=COPIES, Key=copy_key("imp1", BUCKET, obj.key))
+    assert copied["Body"].read() == body
+
+
+def test_a_source_changed_under_the_copy_leaves_nothing_said(aws, buckets):
+    _put(buckets, "moving/0.orc", b"old")
+    [obj] = listed(buckets, f"s3://{BUCKET}/moving/")
+    _put(buckets, "moving/0.orc", b"new and longer")  # its ETag no longer the listed one
+    customer_s3, our_s3 = clients(aws)
+    done = copy_object(customer_s3, our_s3, obj, COPIES, "imp1")
+    assert done.outcome == "failed" and done.reason
+    listing = buckets.list_objects_v2(Bucket=COPIES).get("Contents", [])
+    assert listing == []
+    assert buckets.list_multipart_uploads(Bucket=COPIES).get("Uploads", []) == []

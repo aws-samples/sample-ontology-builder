@@ -94,6 +94,7 @@ from knoria_core.sources.athena_glue import AthenaGlueConfig
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "_scope_probe": ("worker",),
+    "_copy_manifest": ("worker",),
 }
 
 
@@ -604,6 +605,61 @@ def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
     return {"tables": [t.model_dump(mode="json") for t in tables]}
 
 
+def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): every object a source's tables hold, as
+    the engine reads them, listed with the customer's session and written as the import's
+    manifest in our copies bucket (one JSON object a line). Counts said; no object read."""
+    import json
+
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import clients, listed
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    customer_s3, _ = clients(session)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    lines, objects, size = [], 0, 0
+    for table in catalog.tables:
+        parts = glue_partitions(session, table) if table.partition_keys else []
+        locations = [p.get("StorageDescriptor", {}).get("Location", "") for p in parts]
+        for location in locations or [table.location]:
+            for o in listed(customer_s3, location):
+                lines.append(json.dumps({"table": table.qualified_name, **o.model_dump()}))
+                objects, size = objects + 1, size + o.size
+    key = f"{event['import_id']}/manifest.jsonl"
+    boto3.client("s3").put_object(
+        Bucket=get_settings().copies_bucket, Key=key, Body="\n".join(lines).encode()
+    )
+    return {"manifest": key, "objects": objects, "bytes": size}
+
+
+def _copy_objects(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): a batch of the manifest's objects copied
+    (warehouse_copy.copy_object): read with the customer's session, written with ours."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from knoria_api.source_access import session_for
+    from knoria_core.sources.warehouse_copy import SourceObject, clients, copy_object
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None:
+        return {"failed": f"소스 {event['source_id']}가 없습니다."}
+    customer_s3, our_s3 = clients(session_for(source))
+    bucket, import_id = get_settings().copies_bucket, event["import_id"]
+    objects = [SourceObject.model_validate(o) for o in event["objects"]]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = list(
+            pool.map(lambda o: copy_object(customer_s3, our_s3, o, bucket, import_id), objects)
+        )
+    return {"objects": [d.model_dump() for d in done]}
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied). The API
     guarded it over its person's scope; here it must still read only that source's
@@ -669,6 +725,8 @@ ACTIONS = {
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
     "source_inventory": lambda: _source_inventory,
+    "copy_manifest": lambda: _copy_manifest,
+    "copy_objects": lambda: _copy_objects,
     "scope_probe": lambda: _scope_probe,
 }
 
