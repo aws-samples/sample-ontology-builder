@@ -42,6 +42,9 @@ class Authored:
     trimmed: tuple[str, ...] = ()
     # Written over the question's tables alone (linking.py).
     linked: bool = False
+    # A spec written before, given again (ReplayEngine): its days were read when it was
+    # written, and are not asked of it again.
+    replayed: bool = False
 
 
 class SpecEngine(Protocol):
@@ -88,7 +91,7 @@ class ReplayEngine:
     name: str = "replay"
 
     def author(self, request: SpecRequest) -> Authored:
-        return Authored(self.spec, {})
+        return Authored(self.spec, {}, replayed=True)
 
 
 # name -> engine, made with the model the deployment uses.

@@ -1173,6 +1173,15 @@ def plan_refusals() -> set[str]:
             )
         ),
         _refusal(
+            PlanSpec(
+                answerable=True,
+                measures=[amount()],
+                period=RelativePeriod(
+                    relative="named_range", month=4, day=31, to_month=5, to_day=2, column=ORDERED_ON
+                ),
+            )
+        ),
+        _refusal(
             spec(
                 measures=[Measure(table="dw.logs", aggregation="count", label="x")],
                 dimensions=[Dimension(table="dw.guilds", column="guild_id", label="x")],

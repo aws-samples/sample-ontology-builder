@@ -48,7 +48,7 @@ from knoria_core.query.plan.shadow import (
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.refusals import KO
-from knoria_core.query.relative_days import resolved, stated_for_relative
+from knoria_core.query.relative_days import days_not_stated, resolved
 from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from knoria_core.query.scan_estimate import QUESTION_SCAN_BUDGET_BYTES, Estimate, estimate, fits
 from knoria_core.query.settle import SenseReading, by_sense, settle
@@ -382,9 +382,18 @@ def _by_spec(
             failed, why = (None, error.raw), "unreadable"
             continue
         spec = authored.spec
-        if not attempt and stated_for_relative(question, spec):
-            # The question says a relative period; its days are code's to find, never
-            # the model's (relative_days): read once more, naming its kind.
+        if not authored.replayed and days_not_stated(question, spec):
+            # Days the question does not state (a relative phrase, a date without its
+            # year, no quote of its words): code's to find, never the model's
+            # (relative_days). Read once more, naming its kind; read so twice, not answered
+            # here: the days would be the model's.
+            if attempt:
+                if doubted:
+                    return doubted
+                said = note("period.unstated")
+                return result.model_copy(update={"message": said.text}), _fell(
+                    "period.unstated", said.text
+                )
             failed, why = (spec, _RELATIVE_DAYS), "relative_days"
             continue
         try:
@@ -459,9 +468,12 @@ def _by_spec(
         result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
             dialect="trino", pretty=True
         )
+        # The cover of a period by name is the compiler's where it says one (its newest
+        # day is of the tables it reads), else the one resolved said (relative_days).
+        covers = {n.code for n in compiled.notes} & _COVERS
         result.notes = [
             *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
-            *period_said,
+            *(n for n in period_said if not (covers and n.code in _COVERS)),
             *reading.notes,
             *compiled.notes,
         ]
@@ -730,9 +742,12 @@ _CONSTANT = (
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
 )
+_COVERS = frozenset({"period.covered_until", "period.no_data"})
 _RELATIVE_DAYS = (
-    "질문이 상대로 말한 기간(어제, 지난주, 최근 N일·N주·N개월, 올해 같은)의 날짜를 period에 직접 "
-    "적었습니다. 날짜는 쓰지 말고 period_relative에 그 종류만 적으세요(period는 null)."
+    "질문이 연도와 함께 날짜로 말하지 않은 기간의 날짜를 period에 적었습니다. period에는 질문이 "
+    "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "
+    "지난주, 최근 N일·N주·N개월, 올해)이나 연도 없는 날짜(7월, 7월 3일)는 날짜를 쓰지 말고 "
+    "period_relative에 그 종류만 적으세요(period는 null)."
 )
 _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "

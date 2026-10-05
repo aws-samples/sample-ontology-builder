@@ -118,6 +118,8 @@ export default {
     range: '{{start}}~{{end}} 기준입니다.',
     relative: '{{asked}}({{start}}~{{end}}) 기준입니다.',
     covered_until: '데이터가 {{newest}}까지만 있어 {{start}}~{{newest}}의 값입니다.',
+    unstated:
+      '질문의 기간을 질문이 말한 날짜로 읽지 못했습니다. 연도를 넣은 날짜(2026년 7월)나 지난달·최근 7일처럼 다시 물어 주세요.',
     read_back:
       '{{measures}}: 질문 기간 앞의 {{start}}~{{end}}도 읽어 계산했습니다. 보이는 행은 질문 기간의 것뿐입니다.',
     snapshot_last:
@@ -215,6 +217,7 @@ export default {
     last_n_months: '최근 {{n}}개월',
     named_month: '{{month}}월',
     named_day: '{{month}}월 {{day}}일',
+    named_range: '{{month}}월 {{day}}일~{{to_month}}월 {{to_day}}일',
   },
   scan: {
     all_partitions:
@@ -241,7 +244,7 @@ export default {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
     retried_unreadable: '첫 해석이 형식에 맞지 않아 다시 해석했습니다.',
     retried_relative_days:
-      '첫 해석이 상대로 말한 기간의 날짜를 직접 적어, 그 종류로 다시 해석했습니다.',
+      '첫 해석이 질문이 날짜로 말하지 않은 기간의 날짜를 직접 적어, 다시 해석했습니다.',
     retried_compile: '첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.',
     retried_run: '첫 쿼리가 실행되지 않아 다시 해석했습니다.',
     retried_picked_none: '첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.',

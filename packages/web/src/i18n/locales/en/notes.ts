@@ -110,6 +110,8 @@ export default {
     range: 'Counted over {{start}}–{{end}}.',
     relative: 'Counted over {{asked}} ({{start}}–{{end}}).',
     covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',
+    unstated:
+      'The period could not be read as days the question states. Ask again with the year (July 2026) or as last month, the last 7 days.',
     read_back:
       '{{measures}}: {{start}}–{{end}}, before the period asked, was read to compute it. Only the period asked is shown.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
@@ -208,6 +210,7 @@ export default {
     last_n_months: 'the last {{n}} months',
     named_month: 'month {{month}}',
     named_day: '{{month}}/{{day}}',
+    named_range: '{{month}}/{{day}}–{{to_month}}/{{to_day}}',
   },
   scan: {
     all_partitions:
@@ -234,8 +237,7 @@ export default {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:
       'The first reading was not in the expected form, so the question was read again.',
-    retried_relative_days:
-      'The first reading wrote the days of a period said relative to now; read again naming its kind.',
+    retried_relative_days: 'The first reading wrote days the question does not state; read again.',
     retried_compile:
       'The first reading could not be made into a query, so the question was read again.',
     retried_run: 'The first query did not run, so the question was read again.',
