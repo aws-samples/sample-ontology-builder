@@ -142,7 +142,7 @@ def compile_plan(
         unnamed = unchecked_values(snapshot, spec, question)
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
-    if getattr(spec, "period_relative", None) is not None:
+    if spec.period_relative is not None:
         # Its days are found once, on the answer path (relative_days.resolved).
         raise Unsupported("period.relative_unresolved")
     try:
@@ -165,9 +165,10 @@ def compile_plan(
         plan = share_scans(plan)
         check_plan(plan, bound, rewritten=True)
     lowered = lower(plan)
-    hidden = any(f.hidden for f in _filters(plan))
-    checked = lower(plan, drop_hidden=True) if hidden else None
-    stripped = lower(_without_hidden(plan)) if hidden else None
+    checked = stripped = None
+    if any(f.hidden for f in _filters(plan)):
+        checked = lower(plan, drop_hidden=True)
+        stripped = lower(_without_hidden(plan))
     check_i11(snapshot, lowered, checked, stripped)
     check_i17(render(lowered.tree))
     shown = project_of(plan)

@@ -95,7 +95,13 @@ from knoria_core.query.spec import (
 from knoria_core.query.sticky import conditions as sticky_conditions
 from knoria_core.query.sticky import problems as reading_problems
 from knoria_core.query.sticky import sticky_values
-from knoria_core.query.subjects import Untied, counted_columns, tie
+from knoria_core.query.subjects import (
+    Untied,
+    counted_columns,
+    own_key,
+    own_rows_ask_nothing,
+    tie,
+)
 from knoria_core.query.windows import degenerate, said
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
@@ -1548,9 +1554,16 @@ def rows_in(
     subject = _table(snapshot, r.subject) if r.subject else None
     named = frozenset(counted_columns(snapshot, spec, counted))
     subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
-    if counted == subject_id and other.id == subject_id:
+    dated = bool(r.date) or r.start_days is not None or r.end_days is not None
+    if own_rows_ask_nothing(counted, other.id, subject_id, dated):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
-    if counted == subject_id:
+    if counted == subject_id == other.id:
+        # Its own rows of a later period (a retention): tied by its own key (D8).
+        own = own_key(other)
+        if own is None:
+            raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
+        mine = theirs = [own]
+    elif counted == subject_id:
         theirs, keys = _tied(snapshot, other.id, subject_id, None)
         mine, _ = _tied(snapshot, counted, subject_id, keys)
     else:
