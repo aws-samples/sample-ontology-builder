@@ -31,6 +31,7 @@ from knoria_core.knowledge.model import (
     ValueDynamics,
 )
 from knoria_core.knowledge.sql import column_type, date_form, typed
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
@@ -257,6 +258,8 @@ class MovementRead(BaseModel):
     # first (probe_query); the query ran only if PAIRS + 1 times that fitted.
     probe_bytes: int | None = None
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "semantics.over_budget", "semantics.failed"]
     reason: str = ""
     # A metric's movement, or a snapshot's codes' values (knowledge/dynamics.py).
@@ -353,12 +356,13 @@ def measure_semantics(
     coded = [
         (t.id, found, sql, upper_bound(t, [c.name for c in found], profiles.get(t.id)))
         for t in snapshot.tables
-        if (found := dynamics_columns(t)) and (sql := dynamics_query(t, found)) is not None
+        if (found := dynamics_columns(t, snapshot.code_domains))
+        and (sql := dynamics_query(t, found)) is not None
     ]
     coded.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     movement: dict[tuple[str, str], str] = {}
     reads: list[MovementRead] = []
-    budget = _Budget(budget_bytes, query_within)
+    budget = _Budget(budget_bytes, query_within, snapshot)
     for table_id, columns, sql, bound in queries:
         read, result = budget.run(tables[table_id], columns, sql, bound)
         reads.append(read)
@@ -416,16 +420,24 @@ class _Budget:
     says how)."""
 
     def __init__(
-        self, budget_bytes: int, query_within: Callable[[int], Callable[[str], QueryResult]]
+        self,
+        budget_bytes: int,
+        query_within: Callable[[int], Callable[[str], QueryResult]],
+        snapshot: KnowledgeSnapshot,
     ) -> None:
         self.left = budget_bytes
         self.query_within = query_within
+        self.snapshot = snapshot
 
     def run(
         self, table: TableKnowledge, columns: list[str], sql: str, bound: int | None
     ) -> tuple[MovementRead, QueryResult | None]:
         read = MovementRead(
-            table=table.id, columns=len(columns), bound_bytes=bound, outcome="measured"
+            table=table.id,
+            columns=len(columns),
+            bound_bytes=bound,
+            estimate=read_estimate(self.snapshot, sql),
+            outcome="measured",
         )
         over = read.model_copy(update={"outcome": "semantics.over_budget"})
         if self.left <= 0:
@@ -445,7 +457,10 @@ class _Budget:
                 return failed(read, error), None
             self.left -= probed
             read = read.model_copy(update={"probe_bytes": probed})
-            if (PAIRS + 1) * probed > self.left:
+            # Run on a probe only with half of what is left to spare: one partition's scan
+            # read the full query short by more than half (20.7 GB stopped at its cap on a
+            # table whose probe said it fit, 2026-10-04), and what it spent is gone.
+            if 2 * (PAIRS + 1) * probed > self.left:
                 return read.model_copy(update={"outcome": "semantics.over_budget"}), None
         try:
             result = self.query_within(self.left)(sql)

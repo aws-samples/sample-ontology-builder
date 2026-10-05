@@ -398,7 +398,11 @@ def assemble(
         code_domains=list(code_domains.values()),
         # The sets of codes the dictionaries list, on the columns holding their codes.
         code_sets=code_sets(
-            list(code_domains.values()), profiles, dictionary_rows, catalog.captured_at.date()
+            list(code_domains.values()),
+            profiles,
+            dictionary_rows,
+            catalog.captured_at.date(),
+            code_of,
         ),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
         metrics=metrics,

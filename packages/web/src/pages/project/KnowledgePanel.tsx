@@ -26,7 +26,7 @@ import {
 import type { View } from '../source/knowledge-focus';
 import { conceptsToReview } from '../source/KnowledgeLists';
 import { useSpecular } from '../../components/Glass';
-import { GraphGlance } from './GraphGlance';
+import { TracedGraphGlance } from './GraphGlance';
 import { GrowthStrands } from './GrowthStrands';
 import './deck.css';
 
@@ -106,7 +106,6 @@ export function KnowledgePanel({
   onOpenPending,
   onOpenProposals,
   onOpenOverlaps,
-  tracing = null,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -129,8 +128,6 @@ export function KnowledgePanel({
   onOpenProposals: () => void;
   /** Opens the waiting sets that speak of the same thing, side by side. */
   onOpenOverlaps: () => void;
-  /** Tables an answer being looked at was counted from: lit in the graph at a glance. */
-  tracing?: Set<string> | null;
 }) {
   const { t } = useTranslation('project');
   const [unfolded, setUnfolded] = useState(false);
@@ -139,7 +136,9 @@ export function KnowledgePanel({
   const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
   const pending = changes.filter((c) => c.status === 'pending').length;
   // Counted as the knowledge graph counts them, so the numbers agree where both show.
-  const proposals = snapshot ? proposalsOf(snapshot.tables, snapshot.metrics).length : 0;
+  const proposals = snapshot
+    ? proposalsOf(snapshot.tables, snapshot.metrics, snapshot.definition_pairs).length
+    : 0;
   const doubted =
     snapshot && graph
       ? conceptsToReview({
@@ -245,7 +244,7 @@ export function KnowledgePanel({
             </span>
             {snapshot?.tables.length ? (
               <>
-                <GraphGlance snapshot={snapshot} recent={lit} tracing={tracing} />
+                <TracedGraphGlance snapshot={snapshot} recent={lit} />
                 <span className="deck-figures">
                   <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
                   <Figure value={metrics.length} label={t('panel.deck.metrics')} />

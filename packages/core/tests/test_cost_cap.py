@@ -26,7 +26,7 @@ def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent()
         ran.append(sql)
         raise ScanStopped("쿼리가 스캔 상한(20GB)을 넘어 멈췄습니다.", 21 * 1024**3)
 
-    def later(question, snapshot):
+    def later(question, snapshot, periods):
         asked.append(question)
         raise AssertionError("a later path read a question the cap stopped")
 

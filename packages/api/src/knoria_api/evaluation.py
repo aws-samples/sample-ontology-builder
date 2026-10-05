@@ -6,6 +6,7 @@ compiler, Athena); its gold query runs where the gold query's tables live.
 
 import hashlib
 import logging
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
@@ -26,7 +27,7 @@ from knoria_core.query.evaluate import (
     same_result,
     tie_query,
 )
-from knoria_core.query.path import Fallthrough, PathAnswer
+from knoria_core.query.path import Fallthrough, PathRun, StatedPeriod
 from knoria_core.query.sparql import construct_refusal
 from knoria_core.query.spec import QuerySpec, spec_hash
 
@@ -122,7 +123,7 @@ class EngineResult(BaseModel):
 
 
 # A path after the QuerySpec, scored on its own: (question, snapshot) -> its answer.
-Engine = Callable[[str, KnowledgeSnapshot], PathAnswer]
+Engine = PathRun
 
 
 class PartResult(BaseModel):
@@ -377,27 +378,46 @@ def evaluate(
     ontop: Engine | None = None,
     direct: Engine | None = None,
     today: date | None = None,
+    later_at: Callable[[date], dict[str, Engine]] | None = None,
 ) -> EvaluationReport:
     """Each path scored on its own, and the cascade from them: the QuerySpec's answer,
     or when it passed the question on, the first later path that answered.
 
     `today`: the day every case is asked on unless it names its own (as_of); None: the
     run's first day, where the users are. One day for the whole run, and said in the
-    report, so two runs compare only when they were asked on the same day."""
+    report, so two runs compare only when they were asked on the same day.
+
+    `later_at(day)`: the later paths (by name) as they are asked on `day`; each case's are
+    of its own day (`as_of`, else the run's), as its QuerySpec is (2026-10-05: a case of
+    07-29 told the later paths the run's day as today). Without it, `ontop` and `direct`
+    are asked as they are, whatever the case's day."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
     day = today or today_here()
-    later = [p for p in (("ontop", ontop), ("direct", direct)) if p[1] is not None]
+    fixed = {name: e for name, e in (("ontop", ontop), ("direct", direct)) if e is not None}
+    built: dict[date, dict[str, Engine]] = {}
+    lock = threading.Lock()
+
+    def at(asked: date) -> list[tuple[str, Engine]]:
+        if later_at is None:
+            return list(fixed.items())
+        with lock:
+            if asked not in built:
+                built[asked] = later_at(asked)
+            return list(built[asked].items())
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(
-            pool.map(lambda c: _case(runner, project_id, snapshot, c, later, day), cases)
+            pool.map(
+                lambda c: _case(runner, project_id, snapshot, c, at(c.as_of or day), day), cases
+            )
         )
     return EvaluationReport(
         project_id=project_id,
         knowledge_version=snapshot.version,
         started_at=started,
         cases=results,
-        paths=["queryspec", *(name for name, _ in later)],
+        paths=["queryspec", *(name for name, _ in at(day))],
         split_questions=runner.split_questions,
         today=day,
     )
@@ -544,7 +564,9 @@ def _case(
         else None
     )
     engines = {
-        name: _engine_case(engine, case, snapshot, gold, judge, answer.spec, allowed)
+        name: _engine_case(
+            engine, case, snapshot, gold, judge, answer.spec, allowed, answer._periods
+        )
         for name, engine in later
     }
     cascade_engine, cascade_match, cascade_answered = cascade(
@@ -768,11 +790,14 @@ def _engine_case(
     judge: Callable[[QueryResult], Verdict] | None = None,
     asked: QuerySpec | None = None,
     allowed: Sequence[tuple[str, QueryResult, Callable[[QueryResult], Verdict]]] = (),
+    periods: tuple[StatedPeriod, ...] = (),
 ) -> EngineResult:
     """`asked`: the question as the QuerySpec read it. A later path's SPARQL that cannot
-    compute a figure it asks is passed on, as in the cascade (construct_refusal)."""
+    compute a figure it asks is passed on, as in the cascade (construct_refusal).
+    `periods`: the relative periods the QuerySpec found the days of, as the cascade says
+    them to the path."""
     try:
-        got = engine(case.question, snapshot)
+        got = engine(case.question, snapshot, periods)
     except Exception as error:
         return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     missed = construct_refusal(asked, got.source) if got.source else ""

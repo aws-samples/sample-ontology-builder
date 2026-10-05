@@ -1,13 +1,15 @@
 """What each path that answers a question gives back, and how the question went
 through them: the QuerySpec first, then Ontop, then SQL the model writes."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import date
 from typing import Self
 
 from pydantic import BaseModel, model_validator
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.notes import Note
 from knoria_core.query.read import Read
 
 
@@ -66,8 +68,42 @@ class Fallthrough(BaseModel):
 
 
 @dataclass(frozen=True)
+class StatedPeriod:
+    """A relative period of the question as code found its days (relative_days, from the
+    data's newest day): said to a later path as a fact, so that it never reads the words
+    itself (live, 2026-10-04: "어제" read as the real yesterday, before the data's)."""
+
+    said: str  # the question's words for it, as the intent named its kind ("어제")
+    start: date
+    end: date
+
+    def payload(self) -> dict[str, str]:
+        return {"said": self.said, "start": self.start.isoformat(), "end": self.end.isoformat()}
+
+
+def stated_periods(notes: Iterable[Note]) -> tuple[StatedPeriod, ...]:
+    """The relative periods the QuerySpec path found the days of (its period.relative
+    notes)."""
+    return tuple(
+        StatedPeriod(
+            said=asked.text if isinstance(asked := n.params["asked"], Note) else str(asked),
+            start=date.fromisoformat(str(n.params["start"])),
+            end=date.fromisoformat(str(n.params["end"])),
+        )
+        for n in notes
+        if n.code == "period.relative"
+    )
+
+
+# A later path's run: the question, the knowledge it is read with, the periods stated.
+PathRun = Callable[[str, KnowledgeSnapshot, tuple[StatedPeriod, ...]], PathAnswer]
+
+
+@dataclass(frozen=True)
 class Path:
-    """A later path: `run(question, snapshot)`, over what its person may see."""
+    """A later path: `run(question, snapshot, periods)`, over what its person may see.
+    `periods`: the question's relative periods as code found their days, said to it as
+    facts; empty when the QuerySpec path found none (the path reads dates by its rule)."""
 
     engine: str
-    run: Callable[[str, KnowledgeSnapshot], PathAnswer]
+    run: PathRun

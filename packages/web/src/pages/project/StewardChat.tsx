@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
-import { useState, type PointerEvent } from 'react';
+import { useState, type PointerEvent, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { describeChange, type ChangeSet, type KnowledgeSnapshot } from '../../lib/knowledge';
 import {
@@ -188,13 +188,15 @@ function ProposalView({
 }
 
 /** What the steward said, as the markdown it writes: tables, lists, emphasis, code. */
-function Said({ text }: { text: string }) {
+// Drawn again only when its words change: a reply streaming in token by token redraws
+// itself, not every message before it (each a markdown parse).
+const Said = memo(function Said({ text }: { text: string }) {
   return (
     <div className="steward-text">
       <ModelMarkdown text={text} />
     </div>
   );
-}
+});
 
 /**
  * What the steward asks the person to decide: each question's options to pick, or their
