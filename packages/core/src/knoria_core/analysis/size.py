@@ -5,8 +5,11 @@ by it, when the columns read were not measured (column_bytes). A partition is on
 of the first dated key (a day, with every hour or group under it); a table with no dated
 partition is read whole, so its one partition is the whole table. Each part's size is what
 the catalog already holds (its totalSize), else the objects under its location listed from
-S3, less those the engine does not read. A dated table's is the average over its newest
-RECENT_PARTITIONS partitions, the window its partition lags are measured over.
+S3, less those the engine does not read. A dated table's is the largest of its newest
+RECENT_PARTITIONS partitions, the window its partition lags are measured over: an upper
+bound a growing table's newest day does not pass, as the mean did (a read scanned 1.044
+times its bound on a warehouse, 2026-10-04), and the semantics budget and the in-flight
+cap lean on.
 
 Any failure (a location the role may not list, a part with no location, no partitions)
 leaves the table unsized: the estimate reads it without a size and refuses nothing on it.
@@ -113,7 +116,7 @@ def partition_bytes(
             return _whole(session, s3, table, partitions)
         at = [k.name for k in table.partition_keys].index(pin.temporal_keys[0])
         days = [[p for p in partitions if p["Values"][at] == day] for day in pin.recent]
-        return round(sum(_sized(s3, parts) for parts in days) / len(days))
+        return max(_sized(s3, parts) for parts in days)
     except Exception as error:
         # The table id alone: an error names the bucket and the role.
         log.warning("partition bytes of %s not measured (%s)", table.qualified_name, _kind(error))
@@ -169,8 +172,11 @@ def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
     ]
 
 
-def _parquet_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
-    """A Parquet file's columns' compressed bytes, from two ranged reads of its tail."""
+def _parquet_footer(
+    s3: Any, bucket: str, key: str, size: int, groups: list[int] | None = None
+) -> dict[str, int]:
+    """A Parquet file's columns' compressed bytes, from two ranged reads of its tail; its
+    row groups' bytes appended to `groups`."""
     from knoria_core.analysis.footer import TAIL, column_bytes, footer_length
 
     def tail(n: int) -> bytes:
@@ -182,13 +188,15 @@ def _parquet_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]
         raise Unsized("footer past the file")
     if length > FOOTER_MAX:
         raise Unsized("footer over the cap")
-    return column_bytes(tail(length + TAIL)[:length])
+    return column_bytes(tail(length + TAIL)[:length], groups)
 
 
-def _orc_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
+def _orc_footer(
+    s3: Any, bucket: str, key: str, size: int, groups: list[int] | None = None
+) -> dict[str, int]:
     """An ORC file's top-level fields' bytes on disk, over its STRIPES largest stripes:
     from a ranged read of its tail (two when the footer is past ORC_TAIL), then one of each
-    stripe's footer."""
+    stripe's footer; every stripe's bytes (its footer says them) appended to `groups`."""
     from knoria_core.analysis.orc_footer import (
         POSTSCRIPT_MAX,
         NotOrc,
@@ -213,6 +221,8 @@ def _orc_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
         tail = read(end - ps.footer_length, ps.footer_length + ps.length + 1)
     held = len(tail) - ps.length - 1
     file = footer(tail[held - ps.footer_length : held], ps)
+    if groups is not None:
+        groups += [s.index_length + s.data_length + s.footer_length for s in file.stripes]
     read_ = []
     for stripe in sorted(file.stripes, key=lambda s: -(s.index_length + s.data_length))[:STRIPES]:
         if stripe.footer_at + stripe.footer_length > end - ps.footer_length:
@@ -232,18 +242,32 @@ def _named(found: dict[str, int], table: Table) -> dict[str, int]:
     return {names[i] if i < len(names) else f: n for i, (f, n) in enumerate(found.items())}
 
 
-def _partition_chunks(s3: Any, locations: list[str], table: Table) -> dict[str, int]:
-    """The compressed bytes of each column's chunks in a partition's largest files."""
+def _partition_chunks(
+    s3: Any, locations: list[str], table: Table, groups: list[int] | None = None
+) -> dict[str, int]:
+    """The compressed bytes of each column's chunks in a partition's largest files; their
+    stripes' or row groups' bytes appended to `groups`."""
     files = [f for location in locations for f in _files(s3, location)]
     found: dict[str, int] = {}
     for bucket, key, size in sorted(files, key=lambda f: -f[2])[:FILES]:
         if table.storage_format == "orc":
-            columns = _named(_orc_footer(s3, bucket, key, size), table)
+            columns = _named(_orc_footer(s3, bucket, key, size, groups), table)
         else:
-            columns = _parquet_footer(s3, bucket, key, size)
+            columns = _parquet_footer(s3, bucket, key, size, groups)
         for column, n in columns.items():
             found[column.lower()] = found.get(column.lower(), 0) + n
     return found
+
+
+def file_layout(storage_format: str | None, groups: list[int]) -> str | None:
+    """How a columnar table's files are laid out, as the engine's reads depend on it: its
+    format and the power of two its median stripe (ORC) or row group (Parquet) is under.
+    A ratio of what a read scanned to its estimate holds for one layout (Trino reads an
+    ORC stripe under 8 MiB whole); a table laid out again starts its samples anew."""
+    if not groups or storage_format not in ("parquet", "orc"):
+        return None
+    median = sorted(groups)[len(groups) // 2]
+    return f"{storage_format}:2^{max(median, 1).bit_length()}"
 
 
 def _apportioned(chunks: dict[str, int], whole: int) -> dict[str, int]:
@@ -263,6 +287,7 @@ def column_bytes(
     partitions: list[dict[str, Any]],
     pin: PartitionPin | None,
     whole: int | None,
+    groups: list[int] | None = None,
 ) -> tuple[dict[str, int], str]:
     """Each column's compressed bytes in one partition of a Parquet or ORC table: its share
     of the chunk bytes (an ORC field's streams) in the footers of its SAMPLED newest
@@ -274,9 +299,9 @@ def column_bytes(
     footer, the pages' headers) is spread over the columns by their shares, overstating
     each a little, the conservative way, where every file was read; where the largest
     FILES were, the others may mix their columns otherwise, and a column's figure is off
-    its own chunks' by no more than those files' bytes, either way. partition_bytes,
-    averaged over the newest partitions with a newest one possibly partial, is biased low
-    (fewer refusals, the scan cap behind them), measured by that floor.
+    its own chunks' by no more than those files' bytes, either way. partition_bytes, the
+    largest of the newest partitions, is an upper bound of any of them (more refusals
+    than a mean would make, the floor validated over reads scaling them down).
 
     Not measured, why, coded: another format, no partition_bytes, no files, a footer over
     the cap, an ORC codec not read (orc_codec_lz4, orc_codec_lzo), the customer's role
@@ -305,7 +330,7 @@ def column_bytes(
             ]
         chunks: dict[str, int] = {}
         for ls in locations:
-            for column, n in _partition_chunks(s3, ls, table).items():
+            for column, n in _partition_chunks(s3, ls, table, groups).items():
                 chunks[column] = chunks.get(column, 0) + n
         if not sum(chunks.values()):
             return {}, "column_bytes.no_files"

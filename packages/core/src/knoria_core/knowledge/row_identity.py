@@ -32,6 +32,7 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.stats import wilson
 
 HELD = 0.9
@@ -154,6 +155,8 @@ class RowIdentityRead(BaseModel):
 
     table: str
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "row_identity.over_budget", "row_identity.failed"]
     reason: str = ""
 
@@ -163,9 +166,15 @@ def measure_row_identities(
     profiles: dict[str, TableProfile],
     query_within: Callable[[int], Callable[[str], QueryResult]],
     budget_bytes: int,
+    done: dict[str, tuple[RowIdentityRead, QueryResult | None]] | None = None,
 ) -> tuple[KnowledgeSnapshot, list[RowIdentityRead]]:
     """Each table's markers' groups and identities, one query a table, each stopped past
-    what `budget_bytes` has left; a table not measured keeps none, said."""
+    what `budget_bytes` has left; a table not measured keeps none, said. Read on the
+    knowledge as published (the publish loop, after the merge): which identifiers are of
+    one thing is the concepts as merged, not one run's grouping of them (2026-10-05: a run
+    put a table's two payment ids in two concepts, the merge in one, and no identity was
+    read). `done` holds what a query read by its SQL: a publish tried again reads none of
+    them twice."""
     reads: list[RowIdentityRead] = []
     tables = []
     left = budget_bytes
@@ -174,27 +183,17 @@ def measure_row_identities(
         if sql is None:
             tables.append(table)
             continue
-        if left <= 0:
-            reads.append(RowIdentityRead(table=table.id, outcome="row_identity.over_budget"))
+        if done is not None and sql in done:
+            read, result = done[sql]
+        else:
+            read, result = _read(table.id, sql, read_estimate(snapshot, sql), query_within, left)
+            left -= read.scanned_bytes or 0
+            if done is not None:
+                done[sql] = (read, result)
+        reads.append(read)
+        if result is None:
             tables.append(table)
             continue
-        try:
-            result = query_within(left)(sql)
-        except QueryFailed as error:
-            spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
-            left -= spent or 0
-            reads.append(
-                RowIdentityRead(
-                    table=table.id, scanned_bytes=spent, outcome="row_identity.failed",
-                    reason=str(error)[:300],
-                )
-            )  # fmt: skip
-            tables.append(table)
-            continue
-        left -= result.scanned_bytes
-        reads.append(
-            RowIdentityRead(table=table.id, scanned_bytes=result.scanned_bytes, outcome="measured")
-        )
         groups, found = read_row_identities(result)
         markers = marked(table)
         columns = [
@@ -203,6 +202,31 @@ def measure_row_identities(
         identities = [i.model_copy(update={"marker": markers[i.column]}) for i in found]
         tables.append(table.model_copy(update={"columns": columns, "row_identities": identities}))
     return snapshot.model_copy(update={"tables": tables}), reads
+
+
+def _read(
+    table: str,
+    sql: str,
+    estimated: ReadEstimate,
+    query_within: Callable[[int], Callable[[str], QueryResult]],
+    left: int,
+) -> tuple[RowIdentityRead, QueryResult | None]:
+    """One table's query, run within what is left, and how it ended."""
+    if left <= 0:
+        return RowIdentityRead(
+            table=table, estimate=estimated, outcome="row_identity.over_budget"
+        ), None
+    try:
+        result = query_within(left)(sql)
+    except QueryFailed as error:
+        spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
+        return RowIdentityRead(
+            table=table, scanned_bytes=spent, estimate=estimated,
+            outcome="row_identity.failed", reason=str(error)[:300],
+        ), None  # fmt: skip
+    return RowIdentityRead(
+        table=table, scanned_bytes=result.scanned_bytes, estimate=estimated, outcome="measured"
+    ), result
 
 
 def row_identity_of(table: TableKnowledge, column: str) -> RowIdentity | None:

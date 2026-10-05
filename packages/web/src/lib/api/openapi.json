@@ -7663,6 +7663,47 @@
     ],
     "title": "Filter"
    },
+   "FloorSample": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "ratio": {
+      "type": "number",
+      "title": "Ratio"
+     },
+     "seen": {
+      "type": "string",
+      "title": "Seen"
+     },
+     "layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Layout"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "kind",
+     "ratio",
+     "seen"
+    ],
+    "title": "FloorSample",
+    "description": "One measured read of one table alone, estimated by its columns: what it scanned\nover what its estimate said (knowledge/scan_floor.py)."
+   },
    "Funnel": {
     "properties": {
      "table": {
@@ -9461,6 +9502,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -9874,6 +9925,16 @@
        }
       ],
       "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "outcome": {
       "type": "string",
@@ -10615,6 +10676,49 @@
     "title": "ReadCounted",
     "description": "One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's\nlabels: the aggregate, the column, the tables its rows are read from, the rows it alone\nkeeps (as the SQL writes them), or the SQL itself when it is none of these."
    },
+   "ReadEstimate": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes"
+     },
+     "measured": {
+      "type": "boolean",
+      "title": "Measured"
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "bytes",
+     "measured",
+     "table"
+    ],
+    "title": "ReadEstimate",
+    "description": "What one measuring read of an analysis was estimated to scan, kept beside what it\nscanned: the samples a table's scan_floor is derived from, where the read is of one\ntable and its estimate is by the columns read (scanned / bytes, per distinct SQL)."
+   },
    "ReadFilter": {
     "properties": {
      "table": {
@@ -11246,6 +11350,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -11384,6 +11498,56 @@
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next)."
    },
+   "ScanFloorProposal": {
+    "properties": {
+     "floor": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Floor"
+     },
+     "samples": {
+      "type": "integer",
+      "title": "Samples"
+     },
+     "shapes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shapes"
+     },
+     "low": {
+      "type": "number",
+      "title": "Low"
+     },
+     "high": {
+      "type": "number",
+      "title": "High"
+     },
+     "run": {
+      "type": "string",
+      "title": "Run"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "floor",
+     "samples",
+     "shapes",
+     "low",
+     "high",
+     "run"
+    ],
+    "title": "ScanFloorProposal",
+    "description": "A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):\nthe least scanned / estimated ratio over its reads of it alone, each estimated by its\ncolumns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,\nis not set from it until the samples are read and ruled on."
+   },
    "ScopeInput": {
     "properties": {
      "tables": {
@@ -11439,6 +11603,16 @@
        }
       ],
       "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "outcome": {
       "type": "string",
@@ -12052,6 +12226,35 @@
       ],
       "title": "Scan Floor"
      },
+     "scan_floor_proposal": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScanFloorProposal"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "scan_floor_samples": {
+      "items": {
+       "$ref": "#/components/schemas/FloorSample"
+      },
+      "type": "array",
+      "title": "Scan Floor Samples",
+      "default": []
+     },
+     "file_layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Layout"
+     },
      "newest_date": {
       "anyOf": [
        {
@@ -12222,6 +12425,17 @@
       "type": "string",
       "title": "Column Bytes Unmeasured",
       "default": ""
+     },
+     "file_layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Layout"
      },
      "sample_percent": {
       "type": "number",

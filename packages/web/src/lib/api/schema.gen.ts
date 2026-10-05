@@ -2933,6 +2933,23 @@ export interface components {
             value: string | string[];
         };
         /**
+         * FloorSample
+         * @description One measured read of one table alone, estimated by its columns: what it scanned
+         *     over what its estimate said (knowledge/scan_floor.py).
+         */
+        FloorSample: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Kind */
+            kind: string;
+            /** Ratio */
+            ratio: number;
+            /** Seen */
+            seen: string;
+            /** Layout */
+            layout?: string | null;
+        };
+        /**
          * Funnel
          * @description How many subjects reach each step of an ordered sequence of rows, each step after
          *     the one before it.
@@ -3628,6 +3645,7 @@ export interface components {
             probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -3847,6 +3865,7 @@ export interface components {
             ];
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4215,6 +4234,22 @@ export interface components {
             sql: string;
         };
         /**
+         * ReadEstimate
+         * @description What one measuring read of an analysis was estimated to scan, kept beside what it
+         *     scanned: the samples a table's scan_floor is derived from, where the read is of one
+         *     table and its estimate is by the columns read (scanned / bytes, per distinct SQL).
+         */
+        ReadEstimate: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Bytes */
+            bytes: number | null;
+            /** Measured */
+            measured: boolean;
+            /** Table */
+            table: string | null;
+        };
+        /**
          * ReadFilter
          * @description A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
          *     of a column the person may see, with the literals the SQL shown to them compares it
@@ -4542,6 +4577,7 @@ export interface components {
             table: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4624,6 +4660,27 @@ export interface components {
             within: "question" | "ever";
         };
         /**
+         * ScanFloorProposal
+         * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+         *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
+         *     columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+         *     is not set from it until the samples are read and ruled on.
+         */
+        ScanFloorProposal: {
+            /** Floor */
+            floor: number | null;
+            /** Samples */
+            samples: number;
+            /** Shapes */
+            shapes: string[];
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Run */
+            run: string;
+        };
+        /**
          * ScopeInput
          * @description What of the data a member may read. `tables` None: every table; else only these.
          */
@@ -4651,6 +4708,7 @@ export interface components {
             coded: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4942,6 +5000,14 @@ export interface components {
             };
             /** Scan Floor */
             scan_floor?: number | null;
+            scan_floor_proposal?: components["schemas"]["ScanFloorProposal"] | null;
+            /**
+             * Scan Floor Samples
+             * @default []
+             */
+            scan_floor_samples: components["schemas"]["FloorSample"][];
+            /** File Layout */
+            file_layout?: string | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */
@@ -5024,6 +5090,8 @@ export interface components {
              * @default
              */
             column_bytes_unmeasured: string;
+            /** File Layout */
+            file_layout?: string | null;
             /**
              * Sample Percent
              * @default 100
