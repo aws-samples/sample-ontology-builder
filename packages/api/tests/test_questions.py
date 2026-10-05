@@ -2060,3 +2060,41 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
     # Measured within the hour: the kept is the newest, read by the model, nothing beside.
     runner.ask(project_id, "질문", runner.snapshot(project_id))
     assert seen[-1] == {"read": {"base_dt": "2026-09-26"}, "after": None}
+
+
+def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    """79's check: an answer that read no data (a chat reply past the greeting list) is
+    returned while the newest data is still being measured."""
+    import threading
+
+    from knoria_api import questions as asked
+    from knoria_core.query.answer import Answer
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    released = threading.Event()
+    monkeypatch.setattr(asked, "_due", lambda *_a: True)  # always measured beside
+    measure = runner._newest
+
+    def held(*args):
+        released.wait(10)  # measuring until the test lets it go
+        return measure(*args)
+
+    monkeypatch.setattr(runner, "_newest", held)
+    monkeypatch.setattr(
+        asked,
+        "answer",
+        lambda text, over, **_: Answer(
+            question=text, status="chat", message="네.", knowledge_version=1
+        ),
+    )
+    import time
+
+    started = time.monotonic()
+    replied = runner.ask(project_id, "오늘 기분 어때?", runner.snapshot(project_id))
+    waited = time.monotonic() - started
+    released.set()
+    # Returned while the measurement was held: it did not wait for it (10 s if it had).
+    assert replied.status == "chat" and waited < 2
