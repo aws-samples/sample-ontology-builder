@@ -8,18 +8,25 @@ day, not who holds it; over the second, those holding it are the event. Which on
 value is, is not in its name: measured over the newest PAIRS consecutive partition pairs,
 as the movement of a snapshot's metrics is (knowledge/semantics.py), of the entities
 holding a value on a day, the share that held it on the day before.
+
+The values measured are the column's code dictionary's (its code domain's codes), with
+any the profile saw besides: a profile's sample may miss a rare value (a day's change is
+rare by what it is), and a measured fact does not come and go with a sample (2026-10-04:
+two of four tables of one template lost RETURN from their sample, and with it their
+lifecycle). A column of no dictionary is measured on its profiled values.
 """
 
+from collections.abc import Iterable
 from itertools import pairwise
-from math import sqrt
 
 from sqlglot import exp
 
-from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge, ValueDynamics
+from knoria_core.knowledge.model import CodeDomain, ColumnKnowledge, TableKnowledge, ValueDynamics
 from knoria_core.knowledge.sql import LiteralError, column_type, typed
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
+from knoria_core.stats import wilson
 
 # A column with more values than this is not a code of states and changes.
 MAX_VALUES = 30
@@ -27,16 +34,6 @@ MAX_VALUES = 30
 # (its lower bound), a day's change at most TRANSITION (its upper bound).
 STICKY = 0.90
 TRANSITION = 0.10
-_Z = 1.96
-
-
-def wilson(held: int, holders: int) -> tuple[float, float]:
-    """Wilson's 95% interval of held / holders (holders > 0)."""
-    p = held / holders
-    centre = p + _Z * _Z / (2 * holders)
-    spread = _Z * sqrt(p * (1 - p) / holders + _Z * _Z / (4 * holders * holders))
-    scale = 1 + _Z * _Z / holders
-    return max(0.0, (centre - spread) / scale), min(1.0, (centre + spread) / scale)
 
 
 def kind_of(pairs: list[tuple[int, int]]) -> ValueDynamics:
@@ -58,21 +55,29 @@ def _entity(table: TableKnowledge) -> tuple[str | None, list[str]]:
     return key, [k for k in table.key_columns if k != key]
 
 
-def dynamics_columns(table: TableKnowledge) -> list[ColumnKnowledge]:
+def dynamics_columns(
+    table: TableKnowledge, domains: Iterable[CodeDomain] = ()
+) -> list[ColumnKnowledge]:
     """The columns whose values' dynamics are measured: a daily snapshot's codes, followed
-    per entity (a verified key beyond the partition), with every value known and few."""
+    per entity (a verified key beyond the partition), with every value known and few;
+    each with the values it is measured on (`values`: its dictionary's codes, then those
+    profiled besides), for this read alone."""
     key, entity = _entity(table)
     if table.role != "snapshot" or key is None or not entity or not table.key_verified:
         return []
-    return [
-        c
-        for c in table.columns
-        if (c.role == "code" or c.code_domain)
-        and not c.partition_key
-        and c.name not in entity
-        and 0 < len(c.values) <= MAX_VALUES
-        and _typed(table, c)
-    ]
+    codes = {d.id: list(d.values) for d in domains}
+    found = []
+    for c in table.columns:
+        if not (c.role == "code" or c.code_domain) or c.partition_key or c.name in entity:
+            continue
+        listed = codes.get(c.code_domain or "", [])
+        values = [*listed, *(v for v in c.values if v not in listed)]
+        if not values or len(values) > MAX_VALUES:
+            values = c.values  # a dictionary of many codes is not this column's few
+        measured = c.model_copy(update={"values": values})
+        if 0 < len(values) <= MAX_VALUES and _typed(table, measured):
+            found.append(measured)
+    return found
 
 
 def _typed(table: TableKnowledge, column: ColumnKnowledge) -> bool:

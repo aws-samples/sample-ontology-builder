@@ -104,17 +104,21 @@ def test_an_answer_cut_off_at_the_output_limit_is_never_asked_again():
     assert len(model.sent) == 1
 
 
-def test_both_writers_read_a_period_the_data_does_not_wholly_hold_by_one_rule():
-    # One text, in both prompts; the QuerySpec writer's prompt is byte for byte as it was
+def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes_the_asked():
+    # The SPARQL writer writes its own query, so it narrows a period to the part the data
+    # holds (COVERED); the QuerySpec writer writes the period asked and code says the part
+    # held (2026-10-05: COVERED had it write "7월" as 07-01..07-29). Its prompt is byte for
+    # byte as it was
     # (with 6.1's terse-join contract, 6.2c's relative periods and "A / B", 6.2's code
     # set rule, the lifecycle rule (STICKY) and the time breakdown asked only when the
     # question asks one, each measured by prompt-ab).
     # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
-    assert COVERED in intent.SYSTEM and COVERED in sparql.SYSTEM
+    assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
+    assert "Write the period the question asks" in intent.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
-        == "d5acb21e858ddae65130841057ae368cabce27c57eb4b496941633e02b030020"
+        == "7a8ed56d305781c9633b460375c4d61535e1e23c3117b4fde7cb7674289dfaaa"
     )
 
 

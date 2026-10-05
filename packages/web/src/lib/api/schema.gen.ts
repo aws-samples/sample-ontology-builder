@@ -1271,6 +1271,7 @@ export interface components {
              * @default 0
              */
             scanned_bytes: number;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Source
              * @default
@@ -2938,6 +2939,23 @@ export interface components {
             value: string | string[];
         };
         /**
+         * FloorSample
+         * @description One measured read of one table alone, estimated by its columns: what it scanned
+         *     over what its estimate said (knowledge/scan_floor.py).
+         */
+        FloorSample: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Kind */
+            kind: string;
+            /** Ratio */
+            ratio: number;
+            /** Seen */
+            seen: string;
+            /** Layout */
+            layout?: string | null;
+        };
+        /**
          * Funnel
          * @description How many subjects reach each step of an ordered sequence of rows, each step after
          *     the one before it.
@@ -3633,6 +3651,7 @@ export interface components {
             probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -3852,6 +3871,7 @@ export interface components {
             ];
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -3931,6 +3951,11 @@ export interface components {
             end: string;
             /** @description 기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다 */
             column?: components["schemas"]["ColumnRef"] | null;
+            /**
+             * Quote
+             * @description 이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative
+             */
+            quote?: string | null;
         };
         /** PreviewResponse */
         PreviewResponse: {
@@ -4220,6 +4245,24 @@ export interface components {
             sql: string;
         };
         /**
+         * ReadEstimate
+         * @description What one measuring read of an analysis was estimated to scan, kept beside what it
+         *     scanned: the samples a table's scan_floor is derived from, where the read is of one
+         *     table and its estimate is by the columns read (scanned / bytes, per distinct SQL).
+         */
+        ReadEstimate: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Bytes */
+            bytes: number | null;
+            /** Measured */
+            measured: boolean;
+            /** Table */
+            table: string | null;
+            /** Layout */
+            layout?: string | null;
+        };
+        /**
          * ReadFilter
          * @description A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
          *     of a column the person may see, with the literals the SQL shown to them compares it
@@ -4425,14 +4468,15 @@ export interface components {
          * RelativePeriod
          * @description A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
          *     on the calendar by the plan compiler (plan/periods.py), never written by the model.
-         *     `named` is a month, or a day of it, said without its year.
+         *     `named` is a month, or a day of it, said without its year; `named_range` a range of
+         *     days said without its year ("7월 1일~15일").
          */
         RelativePeriod: {
             /**
              * Relative
              * @enum {string}
              */
-            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named";
+            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named" | "named_range";
             /**
              * N
              * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수
@@ -4440,14 +4484,24 @@ export interface components {
             n?: number | null;
             /**
              * Month
-             * @description named일 때 그 달
+             * @description named일 때 그 달, named_range일 때 첫날의 달
              */
             month?: number | null;
             /**
              * Day
-             * @description named일 때 그 날. 없으면 그 달 전체
+             * @description named일 때 그 날(없으면 그 달 전체), named_range일 때 첫날
              */
             day?: number | null;
+            /**
+             * To Month
+             * @description named_range일 때 마지막 날의 달
+             */
+            to_month?: number | null;
+            /**
+             * To Day
+             * @description named_range일 때 마지막 날
+             */
+            to_day?: number | null;
             column?: components["schemas"]["ColumnRef"] | null;
         };
         /** RememberInput */
@@ -4547,6 +4601,7 @@ export interface components {
             table: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4629,6 +4684,27 @@ export interface components {
             within: "question" | "ever";
         };
         /**
+         * ScanFloorProposal
+         * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+         *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
+         *     columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+         *     is not set from it until the samples are read and ruled on.
+         */
+        ScanFloorProposal: {
+            /** Floor */
+            floor: number | null;
+            /** Samples */
+            samples: number;
+            /** Shapes */
+            shapes: string[];
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Run */
+            run: string;
+        };
+        /**
          * ScopeInput
          * @description What of the data a member may read. `tables` None: every table; else only these.
          */
@@ -4643,16 +4719,20 @@ export interface components {
         };
         /**
          * ScopeRead
-         * @description One containment query of an analysis: the member, the table across its family, what
-         *     it scanned, and how it ended (`measured`, or why the family stays unmeasured).
+         * @description One containment query of an analysis: the family's members, the table across it,
+         *     what it scanned, and how it ended (`measured`, or why the family stays unmeasured).
          */
         ScopeRead: {
-            /** Member */
-            member: string;
+            /**
+             * Members
+             * @default []
+             */
+            members: string[];
             /** Coded */
             coded: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4944,6 +5024,14 @@ export interface components {
             };
             /** Scan Floor */
             scan_floor?: number | null;
+            scan_floor_proposal?: components["schemas"]["ScanFloorProposal"] | null;
+            /**
+             * Scan Floor Samples
+             * @default []
+             */
+            scan_floor_samples: components["schemas"]["FloorSample"][];
+            /** File Layout */
+            file_layout?: string | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */
@@ -5026,6 +5114,8 @@ export interface components {
              * @default
              */
             column_bytes_unmeasured: string;
+            /** File Layout */
+            file_layout?: string | null;
             /**
              * Sample Percent
              * @default 100

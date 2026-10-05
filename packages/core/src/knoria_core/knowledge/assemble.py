@@ -321,6 +321,7 @@ def assemble(
                 partition_bytes=profile.partition_bytes if profile else None,
                 storage_format=profile.storage_format if profile else None,
                 column_bytes=profile.column_bytes if profile else {},
+                file_layout=profile.file_layout if profile else None,
                 columns=columns,
                 names=_names(profile, keyed.get(table_id, {}), columns, meaning),
             )
@@ -398,7 +399,11 @@ def assemble(
         code_domains=list(code_domains.values()),
         # The sets of codes the dictionaries list, on the columns holding their codes.
         code_sets=code_sets(
-            list(code_domains.values()), profiles, dictionary_rows, catalog.captured_at.date()
+            list(code_domains.values()),
+            profiles,
+            dictionary_rows,
+            catalog.captured_at.date(),
+            code_of,
         ),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
         metrics=metrics,

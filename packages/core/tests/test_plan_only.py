@@ -33,6 +33,8 @@ NO_FIGURE = {
     # Found as `period` before either compiler (relative_days.resolved); a spec still
     # carrying one is refused by both ([period.relative_unresolved]).
     "RelativePeriod.relative": "resolved into period before either compiler",
+    "RelativePeriod.to_month": "resolved into period before either compiler",
+    "RelativePeriod.to_day": "resolved into period before either compiler",
     "Period.quote": "the words the period was read from",
     "AssumedTerm.term": "a term assumed, said in the answer",
     "AssumedTerm.meaning": "a term assumed, said in the answer",

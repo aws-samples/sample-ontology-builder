@@ -21,7 +21,6 @@ from pydantic import BaseModel
 from sqlglot import exp
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
-from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.dynamics import dynamics_columns, dynamics_query, read_dynamics
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -31,6 +30,7 @@ from knoria_core.knowledge.model import (
     ValueDynamics,
 )
 from knoria_core.knowledge.sql import column_type, date_form, typed
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
@@ -257,60 +257,26 @@ class MovementRead(BaseModel):
     # first (probe_query); the query ran only if PAIRS + 1 times that fitted.
     probe_bytes: int | None = None
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "semantics.over_budget", "semantics.failed"]
     reason: str = ""
     # A metric's movement, or a snapshot's codes' values (knowledge/dynamics.py).
     kind: Literal["movement", "dynamics"] = "movement"
 
 
-# What one value of a column takes at most in the files, before they are compressed
-# (Parquet's physical types: an INT96 timestamp, a decimal's 16 bytes); a string's is its
-# longest sampled value and its 4-byte length.
-_STRINGS = ("varchar", "string", "char")
-
-
-def _width(kind: str, sampled: list[str]) -> int | None:
-    kind = kind.lower()
-    if kind == "boolean":
-        return 1
-    if kind.startswith("decimal"):
-        return 16
-    if kind.startswith("timestamp"):
-        return 12
-    if kind.startswith(_NUMERIC) or kind == "date":
-        return 8
-    if kind.startswith(_STRINGS) and sampled:
-        return max(len(v.encode()) for v in sampled) + 4
-    return None  # a string never sampled, a nested or binary value: not known
-
-
-def upper_bound(
-    table: TableKnowledge, columns: list[str], profile: TableProfile | None
-) -> int | None:
-    """What a table's movement query of `columns` reads at most: its newest partitions,
-    and of them only the columns it reads (the files are read by column; a partition's
-    own value is in no file). Each column's measured compressed bytes in one partition
-    (the profile's column_bytes) where every one read is measured, else rows of a
-    partition times the widths of those columns, or the partitions whole when that is
-    smaller or a width is not known. A bound only decides whether a read is tried: each
-    read is stopped past what the budget has left (measure_semantics), whatever it said."""
-    whole = None if table.partition_bytes is None else (PAIRS + 1) * table.partition_bytes
-    key, entity = _followed(table)
-    sampled = {c.name: [v.value for v in c.values] for c in profile.columns} if profile else {}
-    stored = {c.name: c for c in table.columns}
-    read = [
-        c
-        for c in dict.fromkeys([*([key] if key else []), *entity, *columns])
-        if not (c in stored and stored[c].partition_key)
-    ]
-    measured = profile.column_bytes if profile else {}
-    if read and all(c.lower() in measured for c in read):
-        return (PAIRS + 1) * sum(measured[c.lower()] for c in read)
-    widths = [_width(column_type(table, c), sampled.get(c, [])) for c in read]
-    if table.rows is None or any(w is None for w in widths):
-        return whole
-    referenced = (PAIRS + 1) * table.rows * sum(w for w in widths if w is not None)
-    return referenced if whole is None else min(whole, referenced)
+def upper_bound(table: TableKnowledge) -> int | None:
+    """What a table's movement query reads at most: its newest PAIRS + 1 partitions whole
+    (partition_bytes, the largest of the newest). Not the columns it reads: the engine
+    reads a columnar file by more than its columns (Trino reads an ORC stripe under 8 MiB
+    whole and merges reads less than 1 MiB apart, a Parquet file's alike), so a bound of
+    the columns' bytes or widths is no bound; on a warehouse of 30 to 55 columns a stripe,
+    a read scanned 10.2 times its column bound (2026-10-05). A format's columns bound its
+    reads only where its measured scanned / estimated ratios show it. None: no partition
+    size known. A bound only decides whether a read is tried, its one partition read first
+    when past what is left: each read is stopped past what the budget has left
+    (measure_semantics), whatever it said."""
+    return None if table.partition_bytes is None else (PAIRS + 1) * table.partition_bytes
 
 
 def failed(read: MovementRead, error: QueryFailed) -> MovementRead:
@@ -321,7 +287,6 @@ def measure_semantics(
     snapshot: KnowledgeSnapshot,
     query_within: Callable[[int], Callable[[str], QueryResult]],
     budget_bytes: int,
-    profiles: Mapping[str, TableProfile],
 ) -> tuple[KnowledgeSnapshot, list[MovementRead]]:
     """Each valid metric's time semantics, measured: one movement query per snapshot table
     its metrics read (their columns together), within `budget_bytes` for them all. The
@@ -330,8 +295,7 @@ def measure_semantics(
     columns read first, within an eighth of the bound or of what is left, and is run only
     if PAIRS + 1 times what that took fits; else not run, its probe's bytes said. A table not
     read, or whose query fails, leaves its metrics not measured (a transient failure is
-    no verdict), said so with its code, and the analysis goes on. `profiles`: the run's,
-    whose sampled values say how wide a string column is (upper_bound)."""
+    no verdict), said so with its code, and the analysis goes on."""
     tables = {t.id: t for t in snapshot.tables}
     wanted: dict[str, list[str]] = {}
     for metric in snapshot.metrics:
@@ -343,7 +307,7 @@ def measure_semantics(
             if c not in wanted[table.id]:
                 wanted[table.id].append(c)
     queries = [
-        (table_id, columns, sql, upper_bound(tables[table_id], columns, profiles.get(table_id)))
+        (table_id, columns, sql, upper_bound(tables[table_id]))
         for table_id, columns in wanted.items()
         if (sql := movement_query(tables[table_id], columns)) is not None
     ]
@@ -351,14 +315,15 @@ def measure_semantics(
     queries.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     # Then each snapshot's codes' values, in what the movement reads left (dynamics.py).
     coded = [
-        (t.id, found, sql, upper_bound(t, [c.name for c in found], profiles.get(t.id)))
+        (t.id, found, sql, upper_bound(t))
         for t in snapshot.tables
-        if (found := dynamics_columns(t)) and (sql := dynamics_query(t, found)) is not None
+        if (found := dynamics_columns(t, snapshot.code_domains))
+        and (sql := dynamics_query(t, found)) is not None
     ]
     coded.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     movement: dict[tuple[str, str], str] = {}
     reads: list[MovementRead] = []
-    budget = _Budget(budget_bytes, query_within)
+    budget = _Budget(budget_bytes, query_within, snapshot)
     for table_id, columns, sql, bound in queries:
         read, result = budget.run(tables[table_id], columns, sql, bound)
         reads.append(read)
@@ -416,16 +381,24 @@ class _Budget:
     says how)."""
 
     def __init__(
-        self, budget_bytes: int, query_within: Callable[[int], Callable[[str], QueryResult]]
+        self,
+        budget_bytes: int,
+        query_within: Callable[[int], Callable[[str], QueryResult]],
+        snapshot: KnowledgeSnapshot,
     ) -> None:
         self.left = budget_bytes
         self.query_within = query_within
+        self.snapshot = snapshot
 
     def run(
         self, table: TableKnowledge, columns: list[str], sql: str, bound: int | None
     ) -> tuple[MovementRead, QueryResult | None]:
         read = MovementRead(
-            table=table.id, columns=len(columns), bound_bytes=bound, outcome="measured"
+            table=table.id,
+            columns=len(columns),
+            bound_bytes=bound,
+            estimate=read_estimate(self.snapshot, sql),
+            outcome="measured",
         )
         over = read.model_copy(update={"outcome": "semantics.over_budget"})
         if self.left <= 0:

@@ -3661,6 +3661,16 @@
       "title": "Scanned Bytes",
       "default": 0
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "source": {
       "type": "string",
       "title": "Source",
@@ -7668,6 +7678,47 @@
     ],
     "title": "Filter"
    },
+   "FloorSample": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "ratio": {
+      "type": "number",
+      "title": "Ratio"
+     },
+     "seen": {
+      "type": "string",
+      "title": "Seen"
+     },
+     "layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Layout"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "kind",
+     "ratio",
+     "seen"
+    ],
+    "title": "FloorSample",
+    "description": "One measured read of one table alone, estimated by its columns: what it scanned\nover what its estimate said (knowledge/scan_floor.py)."
+   },
    "Funnel": {
     "properties": {
      "table": {
@@ -9466,6 +9517,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -9880,6 +9941,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -10016,6 +10087,18 @@
        }
       ],
       "description": "기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
+     },
+     "quote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quote",
+      "description": "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative"
      }
     },
     "type": "object",
@@ -10620,6 +10703,60 @@
     "title": "ReadCounted",
     "description": "One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's\nlabels: the aggregate, the column, the tables its rows are read from, the rows it alone\nkeeps (as the SQL writes them), or the SQL itself when it is none of these."
    },
+   "ReadEstimate": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes"
+     },
+     "measured": {
+      "type": "boolean",
+      "title": "Measured"
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table"
+     },
+     "layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Layout"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "bytes",
+     "measured",
+     "table"
+    ],
+    "title": "ReadEstimate",
+    "description": "What one measuring read of an analysis was estimated to scan, kept beside what it\nscanned: the samples a table's scan_floor is derived from, where the read is of one\ntable and its estimate is by the columns read (scanned / bytes, per distinct SQL)."
+   },
    "ReadFilter": {
     "properties": {
      "table": {
@@ -11013,7 +11150,8 @@
        "last_year",
        "last_n_days",
        "last_n_months",
-       "named"
+       "named",
+       "named_range"
       ],
       "title": "Relative"
      },
@@ -11043,7 +11181,7 @@
        }
       ],
       "title": "Month",
-      "description": "named일 때 그 달"
+      "description": "named일 때 그 달, named_range일 때 첫날의 달"
      },
      "day": {
       "anyOf": [
@@ -11057,7 +11195,35 @@
        }
       ],
       "title": "Day",
-      "description": "named일 때 그 날. 없으면 그 달 전체"
+      "description": "named일 때 그 날(없으면 그 달 전체), named_range일 때 첫날"
+     },
+     "to_month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 12.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Month",
+      "description": "named_range일 때 마지막 날의 달"
+     },
+     "to_day": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 31.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Day",
+      "description": "named_range일 때 마지막 날"
      },
      "column": {
       "anyOf": [
@@ -11075,7 +11241,7 @@
      "relative"
     ],
     "title": "RelativePeriod",
-    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year."
+    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year; `named_range` a range of\ndays said without its year (\"7월 1일~15일\")."
    },
    "RememberInput": {
     "properties": {
@@ -11251,6 +11417,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -11389,6 +11565,56 @@
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next)."
    },
+   "ScanFloorProposal": {
+    "properties": {
+     "floor": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Floor"
+     },
+     "samples": {
+      "type": "integer",
+      "title": "Samples"
+     },
+     "shapes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shapes"
+     },
+     "low": {
+      "type": "number",
+      "title": "Low"
+     },
+     "high": {
+      "type": "number",
+      "title": "High"
+     },
+     "run": {
+      "type": "string",
+      "title": "Run"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "floor",
+     "samples",
+     "shapes",
+     "low",
+     "high",
+     "run"
+    ],
+    "title": "ScanFloorProposal",
+    "description": "A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):\nthe least scanned / estimated ratio over its reads of it alone, each estimated by its\ncolumns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,\nis not set from it until the samples are read and ruled on."
+   },
    "ScopeInput": {
     "properties": {
      "tables": {
@@ -11422,9 +11648,13 @@
    },
    "ScopeRead": {
     "properties": {
-     "member": {
-      "type": "string",
-      "title": "Member"
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Members",
+      "default": []
      },
      "coded": {
       "type": "string",
@@ -11440,6 +11670,16 @@
        }
       ],
       "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "outcome": {
       "type": "string",
@@ -11458,12 +11698,11 @@
     },
     "type": "object",
     "required": [
-     "member",
      "coded",
      "outcome"
     ],
     "title": "ScopeRead",
-    "description": "One containment query of an analysis: the member, the table across its family, what\nit scanned, and how it ended (`measured`, or why the family stays unmeasured)."
+    "description": "One containment query of an analysis: the family's members, the table across it,\nwhat it scanned, and how it ended (`measured`, or why the family stays unmeasured)."
    },
    "ScopeValue": {
     "properties": {
@@ -12054,6 +12293,35 @@
       ],
       "title": "Scan Floor"
      },
+     "scan_floor_proposal": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScanFloorProposal"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "scan_floor_samples": {
+      "items": {
+       "$ref": "#/components/schemas/FloorSample"
+      },
+      "type": "array",
+      "title": "Scan Floor Samples",
+      "default": []
+     },
+     "file_layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Layout"
+     },
      "newest_date": {
       "anyOf": [
        {
@@ -12224,6 +12492,17 @@
       "type": "string",
       "title": "Column Bytes Unmeasured",
       "default": ""
+     },
+     "file_layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Layout"
      },
      "sample_percent": {
       "type": "number",

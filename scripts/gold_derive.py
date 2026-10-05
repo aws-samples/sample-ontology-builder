@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from snapshot_file import load_snapshot_file
+
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_A = "global.anthropic.claude-sonnet-5"
 MODEL_B = "global.anthropic.claude-opus-5-5"
@@ -266,9 +268,11 @@ def derive(args: argparse.Namespace) -> int:
     written so far kept. `--only-writer A` (or B) asks that writer alone and takes the
     other's gold from `--keep` (an earlier derived.jsonl), where it was written from the
     same prompt: a fix to one writer's prompt is not paid for twice."""
-    from knoria_core.knowledge.model import KnowledgeSnapshot
-
-    snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
+    snapshot = load_snapshot_file(
+        args.snapshot,
+        expect_project=getattr(args, "expect_project", None),
+        expect_version=getattr(args, "expect_version", None),
+    )
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     cases = cases[: args.limit] if args.limit else cases
     if args.ids:
@@ -483,9 +487,11 @@ def agree(args: argparse.Namespace) -> int:
     # The rules the analysis applied and no person confirmed: writer B was not told them.
     unconfirmed: set[str] = set()
     if args.snapshot:
-        from knoria_core.knowledge.model import KnowledgeSnapshot
-
-        known = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
+        known = load_snapshot_file(
+            args.snapshot,
+            expect_project=getattr(args, "expect_project", None),
+            expect_version=getattr(args, "expect_version", None),
+        )
         unconfirmed = {
             c.name
             for t in known.tables
@@ -709,6 +715,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     deriving = commands.add_parser("derive")
     deriving.add_argument("--snapshot", required=True)
+    deriving.add_argument("--expect-project", help="refuse a --snapshot of another project")
+    deriving.add_argument("--expect-version", type=int, help="refuse one of another version")
     deriving.add_argument("--cases", required=True)
     deriving.add_argument("--out", required=True)
     deriving.add_argument("--model-a", default=MODEL_A)
@@ -731,6 +739,8 @@ def main() -> int:
     agreeing.add_argument("--out", required=True)
     agreeing.add_argument("--cases", help="the builder's cases (JSONL with gold_sql) to check")
     agreeing.add_argument("--snapshot", help="the knowledge A read: its unconfirmed rules")
+    agreeing.add_argument("--expect-project", help="refuse a --snapshot of another project")
+    agreeing.add_argument("--expect-version", type=int, help="refuse one of another version")
     agreeing.add_argument("--max-scanned-gib", type=float, default=20.0)
     resolving = commands.add_parser("resolve")
     resolving.add_argument("--derived", required=True)

@@ -37,6 +37,7 @@ PLAN = {
     "bug.contradiction": "SQL이 {column}에 서로 다른 두 값을 동시에 요구합니다(I17).",
     "bug.date_form": "날짜 형식을 모르는 {column}이(가) {use}에 쓰였습니다.",
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
+    "bug.no_target": "{measure}: 읽을 열이 없는 값이라 SQL 타입을 정할 수 없습니다.",
     "bug.node": "{node}: {detail}",
     "bug.note": "의미를 바꾼 노드 {node}에 노트가 없습니다.",
     "bug.order": "집계 뒤의 순서(D11)에서 {above}이(가) {below} 위에 놓였습니다.",
@@ -193,6 +194,7 @@ PLAN = {
     # A dated partition key fixed by a condition no period can say (query/key_days).
     "period.key_condition": "{said}",
     "period.no_such_day": "{month}월 {day}일은 없는 날짜입니다.",
+    "period.no_such_range": "{start}~{end}에 없는 날짜가 있습니다.",
     "period.no_time": "{measure}: {table}에는 날짜가 없어 기간을 걸 수 없습니다.",
     "period.order": "기간의 시작({start})이 끝({end})보다 늦습니다. start와 end를 바로 적으세요.",
     "period.quote_not_asked": (
