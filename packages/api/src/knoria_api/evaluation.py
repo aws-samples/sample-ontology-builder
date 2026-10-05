@@ -97,6 +97,9 @@ class EvalCase(BaseModel):
     # naming none): an answer asking between these, or those of them its words narrow
     # to, is right, counted apart from the answers that are.
     clarify_acceptable: list[str] = []
+    # The table a person would pick when it is asked back (the gold's own): the answer
+    # after that pick is scored too, as the person would get it (answered_after_pick).
+    clarify_answer: str = ""
     alternatives: list[EvalAlternative] = []
 
 
@@ -211,6 +214,10 @@ class CaseResult(BaseModel):
     # Asked back between tables the case allows (clarify_acceptable): right, never an
     # answer; counted apart.
     clarify_correct: bool = False
+    # Asked back offering the case's clarify_answer, then asked with it picked (as the
+    # person does: questions.chosen_of): that answer's status and whether it matched.
+    after_pick_status: str = ""
+    after_pick_match: bool = False
     # The reviewer's other answer the answer matched, by its note ("" the gold itself).
     matched_alternative: str = ""
 
@@ -316,6 +323,12 @@ class EvaluationReport(BaseModel):
     def clarify_matched(self) -> int:
         """Cases asked back between tables the case allows: right, and not answers."""
         return sum(c.clarify_correct for c in self.cases)
+
+    @property
+    def answered_after_pick(self) -> int:
+        """Cases asked back and, the gold's table picked, answered right: what the person
+        gets after the ask-back (beside clarify_matched, the ask-backs offered right)."""
+        return sum(c.after_pick_match for c in self.cases)
 
     @property
     def clarify_unverified(self) -> int:
@@ -563,6 +576,7 @@ def _case(
         if answer.status == "needs_clarification" and answer.clarification
         else None
     )
+    picked = _after_pick(runner, project_id, snapshot, case, asked, pins, gold, judge)
     engines = {
         name: _engine_case(
             engine, case, snapshot, gold, judge, answer.spec, allowed, answer._periods
@@ -610,11 +624,42 @@ def _case(
             "gold_rerun": rerun,
             "clarify_tables": asked,
             "clarify_correct": clarified(case, asked),
+            "after_pick_status": picked[0],
+            "after_pick_match": picked[1],
             "matched_alternative": which,
             "parts_asked": answer.parts if answer.status == "split" else [],
             "false_split": answer.status == "split",
         }
     )
+
+
+def _after_pick(
+    runner: QuestionRunner,
+    project_id: str,
+    snapshot: KnowledgeSnapshot,
+    case: EvalCase,
+    asked: list[str] | None,
+    pins: Pins,
+    gold: QueryResult,
+    judge: Callable[[QueryResult], Verdict],
+) -> tuple[str, bool]:
+    """Asked back offering the case's clarify_answer: the question asked again with it
+    picked, as the conversation passes a pick on (chosen), and whether that answer is the
+    gold's. ("", False) where it was not asked back so, or names no answer to pick."""
+    if not case.clarify_answer or not asked or case.clarify_answer not in asked:
+        return "", False
+    try:
+        after = runner.ask(
+            project_id, case.question, snapshot, pins=pins, chosen=[case.clarify_answer]
+        )
+    except Exception as error:  # a throttled model call fails this pick, not the case
+        log.warning("eval.after_pick_failed %s", type(error).__name__)
+        return "failed", False
+    if after.status != "answered":
+        return after.status, False
+    got = QueryResult(after.columns, after.rows, 0, types=tuple(after.column_types))
+    found = judge(got)
+    return "answered", same_result(gold, got) or found.match
 
 
 def verdict(result: CaseResult | EngineResult | None) -> bool:
