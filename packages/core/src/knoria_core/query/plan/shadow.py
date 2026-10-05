@@ -169,6 +169,10 @@ class Shadow:
     scanned_bytes: int | None = None
     result: str | None = None
     run_code: str = ""
+    # A plan.crash's record (answer.PlanCrash: the spec, the exception, the plan's frames):
+    # kept with the answer, where it can be read back from its spec_hash; never in the line,
+    # which is logged (a spec names the customer's tables and values).
+    crash: Any = None
 
     def line(self) -> dict[str, Any]:
         return {

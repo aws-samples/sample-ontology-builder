@@ -1,6 +1,7 @@
 """The question store on DynamoDB's own semantics (moto): an item over 400 KB is refused,
 so a question too large for one item keeps its body in S3 and reads back whole."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import boto3
@@ -413,3 +414,26 @@ def test_an_update_that_keeps_meeting_writes_says_so(repo, monkeypatch):
     with pytest.raises(QuestionChanged):
         update(repo, "p", "question-1", racing, tries=3)
     assert repo.get("p", "question-1").verified_id == ""
+
+
+@pytest.mark.parametrize("rows", [[["a"]], wide(10_000)])
+def test_a_plan_crash_record_is_stored_with_its_answer_and_never_served(repo, rows):
+    """Answer.plan_crash (the spec compiled, the plan's frames) is read back by operators
+    from the store, inline or from a body in S3; an answer as served has none."""
+    from knoria_core.query.answer import PlanCrash
+    from knoria_core.query.spec import QuerySpec
+
+    crash = PlanCrash(
+        spec_hash="h1",
+        spec=QuerySpec(answerable=True),
+        error="PlanBug: bug.unconsumed",
+        frames=["check.py:check:101"],
+    )
+    question = answered(rows)
+    question = question.model_copy(
+        update={"answer": question.answer.model_copy(update={"plan_crash": crash})}
+    )
+    repo.put(question)
+    assert repo.get("p", "question-1").answer.plan_crash == crash
+    served = question.model_dump(mode="json")
+    assert "plan_crash" not in served["answer"] and "check.py" not in json.dumps(served)

@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot
 from model_budget import Budgeted, BudgetSpent
+from snapshot_file import load_snapshot_file
 from sqlglot import exp
 
 if TYPE_CHECKING:
@@ -148,6 +149,9 @@ INFO = {
         "raw_measures",
         "derived_measures",
         "days_written",
+        # days_unstated: stated days with no quote of the question's words naming their year
+        # (one rule for both sides, here: the base's core may not have it).
+        "days_unstated",
         "time_unjudged",
     ),
     "direct": ("answered", "firewall_refused"),
@@ -1017,6 +1021,13 @@ def _read_intent(
         # Days the model wrote for a period the question says relative to now: the answer
         # path reads it once more (relative_days).
         out["days_written"] = 1
+    out["days_unstated"] = int(days_unstated(case["question"], spec))
+    out["detail"]["period"] = spec.period.model_dump(mode="json") if spec.period else None
+    out["detail"]["period_relative"] = (
+        spec.period_relative.model_dump(mode="json", exclude_none=True)
+        if spec.period_relative
+        else None
+    )
     try:
         from knoria_core.query.plan_only import plan_only
     except ImportError:  # a base from before plan-only constructs
@@ -1045,6 +1056,19 @@ def _read_intent(
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]
+
+
+def days_unstated(question: str, spec: QuerySpec) -> bool:
+    """Stated days whose quote is not the question's words naming their year (the answer
+    path's relative_days.days_not_stated, as of 2026-10-05), on either side's spec."""
+    from knoria_core.query.plan.periods import states_year
+
+    period = spec.period
+    if not spec.answerable or period is None or spec.period_relative is not None:
+        return False
+    quote = getattr(period, "quote", None)
+    unspaced = "".join(question.split())
+    return not quote or "".join(quote.split()) not in unspaced or not states_year(quote)
 
 
 def _read_direct(
@@ -1488,6 +1512,8 @@ def main() -> int:
         " question, and a larger call budget",
     )
     parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
+    parser.add_argument("--expect-project", help="refuse a --snapshot of another project")
+    parser.add_argument("--expect-version", type=int, help="refuse a --snapshot of another version")
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
     parser.add_argument(
         "--reviews",
@@ -1555,6 +1581,11 @@ def main() -> int:
     started = time.monotonic()
     head = git("rev-parse", "HEAD")
     base = git("merge-base", args.base, "HEAD")
+    if args.snapshot:
+        # Said and checked once, here: the sides' workers read it on a core of their own.
+        load_snapshot_file(
+            args.snapshot, expect_project=args.expect_project, expect_version=args.expect_version
+        )
     common = worker_inputs(args)
     report: dict[str, Any] = {
         "head": head,

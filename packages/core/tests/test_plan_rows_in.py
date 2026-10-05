@@ -94,6 +94,30 @@ def test_subjects_with_rows_within_a_week_of_their_date_are_counted_by_a_semi_jo
     assert rows == [(2,)]
 
 
+def test_rows_read_on_each_subject_s_own_days_are_never_said_read_whatever_the_period():
+    """2026-10-05, advanced-009 (a D1 retention): a window of each subject's own days (a
+    range from its date, a period later) said rows_in.ever, "every row whatever the
+    period", where the SQL reads that subject's days alone. The window says itself."""
+    from knoria_core.query.spec import Period
+
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 2))
+    later = RowsIn(
+        table="x.visits",
+        date="visited_on",
+        of=ColumnRef(table="x.subjects", column="joined_on"),
+        grain="day",
+        after=1,
+        within="question",
+    )
+    for rows_in in (week(), later):
+        _, c = answer(
+            QuerySpec(answerable=True, measures=[SUBJECTS_COUNTED], rows_in=[rows_in], period=july)
+        )
+        codes = [n.code for n in c.notes]
+        assert "rows_in.ever" not in codes, rows_in
+        assert "membership.has" in codes or "presence.has" in codes
+
+
 def test_a_measure_and_a_breakdown_read_the_range_alike():
     rows, _ = answer(
         QuerySpec(

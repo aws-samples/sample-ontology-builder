@@ -146,6 +146,20 @@ SNAPSHOT = KnowledgeSnapshot(
     ],
 )
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+# July as a question states it: the words naming its year, which the answer path asks of
+# stated days (relative_days.days_not_stated).
+JULY_ASKED = JULY.model_copy(update={"quote": "2026년 7월"})
+
+
+def stated(spec: QuerySpec, question: str = "질문") -> tuple[QuerySpec, str]:
+    """A spec of stated days with the words a question says them in, and that question:
+    the answer path asks stated days for their quote (relative_days.days_not_stated)."""
+    period = spec.period
+    if period is None or period.quote is not None:
+        return spec, question
+    quote = f"{period.start}~{period.end}"
+    said = spec.model_copy(update={"period": period.model_copy(update={"quote": quote})})
+    return said, f"{quote} {question}"
 
 
 def by_country(**extra) -> QuerySpec:
@@ -556,12 +570,13 @@ def _mapped(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 
 
 def test_ontop_sql_is_taken_from_its_one_native_node():
-    from knoria_core.query.sparql import TranslationError, native_sql
+    from knoria_core.query.sparql import TranslationError, native_head, native_sql
 
-    (
-        "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]\n"
-        'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"\n'
-    )
+    head = "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]"
+    sql = 'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"'
+    assert native_sql(f"{head}\n{sql}\n") == sql
+    # The head above it: Ontop's own mapping of the SQL's columns to the variables.
+    assert native_head(f"{head}\n{sql}\n") == head
     with pytest.raises(TranslationError):
         native_sql("ans1(t)\nUNION\n  NATIVE [a]\nSELECT 1\n  NATIVE [b]\nSELECT 2")
 
@@ -1789,9 +1804,9 @@ PATH_DAY = date(2026, 9, 24)
 SHAPE = {"answerable": False, "reason": "표현할 수 없음", "unsupported": "집계한 값을 다시 집계"}
 
 
-def ask(model, run_sql, later=(), heard=None):
+def ask(model, run_sql, later=(), heard=None, question="질문"):
     return answer(
-        "질문",
+        question,
         SNAPSHOT,
         client=model,
         model_id="m",
@@ -2829,7 +2844,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
             time="payment_time",
             steps=[step("신규", "NEW"), step("복귀", "RET"), step("유지", "KEEP")],
         ),
-        period=JULY,
+        period=JULY_ASKED,
     )
     compiled = compile_spec(SNAPSHOT, spec)
 
@@ -2843,7 +2858,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
         types=("integer", "varchar", "bigint", "double"),
     )
     result = answer(
-        "퍼널",
+        "2026년 7월 퍼널",
         SNAPSHOT,
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",

@@ -214,10 +214,15 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     named = s.table.label or s.table.name
     filters = [n for n in walk(s.other) if isinstance(n, Filter)]
     said: list[Note] = []
-    if any(
+    if s.later is not None or s.span is not None:
+        # Read on each subject's own days (a period later, a range of days): said by its
+        # window (presence.*, later.*), and where the data ends before it, rows_in.partial;
+        # never "every row whatever the period" (2026-10-05, advanced-009: a D1 retention).
+        pass
+    elif any(
         isinstance(f.predicate, EveryPartition) and f.predicate.reason == "elsewhere"
         for f in filters
-    ) or (s.later is not None or s.span is not None):
+    ):
         if period is not None or s.table.day_key is not None:
             said.append(note("rows_in.ever", other=named))
     elif period is not None:
@@ -548,7 +553,29 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                         other=other,
                     ),
                 )
+    _one_cover(said, plan)
     return said
+
+
+def _one_cover(said: Said, plan: Plan) -> None:
+    """The data's newest day before the period's end, said once (d5, 2026-10-05): by the
+    buckets after it (empty.after_newest) where the answer is along time, by the days its
+    values are of (period.covered_until) where it is a total, a group's or the whole's. A
+    table's newest day other than the period's is its own fact, kept."""
+    covered = [n for n in said.head if n.code == "period.covered_until"]
+    newest = {n.params["newest"] for n in covered}
+    after = [
+        n for n in said.notes if n.code == "empty.after_newest" and n.params["newest"] in newest
+    ]
+    if not covered or not after:
+        return  # one of them, or neither: said as it is
+    along = any(
+        isinstance(n, TimeSpine) or (isinstance(n, GrainKey) and n.grain) for n in walk(plan)
+    )
+    if along:
+        said.head = [n for n in said.head if n not in covered]
+    else:
+        said.notes = [n for n in said.notes if n not in after]
 
 
 def _output_labels(plan: Plan) -> dict[str, str]:

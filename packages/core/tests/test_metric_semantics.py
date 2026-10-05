@@ -10,7 +10,6 @@ from test_query_semantics import column, loaded, snapshot, table
 
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.analysis.interpret import Filter
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.knowledge.semantics import (
     PairCount,
@@ -122,7 +121,7 @@ def test_a_label_of_three_meanings_is_told_apart_by_measurement():
     ]
     known = snapshot([USERS, events], [], metrics)
     run = query_on(known, {"dw.users": rows_over(8), "dw.pays": []})
-    measured, _ = measure_semantics(known, lambda _cap: run, BUDGET, {})
+    measured, _ = measure_semantics(known, lambda _cap: run, BUDGET)
     said = {m.name: m.time_semantics for m in measured.metrics}
     assert said == {
         "payers": "event",
@@ -136,7 +135,7 @@ def test_too_few_days_or_no_counted_key_is_unknown_not_guessed():
     metrics = [metric("paid_to_date", "uid", [Filter(column="paid_total", op=">", value="0")])]
     known = snapshot([USERS], [], metrics)
     run = query_on(known, {"dw.users": rows_over(2)})
-    one_pair, _ = measure_semantics(known, lambda _cap: run, BUDGET, {})
+    one_pair, _ = measure_semantics(known, lambda _cap: run, BUDGET)
     assert one_pair.metrics[0].time_semantics == "unknown"
     unkeyed = USERS.model_copy(update={"key_verified": False})
     assert movement_query(unkeyed, ["paid_total"]) is None
@@ -200,7 +199,7 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
 
         return run
 
-    measured, reads = measure_semantics(known, within, 20 * GiB, {})
+    measured, reads = measure_semantics(known, within, 20 * GiB)
     said = {r.table: (r.outcome, r.bound_bytes, r.probe_bytes, r.scanned_bytes) for r in reads}
     assert said == {
         "dw.broken": ("semantics.failed", 8, None, None),
@@ -217,55 +216,17 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
     }
 
 
-def profiled(*columns: tuple[str, list[str]]) -> TableProfile:
-    return TableProfile(
-        database="dw", table="users", status="profiled",
-        columns=[
-            ColumnProfile(
-                name=name, type="string", non_null=len(values), distinct=len(values),
-                values_complete=False, values=[ValueCount(value=v, count=1) for v in values],
-            )
-            for name, values in columns
-        ],
-    )  # fmt: skip
-
-
-def test_a_movement_query_is_bounded_by_the_columns_it_reads_not_the_partitions_whole():
-    """The files are read by column: the bound is a partition's rows times the widths of
-    the entity and the measured columns, over the newest PAIRS + 1 partitions; the day it
-    follows is a partition's own value, in no file. A string is as wide as its longest
-    sampled value and its length; one never sampled leaves the partitions whole."""
+def test_a_movement_query_is_bounded_by_its_newest_partitions_whole_never_its_columns():
+    """The engine reads a columnar file by more than its columns (an ORC stripe under 8 MiB
+    whole, reads less than 1 MiB apart merged): a read scanned 10.2 times its columns'
+    bound on a warehouse, 2026-10-05. The bound is the newest PAIRS + 1 partitions whole,
+    whatever columns it reads or the profile measured; unknown without a partition size."""
     GiB = 1024**3
     sized = USERS.model_copy(update={"rows": 1_000_000, "partition_bytes": 4 * GiB})
-    uid = profiled(("uid", ["u-1", "u-123456"]))  # 8 bytes at most
-    # (uid 8 + 4) + paid_total 8, for each of 8 partitions' million rows.
-    assert upper_bound(sized, ["paid_total"], uid) == 8 * 1_000_000 * (12 + 8)
-    # Never more than the partitions whole, nor known without the string's width.
-    assert upper_bound(sized.model_copy(update={"rows": 10**12}), ["paid_total"], uid) == 32 * GiB
-    assert upper_bound(sized, ["paid_total"], None) == 32 * GiB
-    assert upper_bound(sized.model_copy(update={"rows": None}), ["paid_total"], uid) == 32 * GiB
-
-
-def test_a_table_whose_partitions_are_over_the_budget_is_measured_by_what_it_reads():
-    """A snapshot of wide partitions whose few read columns fit the budget is measured, no
-    query stopped and no partition read first: the bound read before it decides it."""
-    GiB = 1024**3
-    wide = USERS.model_copy(update={"rows": 3, "partition_bytes": 30 * GiB})  # 240 GiB whole
-    known = snapshot(
-        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
-    )
-    rows = query_on(known, {"dw.users": rows_over(8)})
-    asked: list[str] = []
-
-    def within(_cap):
-        return lambda sql: asked.append(sql) or rows(sql)
-
-    measured, [read] = measure_semantics(
-        known, within, 20 * GiB, {"dw.users": profiled(("uid", ["u0", "u1", "u2"]))}
-    )
-    assert (read.outcome, read.bound_bytes, read.probe_bytes) == ("measured", 8 * 3 * 14, None)
-    assert measured.metrics[0].time_semantics == "cumulative"
-    assert not any("CHECKSUM" in sql.upper() for sql in asked)
+    assert upper_bound(sized) == 8 * 4 * GiB
+    measured = sized.model_copy(update={"column_bytes": {"uid": 1024, "paid_total": 1024}})
+    assert upper_bound(measured) == 8 * 4 * GiB
+    assert upper_bound(sized.model_copy(update={"partition_bytes": None})) is None
 
 
 def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_it_fits():
@@ -298,7 +259,7 @@ def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_
 
             return run
 
-        measured, [read] = measure_semantics(known, within, 20 * GiB, {})
+        measured, [read] = measure_semantics(known, within, 20 * GiB)
         return measured.metrics[0].time_semantics, read, caps
 
     # One partition took 1 GiB: twice eight fit the 19 left, and it is measured.
@@ -330,50 +291,15 @@ def test_a_probe_reads_the_movement_s_columns_on_its_newest_day_alone():
     assert "'2026-07-29'" in tree.sql("trino") and "'2026-07-28'" not in tree.sql("trino")
 
 
-def test_a_table_whose_widths_overstate_is_bounded_and_measured_by_its_column_bytes():
-    """The profile measured each column's compressed bytes in one partition: the bound is
-    those of the columns read, over the newest PAIRS + 1 partitions, not rows times
-    widths. A table the widths put past the budget is then measured."""
-    GiB = 1024**3
-    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
-    known = snapshot(
-        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
-    )
-    rows = query_on(known, {"dw.users": rows_over(8)})
-    measured_bytes = profiled(("uid", ["u0", "u1", "u2"])).model_copy(
-        update={"column_bytes": {"uid": 40 * 1024**2, "paid_total": 20 * 1024**2}}
-    )
-    by_widths = upper_bound(wide, ["paid_total"], profiled(("uid", ["u0", "u1", "u2"])))
-    assert by_widths is not None and by_widths > 20 * GiB
-    assert upper_bound(wide, ["paid_total"], measured_bytes) == 8 * 60 * 1024**2
-    # A column not measured: the widths, as before.
-    part = measured_bytes.model_copy(update={"column_bytes": {"uid": 40 * 1024**2}})
-    assert upper_bound(wide, ["paid_total"], part) == by_widths
-
-    measured, [read] = measure_semantics(
-        known, lambda _cap: rows, 20 * GiB, {"dw.users": measured_bytes}
-    )
-    assert (read.outcome, read.bound_bytes, read.probe_bytes) == (
-        "measured",
-        8 * 60 * 1024**2,
-        None,
-    )
-    assert measured.metrics[0].time_semantics == "cumulative"
-
-
-def test_a_bound_that_understates_never_spends_past_the_budget():
-    """Column bytes can understate (the files not read may hold more of a column): the
-    bound lets the read start, and the read is stopped past what the budget has left,
-    charged what it scanned. Spend stays within the budget."""
+def test_a_read_past_what_is_left_never_spends_past_the_budget():
+    """A read scans more than any bound said: it is stopped past what the budget has left,
+    its probe first, charged what it scanned. Spend stays within the budget."""
     from knoria_core.analysis.athena import ScanStopped
 
     GiB = 1024**3
     wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
     known = snapshot(
         [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
-    )
-    small = profiled(("uid", ["u0"])).model_copy(
-        update={"column_bytes": {"uid": 1024**2, "paid_total": 1024**2}}
     )
     spent: list[int] = []
 
@@ -388,6 +314,6 @@ def test_a_bound_that_understates_never_spends_past_the_budget():
 
         return run
 
-    _, [read] = measure_semantics(known, within, 2 * GiB, {"dw.users": small})
-    assert read.outcome == "semantics.failed" and read.scanned_bytes == 2 * GiB
+    _, [read] = measure_semantics(known, within, 2 * GiB)
+    assert read.outcome == "semantics.over_budget" and read.probe_bytes == 2 * GiB // 8
     assert sum(spent) <= 2 * GiB
