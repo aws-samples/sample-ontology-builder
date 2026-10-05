@@ -13,6 +13,7 @@ shown. What the rows are read over is decided here once:
   each inside its own aggregate when they do not.
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
@@ -604,7 +605,7 @@ def _inner_part(inner: BoundSpec) -> Project:
         or any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures)
     ):
         raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
-    if any(d.grain for d in inner.dimensions):
+    if any(d.grain for d in inner.dimensions) and not own_bucketed(inner.dimensions):
         # D9 by over.inner (Q1): an inner time bucket walks the calendar of each group,
         # an empty bucket a row the question over it counts. The inner query is a
         # question of its own, planned by derived.py, which plans an outer question's
@@ -897,4 +898,17 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     return Limit(
         input=Sort(input=shown, keys=TotalOrder((*first, *(SortKey(n) for n in grain)), grain)),
         n=read,
+    )
+
+
+def own_bucketed(dimensions: Sequence[BoundDimension]) -> bool:
+    """A time bucket beside a breakdown on its own column's raw value (§2.3): its rows'
+    groups, no calendar (derived.own_time_grouped, of the keys built from these)."""
+    on = {(d.column.table.id, d.column.name, d.column.via) for d in dimensions if d.grain}
+    return any(
+        not d.grain
+        and d.rows_in is None
+        and not d.bins
+        and (d.column.table.id, d.column.name, d.column.via) in on
+        for d in dimensions
     )
