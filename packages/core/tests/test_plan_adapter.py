@@ -110,6 +110,7 @@ M2_SCOPE = frozenset(
         "combinations_period::test_a_figure_of_two_dates_by_a_parent_s_date_is_answered_by_the_parent_s_months[0]",
         "combinations_time::test_a_change_over_the_data_s_cover_reads_no_month_before_it[0]",
         "combinations_time::test_a_figure_read_back_from_the_rows_first_month_reads_the_month_its_data_covers[0]",
+        "combinations_time::test_rows_of_no_date_stay_a_group_of_their_own_when_the_rows_first_is_read_back_from[0]",
         "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[0]",
         "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[1]",
         "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[2]",
