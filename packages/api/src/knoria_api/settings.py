@@ -12,9 +12,10 @@ SEMANTICS_BUDGET_SHARE = 0.5
 # Of that, what the time semantics' movement queries may spend; the rest is reserved for
 # the measuring stages after them (analysis.py).
 MOVEMENT_SHARE = 0.5
-# Of what the movements leave, what the scope values leave to the definition pairs read at
-# publish, so the last stage of the reserve is not starved by the one before it.
-PAIRS_SHARE = 0.25
+# Of what the movements leave, what the scope values leave to the stages read at publish
+# (the row identities, then the definition pairs, on the knowledge as published), so the
+# stages after them are not starved by the one before.
+PUBLISH_SHARE = 0.5
 
 
 class Settings(BaseSettings):

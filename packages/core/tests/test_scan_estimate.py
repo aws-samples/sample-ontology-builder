@@ -107,3 +107,23 @@ def test_a_key_s_bounds_are_its_days_whichever_way_they_are_written():
     assert days("t0.dt >= DATE '2026-07-01' AND t0.dt < DATE '2026-08-01'") == july
     # An open end is the table's own (its first or newest partition).
     assert days("t0.dt >= '2026-07-20'") == (date(2026, 7, 20), date(2026, 7, 31), 12, True)
+
+
+def test_a_measuring_read_keeps_its_estimate_one_table_s_by_its_columns_and_its_digest():
+    """A table's scan_floor is read from its measuring reads: of one table, estimated by
+    its columns' bytes, one sample per distinct SQL text."""
+    from knoria_core.query.scan_estimate import read_estimate
+
+    one = "SELECT SUM(amt) FROM dw.sales WHERE dt BETWEEN '2026-07-01' AND '2026-07-12'"
+    read = read_estimate(SNAPSHOT, one)
+    assert (read.table, read.measured, read.bytes) == ("dw.sales", True, 12 * 2 * GB)
+    assert read_estimate(SNAPSHOT, one).sql_digest == read.sql_digest
+    other = one.replace("07-12", "07-13")
+    assert read_estimate(SNAPSHOT, other).sql_digest != read.sql_digest
+    # Two tables, one of them whole: no one table's sample, not by its columns.
+    both = read_estimate(SNAPSHOT, SQL)
+    assert (both.table, both.measured, both.bytes) == (None, False, 36 * GB + 120 * GB)
+    # A table of no size: nothing estimated; SQL that does not parse: nothing either.
+    blind = SNAPSHOT.model_copy(update={"tables": [table("sales")]})
+    assert read_estimate(blind, one).bytes is None
+    assert read_estimate(SNAPSHOT, "SELECT FROM WHERE").bytes is None

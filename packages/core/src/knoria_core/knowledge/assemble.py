@@ -321,6 +321,7 @@ def assemble(
                 partition_bytes=profile.partition_bytes if profile else None,
                 storage_format=profile.storage_format if profile else None,
                 column_bytes=profile.column_bytes if profile else {},
+                file_layout=profile.file_layout if profile else None,
                 columns=columns,
                 names=_names(profile, keyed.get(table_id, {}), columns, meaning),
             )
