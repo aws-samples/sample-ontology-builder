@@ -69,7 +69,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -208,6 +208,27 @@ def shadow_entries(lines: list[str]) -> list[dict[str, Any]]:
         if isinstance(message, str) and message.startswith("plan.shadow "):
             found.append(json.loads(message.removeprefix("plan.shadow ")))
     return found
+
+
+def crash_records(entries: list[dict[str, Any]], questions: Iterable[Any]) -> list[str]:
+    """Each plan.crash line's spec_hash beside the stored question whose answer keeps its
+    record (Answer.plan_crash: the spec compiled, the exception, the plan's frames), to
+    reproduce it: ids and hashes only, the spec stays where it is stored."""
+    crashed = sorted({e["spec_hash"] for e in entries if e.get("plan_code") == "plan.crash"})
+    kept: dict[str, list[str]] = {}
+    for q in questions:
+        record = q.answer.plan_crash if q.answer is not None else None
+        if record is not None and record.spec_hash in crashed:
+            kept.setdefault(record.spec_hash, []).append(f"{q.project_id}/{q.id}")
+    return [
+        f"crash {h}: "
+        + (
+            ", ".join(kept[h])
+            if h in kept
+            else "no stored record (answered before records were kept)"
+        )
+        for h in crashed
+    ]
 
 
 def shadow_summary(entries: list[dict[str, Any]]) -> list[str]:
@@ -649,6 +670,33 @@ def main() -> None:
             raw += [e["message"] for e in page["events"]]
         entries = shadow_entries(raw)
         print("\n".join(shadow_summary(entries)))
+        if any(e.get("plan_code") == "plan.crash" for e in entries):
+            # Where each crash's spec is kept (its answer's plan_crash), for its repro.
+            from boto3.dynamodb.conditions import Attr as MetaAttr
+
+            from knoria_api.artifacts import S3ArtifactStore
+            from knoria_api.question_store import DynamoQuestionRepository
+            from knoria_api.settings import get_settings as deployed_settings
+
+            load_deployed_settings()
+            kept_in = deployed_settings()
+            stored = DynamoQuestionRepository(
+                kept_in.table_name, S3ArtifactStore(kept_in.artifact_bucket)
+            )
+            metas = (
+                boto3.resource("dynamodb")
+                .Table(kept_in.table_name)
+                .scan(FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK")[
+                    "Items"
+                ]
+            )
+            asked = [
+                q
+                for item in metas
+                for q in stored.list(item["PK"].removeprefix("PROJECT#"), 5000)
+                if q.asked_at.timestamp() * 1000 >= since
+            ]
+            print("\n".join(crash_records(entries, asked)))
         if args.gate:
             gate_lines, ok = shadow_gate(entries, args.gate, args.at_least)
             print("\n".join(gate_lines))
