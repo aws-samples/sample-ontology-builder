@@ -21,13 +21,17 @@ from knoria_core.query.spec import QuerySpec
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE / "golden"))
 from harness import load, run  # noqa: E402
+from live_corpus import live_corpus, require_live  # noqa: E402
 
-CORPORA = [HERE / "golden" / "compiler.json", HERE.parents[2] / "docs/local/golden/live.json"]
+LIVE = live_corpus()
+CORPORA = [HERE / "golden" / "compiler.json", LIVE]
 
 
 def _cases():
     for path in CORPORA:
         if not path.exists():
+            # The live corpus missing: one case says so (failing locally, skipped in CI).
+            yield pytest.param(None, "missing", {}, id=f"{path.stem}:missing")
             continue
         corpus = json.loads(path.read_text(encoding="utf-8"))
         for case_id, case in corpus["cases"].items():
@@ -50,6 +54,8 @@ def _sorted(rows):
 
 @pytest.mark.parametrize("corpus, case_id, case", list(_cases()))
 def test_the_compiler_returns_what_it_returned(corpus, case_id, case):
+    if corpus is None:
+        require_live(LIVE)
     snapshot_key = case_id.split(":")[0]
     snapshot = KnowledgeSnapshot.model_validate(corpus["snapshots"][snapshot_key])
     spec = QuerySpec.model_validate(case["spec"])
