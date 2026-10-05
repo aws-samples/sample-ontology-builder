@@ -30,7 +30,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query import FakeModel
+from test_query import FakeModel, stated
 from test_query_semantics import DAILY_USERS, column, on_duck, run, snapshot, table
 
 SALES = table(
@@ -595,11 +595,12 @@ def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_the
 
     today = date(2026, 9, 27)
     use = OFF
+    asked, question = stated(asked)
     if planned:
-        shapes = shapes_of(compile_plan(SHOPPED, asked, today_is=today, question="질문"))
+        shapes = shapes_of(compile_plan(SHOPPED, asked, today_is=today, question=question))
         use = PlanUse(shapes=shapes)
     said = answer(
-        "질문",
+        question,
         SHOPPED,
         client=FakeModel(asked.model_dump(mode="json")),
         model_id="m",
@@ -615,8 +616,9 @@ def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_the
 
 
 def answered(knowledge, asked: QuerySpec, rows):
+    asked, question = stated(asked)
     return answer(
-        "질문",
+        question,
         knowledge,
         client=FakeModel(asked.model_dump(mode="json")),
         model_id="m",

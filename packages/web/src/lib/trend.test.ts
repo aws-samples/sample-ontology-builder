@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { nearestTime, niceTicks, runsOf, trendGeometry } from './trend';
+import { nearestTime, niceTicks, runsOf, trendGeometry, timeTicks } from './trend';
 
 const box = { width: 600, height: 200, left: 50, right: 50, top: 0, bottom: 0 };
 
@@ -47,4 +47,18 @@ test('the crosshair snaps to the nearest time', () => {
   expect(nearestTime(170, 5, g.x)).toBe(1);
   expect(nearestTime(430, 5, g.x)).toBe(3);
   expect(nearestTime(9999, 5, g.x)).toBe(4);
+});
+
+test('the time labels are a slot apart, the last one too: no label runs into the end', () => {
+  // 29 days over 600px: the old thinning put the 28th within half a slot of the 29th.
+  const x = (i: number) => (i * 600) / 28;
+  const ticks = timeTicks(29, x);
+  expect(ticks[0]).toBe(0);
+  expect(ticks[ticks.length - 1]).toBe(28);
+  for (let k = 1; k < ticks.length; k++) {
+    expect(x(ticks[k]) - x(ticks[k - 1])).toBeGreaterThanOrEqual(90);
+  }
+  expect(timeTicks(1, x)).toEqual([0]);
+  expect(timeTicks(2, (i) => i * 40)).toEqual([0, 1]);
+  expect(timeTicks(0, x)).toEqual([]);
 });

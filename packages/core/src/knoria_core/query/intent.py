@@ -12,7 +12,6 @@ from knoria_core.knowledge.definitions import catalog_marks
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
 from knoria_core.knowledge.semantics import (
-    COVERED,
     STICKY,
     catalog_counts,
     dynamics_shown,
@@ -167,11 +166,14 @@ Rules:
 - Periods: a period said relative to now (어제, 이번 주, 지난주, 지난달, 최근 N일, 최근 N주,
   최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
   (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
-  finds them from the data's newest date. `period` is for days the question states
-  (7월 1일~15일, 2026-07-03). No period in the question means both are null.
-"""
-    + COVERED
-    + """
+  finds them from the data's newest date. A range of days without its year (7월 1일~15일)
+  is `named_range` with both ends' month and day. `period` is for days the question states with
+  their year (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`. No period in
+  the question means both are null.
+- Write the period the question asks, even past the data's newest date ("2026년 7월" is
+  07-01 to 07-31 whatever day the data ends): the code answers the days the data holds and
+  says so. Never narrow it to the data yourself; a period the data covers only in part is
+  never a reason not to answer.
 - A breakdown over time is a dimension on the time column with time_grain, only when the
   question asks for one: a figure for each day, week or month, or how it moved over time
   (일별, 주별, 월별, 추이; daily, by month, over time; 日別, 月別, 推移, among other ways to
@@ -441,6 +443,28 @@ def _unwrapped(found: Any, depth: int = 0) -> Any:
     return found if depth == 0 else None
 
 
+# The names the question is sent to the model with (question_payload): the model may write
+# them in its reason, and the reason shown says them in words (shown_reason).
+PAYLOAD_KEYS = ("today", "question", "data_until", "answered")
+
+
+def question_payload(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    today: date,
+    answered: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """The question as the model reads it, with the day and the data's last day."""
+    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    newest = _newest_data(snapshot)
+    if newest:
+        # Relative dates ("this year", "last month") count from here, not from today.
+        payload["data_until"] = newest
+    if answered:
+        payload["answered"] = answered
+    return payload
+
+
 def to_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -461,13 +485,7 @@ def to_spec(
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
-    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
-    newest = _newest_data(snapshot)
-    if newest:
-        # Relative dates ("this year", "last month") count from here, not from today.
-        payload["data_until"] = newest
-    if answered:
-        payload["answered"] = answered
+    payload = question_payload(question, snapshot, today, answered)
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})

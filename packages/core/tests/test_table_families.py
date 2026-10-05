@@ -18,7 +18,7 @@ from knoria_core.knowledge.model import (
     TermRef,
 )
 from knoria_core.query.alike_tables import alike_tables, family_choice, family_gate
-from knoria_core.query.spec import Measure, QuerySpec
+from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
 GAMES = ("alpha", "bravo", "charlie")
 
@@ -81,7 +81,10 @@ def test_a_family_is_read_from_the_columns_alone_and_its_tolerance_is_one_column
 def test_a_question_naming_no_member_is_asked_back_with_the_members_as_options():
     _, asked = family_choice(knowing(), asking("bravo"), "어제 NRU 알려줘")
     assert asked is not None and asked.kind == "choice"
-    assert [o.refers[0].table for o in asked.options] == [f"dw.{g}_user_mst" for g in GAMES]
+    *members, each = asked.options
+    assert [o.refers[0].table for o in members] == [f"dw.{g}_user_mst" for g in GAMES]
+    # One more: every member apart, never summed (a figure per member).
+    assert each.label == "범위마다 따로 보기" and len(each.refers) == len(GAMES)
 
 
 def test_a_question_naming_a_member_is_answered_from_it_whichever_the_model_read():
@@ -157,7 +160,7 @@ def test_through_the_answer_a_family_member_not_picked_is_asked_and_a_default_an
 
     none = asked(knowing(), "어제 NRU 알려줘")
     assert none.status == "needs_clarification" and none.sql == ""
-    assert len(none.clarification.options) == 3
+    assert len(none.clarification.options) == 3 + 1  # the members, and every one apart
     named = asked(knowing(), "charlie NRU 알려줘")
     assert named.status == "answered" and "charlie_user_mst" in named.sql
     defaulted = asked(knowing(default("alpha")), "어제 NRU 알려줘")
@@ -256,6 +259,49 @@ def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice()
     assert asked is not None
 
 
+def test_with_a_default_a_joining_table_decides_the_member_only_if_the_question_picked_it():
+    """2026-10-05, customer-015: a path read a game's own table and, through it, that game's
+    user master, the question naming no game; the table it chose decided the member. With a
+    default, a joining table decides only if the question picked it: else the default is
+    answered and said, another member asked back. Without one, as before."""
+    from knoria_core.knowledge.model import JoinKnowledge
+
+    def own(game: str, width: int) -> TableKnowledge:
+        # Each game's own, of its own shape: no family of their own.
+        return TableKnowledge(
+            id=f"dw.{game}_character_mst", source_id="s", database="dw",
+            name=f"{game}_character_mst", role="snapshot", label="캐릭터 마스터",
+            columns=columns(width),
+        )  # fmt: skip
+
+    joins = [
+        JoinKnowledge(
+            id=f"{g}c->u",
+            child_table=f"dw.{g}_character_mst",
+            parent_table=f"dw.{g}_user_mst",
+            pairs=[("c00", "c00")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+        for g in ("alpha", "bravo")
+    ]
+    tables = [*(master(g) for g in GAMES), own("alpha", 6), own("bravo", 12)]
+    plain = knowing(tables=tables).model_copy(update={"joins": joins})
+    known = knowing(default("alpha"), tables=tables).model_copy(update={"joins": joins})
+    bravo = {"dw.bravo_character_mst", "dw.bravo_user_mst"}
+    alpha = {"dw.alpha_character_mst", "dw.alpha_user_mst"}
+    # No default: the joining table decides, as before.
+    assert family_gate(plain, "어제 캐릭터 AU", bravo) == (None, None)
+    # A default: another member through a table the question did not pick is asked back;
+    asked, _ = family_gate(known, "어제 캐릭터 AU", bravo)
+    assert asked is not None
+    # the default through one is answered, said to be the default;
+    asked, said = family_gate(known, "어제 캐릭터 AU", alpha)
+    assert asked is None and said is not None and said.code == "table.default_scope"
+    # a joining table the question names decides it.
+    assert family_gate(known, "bravo_character_mst 기준 어제 캐릭터 AU", bravo) == (None, None)
+
+
 def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them():
     """A member's label has words the others' lack (a game's Korean name): the question
     saying one picks it; two members sharing it (a game and its region's) are the ones
@@ -268,7 +314,7 @@ def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them()
     spec, asked = family_choice(known, asking("bravo"), "알파 NRU 알려줘")
     assert asked is None and [m.metric for m in spec.measures] == [nru("alpha").id]
     _, asked = family_choice(known, asking("alpha"), "브라보 NRU 알려줘")
-    assert [o.refers[0].table for o in asked.options] == [
+    assert [o.refers[0].table for o in asked.options if len(o.refers) == 1] == [
         "dw.bravo_user_mst", "dw.charlie_user_mst",
     ]  # fmt: skip
     # The gate narrows alike, on any path.
@@ -282,7 +328,7 @@ def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them()
         source="t", added_by="a", added_at=datetime.now(UTC),
     )  # fmt: skip
     _, asked = family_choice(knowing(worded), asking("bravo"), "별명 NRU 알려줘")
-    assert asked is not None and len(asked.options) == 3
+    assert asked is not None and len([o for o in asked.options if len(o.refers) == 1]) == 3
 
 
 def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
@@ -303,3 +349,91 @@ def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
     _, asked = family_choice(known, asking("alpha"), "어제 NRU")
     assert "bravo_user_mst" in [o.label for o in asked.options]
     assert all("적재한다" not in o.label for o in asked.options)
+
+
+def test_a_member_picked_earlier_in_the_conversation_answers_the_next_question_and_says_so():
+    """2026-10-05, the user: no silent default; a game-less question is asked back, and the
+    game the person picks holds for the questions after it in the conversation (`chosen`),
+    said; naming another wins; it never reaches a table the person's view lacks."""
+    import sys
+    from datetime import date
+    from pathlib import Path
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import answer
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import FakeModel
+
+    def asked(known, question, chosen=()):
+        return answer(
+            question, known, client=FakeModel(asking("bravo").model_dump(mode="json")),
+            model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["7"]], 0),
+            today=date(2026, 7, 30), chosen=chosen,
+        )  # fmt: skip
+
+    picked = asked(knowing(), "어제 NRU 알려줘", chosen=["dw.charlie_user_mst"])
+    assert picked.status == "answered" and "charlie_user_mst" in picked.sql
+    codes = [n.code for n in picked.notes]
+    assert "table.chosen_before" in codes and "table.alike" not in codes
+    # A member the question names wins over the one picked before.
+    named = asked(knowing(), "alpha NRU 알려줘", chosen=["dw.charlie_user_mst"])
+    assert "alpha_user_mst" in named.sql and "table.chosen_before" not in [
+        n.code for n in named.notes
+    ]
+    # The latest pick of a family is the one held.
+    later = asked(knowing(), "어제 NRU", chosen=["dw.charlie_user_mst", "dw.alpha_user_mst"])
+    assert "alpha_user_mst" in later.sql
+    # Nothing picked (another conversation): asked back.
+    assert asked(knowing(), "어제 NRU").status == "needs_clarification"
+    # A table the person's view lacks is never taken: their view is the snapshot given.
+    view = knowing(tables=[master("alpha"), master("bravo")])
+    view = view.model_copy(update={"metrics": [nru("alpha"), nru("bravo")]})
+    kept_out = asked(view, "어제 NRU", chosen=["dw.charlie_user_mst"])
+    assert kept_out.status == "needs_clarification" and "charlie" not in kept_out.sql
+
+
+def test_a_later_path_s_answer_from_the_member_picked_before_passes_the_gate_said():
+    asked, said = family_gate(
+        knowing(), "어제 NRU", {"dw.bravo_user_mst"}, [], ["dw.bravo_user_mst"]
+    )
+    assert asked is None and said is not None and said.code == "table.chosen_before"
+    # Another member than the one picked: asked back, as with nothing picked.
+    asked, _ = family_gate(knowing(), "어제 NRU", {"dw.alpha_user_mst"}, [], ["dw.bravo_user_mst"])
+    assert asked is not None
+
+
+def test_every_member_apart_is_one_figure_each_labelled_and_never_a_total():
+    """The extra option ("범위마다 따로 보기"), picked: the spec's figures once per member,
+    each labelled with its member; no total across them (a person counted in two games is
+    no sum), and the answer says the values are each member's."""
+    import sys
+    from datetime import date
+    from pathlib import Path
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.alike_tables import EACH
+    from knoria_core.query.answer import answer
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import FakeModel
+
+    each = EACH + ",".join(f"dw.{g}_user_mst" for g in GAMES)
+    spec, asked = family_choice(knowing(), asking("bravo"), "어제 NRU", [each])
+    assert asked is None
+    assert [m.metric for m in spec.measures] == [nru(g).id for g in GAMES]
+    assert [m.label for m in spec.measures] == [f"NRU ({g.upper()} 유저 마스터)" for g in GAMES]
+    found = answer(
+        "어제 NRU", knowing(), client=FakeModel(asking("bravo").model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0", "m1", "m2"], [["1", "2", "3"]], 0),
+        today=date(2026, 7, 30), chosen=[each],
+    )  # fmt: skip
+    assert found.status == "answered" and len(found.columns) == 3
+    codes = [n.code for n in found.notes]
+    assert "table.each" in codes and "table.alike" not in codes
+    # Not offered where a figure is not of the member alone (a breakdown on it).
+    by = asking("bravo").model_copy(
+        update={"dimensions": [Dimension(table="dw.bravo_user_mst", column="c00", label="x")]}
+    )
+    _, asked = family_choice(knowing(), by, "어제 NRU")
+    assert all(len(o.refers) == 1 for o in asked.options)

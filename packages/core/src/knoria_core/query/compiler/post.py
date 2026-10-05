@@ -352,11 +352,14 @@ def _flag(covered: exp.Expression | None) -> exp.Expression:
 
 def on_own_time(snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int) -> bool:
     """Whether the time bucket buckets each figure by its own date (§2.3 rule 1: then
-    the answer is a calendar, every bucket a row)."""
-    return all(
+    the answer is a calendar, every bucket a row). Figures of an inner query's rows
+    (over) have none: its result has no dated columns (D9), so no calendar of their own
+    (2026-10-05, oracle 7994: a ratio of two outer counts by a month of an inner date
+    walked one, a row for a month no inner row was of)."""
+    counted = [(m, t) for m in spec.measures if (t := _counted_on(snapshot, m)) and t != "over"]
+    return bool(counted) and all(
         _own_date(snapshot, spec, m, t) == _along(snapshot, spec, m, time_at).column
-        for m in spec.measures
-        if (t := _counted_on(snapshot, m)) and t != "over"
+        for m, t in counted
     )
 
 
@@ -479,7 +482,12 @@ def post_query(
     # (only fill asks for every period of it). A figure reading periods before its own
     # walks a calendar to compute (a period of no rows adds no row then).
     own_time = time_at is not None and on_own_time(snapshot, spec, time_at)
-    filled = any(d.fill for d in spec.dimensions) or own_time
+    # Over an inner query's rows a bucket is of no figure's own time; a figure read along
+    # it (a running total of new subjects by their first day) walks the calendar its rows
+    # bound, every day a row.
+    filled = (
+        any(d.fill for d in spec.dimensions) or own_time or (spec.over is not None and bool(along))
+    )
     reads_back = [m for m in along if _reads_back(m.derive)]
     spine = grain is not None and (bool(reads_back) or filled)
     lookback = max(

@@ -15,7 +15,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.sql import LiteralError, condition
-from knoria_core.query.answer import Answer, Refusal, answer
+from knoria_core.query.answer import REFUSED_BY_SPEC, Answer, Refusal, answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.direct import answer_directly, catalog
 from knoria_core.query.intent import to_spec
@@ -146,6 +146,20 @@ SNAPSHOT = KnowledgeSnapshot(
     ],
 )
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+# July as a question states it: the words naming its year, which the answer path asks of
+# stated days (relative_days.days_not_stated).
+JULY_ASKED = JULY.model_copy(update={"quote": "2026년 7월"})
+
+
+def stated(spec: QuerySpec, question: str = "질문") -> tuple[QuerySpec, str]:
+    """A spec of stated days with the words a question says them in, and that question:
+    the answer path asks stated days for their quote (relative_days.days_not_stated)."""
+    period = spec.period
+    if period is None or period.quote is not None:
+        return spec, question
+    quote = f"{period.start}~{period.end}"
+    said = spec.model_copy(update={"period": period.model_copy(update={"quote": quote})})
+    return said, f"{quote} {question}"
 
 
 def by_country(**extra) -> QuerySpec:
@@ -403,6 +417,46 @@ def test_an_unanswerable_question_is_not_run():
     assert (result.status, result.message) == ("not_answerable", "날씨 데이터가 없습니다")
 
 
+@pytest.mark.parametrize(
+    ("said", "message"),
+    [
+        # The spec's words out, the person's kept.
+        (
+            "QuerySpec의 rows_in/filters 구조로는 표현할 수 없습니다. 날씨 데이터가 없습니다.",
+            "날씨 데이터가 없습니다.",
+        ),
+        # Nothing left for a reader: the refusal is said by its kind, never empty.
+        ("rows_in과 over로는 표현할 수 없습니다.", REFUSED_BY_SPEC["not_answerable"]),
+        ("", REFUSED_BY_SPEC["not_answerable"]),
+    ],
+)
+def test_a_refusal_is_said_in_the_reader_s_words_and_never_empty(said, message):
+    result = answer(
+        "날씨",
+        SNAPSHOT,
+        client=FakeModel({"answerable": False, "reason": said}),
+        model_id="m",
+        run_sql=lambda *_: pytest.fail("must not run"),
+        today=date(2026, 9, 24),
+    )
+    assert (result.status, result.message) == ("not_answerable", message)
+    assert result.fallthrough[0].reason == message
+
+
+def test_a_shape_refused_with_nothing_for_a_reader_says_it_is_a_shape():
+    result = answer(
+        "날씨",
+        SNAPSHOT,
+        client=FakeModel(
+            {"answerable": False, "unsupported": "cohort", "reason": "derive(over)로는 못 합니다."}
+        ),
+        model_id="m",
+        run_sql=lambda *_: pytest.fail("must not run"),
+        today=date(2026, 9, 24),
+    )
+    assert result.message == REFUSED_BY_SPEC["shape"]
+
+
 def result(columns, rows):
     return QueryResult(columns=columns, rows=rows, scanned_bytes=0)
 
@@ -556,12 +610,13 @@ def _mapped(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 
 
 def test_ontop_sql_is_taken_from_its_one_native_node():
-    from knoria_core.query.sparql import TranslationError, native_sql
+    from knoria_core.query.sparql import TranslationError, native_head, native_sql
 
-    (
-        "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]\n"
-        'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"\n'
-    )
+    head = "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]"
+    sql = 'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"'
+    assert native_sql(f"{head}\n{sql}\n") == sql
+    # The head above it: Ontop's own mapping of the SQL's columns to the variables.
+    assert native_head(f"{head}\n{sql}\n") == head
     with pytest.raises(TranslationError):
         native_sql("ans1(t)\nUNION\n  NATIVE [a]\nSELECT 1\n  NATIVE [b]\nSELECT 2")
 
@@ -1789,9 +1844,9 @@ PATH_DAY = date(2026, 9, 24)
 SHAPE = {"answerable": False, "reason": "표현할 수 없음", "unsupported": "집계한 값을 다시 집계"}
 
 
-def ask(model, run_sql, later=(), heard=None):
+def ask(model, run_sql, later=(), heard=None, question="질문"):
     return answer(
-        "질문",
+        question,
         SNAPSHOT,
         client=model,
         model_id="m",
@@ -2829,7 +2884,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
             time="payment_time",
             steps=[step("신규", "NEW"), step("복귀", "RET"), step("유지", "KEEP")],
         ),
-        period=JULY,
+        period=JULY_ASKED,
     )
     compiled = compile_spec(SNAPSHOT, spec)
 
@@ -2843,7 +2898,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
         types=("integer", "varchar", "bigint", "double"),
     )
     result = answer(
-        "퍼널",
+        "2026년 7월 퍼널",
         SNAPSHOT,
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",

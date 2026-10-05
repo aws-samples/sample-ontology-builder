@@ -467,3 +467,35 @@ def test_phase_1_says_the_words_recorded(key):
     except Exception as error:  # phase 1 not refusing it: recorded as what it raised
         said = f"<{type(error).__name__}>"
     assert said == WORDS[key]["after"]
+
+
+def test_parts_beside_a_figure_are_sent_back_and_the_second_reading_answered():
+    """2026-10-05, customer-018: an answerable spec carrying parts, phase 1 reading it with
+    the parts dropped and the plan raising. Both refuse it (spec.parts_answerable); the
+    answer path sends it back once with the words, as any compile refusal."""
+    import json as _json
+    from datetime import date
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import SNAPSHOT, FakeModel, answer, by_country, result_rows
+
+    both = by_country(parts=["국가별 매출은?", "국가별 건수는?"]).model_dump(mode="json")
+    plain = by_country().model_dump(mode="json")
+    answers = [both, plain]
+
+    class Twice(FakeModel):
+        def converse(self, **request):
+            self.spec = answers.pop(0) if len(answers) > 1 else answers[0]
+            return super().converse(**request)
+
+    model = Twice(both)
+    found = answer(
+        "국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *a: result_rows(),
+        today=date(2026, 9, 24),
+    )
+    assert found.status == "answered" and len(model.calls) == 2
+    assert "parts" in _json.dumps(model.calls[1]["messages"], ensure_ascii=False)

@@ -3598,6 +3598,11 @@
       "title": "Notes",
       "default": []
      },
+     "reason_shown": {
+      "type": "string",
+      "title": "Reason Shown",
+      "default": ""
+     },
      "message": {
       "type": "string",
       "title": "Message",
@@ -10093,6 +10098,18 @@
        }
       ],
       "description": "기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
+     },
+     "quote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quote",
+      "description": "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative"
      }
     },
     "type": "object",
@@ -10101,6 +10118,37 @@
      "end"
     ],
     "title": "Period"
+   },
+   "PlanCrash": {
+    "properties": {
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/QuerySpec"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error"
+     },
+     "frames": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Frames",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec_hash",
+     "spec",
+     "error"
+    ],
+    "title": "PlanCrash",
+    "description": "A plan.crash of one spec: what was compiled, the exception's type and words, and the\nframes of the plan compiler it passed through (file:function:line), to reproduce it."
    },
    "PreviewResponse": {
     "properties": {
@@ -11144,7 +11192,8 @@
        "last_year",
        "last_n_days",
        "last_n_months",
-       "named"
+       "named",
+       "named_range"
       ],
       "title": "Relative"
      },
@@ -11174,7 +11223,7 @@
        }
       ],
       "title": "Month",
-      "description": "named일 때 그 달"
+      "description": "named일 때 그 달, named_range일 때 첫날의 달"
      },
      "day": {
       "anyOf": [
@@ -11188,7 +11237,35 @@
        }
       ],
       "title": "Day",
-      "description": "named일 때 그 날. 없으면 그 달 전체"
+      "description": "named일 때 그 날(없으면 그 달 전체), named_range일 때 첫날"
+     },
+     "to_month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 12.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Month",
+      "description": "named_range일 때 마지막 날의 달"
+     },
+     "to_day": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 31.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Day",
+      "description": "named_range일 때 마지막 날"
      },
      "column": {
       "anyOf": [
@@ -11206,7 +11283,7 @@
      "relative"
     ],
     "title": "RelativePeriod",
-    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year."
+    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year; `named_range` a range of\ndays said without its year (\"7월 1일~15일\")."
    },
    "RememberInput": {
     "properties": {
@@ -13465,6 +13542,14 @@
       "type": "string",
       "title": "Step",
       "default": ""
+     },
+     "tried": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Tried",
+      "default": []
      },
      "started_at": {
       "anyOf": [

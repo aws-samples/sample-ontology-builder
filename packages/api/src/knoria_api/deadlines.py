@@ -68,7 +68,13 @@ def question(found: Question, now: datetime) -> Question:
     deadline = PART_WAITING_DEADLINE if waiting else QUESTION_DEADLINE
     if found.status == "running" and _past(since, deadline, now):
         found = found.model_copy(
-            update={"status": "failed", "error": DEADLINE_PASSED, "stage": "", "step": ""}
+            update={
+                "status": "failed",
+                "error": DEADLINE_PASSED,
+                "stage": "",
+                "step": "",
+                "tried": [],
+            }
         )
     compared = found.ontop
     if compared is not None and compared.status == "running":
