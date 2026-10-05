@@ -24,6 +24,7 @@ spec reading several on purpose is answered as it asks.
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from knoria_core.knowledge.labels import alike_groups, name_words, note_names, table_families
@@ -255,12 +256,17 @@ def _ask(term: str, ids: list[str], shown: dict[str, str]) -> Clarification:
 
 
 def family_choice(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    chosen: Sequence[str] = (),
 ) -> tuple[QuerySpec, Clarification | None]:
     """The spec reading the member of each family its question picked (_picked) or,
-    picking none, the family's default; otherwise the question to ask back, the members
-    it narrowed to (or all) its options. A spec reading several members is left as it
-    asks."""
+    picking none, the one the person picked earlier in the conversation (`chosen`), else
+    the family's default; otherwise the question to ask back, the members it narrowed to
+    (or all) its options. A spec reading several members is left as it asks. `chosen`
+    holds only members of the snapshot given, which is the person's view: a choice never
+    reaches a table their scope keeps from them."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     if not families:
         return spec, None
@@ -281,6 +287,8 @@ def family_choice(
         if picked == [table_id]:
             continue
         target = picked[0] if len(picked) == 1 else None
+        if target is None and not picked:
+            target = _chosen_of(ids, chosen)
         if target is None and not picked and table_id in defaults:
             target = defaults[table_id][0]
         if target == table_id:
@@ -299,6 +307,7 @@ def family_gate(
     question: str,
     tables: set[str],
     used_terms: list[str] | None = None,
+    chosen: Sequence[str] = (),
 ) -> tuple[Clarification | None, Note | None]:
     """For an answer any path gave (QuerySpec, Ontop, SQL a model wrote), from the tables
     its SQL read: the question to ask back when it read one member of a family that the
@@ -332,6 +341,10 @@ def family_gate(
         picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs))
         if picked == [table_id]:
             continue
+        if not picked and _chosen_of(ids, chosen) == table_id:
+            # The member the person picked earlier in the conversation: said, not asked.
+            said = note("table.chosen_before", table=shown[table_id])
+            continue
         others = [i for i in ids if i != table_id]
         joining = {
             j.child_table
@@ -356,3 +369,32 @@ def family_gate(
             continue
         return _ask(shown[table_id], picked if len(picked) > 1 else ids, shown), None
     return None, said
+
+
+def _chosen_of(ids: list[str], chosen: Sequence[str]) -> str | None:
+    """The member of a family (`ids`) picked earlier in the conversation, the latest."""
+    return next((c for c in reversed(chosen) if c in ids), None)
+
+
+def chosen_notes(
+    snapshot: KnowledgeSnapshot, notes: list[Note], tables: set[str], chosen: Sequence[str]
+) -> list[Note]:
+    """The answer's notes with a family member read because the person picked it earlier
+    in the conversation said so (table.chosen_before), in place of what the compilers say
+    of a member the question did not name (table.alike, table.default_scope)."""
+    families = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
+    shown = note_names(snapshot)
+    used = [t for t in sorted(tables) if t in families and _chosen_of(families[t], chosen) == t]
+    if not used:
+        return notes
+    named = {shown[t] for t in used}
+    kept = [
+        n
+        for n in notes
+        if not (n.code in ("table.alike", "table.default_scope") and n.params.get("table") in named)
+    ]
+    for t in used:
+        said = note("table.chosen_before", table=shown[t])
+        if said not in kept:
+            kept.append(said)
+    return kept

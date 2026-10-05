@@ -16,7 +16,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
-from knoria_core.query.alike_tables import family_choice, family_gate
+from knoria_core.query.alike_tables import chosen_notes, family_choice, family_gate
 from knoria_core.query.code_set_choice import code_set_choice
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
@@ -340,8 +340,11 @@ def _by_spec(
     plan: PlanUse = OFF,
     split: bool = True,
     part: bool = False,
+    chosen: Sequence[str] = (),
 ) -> tuple[Answer, Fallthrough | None]:
-    """The QuerySpec path, and why a later path should try when it did not answer."""
+    """The QuerySpec path, and why a later path should try when it did not answer.
+    `chosen`: the members of a family (one per game) the person picked earlier in the
+    conversation, for a question that names none (alike_tables.family_choice)."""
     result = Answer(
         question=question,
         status="failed",
@@ -430,13 +433,13 @@ def _by_spec(
             return refused, _fell(kind, said, shape=spec.unsupported)
         # A table one of a family (one per game) the question did not pick: the member it
         # names, else the family's default, else asked back; never one picked silently.
-        spec, chosen = family_choice(snapshot, spec, question)
-        if chosen is None:
+        spec, asking = family_choice(snapshot, spec, question, chosen)
+        if asking is None:
             # Of the code sets one name calls, the one the question named (code_set_choice).
-            spec, chosen = code_set_choice(snapshot, spec, question)
+            spec, asking = code_set_choice(snapshot, spec, question)
         result.spec = spec
-        if chosen is not None:
-            asked = grounded_options(chosen, snapshot)
+        if asking is not None:
+            asked = grounded_options(asking, snapshot)
             return result.model_copy(
                 update={
                     "status": "needs_clarification",
@@ -903,7 +906,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         except NotReadOnly:
             tables = set()
     used = given.spec.used_terms if given.spec else []
-    asked, said = family_gate(snapshot, question, tables, used)
+    chosen = tuple(options.get("chosen") or ())
+    asked, said = family_gate(snapshot, question, tables, used, chosen)
     if asked is not None:
         asked = grounded_options(asked, snapshot)
         unpicked = Fallthrough(
@@ -936,8 +940,11 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         read=given.read,
         by_spec=given.engine == "queryspec",
     )
-    added = [n for n in [*([said] if said else []), *defined] if n not in given.notes]
-    return given.model_copy(update={"notes": [*given.notes, *added]}) if added else given
+    notes = chosen_notes(snapshot, given.notes, tables, chosen)
+    added = [n for n in [*([said] if said else []), *defined] if n not in notes]
+    if added or notes != given.notes:
+        return given.model_copy(update={"notes": [*notes, *added]})
+    return given
 
 
 def _cascade(
@@ -959,6 +966,7 @@ def _cascade(
     start_by: float | None = None,
     split: bool = True,
     part: bool = False,
+    chosen: Sequence[str] = (),
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -998,6 +1006,7 @@ def _cascade(
         plan=plan,
         split=split,
         part=part,
+        chosen=chosen,
     )
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
