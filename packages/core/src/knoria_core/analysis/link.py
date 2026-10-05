@@ -51,6 +51,7 @@ from knoria_core.analysis.profile import (
     literal,
     names_nothing,
 )
+from knoria_core.query.evaluate import wilson
 
 log = logging.getLogger(__name__)
 
@@ -596,6 +597,10 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
 # DENSE_KEYS_UNNAMED: their names say nothing either way.
 DENSE_KEYS = "link.dense_keys"
 DENSE_KEYS_UNNAMED = "link.dense_keys_unnamed"
+# A column of numbers held alike by two groups of a dictionary (10001 is a code of many):
+# which group's codes they are is not measured, so the column takes no domain (scoped_
+# candidates), said beside the link stage's result.
+DOMAIN_AMBIGUOUS = "link.domain_ambiguous"
 UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED})
 
 
@@ -1506,6 +1511,7 @@ def scoped_candidates(
     rows: list[list[str | None]],
     joined: set[tuple[str, str]],
     markers: Markers | None = None,
+    ambiguous: list[str] | None = None,
 ) -> list[Relationship]:
     """Child domains that are the codes of one group of a dictionary table.
 
@@ -1513,6 +1519,13 @@ def scoped_candidates(
     together) fixed to one value. Within the group the codes must be unique. A small
     complete child domain contained in one group joins with that group as a condition.
     `joined` holds (child column, parent table) pairs already related by a plain key.
+
+    A child of numbers takes its group only when the evidence picks it: the Wilson lower
+    bound of the group's share of its values above the share of every group not within
+    it (5 of 5 against 1 of 5 picks; 3 of 3 against another 3 of 3, or 2 of 3, does not). Numbers
+    are codes of many groups alike (10001), so neither the first group nor the smallest
+    is taken for it: the column takes none, appended to `ambiguous` (DOMAIN_AMBIGUOUS
+    and the column), and stays a plain code.
     """
     names = [c.name for c in dictionary.columns]
     table_id = f"{dictionary.database}.{dictionary.table}"
@@ -1565,6 +1578,7 @@ def scoped_candidates(
         if (str(child), table_id) in joined:
             continue
         best = None
+        shares: list[tuple[float, frozenset[str]]] = []
         for key, group in groups.items():
             if key in duplicated:
                 continue
@@ -1572,10 +1586,21 @@ def scoped_candidates(
                 continue
             shared = len(child.values & group)
             share = shared / len(child.values)
+            if shared:
+                shares.append((share, frozenset(group)))
             if shared >= 2 and share >= 0.9:
                 rank = (share, preference(key[0]), -len(group))
                 if best is None or rank > best[0]:
                     best = (rank, key, shared, share)
+        if best and all(v.lstrip("-").isdigit() for v in child.values):
+            # A group within the one picked (the same group named by another column, its
+            # id or its name; one of its rows) says nothing else of the column: no rival.
+            picked = frozenset(groups[best[1]])
+            low = wilson(best[2], len(child.values))[0]
+            if any(share >= low for share, group in shares if not group <= picked):
+                if ambiguous is not None:
+                    ambiguous.append(f"{DOMAIN_AMBIGUOUS} {child}")
+                best = None
         if best:
             _, (scope, scope_values, c_index), shared, share = best
             found.append(
@@ -1671,6 +1696,9 @@ class LinkResult:
     shared_axes: list[Axis] = field(default_factory=list)
     widespread_values: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # The columns of numbers two groups of a dictionary hold alike, given no domain
+    # (DOMAIN_AMBIGUOUS, scoped_candidates).
+    ambiguous_domains: list[str] = field(default_factory=list)
     # Every row of each small reference table read for code groups, keyed by table id;
     # columns follow that table's profile.
     dictionary_rows: dict[str, list[list[str | None]]] = field(default_factory=dict)
@@ -1723,6 +1751,7 @@ def discover(
         errors += missed
     lap("lookup")
     dictionary_rows: dict[str, list[list[str | None]]] = {}
+    ambiguous_domains: list[str] = []
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
@@ -1743,7 +1772,9 @@ def discover(
                 errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
                 continue
             dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
-            relationships += scoped_candidates(columns, dictionary, rows, joined, markers)
+            relationships += scoped_candidates(
+                columns, dictionary, rows, joined, markers, ambiguous_domains
+            )
     lap("dictionary")
     measured = len(relationships)
     regrouped: list[Relationship] = []
@@ -1876,7 +1907,12 @@ def discover(
             again += [
                 r
                 for r in scoped_candidates(
-                    columns, dictionary, dictionary_rows[table_id], joined - failed, markers
+                    columns,
+                    dictionary,
+                    dictionary_rows[table_id],
+                    joined - failed,
+                    markers,
+                    ambiguous_domains,
                 )
                 if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
                 and {c.column for c in r.parent_conditions} <= split
@@ -1918,6 +1954,7 @@ def discover(
         shared_axes=shared_axes(columns, relationships),
         widespread_values=widespread[:200],
         errors=errors,
+        ambiguous_domains=sorted(set(ambiguous_domains)),
         dictionary_rows=dictionary_rows,
         scanned=dict(scanned),
     )

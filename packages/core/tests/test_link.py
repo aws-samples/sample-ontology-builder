@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 
 import sqlglot
 
@@ -131,6 +132,54 @@ def test_codes_of_one_group_in_a_dictionary_table():
     sql = fanout_sql(scoped, "", "")
     assert '"group_id" = \'G' in sql
     sqlglot.parse_one(sql, dialect="trino")
+
+
+def _numbered(groups: dict[str, list[str]], held: list[str]):
+    """A dictionary of numbered codes under group ids, and a column holding `held`."""
+    rows = [[g, code, f"{g}-{code}"] for g, codes in groups.items() for code in codes]
+    codes = Counter(r[1] for r in rows)  # a code repeats across groups: no plain key
+    dictionary = table(
+        "codes",
+        [
+            column("group_id", list(groups), counts=[len(c) for c in groups.values()]),
+            column("code", sorted(codes), counts=[codes[c] for c in sorted(codes)]),
+            column("label", [r[2] for r in rows]),
+        ],
+        rows=len(rows),
+    )
+    fact = table(
+        "user", [column("market_cd", held, counts=[5] * len(held))], rows=50, partitioned=True
+    )
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["group_id", "code", "label"], rows, 0)
+        return QueryResult([], [["0"] * 10], 0)
+
+    found = discover([dictionary, fact], {}, query)
+    return [r for r in found.relationships if r.parent_conditions], found.ambiguous_domains
+
+
+def test_numbers_two_groups_hold_alike_take_no_group_and_one_group_alone_s_take_it():
+    """Numbers are codes of many groups (10001): a column of them takes the group only
+    where the evidence picks it, never the first or the smallest; else no domain, said."""
+    held = ["10001", "10002", "99999"]
+    rels, said = _numbered(
+        {"G1": [*held, "10003", "10004"], "G2": [*held, "10005"], "G3": ["20001", "20002"]},
+        held,
+    )
+    assert rels == [] and said == ["link.domain_ambiguous db.user.market_cd"]
+    # Two of three held by the other: 3 of 3 is not surely above it either.
+    rels, said = _numbered({"G1": [*held, "10003"], "G2": ["10001", "10002", "10007"]}, held)
+    assert rels == [] and said == ["link.domain_ambiguous db.user.market_cd"]
+    # One group alone holds them.
+    rels, said = _numbered({"G1": [*held, "10003"], "G2": ["10003", "20001", "20002"]}, held)
+    assert [r.parent_conditions[0].value for r in rels] == ["G1"] and said == []
+    # A code of digits held whole by one group and once by another (an OS-use type, 5 of
+    # 5 against 1 of 5): picked.
+    types = ["11000", "10100", "11010", "10010", "10110"]
+    rels, said = _numbered({"G1": [*types, "10000"], "G2": ["11000", "30001", "30002"]}, types)
+    assert [r.parent_conditions[0].value for r in rels] == ["G1"] and said == []
 
 
 def test_a_composite_that_measured_no_join_does_not_keep_a_code_from_its_group():
@@ -546,11 +595,14 @@ def test_a_join_between_daily_tables_pairs_the_days_when_each_day_has_one_parent
 
 def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
     codes = ["2000001", "2000002", "2000003"]
+    # A code of one group is in the other too (2000003: no plain key), the goods' codes
+    # in ITEM alone (numbers two groups hold alike take neither: link.DOMAIN_AMBIGUOUS).
+    gacha = ["2000003", "2000004", "2000005"]
     dimension = table(
         "svc_dim",
         [
             column("dim_type", ["ITEM", "GACHA"], counts=[3, 3]),
-            column("dim_cd", codes, counts=[2, 2, 2]),
+            column("dim_cd", [*codes, *gacha[1:]], counts=[1, 1, 2, 1, 1]),
             column("dim_nm", ["a", "b", "c", "d", "e", "f"]),
         ],
         rows=6,
@@ -562,7 +614,7 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
         rows=50_000,
         partitioned=True,
     )
-    rows = [["ITEM", c, f"item {c}"] for c in codes] + [["GACHA", c, f"gacha {c}"] for c in codes]
+    rows = [["ITEM", c, f"item {c}"] for c in codes] + [["GACHA", c, f"gacha {c}"] for c in gacha]
     asked = []
 
     def query(sql):
@@ -577,6 +629,7 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
     [scoped] = [r for r in rels if r.parent_conditions]
     # Seven-digit codes are identifiers, not small integers that fit anywhere.
     assert scoped.pairs == [Pair(child="goods_cd", parent="dim_cd")]
+    assert scoped.parent_conditions[0].value == "ITEM"
     assert any('FROM "db"."svc_dim" WHERE "dt" = \'2026-09-01\' LIMIT' in sql for sql in asked)
     for sql in asked:
         sqlglot.parse_one(sql, read="trino")
