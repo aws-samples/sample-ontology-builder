@@ -192,7 +192,9 @@ def test_a_time_series_reads_in_time_order():
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(metric="dw.sales.payers", label="결제 유저")],
-        dimensions=[Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day")],
+        dimensions=[
+            Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day")
+        ],
         period=JULY,
     )
     compile_spec(SNAPSHOT, spec)
@@ -2745,7 +2747,9 @@ def test_a_month_so_far_is_set_against_the_same_days_of_the_month_before():
 
 
 def test_periods_without_rows_are_filled_with_zero_and_carried_by_running_totals():
-    daily = Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day", fill=True)
+    daily = Dimension(
+        table="dw.sales", column="payment_time", label="일", time_grain="day", fill=True
+    )
     revenue = Measure(metric="dw.sales.revenue", label="매출")
     spec = QuerySpec(
         answerable=True,

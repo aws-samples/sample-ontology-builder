@@ -1,8 +1,8 @@
 """What a query will scan, estimated from the SQL a compiler wrote and the knowledge's sizes,
 before it runs (e5, 2026-10-03; customer-017). One function for both compilers: each table
 the SQL reads, the partitions its own select keeps of it (the key bounded by `=`, `in`,
-`between`, or `>=`/`<=`; else every partition the knowledge holds), times its bytes per
-partition: the columns the query reads of it where the analysis measured them
+`between`, `>=`/`>` or `<=`/`<`; else every partition the knowledge holds), times its
+bytes per partition: the columns the query reads of it where the analysis measured them
 (column_bytes, a columnar table), else the whole partition (partition_bytes).
 
 Neither is a lower bound: a columnar format's row-group statistics let Athena skip what a
@@ -15,11 +15,13 @@ whose key bounds cannot be read (a function on the key, an OR of ranges, SQL tha
 parse) counts every partition and refuses nothing, never dropped from the sum.
 """
 
+import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import sqlglot
+from pydantic import BaseModel
 from sqlglot import exp
 
 from knoria_core.knowledge.days import day_of, earliest_day, newest_day
@@ -125,8 +127,12 @@ def _key_bounds(select: exp.Select, alias: str, key: str) -> tuple[date | None, 
                 readable = False
         elif isinstance(c, exp.GTE) and on_key(c.this) and (d := _day(c.expression)):
             low = d
+        elif isinstance(c, exp.GT) and on_key(c.this) and (d := _day(c.expression)):
+            low = d + timedelta(days=1)  # after it: from the day after
         elif isinstance(c, exp.LTE) and on_key(c.this) and (d := _day(c.expression)):
             high = d
+        elif isinstance(c, exp.LT) and on_key(c.this) and (d := _day(c.expression)):
+            high = d - timedelta(days=1)  # before it (< 08-01: to 07-31), the common form
         elif (
             names_key(c)
             and not _correlation(c, alias, key)
@@ -199,8 +205,37 @@ def _read(
         size = per * partitions if partitions is not None else None
         return TableRead(table.id, partitions, size, True, start, end, table.scan_floor, by_days)
     if table.partition_bytes is None or partitions is None:
-        return TableRead(table.id, partitions, None, False, start, end)
-    return TableRead(table.id, partitions, table.partition_bytes * partitions, False, start, end)
+        return TableRead(table.id, partitions, None, False, start, end, by_days=by_days)
+    size = table.partition_bytes * partitions
+    return TableRead(table.id, partitions, size, False, start, end, by_days=by_days)
+
+
+class ReadEstimate(BaseModel):
+    """What one measuring read of an analysis was estimated to scan, kept beside what it
+    scanned: the samples a table's scan_floor is derived from, where the read is of one
+    table and its estimate is by the columns read (scanned / bytes, per distinct SQL)."""
+
+    # The SQL's digest: a sample counts once per distinct text, not per day it ran.
+    sql_digest: str
+    # None: a table it reads has no size known (or the SQL did not parse).
+    bytes: int | None
+    # Every table it reads is estimated by its columns' bytes (column_bytes), not whole.
+    measured: bool
+    # The one table it reads; None when it reads several (no one table's sample).
+    table: str | None
+
+
+def read_estimate(snapshot: KnowledgeSnapshot, sql: str) -> ReadEstimate:
+    """The estimate of a measuring read's SQL, as a question's is made (estimate)."""
+    found = estimate(snapshot, sql)
+    tables = {r.table for r in found.reads}
+    known = bool(found.reads) and all(r.bytes is not None for r in found.reads)
+    return ReadEstimate(
+        sql_digest=hashlib.sha256(sql.encode()).hexdigest()[:16],
+        bytes=found.bytes if known and not found.unparsed else None,
+        measured=bool(found.reads) and all(r.measured for r in found.reads),
+        table=next(iter(tables)) if len(tables) == 1 else None,
+    )
 
 
 def estimate(snapshot: KnowledgeSnapshot, sql: str) -> Estimate:

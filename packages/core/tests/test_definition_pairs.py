@@ -131,6 +131,7 @@ def test_a_pair_equal_on_every_day_is_one_figure_written_twice():
     ]
     assert len(pair.days) == DAYS  # the newest days both hold, empty ones included
     assert [r.outcome for r in reads] == ["measured"] and asked == [100]
+    assert reads[0].estimate is not None  # kept beside what it scanned (scan_floor's sample)
 
 
 def test_a_pair_apart_on_some_day_is_two_figures_and_says_its_smaller_count_only():

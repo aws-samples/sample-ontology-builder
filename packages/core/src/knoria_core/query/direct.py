@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.days import newest_day
 from knoria_core.knowledge.definitions import catalog_marks
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
@@ -37,6 +38,7 @@ from knoria_core.knowledge.sql import (
     JoinDayMismatch,
     RuleOnly,
     column_type,
+    coverage,
     date_form,
     exclusions,
     inherited_exclusion_conditions,
@@ -48,9 +50,10 @@ from knoria_core.knowledge.sql import (
 )
 from knoria_core.query.context import converse_within
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.notes import note, plain, texts
+from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import PathAnswer, StatedPeriod, types_for
 from knoria_core.query.read import answer_read
+from knoria_core.query.scan_estimate import estimate
 from knoria_core.query.tooluse import decoded
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.sqltree import Names, render
@@ -78,6 +81,9 @@ Rules:
 {PER_BUCKET}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
+- A period running past a table's newest day (its `partition` newest) is answered for the
+  days the data holds, never refused for the days it lacks: the answer says which days
+  its values are of.
 - `periods`, when given, are the question's relative periods with their days, found
   from the data's newest day: filter those days as written, never read those words of
   the question again. Any other relative date: resolve it against the newest data date
@@ -438,6 +444,22 @@ def write_sql(
         raise DirectError(f"SQL 답이 형식에 맞지 않습니다: {error}") from error
 
 
+def covered_said(snapshot: KnowledgeSnapshot, sql: str) -> list[Note]:
+    """What the data holds of the days the SQL asks of each dated-partition table, said as
+    the other paths say it (knowledge.sql.coverage): only up to its newest day, or none
+    yet. The days are the query's own key bounds (scan_estimate, the one reader of them)."""
+    by_id = {t.id: t for t in snapshot.tables}
+    said: list[Note] = []
+    for read in estimate(snapshot, sql).reads:
+        table = by_id.get(read.table)
+        if table is None or not read.by_days or read.start is None or read.end is None:
+            continue
+        covered = coverage(read.start, read.end, newest_day(table))
+        if covered is not None and (n := note(covered[0], **covered[1])) not in said:
+            said.append(n)
+    return said
+
+
 def unkept_rules(snapshot: KnowledgeSnapshot, sql: str, tables: set[str]) -> list[str]:
     """Tables the SQL reads whose rule it seems to leave out: the rule's column is nowhere
     in it. A hint for the reader, not a proof either way."""
@@ -517,6 +539,7 @@ def answer_directly(
                 notes=[
                     *([plain(written.reason)] if plain(written.reason) else []),
                     *unkept_rules(snapshot, sql, tables),
+                    *texts(covered_said(snapshot, sql)),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],

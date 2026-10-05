@@ -26,11 +26,12 @@ PLAIN = snapshot(
 # Each path's prompt on main before the lifecycle and the code sets' rules (aaf21c14);
 # direct's with step 5's rule of who each row is (a column with `who`), measured with it;
 # sparql's and direct's with the stated periods' rule (2026-10-04, prompt-ab N=3); intent's
-# writing the period asked, quoted, a range without its year named (2026-10-05, N=3).
+# writing the period asked, quoted, a range without its year named (2026-10-05, N=3); direct's
+# with the rule that a period past the newest day is answered for the days held (2026-10-05).
 BEFORE = {
     intent: "71632c285fdc23f10562319fa583e0aa60ffaaa94f5f20697b458ae4e76c06b6",
     sparql: "c6def535f2665209d17e94cab9da2d02b027acf7451446a6a632d83a105f7be3",
-    direct: "5afbff47cdde6e17381b03d9fc9150a82e30d39f609dae7304c22d947fadf0d0",
+    direct: "712b6d4e840dfc0b8b1d288f63d3c9f9d0cfae8b6d638f97b32bfbe1e5379926",
 }
 PATHS = [intent, sparql, direct]
 
