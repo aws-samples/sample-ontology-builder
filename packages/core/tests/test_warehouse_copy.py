@@ -107,3 +107,43 @@ def test_a_source_s_tables_are_made_again_in_our_database_their_locations_the_co
     ]
     again = copy_catalog(customer_glue, our_glue, tables, COPIES, "imp1", "kcopy_imp1")
     assert (again["tables"], again["refused"]) == (0, [])
+
+
+def test_a_copy_is_deleted_by_its_own_prefix_and_database_alone(aws, buckets):
+    """What the copy made goes (its objects, its Glue database); another import's
+    objects, and anything not a copy's own, stay."""
+    from test_partition_bytes import catalogued
+
+    from knoria_core.sources.warehouse_copy import copy_catalog, delete_copy, glue_clients
+
+    for key in ("imp1/lake/a.orc", "imp1/manifest.jsonl", "imp2/lake/b.orc"):
+        buckets.put_object(Bucket=COPIES, Key=key, Body=b"x")
+    table = catalogued("whole", location=f"s3://{BUCKET}/whole/")
+    customer_glue, our_glue = glue_clients(aws)
+    copy_catalog(customer_glue, our_glue, [(table.database, table.name, [])], COPIES, "imp1",
+                 "kcopy_imp1")  # fmt: skip
+    gone = delete_copy(buckets, our_glue, COPIES, "imp1", "kcopy_imp1")
+    assert (gone["objects"], gone["tables"]) == (2, 1)
+    left = [o["Key"] for o in buckets.list_objects_v2(Bucket=COPIES)["Contents"]]
+    assert left == ["imp2/lake/b.orc"]
+    names = [d["Name"] for d in our_glue.get_databases()["DatabaseList"]]
+    assert "kcopy_imp1" not in names
+    # Deleted already: nothing more to remove, no error.
+    assert delete_copy(buckets, our_glue, COPIES, "imp1", "kcopy_imp1")["objects"] == 0
+    with pytest.raises(ValueError):
+        delete_copy(buckets, our_glue, COPIES, "imp2", "knoria_csv")  # not a copy's database
+    with pytest.raises(ValueError):
+        delete_copy(buckets, our_glue, COPIES, "", "kcopy_x")  # the whole bucket: never
+
+
+def test_a_table_s_rows_are_counted_per_partition_or_whole(aws):
+    from test_partition_bytes import catalogued
+
+    from knoria_core.sources.warehouse_copy import count_sql
+
+    with_keys = catalogued("events2", ["part_day", "part_group"])
+    assert count_sql(with_keys) == (
+        'SELECT "part_day", "part_group", count(*) FROM "db"."events2" '
+        'GROUP BY "part_day", "part_group" ORDER BY "part_day", "part_group"'
+    )
+    assert count_sql(catalogued("whole2")) == 'SELECT count(*) FROM "db"."whole2"'

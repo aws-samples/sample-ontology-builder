@@ -690,6 +690,99 @@ def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _copy_counts(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy verify): each table's rows, per partition,
+    counted by Athena in the source's own account (the customer's, or our copy's), by SQL
+    made here from the catalog, never a person's: the copy is verified against the source
+    to the row. Each query held to `max_scanned_bytes`."""
+    from knoria_api.analysis import source_query
+    from knoria_api.source_store import load_catalog
+    from knoria_core.sources.warehouse_copy import count_sql
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    run = source_query(source, lambda _: None, event.get("max_scanned_bytes"))
+    counts, scanned = {}, 0
+    for table in catalog.tables:
+        try:
+            result = run(count_sql(table))
+        except QueryFailed as error:
+            counts[table.name] = {"failed": str(error)[:300]}
+            continue
+        scanned += result.scanned_bytes
+        counts[table.name] = {"/".join(str(v) for v in r[:-1]): int(r[-1]) for r in result.rows}
+    return {"counts": counts, "scanned_bytes": scanned}
+
+
+def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy connect): a new project, its owner the
+    copied project's, whose one source is the copy (warehouse_copy, read with our role),
+    its catalog captured; analysed as any source then."""
+    import uuid
+
+    from knoria_api.repository import DynamoProjectRepository, Project, Role
+    from knoria_api.source_store import (
+        CaptureSummary,
+        Source,
+        WarehouseCopyConfig,
+        catalog_key,
+        save_catalog,
+    )
+    from knoria_core.sources import athena_glue
+
+    runner = _questions()
+    projects = DynamoProjectRepository(get_settings().table_name)
+    owners = [m.sub for m in projects.members(event["project_id"]) if m.role == Role.OWNER]
+    if not owners:
+        return {"failed": "복사한 프로젝트의 소유자가 없습니다."}
+    now = datetime.now(UTC)
+    project = Project(
+        id=f"project-{uuid.uuid4().hex[:12]}",
+        name=event["name"],
+        description=event.get("description", ""),
+        created_at=now,
+        updated_at=now,
+    )
+    projects.create(project, owners[0])
+    config = WarehouseCopyConfig(
+        import_id=event["import_id"], glue_database=f"kcopy_{event['import_id']}"
+    )
+    catalog = athena_glue.capture_catalog(boto3.Session(), [config.glue_database])
+    source_id = f"source-{uuid.uuid4().hex[:12]}"
+    key = catalog_key(project.id, source_id, catalog.captured_at)
+    save_catalog(runner.artifacts, key, catalog)
+    runner.sources.put(
+        Source(
+            id=source_id,
+            project_id=project.id,
+            kind="warehouse_copy",
+            name=event["name"],
+            config=config,
+            capture=CaptureSummary(
+                captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
+            ),
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    return {"project_id": project.id, "source_id": source_id, "tables": len(catalog.tables)}
+
+
+def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy delete): what the copy made, removed (its
+    objects and its Glue database); the customer's side is never touched."""
+    from knoria_core.sources.warehouse_copy import delete_copy, our_clients
+
+    our_s3, our_glue = our_clients()
+    import_id = event["import_id"]
+    return delete_copy(
+        our_s3, our_glue, get_settings().copies_bucket, import_id, f"kcopy_{import_id}"
+    )
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied). The API
     guarded it over its person's scope; here it must still read only that source's
@@ -758,6 +851,9 @@ ACTIONS = {
     "copy_manifest": lambda: _copy_manifest,
     "copy_objects": lambda: _copy_objects,
     "copy_catalog": lambda: _copy_catalog,
+    "copy_counts": lambda: _copy_counts,
+    "copy_connect": lambda: _copy_connect,
+    "copy_delete": lambda: _copy_delete,
     "scope_probe": lambda: _scope_probe,
 }
 
