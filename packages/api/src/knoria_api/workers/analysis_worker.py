@@ -519,6 +519,7 @@ def _discard_version(event: dict[str, Any]) -> dict[str, Any]:
             by=event.get("by") or "ops",
             reason=event.get("reason") or "",
             evaluations=list(event.get("evaluations") or []),
+            measurement_defect=bool(event.get("measurement_defect")),
         )
     except DecisionRefused as error:
         return {"refused": str(error)}

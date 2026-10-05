@@ -522,6 +522,12 @@ def main() -> None:
         decide.add_argument(
             "--evaluation", action="append", default=[], help="an evaluation or probe report key"
         )
+        if name == "discard":
+            decide.add_argument(
+                "--measurement-defect",
+                action="store_true",
+                help="its measurements (sizes, bounds) were wrong: drop its scan-floor samples",
+            )
         if name == "promote":
             decide.add_argument(
                 "--force", action="store_true", help="drop versions published since it was made"
@@ -618,6 +624,11 @@ def main() -> None:
                 **({"force": True} if getattr(args, "force", False) else {}),
                 **({"compare": args.compare} if getattr(args, "compare", None) else {}),
                 **({"other_days": True} if getattr(args, "other_days", False) else {}),
+                **(
+                    {"measurement_defect": True}
+                    if getattr(args, "measurement_defect", False)
+                    else {}
+                ),
             },
         )
         if "refused" in decided:

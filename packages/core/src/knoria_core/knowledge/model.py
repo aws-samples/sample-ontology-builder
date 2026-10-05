@@ -168,8 +168,11 @@ class FloorSample(Persisted):
     sql_digest: str
     kind: str
     ratio: float
-    # Where it was read: an analysis run's id.
+    # Where it was read: an analysis run's id, or an answer's ("answer:<question id>").
     seen: str
+    # The knowledge version it was measured under; its samples go when that version is
+    # discarded for a defect of its measurements (scan_floor.py).
+    version: int | None = None
     # The table's file layout when it was read; a sample of another layout is dropped.
     layout: str | None = None
 
