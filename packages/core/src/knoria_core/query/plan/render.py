@@ -209,10 +209,15 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     named = s.table.label or s.table.name
     filters = [n for n in walk(s.other) if isinstance(n, Filter)]
     said: list[Note] = []
-    if any(
+    if s.later is not None or s.span is not None:
+        # Read on each subject's own days (a period later, a range of days): said by its
+        # window (presence.*, later.*), and where the data ends before it, rows_in.partial;
+        # never "every row whatever the period" (2026-10-05, advanced-009: a D1 retention).
+        pass
+    elif any(
         isinstance(f.predicate, EveryPartition) and f.predicate.reason == "elsewhere"
         for f in filters
-    ) or (s.later is not None or s.span is not None):
+    ):
         if period is not None or s.table.day_key is not None:
             said.append(note("rows_in.ever", other=named))
     elif period is not None:
