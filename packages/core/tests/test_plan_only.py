@@ -28,7 +28,6 @@ COMPILER = Path(registry.__file__).parent / "compiler"
 NO_FIGURE = {
     "QuerySpec.chat": "the answer's words to the person",
     "QuerySpec.unsupported": "the shape a question cannot be said in (a fall-through)",
-    "QuerySpec.parts": "a question's independent parts (answer._split)",
     "QuerySpec.time_sense": "read by settle.by_sense before either compiler",
     # Found as `period` before either compiler (relative_days.resolved); a spec still
     # carrying one is refused by both ([period.relative_unresolved]).
