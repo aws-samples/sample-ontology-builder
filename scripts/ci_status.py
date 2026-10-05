@@ -1,6 +1,6 @@
 """The gate of record's verdict: GitLab CI's pipelines on main (origin, the company GitLab).
 
-    uv run python scripts/ci_status.py last       # main's last finished pipeline: "<status> <sha>"
+    uv run python scripts/ci_status.py last       # main's last verdict: "<success|failed> <sha>"
     uv run python scripts/ci_status.py green SHA  # exit 0: a pipeline of SHA on main succeeded
 
 The token (read_api) is the machine's, never the repository's: GITLAB_TOKEN in
@@ -17,8 +17,10 @@ from pathlib import Path
 API = os.environ.get("KNORIA_GITLAB_API", "https://gitlab.aws.dev/api/v4")
 PROJECT = os.environ.get("KNORIA_GITLAB_PROJECT", "kr-prototyping/knoria")
 TOKEN_FILE = Path.home() / ".config" / "knoria" / "gitlab.env"
-# A pipeline that ran to an end; running, pending and created ones are still to come.
-FINISHED = frozenset({"success", "failed", "canceled", "skipped"})
+# A pipeline that said something of its commit. Running, pending and created ones are still
+# to come; a canceled one (a newer push to main cancels the one before it) or a skipped one
+# said nothing, so the one before it is read.
+VERDICTS = frozenset({"success", "failed"})
 
 
 def token() -> str:
@@ -43,7 +45,7 @@ def pipelines(**query: str) -> list[dict]:
 
 def main(argv: list[str]) -> int:
     if argv == ["last"]:
-        done = [p for p in pipelines(per_page="20") if p["status"] in FINISHED]
+        done = [p for p in pipelines(per_page="50") if p["status"] in VERDICTS]
         if not done:
             print("none -")
             return 1
