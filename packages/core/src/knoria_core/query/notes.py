@@ -213,6 +213,10 @@ KO = {
     ),
     "funnel.same_day": "{step}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.",
     "table.alike": ("이름이나 구조가 같은 테이블 {others}도 있습니다. 이 답은 {table} 기준입니다."),
+    "table.each": "{tables} 각각의 값입니다(앞에서 고른 대로 합치지 않았습니다).",
+    "table.chosen_before": (
+        "{table} 기준입니다(앞에서 고른 범위). 다른 범위는 질문에 그 이름을 넣어 물어 주세요."
+    ),
     "table.default_scope": (
         "질문이 {others} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {table} 기준으로 "
         "답했습니다(용어 '{term}')."

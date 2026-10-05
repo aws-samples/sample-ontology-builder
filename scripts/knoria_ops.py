@@ -921,6 +921,9 @@ def main() -> None:
                 f"clarify: {report['clarify_matched']} allowed ask-backs"
                 f" ({report.get('clarify_unverified', 0)} with no stored options to check)"
             )
+            if report.get("answered_after_pick") is not None:
+                # The answer the person gets after picking the gold's table.
+                print(f"after the pick: {report['answered_after_pick']} answered right")
         if report.get("false_splits"):
             # Split where the gold is one question: wrong, and the split path's own error.
             print(f"false splits: {report['false_splits']} (their gold is one question)")
