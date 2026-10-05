@@ -14,6 +14,7 @@ of MIN_SHAPES kinds of read say it (d5's ruling, 2026-10-05); with fewer, the ta
 unvalidated, its samples said (n, spread), and logged answers add to them over time.
 """
 
+import math
 from collections.abc import Iterable
 from typing import Protocol
 
@@ -22,6 +23,17 @@ from knoria_core.query.scan_estimate import ReadEstimate
 
 MIN_SQL = 5
 MIN_SHAPES = 2
+PLACES = 6
+
+
+def _down(ratio: float) -> float:
+    """A ratio to PLACES places, never above it: a floor rounded up would sit over the
+    least ratio observed, and refuse a question it would scan less than."""
+    return math.floor(ratio * 10**PLACES) / 10**PLACES
+
+
+def _up(ratio: float) -> float:
+    return math.ceil(ratio * 10**PLACES) / 10**PLACES
 
 
 class MeasuringRead(Protocol):
@@ -76,11 +88,11 @@ def propose_floors(
             shapes = sorted({k for k, _ in found.values()})
             enough = len(found) >= MIN_SQL and len(shapes) >= MIN_SHAPES
             proposal = ScanFloorProposal(
-                floor=round(min(ratios), 6) if enough else None,
+                floor=_down(min(ratios)) if enough else None,
                 samples=len(found),
                 shapes=shapes,
-                low=round(min(ratios), 6),
-                high=round(max(ratios), 6),
+                low=_down(min(ratios)),
+                high=_up(max(ratios)),
                 run=run,
             )
         tables.append(table.model_copy(update={"scan_floor_proposal": proposal}))
