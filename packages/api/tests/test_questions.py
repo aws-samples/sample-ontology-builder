@@ -1973,3 +1973,67 @@ def test_an_evaluation_reads_a_key_s_alternatives_a_name_one_to_one_with_its_cod
     )
     found = {c.id: c.direct.match_v2 for c in report.cases}
     assert found == {"keyed": True, "plain": False}
+
+
+def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    """2026-10-05: a greeting waited 5 s for 16 tables' newest data before the model was
+    asked. The model reads the newest data as kept; what is due is measured in a thread
+    beside it, and the steps after the reading get it (answer's `fresh`)."""
+    import threading
+    from datetime import UTC, datetime
+
+    from knoria_api import questions as asked
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import Answer
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = snapshot.tables[0]
+    dated = table.model_copy(
+        update={
+            "temporal_partition_keys": ["base_dt"],
+            "latest_partition": {"base_dt": "2026-07-29"},
+            "columns": [
+                *table.columns,
+                type(table.columns[0])(
+                    name="base_dt", type="string", role="time", partition_key=True
+                ),
+            ],
+        }
+    )
+    runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [dated]})
+    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 0)
+
+    # The measurement starts only once the model has been asked: were it waited for
+    # first, the question would never be asked.
+    model_asked = threading.Event()
+    measure = runner._newest
+
+    def after_the_model(*args):
+        assert model_asked.wait(5), "the newest data was measured before the model read"
+        return measure(*args)
+
+    monkeypatch.setattr(runner, "_newest", after_the_model)
+    seen: list[dict] = []
+
+    def answering(text, over, **options):
+        fresh = options["fresh"]
+        model_asked.set()
+        seen.append(
+            {
+                "read": over.tables[0].latest_partition,
+                "after": fresh(over).tables[0].latest_partition if fresh else None,
+            }
+        )
+        return Answer(question=text, status="answered", sql="SELECT 1", knowledge_version=1)
+
+    monkeypatch.setattr(asked, "answer", answering)
+    runner.ask(project_id, "질문", runner.snapshot(project_id))
+    assert seen[-1] == {"read": {"base_dt": "2026-07-29"}, "after": {"base_dt": "2026-09-26"}}
+    # Measured within the hour: the kept is the newest, read by the model, nothing beside.
+    runner.ask(project_id, "질문", runner.snapshot(project_id))
+    assert seen[-1] == {"read": {"base_dt": "2026-09-26"}, "after": None}
