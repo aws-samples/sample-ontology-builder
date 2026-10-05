@@ -15,7 +15,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.sql import LiteralError, condition
-from knoria_core.query.answer import Answer, Refusal, answer
+from knoria_core.query.answer import REFUSED_BY_SPEC, Answer, Refusal, answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.direct import answer_directly, catalog
 from knoria_core.query.intent import to_spec
@@ -415,6 +415,46 @@ def test_an_unanswerable_question_is_not_run():
         today=date(2026, 9, 24),
     )
     assert (result.status, result.message) == ("not_answerable", "날씨 데이터가 없습니다")
+
+
+@pytest.mark.parametrize(
+    ("said", "message"),
+    [
+        # The spec's words out, the person's kept.
+        (
+            "QuerySpec의 rows_in/filters 구조로는 표현할 수 없습니다. 날씨 데이터가 없습니다.",
+            "날씨 데이터가 없습니다.",
+        ),
+        # Nothing left for a reader: the refusal is said by its kind, never empty.
+        ("rows_in과 over로는 표현할 수 없습니다.", REFUSED_BY_SPEC["not_answerable"]),
+        ("", REFUSED_BY_SPEC["not_answerable"]),
+    ],
+)
+def test_a_refusal_is_said_in_the_reader_s_words_and_never_empty(said, message):
+    result = answer(
+        "날씨",
+        SNAPSHOT,
+        client=FakeModel({"answerable": False, "reason": said}),
+        model_id="m",
+        run_sql=lambda *_: pytest.fail("must not run"),
+        today=date(2026, 9, 24),
+    )
+    assert (result.status, result.message) == ("not_answerable", message)
+    assert result.fallthrough[0].reason == message
+
+
+def test_a_shape_refused_with_nothing_for_a_reader_says_it_is_a_shape():
+    result = answer(
+        "날씨",
+        SNAPSHOT,
+        client=FakeModel(
+            {"answerable": False, "unsupported": "cohort", "reason": "derive(over)로는 못 합니다."}
+        ),
+        model_id="m",
+        run_sql=lambda *_: pytest.fail("must not run"),
+        today=date(2026, 9, 24),
+    )
+    assert result.message == REFUSED_BY_SPEC["shape"]
 
 
 def result(columns, rows):

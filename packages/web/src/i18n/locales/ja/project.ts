@@ -6,6 +6,8 @@ export default {
     table: '結果の表',
     notes: '解釈ノート {{count}}',
     notesTitle: 'この回答の読み方と数え方',
+    reasonMore: 'もっと見る',
+    reasonLess: '閉じる',
     shareOf: '{{part}} = {{whole}}の{{share}}',
     documentsSay: 'ドキュメントより',
     statementKind: { definition: '定義', rule: 'ルール', metric: '指標', fact: '事実' },
@@ -28,20 +30,22 @@ export default {
     // What the question is doing now, as the answer reports it.
     rail: {
       interpret: '解釈',
+      retry: '再解釈',
       query: '照会',
       review: '確認',
       path: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'SQL' },
       label: '回答をつくる段階',
     },
     step: {
-      interpret: '質問を解釈しています',
-      interpretSlow: '質問に合うテーブルと指標を選んでいます',
       retry: '解釈を直してもう一度読んでいます',
       query: 'データを照会しています',
       querySlow: '読むデータが多く、照会に時間がかかっています',
       review: '結果が質問に合っているか確認しています',
     },
     relearning: 'ナレッジに追加して再回答しています',
+    // Before the path is known: a greeting as well as a data question.
+    reading: '質問を読んでいます',
+    readingSlow: 'まだ質問を読んでいます',
     discuss: 'Knoria AI',
     askAgain: 'もう一度質問する',
     learnedTerm: '学んだ用語',

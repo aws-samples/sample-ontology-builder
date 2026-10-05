@@ -3598,6 +3598,11 @@
       "title": "Notes",
       "default": []
      },
+     "reason_shown": {
+      "type": "string",
+      "title": "Reason Shown",
+      "default": ""
+     },
      "message": {
       "type": "string",
       "title": "Message",
@@ -13521,6 +13526,14 @@
       "type": "string",
       "title": "Step",
       "default": ""
+     },
+     "tried": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Tried",
+      "default": []
      },
      "started_at": {
       "anyOf": [

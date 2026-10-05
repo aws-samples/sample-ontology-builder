@@ -1234,6 +1234,11 @@ export interface components {
              */
             notes: components["schemas"]["Note"][];
             /**
+             * Reason Shown
+             * @default
+             */
+            reason_shown: string;
+            /**
              * Message
              * @default
              */
@@ -5602,6 +5607,11 @@ export interface components {
              * @default
              */
             step: string;
+            /**
+             * Tried
+             * @default []
+             */
+            tried: string[];
             /** Started At */
             started_at?: string | null;
             /** Finished At */
