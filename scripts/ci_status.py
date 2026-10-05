@@ -15,6 +15,7 @@ import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 API = os.environ.get("KNORIA_GITLAB_API", "https://gitlab.aws.dev/api/v4")
 PROJECT = os.environ.get("KNORIA_GITLAB_PROJECT", "kr-prototyping/knoria")
@@ -38,7 +39,7 @@ def token() -> str:
     sys.exit(f"ci-status: no GITLAB_TOKEN (set it in {TOKEN_FILE})")
 
 
-def pipelines(**query: str) -> list[dict]:
+def pipelines(**query: str) -> list[dict[str, Any]]:
     """main's pipelines, newest first, filtered by `query` (sha=...)."""
     params = urllib.parse.urlencode({"ref": "main", "order_by": "id", "sort": "desc", **query})
     url = f"{API}/projects/{urllib.parse.quote(PROJECT, safe='')}/pipelines?{params}"
