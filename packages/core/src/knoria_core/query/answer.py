@@ -468,9 +468,12 @@ def _by_spec(
         result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
             dialect="trino", pretty=True
         )
+        # The cover of a period by name is the compiler's where it says one (its newest
+        # day is of the tables it reads), else the one resolved said (relative_days).
+        covers = {n.code for n in compiled.notes} & _COVERS
         result.notes = [
             *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
-            *period_said,
+            *(n for n in period_said if not (covers and n.code in _COVERS)),
             *reading.notes,
             *compiled.notes,
         ]
@@ -739,6 +742,7 @@ _CONSTANT = (
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
 )
+_COVERS = frozenset({"period.covered_until", "period.no_data"})
 _RELATIVE_DAYS = (
     "질문이 연도와 함께 날짜로 말하지 않은 기간의 날짜를 period에 적었습니다. period에는 질문이 "
     "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "
