@@ -166,6 +166,27 @@ def test_a_plan_refusal_or_crash_is_logged_and_changes_no_answer(
     assert line["plan_sql"] is None and line["sql_equal"] is False and line["ran"] == "phase1"
 
 
+def test_a_plan_crash_keeps_its_spec_with_the_answer_never_in_the_line(caplog, monkeypatch):
+    """2026-10-05, b6: a PlanBug since the flip could not be reproduced, its spec stored
+    nowhere. The answer keeps the record (the spec compiled, the exception, the plan's
+    frames), read back by its spec_hash; the logged line holds the hash alone."""
+    from knoria_core.query.plan import check
+
+    monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
+    with caplog.at_level(logging.INFO, logger="knoria_core.query.plan.shadow"):
+        found, _ = _asked(BY_STATUS, PlanUse(shadow=True, shapes=frozenset({"single"})))
+    assert found.status == "answered"
+    [line] = _lines(caplog)
+    crash = found.plan_crash
+    assert crash is not None and crash.spec_hash == line["spec_hash"]
+    # The spec as it was compiled (settled): its digest is the line's hash.
+    assert digest(crash.spec.model_dump_json()) == crash.spec_hash
+    assert crash.error.startswith("PlanBug")
+    assert any(f.startswith("check.py:") for f in crash.frames)
+    # The line names no table, column or value of the spec.
+    assert "dw.orders" not in json.dumps(line) and "dw.orders" in crash.model_dump_json()
+
+
 def test_with_the_switch_set_a_listed_shape_runs_the_plan_s_sql_and_another_phase_1(caplog):
     planned = compile_plan(SHOP, BY_STATUS, today_is=T, question="질문").sql
     alone, first = _asked(BY_STATUS, PlanUse())
