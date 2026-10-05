@@ -1,8 +1,8 @@
 """What a query will scan, estimated from the SQL a compiler wrote and the knowledge's sizes,
 before it runs (e5, 2026-10-03; customer-017). One function for both compilers: each table
 the SQL reads, the partitions its own select keeps of it (the key bounded by `=`, `in`,
-`between`, or `>=`/`<=`; else every partition the knowledge holds), times its bytes per
-partition: the columns the query reads of it where the analysis measured them
+`between`, `>=`/`>` or `<=`/`<`; else every partition the knowledge holds), times its
+bytes per partition: the columns the query reads of it where the analysis measured them
 (column_bytes, a columnar table), else the whole partition (partition_bytes).
 
 Neither is a lower bound: a columnar format's row-group statistics let Athena skip what a
@@ -18,7 +18,7 @@ parse) counts every partition and refuses nothing, never dropped from the sum.
 import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import sqlglot
 from pydantic import BaseModel
@@ -127,8 +127,12 @@ def _key_bounds(select: exp.Select, alias: str, key: str) -> tuple[date | None, 
                 readable = False
         elif isinstance(c, exp.GTE) and on_key(c.this) and (d := _day(c.expression)):
             low = d
+        elif isinstance(c, exp.GT) and on_key(c.this) and (d := _day(c.expression)):
+            low = d + timedelta(days=1)  # after it: from the day after
         elif isinstance(c, exp.LTE) and on_key(c.this) and (d := _day(c.expression)):
             high = d
+        elif isinstance(c, exp.LT) and on_key(c.this) and (d := _day(c.expression)):
+            high = d - timedelta(days=1)  # before it (< 08-01: to 07-31), the common form
         elif (
             names_key(c)
             and not _correlation(c, alias, key)
@@ -201,8 +205,9 @@ def _read(
         size = per * partitions if partitions is not None else None
         return TableRead(table.id, partitions, size, True, start, end, table.scan_floor, by_days)
     if table.partition_bytes is None or partitions is None:
-        return TableRead(table.id, partitions, None, False, start, end)
-    return TableRead(table.id, partitions, table.partition_bytes * partitions, False, start, end)
+        return TableRead(table.id, partitions, None, False, start, end, by_days=by_days)
+    size = table.partition_bytes * partitions
+    return TableRead(table.id, partitions, size, False, start, end, by_days=by_days)
 
 
 class ReadEstimate(BaseModel):
