@@ -38,11 +38,18 @@ from knoria_core.query.plan.shadow import shapes_of
 from knoria_core.query.settle import by_sense, settle
 from knoria_core.query.spec import QuerySpec
 
+# Codes of one meaning, whichever compiler says which: one fact, one note.
+ONE_MEANING: tuple[frozenset[str], ...] = (
+    # The data's newest day before the period's end: by the buckets after it, or by the
+    # days the value is of (render._one_cover says one, by the answer's time axis).
+    frozenset({"empty.after_newest", "period.covered_until"}),
+)
 # Codes of one meaning: what phase 1 says (key) the plan says in the codes beside it.
 SAME_MEANING: dict[str, frozenset[str]] = {
     # A period on another date of a partitioned table: phase 1 says it widened the
     # partitions by the lag; the plan says the lag it read them by (render._window_notes).
     "period.partition_lag": frozenset({"scan.lag"}),
+    **{code: one - {code} for one in ONE_MEANING for code in one},
 }
 
 
@@ -115,6 +122,12 @@ def compare(first: list[Note], planned: PlanCompiled, table: Table) -> None:
             table.to_basis[code] += n
         else:
             table.lost[code] += n
+    for one in ONE_MEANING:
+        # One fact the plan says twice, in two codes: once gained, the other the same.
+        said_twice = sorted(c for c in one if gained[c])
+        for other in said_twice[1:]:
+            table.same[(said_twice[0], other)] += gained[other]
+            gained[other] = 0
     for code in +gained:
         check = TRUE_IN_SQL.get(code)
         for note in [n for n in said if n.code == code][: gained[code]]:

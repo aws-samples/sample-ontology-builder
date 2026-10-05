@@ -543,7 +543,29 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                         other=other,
                     ),
                 )
+    _one_cover(said, plan)
     return said
+
+
+def _one_cover(said: Said, plan: Plan) -> None:
+    """The data's newest day before the period's end, said once (d5, 2026-10-05): by the
+    buckets after it (empty.after_newest) where the answer is along time, by the days its
+    values are of (period.covered_until) where it is a total, a group's or the whole's. A
+    table's newest day other than the period's is its own fact, kept."""
+    covered = [n for n in said.head if n.code == "period.covered_until"]
+    newest = {n.params["newest"] for n in covered}
+    after = [
+        n for n in said.notes if n.code == "empty.after_newest" and n.params["newest"] in newest
+    ]
+    if not covered or not after:
+        return  # one of them, or neither: said as it is
+    along = any(
+        isinstance(n, TimeSpine) or (isinstance(n, GrainKey) and n.grain) for n in walk(plan)
+    )
+    if along:
+        said.head = [n for n in said.head if n not in covered]
+    else:
+        said.notes = [n for n in said.notes if n not in after]
 
 
 def _output_labels(plan: Plan) -> dict[str, str]:
