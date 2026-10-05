@@ -881,12 +881,35 @@ def test_a_greeting_is_replied_to_not_failed(client, project_id, as_user, model)
         "answerable": False,
         "chat": "안녕하세요. 이 프로젝트의 데이터에 대해 물어보세요.",
     }
-    replied = ask(client, project_id, as_user("alice"), "안녕").json()
+    # Small talk past the closed list (small_talk.py) is the model's to reply to.
+    replied = ask(client, project_id, as_user("alice"), "오늘 기분 어때?").json()
     assert (replied["status"], replied["answer"]["message"]) == (
         "chat",
         "안녕하세요. 이 프로젝트의 데이터에 대해 물어보세요.",
     )
     assert replied["answer"]["fallthrough"] == []
+
+
+def test_a_greeting_alone_is_replied_to_by_the_api_with_no_worker_and_no_model(
+    app, client, project_id, as_user, model, monkeypatch
+):
+    connected(client, project_id, as_user)
+    started: list[str] = []
+    starter = app.state.question_starter
+    start = starter.start
+    monkeypatch.setattr(starter, "start", lambda q: started.append(q.id) or start(q))
+    replied = ask(client, project_id, as_user("alice"), "안녕!!").json()
+    assert (replied["status"], replied["answer"]["status"]) == ("chat", "chat")
+    assert replied["answer"]["message"].startswith("안녕하세요!")
+    assert replied["finished_at"] and started == [] and model.calls == []
+    # Kept as any question is: read back the same, in its conversation.
+    again = client.get(
+        f"/projects/{project_id}/questions/{replied['id']}", headers=as_user("alice")
+    ).json()
+    assert again["status"] == "chat"
+    # A greeting with a question in it is asked as any question: by the worker.
+    asked = ask(client, project_id, as_user("alice"), "안녕, 어제 매출은?").json()
+    assert started == [asked["id"]] and model.calls
 
 
 def test_a_probe_asks_a_question_for_each_shape_and_says_which_held(
