@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { History, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, History, Map as MapIcon, Search, X } from 'lucide-react';
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
-import { knowledgeApi, reachedNodes, tableTitle } from '../../lib/knowledge';
+import { knowledgeApi, reachedNodes, tableTitle, type ConceptKnowledge } from '../../lib/knowledge';
 import { ConceptFocusMap } from './ConceptFocusMap';
 import { ConceptMap } from './ConceptMap';
 import { FocusMap } from './FocusMap';
@@ -34,11 +34,20 @@ import {
 } from './knowledge-search';
 import { keys } from '../../lib/query-keys';
 
+// three.js comes only with the model, when it is asked for.
+const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
+// One empty list, so a snapshot of no concepts does not rebuild the model each render.
+const NO_CONCEPTS: ConceptKnowledge[] = [];
+
 export function useKnowledge(projectId: string) {
   return useQuery({
     queryKey: keys.knowledge.active(projectId),
     queryFn: () => knowledgeApi.active(projectId),
     retry: false,
+    // The whole snapshot, and what is drawn from it (the concept graph, its layout): read
+    // again when a change or a finished run invalidates it, not each time the tab is
+    // looked at again after a short while.
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -118,6 +127,8 @@ export function KnowledgeView({
   const [at, setAt] = useState<number | null>(initialVersion ?? null);
   const [told, setTold] = useState(initialVersion !== undefined);
   const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
+  // The overview as a model to turn over, beside the map (knowledge-diorama.ts).
+  const [model, setModel] = useState(false);
   const versions = useQuery({
     queryKey: keys.knowledge.versions(projectId),
     queryFn: () => knowledgeApi.versions(projectId),
@@ -128,6 +139,8 @@ export function KnowledgeView({
     queryFn: () => knowledgeApi.version(projectId, at!),
     enabled: at !== null,
     staleTime: Infinity,
+    // An earlier version looked at is let go soon after: each is a whole snapshot.
+    gcTime: 60_000,
   });
   const past = at !== null && at !== active.data?.version.version;
   const knowledge = past ? earlier : active;
@@ -178,6 +191,14 @@ export function KnowledgeView({
     };
   }, [knowledge.data, sourceId, documents, past, pending.data]);
 
+  // The search runs over every concept, table, column and code: once per words, a frame
+  // behind the typing, not on each render.
+  const searching = useDeferredValue(search);
+  const found = useMemo(
+    () => (scope ? searchKnowledge(scope, searching) : null),
+    [scope, searching],
+  );
+
   if (knowledge.isPending) return <p className="page-status">{t('view.loading')}</p>;
   // No knowledge applied yet is empty; a read that failed is said as a failure.
   if (knowledge.isError && !isAbsent(knowledge.error)) {
@@ -190,7 +211,7 @@ export function KnowledgeView({
     return <p className="sources-empty-copy">{t('view.noTables')}</p>;
   }
   const words = search.trim().toLocaleLowerCase(locale());
-  const found = searchKnowledge(scope, search);
+
   // A list opened lights what it lists on the map; a search lights what it found.
   const listed = current?.kind === 'list' ? current.list : null;
   const traced = !listed && shownTrace ? traceNodes(shownTrace, scope) : null;
@@ -291,6 +312,15 @@ export function KnowledgeView({
           />
           {found && <small>{t('view.found', { count: foundCount(found) })}</small>}
         </label>
+        <button
+          type="button"
+          className="knowledge-version-changes"
+          aria-pressed={model}
+          onClick={() => setModel((on) => !on)}
+        >
+          {model ? <MapIcon size={14} aria-hidden="true" /> : <Box size={14} aria-hidden="true" />}
+          {model ? t('diorama.hide') : t('diorama.show')}
+        </button>
         <label className="knowledge-version">
           <span className="visually-hidden">{t('view.versionPick')}</span>
           <select
@@ -418,6 +448,20 @@ export function KnowledgeView({
               onOverview={overview}
               onBackground={clear}
             />
+          ) : model ? (
+            <Suspense fallback={<p className="page-status">{t('view.loading')}</p>}>
+              <KnowledgeDiorama
+                tables={scope.tables}
+                joins={scope.joins}
+                metrics={scope.metrics}
+                concepts={scope.snapshot.concepts ?? NO_CONCEPTS}
+                waiting={{
+                  concepts: listCount('reviews', scope),
+                  proposals: listCount('proposals', scope),
+                }}
+                onTable={(id) => focusOn({ kind: 'table', id })}
+              />
+            </Suspense>
           ) : mode === 'graph' ? (
             <ConceptMap
               graph={scope.concepts}

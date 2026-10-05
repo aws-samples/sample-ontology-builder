@@ -41,7 +41,7 @@ def _identifiers(table: TableKnowledge) -> set[str]:
     return {c.name for c in table.columns if c.role == "identifier" and not c.partition_key}
 
 
-def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
+def same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
     """(base column, other column) pairs measured to hold the same subject: both joining
     one parent key, or holding the same values with no join between them. A table's rows
     elsewhere in itself (the same players a month later) hold it in the same column."""
@@ -77,6 +77,21 @@ class Tie(NamedTuple):
     entity: str
 
 
+def own_key(table: TableKnowledge) -> str | None:
+    """A table's own subject when it has no parent to be counted by: its verified key less
+    its dated partition key, when one column is left (a daily snapshot of members keyed by
+    its day and its member). None: no such key."""
+    left = [k for k in table.key_columns if k not in table.temporal_partition_keys]
+    return left[0] if table.key_verified and len(left) == 1 else None
+
+
+def own_rows_ask_nothing(counted: str, other: str, subject: str, dated: bool) -> bool:
+    """Rows in the counted table itself, of its own subject, with no date to read them by:
+    every counted row is one of them, so whether it has any asks nothing (D8). Dated, it
+    asks the subject's rows of a later period: a retention, answered."""
+    return counted == other == subject and not dated
+
+
 def tie(
     snapshot: KnowledgeSnapshot,
     base_id: str,
@@ -94,7 +109,24 @@ def tie(
     plan's own tie refuses it (point.tie for a date picked, else rows_in.tie); a tie
     through an identifier stays."""
     found = _tie(snapshot, base_id, other_id, subject, counted, purpose, distance)
-    if found is None or found.table != base_id:
+    if found is None:
+        return found
+    # Whom the rows elsewhere are about: their own subject, named by their identifier. A
+    # population of it ("those whose first payment was yesterday") is tied through it;
+    # through anything else (a code both tables hold, a dictionary, a dimension) it would
+    # be every row sharing that attribute, never the population asked (sg advanced-011:
+    # tied by country, 32 rows for 20). Unless the question names the subject; a table of
+    # no identifier measured is tied as before.
+    theirs = _identifiers(snapshot.table(other_id))
+    if not subject and theirs and found.other not in theirs:
+        raise Untied(
+            f"{table_label(snapshot, other_id)}의 행은 {', '.join(sorted(theirs))}의 대상인데, "
+            f"{found.other}(으)로 이으면 같은 {found.other}의 모든 행이 세어집니다. 어느 "
+            "대상으로 이을지 정해 주세요.",
+            [found.entity],
+            code=_TIE_CODES.get(purpose, "rows_in.tie"),
+        )
+    if found.table != base_id:
         return found
     ids = _identifiers(snapshot.table(base_id))
     if counted & ids and found.column not in ids:
@@ -131,7 +163,7 @@ def _tie(
     measured ties two tables: a join, or values found to be the same subject's.
     """
     base = snapshot.table(base_id)
-    same = _same_subject(snapshot, base_id, other_id)
+    same = same_subject(snapshot, base_id, other_id)
     # The counted rows' own subject, held by the other table too (a player's id in both):
     # tied on it directly, whatever else the two join through.
     direct = sorted((mine, theirs) for mine, theirs in same if mine in counted)

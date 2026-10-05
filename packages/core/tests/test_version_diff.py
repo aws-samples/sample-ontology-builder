@@ -151,3 +151,6 @@ def test_a_version_diff_counts_the_names_left_to_a_description():
         2,
         2,
     )
+    # A label that is a sentence names nothing either (labels.a_name), its description or not.
+    sentence = named.model_copy(update={"label": "게임별 결제 거래를 한 건씩 담습니다."})
+    assert diff_versions(before, snapshot(5, [sentence], [], [])).counts["unnamed"] == (2, 3)

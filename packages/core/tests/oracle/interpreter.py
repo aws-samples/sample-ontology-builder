@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import knoria_core.query.spec as contract
 from knoria_core.analysis.interpret import Filter
@@ -101,17 +101,19 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # ways and either is accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
-# of the row that reached the step before, that no step before picked (row identity);
-# and a step whose normalised condition set equals an earlier step's (same table; `=` of
-# a list and `in` alike, values sorted) is reached only STRICTLY after that step's row
-# ("a repeat means again"). Rows are ordered by time, then by row identity (the verified
-# key, else all columns in order). Rows with a NULL subject or time take no step. A
-# step may read another table (its table, time, subject); a row one step took is no
-# later step's of the same table. A question condition narrows the rows of its step
-# table (O4); on no step table it is refused. A step written as a day (a DATE) is
-# reached on the day of the step before, not before it, whatever that step is written
-# as; a repeat of it needs another day (decided, §2.3, C9). A list of values is the set
-# of them (`= [buy, gift, buy]` is `in [gift, buy]`).
+# of the row that reached the step before, that no step before picked (row identity); and
+# a step whose normalised condition set equals an earlier step's (same table; `=` of a
+# list and `in` alike, values sorted) is reached only STRICTLY after that step's row ("a
+# repeat means again"). Rows are ordered by time, then by what the steps read of them
+# (subject, time, the steps' conditions' columns) in the table's column order, each by its
+# type, NULL last: never by the key or a column the question does not read, so an answer
+# is of the columns it reads (decided 2026-10-04, oracle seed 7944). Rows with a NULL
+# subject or time take no step. A step may read another table (its table, time, subject);
+# a row one step took is no later step's of the same table. A question condition narrows
+# the rows of its step table (O4); on no step table it is refused. A step written as a day
+# (a DATE) is reached on the day of the step before, not before it, whatever that step is
+# written as; a repeat of it needs another day (decided, §2.3, C9). A list of values is
+# the set of them (`= [buy, gift, buy]` is `in [gift, buy]`).
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
 # nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
@@ -178,12 +180,28 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
 # own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
 # or key is NULL is neither with nor without (D8).
+# D21 (정의 표 cond.code_set) A condition on a code set: the row's code is in the set when
+# the set's dictionary, at its newest partition, has a row under the set's key, kept by
+# its rules, of that code, whose valid days hold the counted row's own day: its dated
+# partition's, else its one time column's, else the dictionary's newest day. Not in the
+# set: no such row, a row of no code included (D2). Only `in` and `not in`, of no value,
+# on a column the set is of.
+# D22 (정의 표 id.per_group) Who a row is: where its table knows another identifier for a
+# column (row_identities) and the column holds that identity's marker, the row is the
+# other column's value, kept apart from the column's own values ("other|value"); a count of
+# distinct values of the column, a breakdown by it (an over's inner one too) and a tie of a
+# subject's rows elsewhere read who the row is. A condition on the column reads it as is.
 # D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
 # these definitions (its rules, conditions and period: over.period, else the question's;
 # two different periods are refused), its rows a table of columns d0… (its dimensions)
 # and m0… (its measures) the outer question counts again, with no period of its own. An
 # inner cell of two readings (Loose) or an inner period the data does not cover is not
 # covered here.
+# D21 (정의 표 condition.entries, C1 ruled 2026-10-02) A condition on a value held day after
+# day read as its entries: the counted row holds it, and no row of the same entity (the
+# table's key beyond its dated partition) on the day before, kept by the table's rules,
+# holds it; an entity with no row that day is one entering. Holders are the condition as
+# any. Entries of another table's column than the counted row's: refused (strict).
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -606,6 +624,8 @@ def holds(
 
 
 def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
+    if cond.code_set is not None:
+        return in_code_set(data, table_id, row, cond)
     col = data.column(cond.table, cond.column)
     if cond.op in ("is null", "is not null"):
         literal: Any = None
@@ -616,7 +636,80 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bo
         if cond.op in (">", ">=", "<", "<=", "like", "not like") and literal == "":
             raise Undefined("filter.value", "empty")
     value = data.value(table_id, row, cond.table, cond.column)
-    return holds(cond.op, col, value, literal, data.readings)
+    held = holds(cond.op, col, value, literal, data.readings)
+    if not held or getattr(cond, "reading", None) != "entries":
+        return held
+    # D21: none of the entity's rows of the day before holds it.
+    table = data.table(table_id)
+    key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    entity = [k for k in table.key_columns if k != key]
+    if cond.table != table_id or key is None or not entity:
+        raise Undefined("condition.entries_where", cond.column)
+    today = _as_date(row[key])
+    if today is None:
+        return False
+    before = today - timedelta(days=1)
+    return not any(
+        _as_date(other[key]) == before
+        and all(other[k] == row[k] for k in entity)
+        and kept_by_rules(data, table_id, other)
+        and holds(cond.op, col, other[cond.column], literal, data.readings)
+        for other in data.rows[table_id]
+    )
+
+
+def _as_date(value: Any) -> date | None:
+    """A partition's day, however it is written (a date, 2026-07-28, 20260728)."""
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    text = str(value)
+    try:
+        return (
+            date.fromisoformat(text[:10])
+            if "-" in text
+            else date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+        )
+    except ValueError:
+        return None
+
+
+def in_code_set(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
+    """D21."""
+    found = next((s for s in data.snapshot.code_sets if s.id == cond.code_set), None)
+    if found is None:
+        raise Undefined("filter.code_set_unknown", str(cond.code_set))
+    if cond.op not in ("in", "not in") or cond.value not in ("", []):
+        raise Undefined("filter.code_set_op", cond.op)
+    if f"{cond.table}.{cond.column}" not in found.columns:
+        raise Undefined("filter.code_set_column", f"{cond.table}.{cond.column}")
+    code = data.value(table_id, row, cond.table, cond.column)
+    dictionary = data.table(found.table)
+    counted = data.table(table_id)
+    times = [c.name for c in counted.columns if c.role == "time"]
+    own = next(iter(counted.temporal_partition_keys), None) or (
+        times[0] if len(times) == 1 else None
+    )
+    newest = day(next(iter(dictionary.latest_partition.values()), None))
+    if found.valid is not None and own is None and newest is None:
+        raise Undefined("filter.code_set_day", found.id)
+    on = day(row[own]) if own else newest
+    member = False
+    for entry in data.rows[found.table]:
+        if any(str(entry[k]) != v for k, v in dictionary.latest_partition.items()):
+            continue
+        if any(entry[k] != v for k, v in found.key) or entry[found.code_column] != code:
+            continue
+        if code is None or not kept_by_rules(data, found.table, entry):
+            continue
+        if found.valid is not None:
+            first, last = (day(entry[c]) for c in found.valid)
+            if on is None or first is None or last is None or not first <= on <= last:
+                continue
+        member = True
+        break
+    return member if cond.op == "in" else not member
 
 
 # ======================================================================================
@@ -640,6 +733,7 @@ class Figure:
     divide_by: Figure | None = None
     gap: contract.Gap | None = None
     key_target: bool = False  # count_distinct over a verified one-column key
+    who: Any = None  # D22: the table's row identity of `column`, if it has one
     own_date: str | None = None  # the metric's time_column (D12)
     by: str | None = None  # first/last: the column rows are ordered by (D22)
     between: contract.Between | None = None  # D24
@@ -664,6 +758,19 @@ def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
 
 def time_columns(t: TableKnowledge) -> list[str]:
     return [c.name for c in t.columns if c.role == "time"]
+
+
+def dated_columns(t: TableKnowledge) -> list[str]:
+    """§2.1's time dimension of a table: a column of the time role, or one typed as a date
+    or a time whatever its role (a breakdown by its month is along time). An inner
+    query's result has none: a bucket of its values is a breakdown of its rows (D9)."""
+    if t.id == "over":
+        return []
+    return [
+        c.name
+        for c in t.columns
+        if c.role == "time" or c.type.lower().startswith(("date", "timestamp"))
+    ]
 
 
 def _partition_range(data: Data, f: Figure) -> list[Condition]:
@@ -701,9 +808,11 @@ def resolve_time(
     period = spec.period
     if period is not None and period.column is not None and period.column.table == table_id:
         return period.column.column, []
+    # A time bucket of the table's own is the period's time, whatever its column's role
+    # (§2.1 "같은 테이블의 시간 차원"); with none, the table's one date is of the time role.
     own = sorted(
         {d.column for d in spec.dimensions if d.time_grain and d.table == table_id and d.column}
-        & set(time_columns(t))
+        & set(dated_columns(t))
     )
     if len(own) == 1:
         return own[0], []
@@ -851,6 +960,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         time_ambiguous=candidates,
         gap=m.gap,
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
+        who=row_identity(data.table(table), column),
         own_date=metric_time,
         by=m.by if agg in ("first", "last") else None,
         between=m.between,
@@ -1078,6 +1188,11 @@ class Presence:
         other = rows_in.table
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
+        ranged = rows_in.start_days is not None or rows_in.end_days is not None
+        if counted == other == subject and not rows_in.date and not ranged:
+            # D8: every counted row is a row of its own table: with no date to read the
+            # other rows by, whether it has one asks nothing.
+            raise Undefined("rows_in.tie", f"{counted}: its own rows, no date")
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
         for c in rows_in.filters:
@@ -1141,6 +1256,8 @@ class Presence:
         data = self.data
         if counted == other:
             mine = {j.parent_table for j in data.parents(counted)}
+            if not mine and self._own_key(counted) is not None:
+                return counted  # D8: its subject is itself, its key less its day
             if len(mine) != 1:
                 raise uncovered("rows_in.subject", f"{counted}: {sorted(mine)}")
             return next(iter(mine))
@@ -1189,19 +1306,31 @@ class Presence:
                 found.add(m.column)
         return found
 
+    def _own_key(self, table_id: str) -> str | None:
+        """A table's own subject: its verified key less its dated partition key, when one
+        column is left (a daily snapshot keyed by its day and its member)."""
+        t = self.data.table(table_id)
+        left = [k for k in t.key_columns if k not in t.temporal_partition_keys]
+        return left[0] if t.key_verified and len(left) == 1 else None
+
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
         data = self.data
         if table_id == subject:
             joins = [j for j in data.joins if j.parent_table == subject]
+            own = self._own_key(table_id)
+            if not joins and own is not None:
+                return lambda r: (r.get(own),)
             if not joins:
                 raise uncovered("rows_in.tie", subject)
             columns = [p for _, p in joins[0].pairs]
-            return lambda r: tuple(r.get(c) for c in columns)
+            mine = data.table(table_id)
+            return lambda r: tuple(who_is(row_identity(mine, c), r, c) for c in columns)
         found = [j for j in data.parents(table_id) if j.parent_table == subject]
         if len(found) != 1:
             raise uncovered("rows_in.tie", f"{table_id} -> {subject}")
         pairs = sorted(found[0].pairs, key=lambda p: p[1])
-        return lambda r: tuple(r.get(c) for c, _ in pairs)
+        here = data.table(table_id)
+        return lambda r: tuple(who_is(row_identity(here, c), r, c) for c, _ in pairs)
 
     def _target_rows(self, ctx: Context, other: str) -> list[dict]:
         """within='ever': every row of every day. 'question': the question's period on the
@@ -1413,6 +1542,46 @@ def select_days(
     return [c for c in inside if c.day == newest]
 
 
+class Who(NamedTuple):
+    """D22: a key of who the rows are, the identifier's value and which identifier."""
+
+    value: Any
+    kind: str
+
+
+def _shown(answer: Answer) -> Answer:
+    """D22: a Who key shown as two columns, its value and then which identifier it is."""
+    if not answer.rows or not any(isinstance(v, Who) for v in answer.rows[0].values[: answer.keys]):
+        return answer
+    at = [i for i, v in enumerate(answer.rows[0].values[: answer.keys]) if isinstance(v, Who)]
+
+    def flat(values: tuple) -> tuple:
+        out: list[Any] = []
+        for i, v in enumerate(values):
+            out += [v.value, v.kind] if i in at else [v]
+        return tuple(out)
+
+    labels = []
+    for i, label in enumerate(answer.labels):
+        labels += [label, f"{label} 식별자"] if i in at else [label]
+    rows = [replace(r, values=flat(r.values)) for r in answer.rows]
+    return replace(answer, labels=labels, keys=answer.keys + len(at), rows=rows)
+
+
+def row_identity(table: TableKnowledge, column: str | None) -> Any:
+    """D22: the table's row identity of `column`, if it has one."""
+    return next((r for r in table.row_identities if r.column == column), None)
+
+
+def who_is(identity: Any, row: dict, column: str) -> Any:
+    """D22: who the row is by `column`."""
+    value = row.get(column)
+    if identity is None or value != identity.marker:
+        return value
+    other = row.get(identity.instead)
+    return None if other is None else f"{identity.instead}|{other}"
+
+
 def aggregate(f: Figure, counted: list[Counted]) -> Any:
     """The figure over its rows. D6 for the empty cases."""
     if f.agg in ("first", "last"):
@@ -1422,7 +1591,9 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     elif f.column is None:
         values = [1 for _ in counted]
     else:
-        values = [c.row.get(f.column) for c in counted if c.row.get(f.column) is not None]
+        read = (lambda r: who_is(f.who, r, f.column)) if f.agg == "count_distinct" else None
+        read = read or (lambda r: r.get(f.column))
+        values = [v for v in (read(c.row) for c in counted) if v is not None]
     agg = f.agg
     if not counted:
         return EMPTY if agg in ("count", "count_distinct", "sum") else None
@@ -1505,7 +1676,11 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             is_time = col.role == "time" or col.type in ("date", "timestamp")
             if not is_time:
                 raise Undefined("time.not_time", f"{d.table}.{d.column}")
-            if d.table in tables and d.column in time_columns(data.table(d.table)):
+            # Along the figures' own time: a date of their table of the time role, each
+            # figure on its own (D12), or the date a figure is counted on (§2.1: the period
+            # on a bucketed date of another role). Any other date is a plain bucket.
+            counted_on = any(f.table == d.table and f.time == d.column for f in figures)
+            if d.table in tables and (d.column in time_columns(data.table(d.table)) or counted_on):
                 out.append(DimRead(d, "own_time", d.time_grain))
             else:
                 out.append(DimRead(d, "bucket", d.time_grain))
@@ -1529,6 +1704,13 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
+    found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
+    if dr.kind not in ("bins", "bucket") and found is not None:
+        # D22: by who the rows are, shown as the identifier's value and which one it is.
+        marked = c.row.get(d.column) == found.marker
+        return Who(
+            c.row.get(found.instead) if marked else raw, found.instead if marked else d.column
+        )
     if dr.kind == "bins":
         return bin_label(raw, d.bins or [])
     if dr.kind == "bucket":
@@ -1591,16 +1773,18 @@ def interpret(
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
     readings: frozenset[str] = NO_READINGS,
+    shown: bool = True,
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
-    A gap over rows of one subject at one moment is read in both orders: either answer."""
+    A gap over rows of one subject at one moment is read in both orders: either answer.
+    `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
     answer = _interpret(snapshot, spec, rows, readings)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
         other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
         if other.rows != answer.rows:
-            answer = replace(answer, either=[other])
-    return answer
+            answer = replace(answer, either=[_shown(other) if shown else other])
+    return _shown(answer) if shown else answer
 
 
 def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
@@ -1830,7 +2014,7 @@ def over_answer(ctx: Context) -> Answer:
         windows=over.windows,
         rows_in=over.rows_in,
     )
-    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings, shown=False)
     if inner.truncated:
         # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
         # shown, which an inner query has none of). Not covered beyond (draw 4207: an
@@ -2423,8 +2607,18 @@ def _check_derived(
         raise uncovered("derive.of_derived")
     if op in ("difference", "sum", "ratio") and other is None:
         raise Undefined("derive.other", op)
-    # D16: a period of one day is one day.
+    # D16: a period of one day is one day. H4 (D9): a snapshot's groups are each of one of
+    # its days when it is broken down by its day, day by day; else a group of a period of
+    # several days holds a subject of each of them (several groups at once).
     periodised = spec.period is not None and spec.period.start != spec.period.end
+
+    def several_days(g) -> bool:
+        day_col = snapshot_day(data.table(g.table))
+        daily = day_col is not None and any(
+            dr.grain == "day" and _bucket_column(dr, g, data.readings) == day_col for dr in dims
+        )
+        return periodised and not daily
+
     f = resolved[of]
     if op == "share":
         within = d.derive.within
@@ -2432,17 +2626,17 @@ def _check_derived(
             raise Undefined("derive.within", str(within))
         summed = [i for i in range(len(dims)) if i != within]
         along = _along_days(data, dims, summed, f)
-        if not additive(data, f, along_time=along, periodised=periodised):
+        if not additive(data, f, along_time=along, periodised=several_days(f)):
             raise Undefined("derive.not_additive", f"share of {f.label}")
     if op == "running_total":
         if t_i is None:
             raise uncovered("running_total.no_time")
         along = _along_days(data, dims, [t_i], f)
-        if not additive(data, f, along_time=along, periodised=periodised):
+        if not additive(data, f, along_time=along, periodised=several_days(f)):
             raise Undefined("derive.not_additive", f"running total of {f.label}")
     if op == "sum":
         for g in (f, resolved[other]):
-            if not additive(data, g, along_time=False, periodised=periodised):
+            if not additive(data, g, along_time=False, periodised=several_days(g)):
                 raise Undefined("derive.not_additive", f"sum of {g.label}")
     if op in ("previous", "moving_average") or (op == "change_rate" and other is None):
         if t_i is None:
@@ -2765,14 +2959,17 @@ def funnel_answer(ctx: Context) -> Answer:
         ]
     written = [_normalised(t, s.filters) for (t, _, _), s in zip(read, fun.steps, strict=True)]
     repeats = [[j for j in range(n) if written[j] == written[n]] for n in range(len(written))]
-    # Each step's rows by subject, in time order then by row identity.
+    # Each step's rows by subject, in time order then by row identity: what the steps read
+    # of the table (subjects, times, the steps' conditions' columns) in its column order.
+    stepped: dict[str, set[str]] = {}
+    for (table, subject, time), step in zip(read, fun.steps, strict=True):
+        own = {c.column for c in step.filters if c.table == table}
+        stepped.setdefault(table, set()).update({subject, time, *own})
     per_step: list[dict[str, list[tuple[datetime, tuple, int, dict]]]] = []
     by_day: list[bool] = []
     for (table, subject, time), step in zip(read, fun.steps, strict=True):
         t = data.table(table)
-        identity = (
-            t.key_columns if t.key_verified and t.key_columns else [c.name for c in t.columns]
-        )
+        identity = [c.name for c in t.columns if c.name in stepped[table]]
         by_day.append(data.column(table, time).type.lower() == "date")
         seq: dict[str, list] = {}
         for i, r in kept[table]:
@@ -2783,7 +2980,7 @@ def funnel_answer(ctx: Context) -> Answer:
                 continue
             if not all(condition_holds(data, table, r, c) for c in step.filters):
                 continue
-            ident = tuple((r.get(c) is None, str(r.get(c))) for c in identity)
+            ident = tuple((r.get(c) is None, r.get(c)) for c in identity)  # typed, NULL last
             seq.setdefault(str(who), []).append((moment, ident, i, r))
         per_step.append(seq)
     reached = [0] * len(fun.steps)

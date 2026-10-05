@@ -23,9 +23,10 @@ counted per answer:
 - interpret: invalid, a name left empty or its description again; role changes.
 
 WORSE when a bad count rises by more than max(1, 10% of a path's runs); the exit is then
-1. A JSON report goes to docs/local/prompt-ab/<UTC>-<HEAD>.json (gitignored), with a digest
-of each path's requests on the fixture: the commit hook runs the same comparison with no
-model call (HEAD against the staged tree) and is silent on a request a report measured.
+1. A JSON report goes to <git common dir>/knoria/prompt-ab/<UTC>-<HEAD>.json (shared by every
+worktree, never in git), with a digest of each path's requests on the fixture: the commit
+hook runs the same comparison with no model call (HEAD against the staged tree) and is
+silent on a request a report measured, whichever commit or worktree it was run on.
 
     mise run prompt-ab [-- --runs 3 --paths direct --snapshot S.json --cases Q.jsonl]
     mise run prompt-ab -- --detect-only      (which paths' requests changed; no model call)
@@ -49,7 +50,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -67,7 +68,28 @@ CORE = "packages/core/src"
 FIXTURES = ROOT / "packages" / "api" / "tests" / "fixtures" / "prompt_ab"
 FIXTURE_SNAPSHOT = FIXTURES / "snapshot.json"
 FIXTURE_CASES = FIXTURES / "cases.json"
-REPORTS = ROOT / "docs" / "local" / "prompt-ab"
+
+
+def reports(root: Path = ROOT) -> Path:
+    """<git common dir>/knoria/prompt-ab: the reports every worktree reads and writes,
+    beside the identifier list, never in git (one worktree's run measures the requests
+    another commits or merges)."""
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(common) / "knoria" / "prompt-ab"
+
+
+def shown(path: Path) -> str:
+    """A report's path as said: from this tree when in it, else whole (the reports sit in
+    the git common dir, outside every worktree but the main one)."""
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
 MODEL = "global.anthropic.claude-sonnet-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
@@ -98,6 +120,7 @@ BAD = {
         "firewall_refused_final",
         "newest_only",
         "cumulative_dropped",
+        "stated_missed",
     ),
     # empty: said answerable with no SPARQL; mismatched: values not written as their
     # columns hold them (or a class written as a property), each sent back for repair.
@@ -110,8 +133,11 @@ BAD = {
         "mismatched",
         "contradictory",
         "cumulative_dropped",
+        "stated_missed",
     ),
-    "review": ("invalid", "doubted", "missed"),
+    # false_refusal: a right answer doubted of a kind the answer path refuses on
+    # (REFUSED_KINDS): what that gate would wrongly turn away.
+    "review": ("invalid", "doubted", "missed", "false_refusal"),
     "interpret": ("invalid", "unnamed"),
 }
 INFO = {
@@ -126,7 +152,7 @@ INFO = {
     ),
     "direct": ("answered", "firewall_refused"),
     "sparql": ("answered",),
-    "review": ("doubts",),
+    "review": ("doubts", "kind_missing", "column_missing"),
     "interpret": ("role_changes", "issues"),
 }
 SHARE = 0.1
@@ -794,7 +820,15 @@ def _review_read(case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
 
     if not case.get("spec"):
         return {}
-    return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
+    read_by = None
+    if case.get("read"):
+        from knoria_core.query.read import Read
+
+        read_by = Read.model_validate(case["read"])
+    try:
+        return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot, read_by)
+    except TypeError:  # a base from before the read's rules were told
+        return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
 
 
 def _interpreted(case: dict[str, Any]) -> tuple[Any, Any]:
@@ -813,9 +847,13 @@ def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str
     if path == "intent":
         return intent.to_spec(case["question"], snapshot, client, model, today)
     if path == "direct":
-        return direct.write_sql(case["question"], snapshot, client, model, today)
+        return direct.write_sql(
+            case["question"], snapshot, client, model, today, **_stated(direct.write_sql, case)
+        )
     if path == "sparql":
-        return sparql.to_sparql(case["question"], snapshot, client, model, today)
+        return sparql.to_sparql(
+            case["question"], snapshot, client, model, today, **_stated(sparql.to_sparql, case)
+        )
     if path == "review":
         return review.review(
             case["question"],
@@ -831,6 +869,38 @@ def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str
     return interpret.interpret(
         table, profile, [], {}, interpret.bedrock_invoke(client, model), model
     )
+
+
+def _stated(writer: Callable[..., Any], case: dict[str, Any]) -> dict[str, Any]:
+    """The case's relative periods with the days code found, for a writer that is told
+    them (a tree before path.StatedPeriod tells none: its model reads the words itself)."""
+    import inspect
+
+    if not case.get("periods") or "periods" not in inspect.signature(writer).parameters:
+        return {}
+    from knoria_core.query.path import StatedPeriod
+
+    return {
+        "periods": tuple(
+            StatedPeriod(p["said"], date.fromisoformat(p["start"]), date.fromisoformat(p["end"]))
+            for p in case["periods"]
+        )
+    }
+
+
+def stated_missed(case: dict[str, Any], written: str) -> int:
+    """1 when a case of stated days is answered by SQL or SPARQL not bounded by them: its
+    first day, and its last or the day after it (an exclusive bound), as written or as
+    yyyymmdd."""
+
+    def says(*days: str) -> bool:
+        return any(d in written or d.replace("-", "") in written for d in days)
+
+    for p in case.get("periods") or ():
+        after = (date.fromisoformat(p["end"]) + timedelta(days=1)).isoformat()
+        if not says(p["start"]) or not says(p["end"], after):
+            return 1
+    return 0
 
 
 def request(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
@@ -948,9 +1018,30 @@ def _read_intent(
         # path reads it once more (relative_days).
         out["days_written"] = 1
     try:
+        from knoria_core.query.plan_only import plan_only
+    except ImportError:  # a base from before plan-only constructs
+
+        def plan_only(spec: QuerySpec) -> str | None:
+            return None
+
+    try:
         if resolved is not None:
             spec, _ = resolved(inputs.snapshot, spec, inputs.today)
-        compile_spec(inputs.snapshot, settle(inputs.snapshot, spec))
+        settled = settle(inputs.snapshot, spec)
+        if key := plan_only(settled):
+            # A construct only the plan answers is compiled as an answer compiles it
+            # (answer._routed): phase 1 refuses it by its key, by design; each metric read
+            # by the question's sense of time first, as the answer reads it.
+            from knoria_core.query.plan import compile_plan
+            from knoria_core.query.settle import by_sense
+
+            out["detail"]["plan_only"] = key
+            sense = by_sense(inputs.snapshot, settled)
+            if sense.refused:
+                raise ValueError(sense.refused)
+            compile_plan(inputs.snapshot, sense.spec, today_is=inputs.today, sense_read=sense.read)
+        else:
+            compile_spec(inputs.snapshot, settled)
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]
@@ -976,6 +1067,7 @@ def _read_direct(
     out["answered"] = 1
     sql = written.sql.strip().rstrip(";")
     out["detail"]["sql"] = sql
+    out["stated_missed"] = stated_missed(case, sql)
     if not parses(sql):
         out["unparsed"] = 1
         return
@@ -1008,6 +1100,7 @@ def _read_sparql(
         out["contradictory" if answer.sparql.strip() else "refused"] = 1
         return
     out["answered"] = 1
+    out["stated_missed"] = stated_missed(case, answer.sparql)
     if not answer.sparql.strip():
         out["empty"] = 1
         return
@@ -1053,10 +1146,22 @@ def _read_review(
         model_id=model,
     )
     doubt = not found.answers
+    kind = getattr(found, "kind", None)  # a base from before the doubt's kind was said
     out["doubts"] = int(doubt)
     out["doubted"] = int(doubt and case["answers"])
     out["missed"] = int(not doubt and not case["answers"])
-    out["detail"]["problem"] = found.problem
+    refused: frozenset[str] = getattr(review, "REFUSED_KINDS", frozenset())
+    out["false_refusal"] = int(doubt and case["answers"] and kind in refused)
+    out["kind_missing"] = int(doubt and kind is None)
+    column = getattr(found, "column", "")
+    on_condition = kind in ("condition_missing", "condition_extra")
+    out["column_missing"] = int(doubt and on_condition and not column)
+    out["detail"] |= {
+        "problem": found.problem,
+        "kind": kind,
+        "stated": getattr(found, "stated", ""),
+        "column": column,
+    }
 
 
 def _read_interpret(
@@ -1160,8 +1265,18 @@ def measure(
             read = rewritten(case, read, client, model, inputs)
         return head | read
 
+    # Each path's prefix (its system blocks, tools and catalog) is the same for all its
+    # calls: its first call is made alone, so it writes the cache once and every call
+    # after reads it. Fanned out cold, each worker's first call wrote it again.
+    first = {job[0]: i for i, job in reversed(list(enumerate(jobs)))}
+    warm = sorted(first.values())
+    answers: list[dict[str, Any]] = [{} for _ in jobs]
+    for i in warm:
+        answers[i] = one(jobs[i])
+    rest = [i for i in range(len(jobs)) if i not in first.values()]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        answers = list(pool.map(one, jobs))
+        for i, found in zip(rest, pool.map(one, [jobs[i] for i in rest]), strict=True):
+            answers[i] = found
     return answers, budgeted.spent if budgeted is not None else None
 
 
@@ -1518,7 +1633,7 @@ def main() -> int:
                 f" {stopped} calls not made, no verdict"
             )
             kept = write(partial(report, measured_runs, stopped, runs))
-            print(f"report (partial, no verdict): {kept.relative_to(ROOT)}")
+            print(f"report (partial, no verdict): {shown(kept)}")
             return 2
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
@@ -1555,7 +1670,7 @@ def main() -> int:
             "answers": {s: measured_runs[s]["runs"] for s in measured_runs},
         }
     )
-    print(f"report: {written.relative_to(ROOT)}")
+    print(f"report: {shown(written)}")
     return 1 if bad else 0
 
 
@@ -1576,9 +1691,10 @@ def partial(
 
 
 def write(report: dict[str, Any]) -> Path:
-    REPORTS.mkdir(parents=True, exist_ok=True)
+    folder = reports()
+    folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = REPORTS / f"{stamp}-{report['head'][:12]}.json"
+    path = folder / f"{stamp}-{report['head'][:12]}.json"
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     return path
 

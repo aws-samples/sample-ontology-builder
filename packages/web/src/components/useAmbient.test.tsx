@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { useAmbient, type Frame } from './useAmbient';
+import { useAmbient, type Frame, touchesDialog } from './useAmbient';
 
 // jsdom has no canvas, no layout observers and no media queries: each is the smallest
 // stand-in that lets the loop run, and says what it was asked.
@@ -68,4 +68,18 @@ test('otherwise it moves, and stops drawing once off screen', async () => {
   const stopped = draw.mock.calls.length;
   await new Promise((done) => setTimeout(done, 120));
   expect(draw.mock.calls.length).toBe(stopped);
+});
+
+const record = (change: Partial<MutationRecord>) =>
+  ({ type: 'childList', addedNodes: [], removedNodes: [], ...change }) as unknown as MutationRecord;
+
+test('only a dialog opening, closing, coming or going counts as a dialog change', () => {
+  const dialog = document.createElement('dialog');
+  const holding = document.createElement('div');
+  holding.append(document.createElement('dialog'));
+  const row = document.createElement('tr');
+  expect(touchesDialog(record({ type: 'attributes' }))).toBe(true);
+  expect(touchesDialog(record({ addedNodes: [dialog] as unknown as NodeList }))).toBe(true);
+  expect(touchesDialog(record({ removedNodes: [holding] as unknown as NodeList }))).toBe(true);
+  expect(touchesDialog(record({ addedNodes: [row] as unknown as NodeList }))).toBe(false);
 });

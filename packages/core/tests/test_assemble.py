@@ -140,3 +140,77 @@ def test_a_table_the_model_named_nothing_is_named_by_its_own_name_not_a_sentence
     assert named("", "매출 거래 — 게임별 결제 거래 한 건씩.") == "매출 거래"
     sentence = "게임별 결제 트랜잭션 건별 매출 데이터. 결제일시, 결제금액을 담는다."
     assert named("", sentence) == "sales_txn"
+
+
+def test_a_label_the_model_gave_that_names_nothing_is_never_written_and_the_run_says_so():
+    """A label that is a sentence or over 40 characters (labels.a_name): moved to the
+    description when that was left empty, dropped otherwise; the derived name stands in
+    (the table's, the metric's, the concept's; none for a column), and the run notes it."""
+    from datetime import UTC, datetime
+
+    from knoria_core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        Metric,
+        TableInterpretation,
+    )
+    from knoria_core.analysis.interpret import Concept as ConceptMeaning
+    from knoria_core.knowledge.assemble import assemble, label_notes
+    from knoria_core.sources.catalog import Catalog, Column, Table
+
+    sentence = "게임별 결제 거래를 한 건씩 담는 테이블입니다. 결제일시와 금액이 있다."
+    long_name = "결제 거래 " * 9  # no sentence, but 54 characters
+    meaning = TableInterpretation(
+        label=sentence,
+        description="게임별 결제 거래 한 건씩.",
+        role="event",
+        grain="1건",
+        grain_columns=[],
+        concepts=[ConceptMeaning(name="payer", label=sentence, identifier_columns=["n"])],
+        columns=[
+            ColumnMeaning(column="n", label=sentence, description="", role="identifier"),
+            ColumnMeaning(column="amt", label="결제 금액", description="원 단위", role="measure"),
+        ],
+        metrics=[
+            Metric(name="pay_count", label=long_name, description="", aggregation="count"),
+            Metric(name="pay_sum", label="결제액", description="합", aggregation="count"),
+        ],
+    )
+    result = InterpretationResult(
+        database="d", table="sales_txn", status="interpreted", interpretation=meaning
+    )
+    table = Table(
+        database="d",
+        name="sales_txn",
+        columns=[Column(name="n", type="string"), Column(name="amt", type="bigint")],
+    )
+    known = assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=Catalog(captured_at=datetime.now(UTC), databases=["d"], tables=[table]),
+        profiles={"d.sales_txn": TableProfile(database="d", table="sales_txn", status="profiled")},
+        relationships=[],
+        interpretations={"d.sales_txn": result},
+    )
+    [sales] = known.tables
+    # The table's description was given: the sentence is dropped, its name stands in.
+    assert (sales.label, sales.description) == ("sales_txn", "게임별 결제 거래 한 건씩.")
+    by_column = {c.name: c for c in sales.columns}
+    # The column's description was left empty: the sentence is written there instead.
+    assert (by_column["n"].label, by_column["n"].description) == ("", sentence)
+    assert (by_column["amt"].label, by_column["amt"].description) == ("결제 금액", "원 단위")
+    by_metric = {m.name: m for m in known.metrics}
+    assert (by_metric["pay_count"].label, by_metric["pay_count"].description) == (
+        "pay_count",
+        long_name,
+    )
+    assert by_metric["pay_sum"].label == "결제액"
+    assert [c.label for c in known.concepts] == ["payer"]
+    assert label_notes({"d.sales_txn": result}) == [
+        "[label.not_a_name] table d.sales_txn",
+        "[label.not_a_name] column d.sales_txn.n",
+        "[label.not_a_name] metric d.sales_txn.pay_count",
+        "[label.not_a_name] concept payer",
+    ]

@@ -18,6 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.knowledge.sql import SpineRange, column_type, is_number, spine_range
 from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
@@ -40,6 +41,7 @@ from knoria_core.query.compiler.knowledge import (
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import (
+    COMPARED_UNKNOWN,
     LOOKBACK_ONLY,
     PERIODS_READ,
     Compiled,
@@ -49,6 +51,7 @@ from knoria_core.query.compiler.result import (
 )
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
+from knoria_core.query.readding import readds_snapshot_days
 from knoria_core.query.spec import Derived, Dimension, Measure, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
@@ -61,9 +64,12 @@ _STEPS = {
     "month": "INTERVAL '1' MONTH",
     "year": "INTERVAL '1' YEAR",
 }
+# A compare is over values known (ruled 2026-10-03): an unknown figure (a sum of values all
+# NULL) is compared with nothing, so `=` and `<>` as SQL has them, never IS [NOT] DISTINCT
+# FROM; a group's additive figure with no rows is 0 already (D6), compared as 0.
 _COMPARE = {
-    "=": exp.NullSafeEQ,
-    "!=": exp.NullSafeNEQ,
+    "=": exp.EQ,
+    "!=": exp.NEQ,
     ">": exp.GT,
     ">=": exp.GTE,
     "<": exp.LT,
@@ -170,45 +176,69 @@ def _snapshot_day(table: TableKnowledge) -> str | None:
     return table.temporal_partition_keys[0]
 
 
-def _by_day(spec: QuerySpec, table: TableKnowledge, day: str) -> list[int]:
-    """The dimensions that break a snapshot's rows down by the day they were taken."""
-    return [
-        i
-        for i, d in enumerate(spec.dimensions)
-        if d.time_grain and d.table == table.id and d.column == day
-    ]
+def _by_day(
+    spec: QuerySpec,
+    table: TableKnowledge,
+    day: str,
+    snapshot: KnowledgeSnapshot | None = None,
+    measure: Measure | None = None,
+) -> list[int]:
+    """The dimensions that break a snapshot's rows down by the day they were taken: its
+    own day, or (given the figure) a trend over another table's date its part reads along
+    its day (a drill-across's shared time, read_along)."""
+    found = []
+    for i, d in enumerate(spec.dimensions):
+        if not d.time_grain:
+            continue
+        if d.table == table.id and d.column == day:
+            found.append(i)
+        elif snapshot is not None and measure is not None:
+            read = _along(snapshot, spec, measure, i)
+            if read.table == table.id and read.column == day:
+                found.append(i)
+    return found
 
 
-def _one_day_each(spec: QuerySpec, table: TableKnowledge, day: str) -> bool:
+def _one_day_each(
+    spec: QuerySpec,
+    table: TableKnowledge,
+    day: str,
+    snapshot: KnowledgeSnapshot | None = None,
+    measure: Measure | None = None,
+) -> bool:
     """Whether each group of a snapshot's distinct subjects is of one of its days: the
     newest (no period, no trend by its day), the one day a period is, or a day of a daily
     trend."""
-    along = _by_day(spec, table, day)
+    along = _by_day(spec, table, day, snapshot, measure)
     if along:
         return spec.dimensions[along[0]].time_grain == "day"
     return spec.period is None or spec.period.start == spec.period.end
 
 
 def _adds_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, derived: Derived) -> bool:
-    """Whether a running total or a share adds up a snapshot's counts of different days:
-    each day's count is a state of that day, its subjects counted again the next. A sum
-    of a snapshot is added over its days, and said so (`period.snapshot`)."""
+    """Whether a running total, a share or a sum adds up a snapshot's counts of different
+    days (I5, query/readding.py, the plan's rule): each day's count is a state of that
+    day, its subjects counted again the next. A sum of a snapshot's values is added over
+    its days, and said so (`period.snapshot`)."""
     aggregation, ratio_of = _aggregation(snapshot, measure)
     table_id = _counted_on(snapshot, measure)
     if ratio_of or aggregation not in {"count", "count_distinct"} or table_id in {None, "over"}:
         return False
     table = snapshot.table(table_id)
     day = _snapshot_day(table)
-    if day is None or derived.op not in {"running_total", "share"}:
+    if day is None or derived.op not in {"running_total", "share", "sum"}:
         return False
-    if aggregation == "count_distinct" and not _one_day_each(spec, table, day):
-        # Each group's subjects of several days: a subject of two groups is in both.
-        return True
-    by_day = _by_day(spec, table, day)
+    by_day = _by_day(spec, table, day, snapshot, measure)
     if derived.op == "running_total":
         time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
-        return time_at in by_day
-    return any(i != derived.within for i in by_day)
+        sums = time_at in by_day
+    else:
+        sums = derived.op == "share" and any(i != derived.within for i in by_day)
+    return readds_snapshot_days(
+        aggregation,
+        one_day_each=_one_day_each(spec, table, day, snapshot, measure),
+        sums_its_day=sums,
+    )
 
 
 def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str:
@@ -219,7 +249,7 @@ def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str
     by = [
         d.label
         for i, d in enumerate(spec.dimensions)
-        if i not in _by_day(spec, table, day) and not d.time_grain
+        if i not in _by_day(spec, table, day, snapshot, measure) and not d.time_grain
     ]
     last = (
         f"기간의 마지막 날({spec.period.end}) 하루로" if spec.period else "기간 없이 최신일 하루로"
@@ -514,10 +544,17 @@ def post_query(
     first = parts[0]
     name_columns = {d: c for *_, p in parts for d, c in p.name_columns.items()}
     code_columns = {d: c for *_, p in reversed(parts) for d, c in p.code_columns.items()}
+    kind_columns = {d: c for *_, p in parts for d, c in p.kind_columns.items()}
+
+    def group_of(i: int) -> list[exp.Expression]:
+        """A breakdown's group: its value, and which identifier it is (id.per_group)."""
+        return [col(None, f"d{i}"), *([col(None, f"d{i}_kind")] if f"d{i}" in kind_columns else [])]
 
     dims: list[str] = []
     for i in range(count):
         dims.append(f"d{i}")
+        if f"d{i}" in kind_columns:
+            dims.append(f"d{i}_kind")
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     # Shown as its column's type, a time bucket of several dates as text (B2).
@@ -643,6 +680,8 @@ def post_query(
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.
         apart = count and len(parts) > 1
+        if apart and (who := met_on_who(snapshot, spec.dimensions)) is not None:
+            raise CompileError("meet.row_identity", column=who)
         source = meet(
             [(aliases[k], marked(p[2]) if apart else p[2]) for k, p in enumerate(parts)], count
         )
@@ -726,14 +765,14 @@ def post_query(
     ):
         """OVER the groups: along time for time-ordered figures, else the whole."""
         if along_time:
-            others = [col(None, f"d{i}") for i in range(count) if i != time_at]
+            others = [c for i in range(count) if i != time_at for c in group_of(i)]
             return {
                 "partition_by": others,
                 "order": exp.Order(expressions=[exp.Ordered(this=col(None, f"d{time_at}"))]),
                 **({"spec": frame} if frame is not None else {}),
             }
         if within is not None:
-            return {"partition_by": [col(None, f"d{within}")]}
+            return {"partition_by": group_of(within)}
         return {}
 
     def windowed(value: exp.Expression, **how) -> exp.Window:
@@ -845,7 +884,7 @@ def post_query(
         ties = [exp.Ordered(this=col(None, f"d{i}")) for i in range(count) if i != top.dimension]
         rank = exp.Window(
             this=exp.RowNumber(),
-            partition_by=[col(None, f"d{top.dimension}")],
+            partition_by=group_of(top.dimension),
             order=exp.Order(
                 expressions=[
                     exp.Ordered(this=col(None, f"m{top.measure}"), desc=True, nulls_first=False),
@@ -900,10 +939,30 @@ def post_query(
         cut.append(exp.EQ(this=col(None, "had"), expression=number(1)))
     if cut:
         level3_query = level3_query.where(exp.and_(*cut))
+    compared: list[str] = []
+    after: list[str] = []
+    if kept:
+        # How many groups have a compared figure of no value known, counted over every
+        # group before the compare keeps any (its WHERE), carried last.
+        asked = sorted(
+            {c.measure for c in spec.compare}
+            | {c.other for c in spec.compare if c.other is not None}
+        )
+        unknown = exp.or_(*(exp.Is(this=col(None, f"m{i}"), expression=exp.Null()) for i in asked))
+        counted = exp.Window(this=exp.func("count_if", unknown), over="OVER")
+        level3_query = exp.Select(
+            expressions=[
+                *(col(None, o) for o in [*outputs, *side, *days]),
+                aliased(counted, COMPARED_UNKNOWN),
+            ]
+        ).from_(subquery(level3_query, names("u")))
+        level4.append(col(None, COMPARED_UNKNOWN))
+        compared = [measures[i].label for i in asked]
+        after = [COMPARED_UNKNOWN]
     level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
     if kept:
         level4_query = level4_query.where(exp.and_(*kept))
-    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days]]).from_(
+    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days, *after]]).from_(
         subquery(level4_query, names("w"))
     )
     if top:
@@ -930,9 +989,11 @@ def post_query(
         notes=notes,
         code_columns={d: c for d, c in code_columns.items() if d not in name_columns},
         name_columns=name_columns,
+        kind_columns=kind_columns,
         lookback_only=str(read.start) if side and read else "",
         taken=taken,
         points=distinct_points(p for *_, said in parts for p in said.points),
+        compared=compared,
     )
 
 

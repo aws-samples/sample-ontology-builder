@@ -24,6 +24,19 @@ class Condition(BaseModel):
         description="코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], "
         "like는 %를 쓴 패턴, is null·is not null은 비움",
     )
+    code_set: str | None = Field(
+        default=None,
+        description="이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지"
+        "(op not in): 그 날의 묶음으로 본다. 이때 value는 비움",
+    )
+    # A value the catalog says is held on day after day (`dynamics: sticky`) is read one
+    # of two ways, said each time (query/sticky.py): those who entered it that day, or
+    # those holding it. Any other value takes none.
+    reading: Literal["entries", "holders"] | None = Field(
+        default=None,
+        description="dynamics가 sticky인 값에만, =·in일 때 반드시: entries(그날 새로 그 값이 "
+        "된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 그 밖의 값에는 비움",
+    )
 
 
 class ColumnRef(BaseModel):
@@ -222,6 +235,13 @@ class Measure(BaseModel):
 
     metric: str | None = Field(
         default=None, description="지표 id. 등록된 지표가 맞으면 이것을 쓴다"
+    )
+    # Its metric's own conditions on a value held day after day, read as a condition on
+    # it is (Condition.reading): its entries or its holders, said each time.
+    reading: Literal["entries", "holders"] | None = Field(
+        default=None,
+        description="지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 "
+        "그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움",
     )
     aggregation: Aggregation | Literal["first", "last"] | None = Field(
         default=None,

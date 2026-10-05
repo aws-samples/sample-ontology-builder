@@ -21,6 +21,7 @@ export const PROPOSAL_KINDS: Proposal['kind'][] = [
   'exclusion',
   'no_value',
   'exclusion_scope',
+  'definition_pair',
 ];
 
 /**
@@ -81,7 +82,7 @@ function ProposalBody({
   const { t } = useTranslation('project');
   const draft = useDraft();
   const [pointed, setPointed] = useState<string | null>(null);
-  const proposals = proposalsOf(snapshot.tables, snapshot.metrics);
+  const proposals = proposalsOf(snapshot.tables, snapshot.metrics, snapshot.definition_pairs);
   const answers = new Map(
     proposals.map((p) => [proposalKey(p), proposalAnswer(p, draft?.changes ?? [])]),
   );

@@ -49,6 +49,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: {{other}}에 행이 있는 대상과 없는 대상으로 나눴습니다.',
+    other_identifier:
+      '{{label}}: {{other}}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다.',
     lookback_only:
       '{{names}}은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 {{start}}부터로 잡으면 보입니다.',
     lookback_only_more:
@@ -82,6 +84,12 @@ export default {
     gap_no_subject:
       '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
+  },
+  condition: {
+    entries:
+      '{{column}}의 {{value}}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {{value}}이(가) 된 대상(전날은 {{value}}이(가) 아님)으로 셌습니다. 그날 {{value}}인 대상 전체를 보려면 상태로 물어 주세요.',
+    holders:
+      '{{column}}의 {{value}}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 {{value}}인 대상 전체로 셌습니다. 그날 새로 {{value}}이(가) 된 대상만 보려면 사건으로 물어 주세요.',
   },
   rows: {
     excluded: '{{column}} = {{value}}인 행은 집계에서 뺐습니다.',
@@ -164,6 +172,8 @@ export default {
   },
   compare: {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
+    unknown: '{{n}}개 그룹은 {{measures}} 값이 없어 비교하지 않았습니다.',
+    none_kept: '조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.',
   },
   over: {
     population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
@@ -179,6 +189,12 @@ export default {
     alike: '이름이나 구조가 같은 테이블 {{others}}도 있습니다. 이 답은 {{table}} 기준입니다.',
     default_scope:
       "질문이 {{others}} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {{table}} 기준으로 답했습니다(용어 '{{term}}').",
+  },
+  figure: {
+    other_definition:
+      '{{metric}}({{table}})과(와) 같은 수치를 다르게 정의한 지표 {{other}}({{other_table}})도 있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 정해지지 않았습니다.',
+    project_definition:
+      '이 프로젝트의 정의는 {{project}}({{project_table}})입니다. 이 답은 다른 정의인 {{metric}}({{table}})으로 셌습니다.',
   },
   filter: {
     value_unnamed:

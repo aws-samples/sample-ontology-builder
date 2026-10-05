@@ -1141,6 +1141,21 @@ export interface components {
              * @default []
              */
             semantics: components["schemas"]["MovementRead"][];
+            /**
+             * Scopes
+             * @default []
+             */
+            scopes: components["schemas"]["ScopeRead"][];
+            /**
+             * Row Identities
+             * @default []
+             */
+            row_identities: components["schemas"]["RowIdentityRead"][];
+            /**
+             * Definition Pairs
+             * @default []
+             */
+            definition_pairs: components["schemas"]["PairRead"][];
             /** Semantics Budget Bytes */
             semantics_budget_bytes?: number | null;
             /**
@@ -1148,6 +1163,11 @@ export interface components {
              * @default []
              */
             label_collisions: string[][];
+            /**
+             * Label Notes
+             * @default []
+             */
+            label_notes: string[];
             /**
              * Candidate
              * @default false
@@ -1409,7 +1429,7 @@ export interface components {
              */
             title: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Apply
              * @default false
@@ -1436,7 +1456,7 @@ export interface components {
             /** Title */
             title: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Status
              * @enum {string}
@@ -1535,7 +1555,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Applies
              * @default []
@@ -1678,6 +1698,76 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * CodeSet
+         * @description A named set of codes a dictionary table lists: its rows under one key (a group id,
+         *     and the service it is of), each code a member on the days between the row's `valid`
+         *     columns (its first and last), and the columns of other tables whose values are those
+         *     codes, so a question may count the rows whose code is in it, or is not
+         *     (knowledge/code_sets.py). Not a CodeDomain: that names each code of a column; this
+         *     says which codes belong together.
+         */
+        CodeSet: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Table */
+            table: string;
+            /** Code Column */
+            code_column: string;
+            /** Key */
+            key: [
+                string,
+                string
+            ][];
+            /** Valid */
+            valid?: [
+                string,
+                string
+            ] | null;
+            /** Codes */
+            codes: string[];
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+        };
+        /**
+         * CodeSetAttach
+         * @description The column's values are codes of the set (or, detached, are not): a person's
+         *     decision over what an analysis measured (code_sets.py), kept by every re-analysis.
+         */
+        CodeSetAttach: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "code_set.attach";
+            /** Code Set */
+            code_set: string;
+            /**
+             * Column
+             * @description database.table.column
+             */
+            column: string;
+        };
+        /** CodeSetDetach */
+        CodeSetDetach: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "code_set.detach";
+            /** Code Set */
+            code_set: string;
+            /**
+             * Column
+             * @description database.table.column
+             */
+            column: string;
+        };
         /** Column */
         Column: {
             /** Name */
@@ -1738,6 +1828,13 @@ export interface components {
              */
             declined_no_value_markers: string[];
             /**
+             * No Value Groups
+             * @default {}
+             */
+            no_value_groups: {
+                [key: string]: string[];
+            };
+            /**
              * Partition Key
              * @default false
              */
@@ -1770,6 +1867,15 @@ export interface components {
              * @default []
              */
             values: string[];
+            /**
+             * Value Dynamics
+             * @default {}
+             */
+            value_dynamics: {
+                [key: string]: components["schemas"]["ValueDynamics"];
+            };
+            /** Lifecycle */
+            lifecycle?: boolean | null;
         };
         /** ColumnProfile */
         ColumnProfile: {
@@ -1785,6 +1891,11 @@ export interface components {
             values_complete: boolean;
             /** Values */
             values: components["schemas"]["ValueCount"][];
+            /**
+             * Frequent
+             * @default []
+             */
+            frequent: components["schemas"]["ValueCount"][];
         };
         /** ColumnRef */
         ColumnRef: {
@@ -1817,6 +1928,8 @@ export interface components {
             no_value_marker?: string | null;
             /** Declined No Value Marker */
             declined_no_value_marker?: string | null;
+            /** Lifecycle */
+            lifecycle?: boolean | null;
         };
         /** Compared */
         Compared: {
@@ -2049,6 +2162,16 @@ export interface components {
              * @default
              */
             value: string | string[];
+            /**
+             * Code Set
+             * @description 이 컬럼의 코드가 코드 묶음(code_sets의 id)에 드는지(op in) 들지 않는지(op not in): 그 날의 묶음으로 본다. 이때 value는 비움
+             */
+            code_set?: string | null;
+            /**
+             * Reading
+             * @description dynamics가 sticky인 값에만, =·in일 때 반드시: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 그 밖의 값에는 비움
+             */
+            reading?: ("entries" | "holders") | null;
         };
         /** Conversation */
         Conversation: {
@@ -2188,6 +2311,87 @@ export interface components {
              * @description 고를 때 누구의 행인지: 대상 테이블. 비우면 세는 행의 대상
              */
             per?: string | null;
+        };
+        /**
+         * DefinitionDay
+         * @description One measured day of a definition pair: each metric's value that day, in the pair's
+         *     order (None: no value that day).
+         */
+        DefinitionDay: {
+            /** Day */
+            day: string;
+            /** Values */
+            values: [
+                number | null,
+                number | null
+            ];
+        };
+        /**
+         * DefinitionDecide
+         * @description Which of two definitions of one figure (DefinitionPair) is the project's: a
+         *     person's decision, the measured days beside it; never a rule (definitions.py).
+         */
+        DefinitionDecide: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "definition.decide";
+            /**
+             * Metrics
+             * @description the pair's two metric ids, as it holds them
+             */
+            metrics: [
+                string,
+                string
+            ];
+            /**
+             * Metric
+             * @description the one the project means
+             */
+            metric: string;
+        };
+        /**
+         * DefinitionPair
+         * @description Two valid metrics that count one entity on different tables, with no filter: two
+         *     definitions of one figure, or one figure written twice. Found from the structure only
+         *     (knowledge/definitions.py), measured per day over the newest days; which is the
+         *     project's definition is a person's decision (definition.decide), never a rule.
+         *
+         *     `agree`: equal on every measured day (None: not measured); `smaller`: the metric whose
+         *     value is below the other's on some measured day and above it on none, if one is (a
+         *     smaller count, not a subset: containment is not measured).
+         */
+        DefinitionPair: {
+            /** Metrics */
+            metrics: [
+                string,
+                string
+            ];
+            /**
+             * Days
+             * @default []
+             */
+            days: components["schemas"]["DefinitionDay"][];
+            /** Agree */
+            agree?: boolean | null;
+            /** Smaller */
+            smaller?: string | null;
+            /** Decided */
+            decided?: string | null;
+        };
+        /** DefinitionUndecide */
+        DefinitionUndecide: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "definition.undecide";
+            /** Metrics */
+            metrics: [
+                string,
+                string
+            ];
         };
         /** DeleteInput */
         DeleteInput: {
@@ -2661,6 +2865,21 @@ export interface components {
              * @default
              */
             sql: string;
+            /**
+             * Difference
+             * @default
+             */
+            difference: string;
+            /**
+             * Stated
+             * @default
+             */
+            stated: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
         };
         /** FallthroughReport */
         FallthroughReport: {
@@ -2807,7 +3026,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Applies
              * @default []
@@ -2995,6 +3214,11 @@ export interface components {
             unconfirmed_pairs: components["schemas"]["UnconfirmedPair"][];
             /** Code Domains */
             code_domains: components["schemas"]["CodeDomain"][];
+            /**
+             * Code Sets
+             * @default []
+             */
+            code_sets: components["schemas"]["CodeSet"][];
             /** Concepts */
             concepts: components["schemas"]["Concept"][];
             /**
@@ -3009,6 +3233,11 @@ export interface components {
             relation_types: components["schemas"]["RelationType"][];
             /** Metrics */
             metrics: components["schemas"]["MetricKnowledge"][];
+            /**
+             * Definition Pairs
+             * @default []
+             */
+            definition_pairs: components["schemas"]["DefinitionPair"][];
             /**
              * Terms
              * @default []
@@ -3092,6 +3321,11 @@ export interface components {
              * @description 지표 id. 등록된 지표가 맞으면 이것을 쓴다
              */
             metric?: string | null;
+            /**
+             * Reading
+             * @description 지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움
+             */
+            reading?: ("entries" | "holders") | null;
             /**
              * Aggregation
              * @description 지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형)
@@ -3394,6 +3628,7 @@ export interface components {
             probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -3404,6 +3639,12 @@ export interface components {
              * @default
              */
             reason: string;
+            /**
+             * Kind
+             * @default movement
+             * @enum {string}
+             */
+            kind: "movement" | "dynamics";
         };
         /** Note */
         Note: {
@@ -3594,6 +3835,30 @@ export interface components {
              * @default
              */
             model: string;
+        };
+        /**
+         * PairRead
+         * @description One pair's query of an analysis: the two metrics, what it scanned, how it ended.
+         */
+        PairRead: {
+            /** Metrics */
+            metrics: [
+                string,
+                string
+            ];
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /**
          * PartitionLag
@@ -3906,6 +4171,66 @@ export interface components {
              * @default []
              */
             filters: components["schemas"]["ReadFilter"][];
+            /**
+             * Ratios
+             * @default []
+             */
+            ratios: components["schemas"]["ReadRatio"][];
+        };
+        /**
+         * ReadCounted
+         * @description One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's
+         *     labels: the aggregate, the column, the tables its rows are read from, the rows it alone
+         *     keeps (as the SQL writes them), or the SQL itself when it is none of these.
+         */
+        ReadCounted: {
+            /**
+             * Aggregation
+             * @default
+             */
+            aggregation: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /**
+             * Column Label
+             * @default
+             */
+            column_label: string;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["ReadTable"][];
+            rows_from?: components["schemas"]["ReadTable"] | null;
+            /**
+             * Condition
+             * @default
+             */
+            condition: string;
+            /**
+             * Sql
+             * @default
+             */
+            sql: string;
+        };
+        /**
+         * ReadEstimate
+         * @description What one measuring read of an analysis was estimated to scan, kept beside what it
+         *     scanned: the samples a table's scan_floor is derived from, where the read is of one
+         *     table and its estimate is by the columns read (scanned / bytes, per distinct SQL).
+         */
+        ReadEstimate: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Bytes */
+            bytes: number | null;
+            /** Measured */
+            measured: boolean;
+            /** Table */
+            table: string | null;
         };
         /**
          * ReadFilter
@@ -3965,6 +4290,19 @@ export interface components {
              * @default
              */
             how: string;
+        };
+        /**
+         * ReadRatio
+         * @description An answer column that is a division, and what it divides by: "X인 Y의 비율" over
+         *     every Y or over a part of them is said here, whatever the question's words.
+         */
+        ReadRatio: {
+            /** Column */
+            column: string;
+            /** Position */
+            position?: number | null;
+            numerator: components["schemas"]["ReadCounted"];
+            denominator: components["schemas"]["ReadCounted"];
         };
         /**
          * ReadRule
@@ -4171,6 +4509,82 @@ export interface components {
          */
         Role: "owner" | "editor" | "viewer";
         /**
+         * RowIdentity
+         * @description Who a row of the table is: `column`, except on the rows where it holds its no-value
+         *     `marker`, where `instead` (another identifier of the same thing) says it: measured
+         *     (knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of
+         *     `column` reads the two together (row_identity.person_key).
+         */
+        RowIdentity: {
+            /** Column */
+            column: string;
+            /** Marker */
+            marker: string;
+            /** Instead */
+            instead: string;
+            /**
+             * Groups
+             * @default {}
+             */
+            groups: {
+                [key: string]: string[];
+            };
+        };
+        /**
+         * RowIdentityAdd
+         * @description Who a row of the table is where `column` holds `marker`: `instead` (another
+         *     identifier of the same thing), a person's word over what an analysis measured
+         *     (knowledge/row_identity.py): a marker made of digits is found by no analysis.
+         */
+        RowIdentityAdd: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "row_identity.add";
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Marker */
+            marker: string;
+            /** Instead */
+            instead: string;
+        };
+        /**
+         * RowIdentityRead
+         * @description One identity query of an analysis: its table, what it scanned, how it ended.
+         */
+        RowIdentityRead: {
+            /** Table */
+            table: string;
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "row_identity.over_budget" | "row_identity.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** RowIdentityRemove */
+        RowIdentityRemove: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "row_identity.remove";
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+        };
+        /**
          * RowsIn
          * @description Whether the counted row's subject has rows in a table (another, or the same one a
          *     period later): one shape wherever it is used. On the question it keeps the rows
@@ -4229,6 +4643,27 @@ export interface components {
             within: "question" | "ever";
         };
         /**
+         * ScanFloorProposal
+         * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+         *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
+         *     columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+         *     is not set from it until the samples are read and ruled on.
+         */
+        ScanFloorProposal: {
+            /** Floor */
+            floor: number | null;
+            /** Samples */
+            samples: number;
+            /** Shapes */
+            shapes: string[];
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Run */
+            run: string;
+        };
+        /**
          * ScopeInput
          * @description What of the data a member may read. `tables` None: every table; else only these.
          */
@@ -4240,6 +4675,55 @@ export interface components {
              * @default []
              */
             denied_columns: string[];
+        };
+        /**
+         * ScopeRead
+         * @description One containment query of an analysis: the family's members, the table across it,
+         *     what it scanned, and how it ended (`measured`, or why the family stays unmeasured).
+         */
+        ScopeRead: {
+            /**
+             * Members
+             * @default []
+             */
+            members: string[];
+            /** Coded */
+            coded: string;
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "scope.over_budget" | "scope.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /**
+         * ScopeValue
+         * @description What a table's rows are of, measured: a value of another table's code column whose
+         *     entities it holds (a game's user master and the game code its users' payments
+         *     carry), its containment (the share of that value's entities this table holds), the
+         *     margin over the next table of its family, and the entities it was measured on
+         *     (knowledge/discriminator.py).
+         */
+        ScopeValue: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Value */
+            value: string;
+            /** Containment */
+            containment: number;
+            /** Margin */
+            margin: number;
+            /** Entities */
+            entities: number;
         };
         /** Segment */
         Segment: {
@@ -4410,6 +4894,11 @@ export interface components {
              * @default
              */
             location: string;
+            /**
+             * Storage Format
+             * @default
+             */
+            storage_format: string;
             /** Columns */
             columns: components["schemas"]["Column"][];
             /**
@@ -4494,6 +4983,7 @@ export interface components {
             };
             /** Scan Floor */
             scan_floor?: number | null;
+            scan_floor_proposal?: components["schemas"]["ScanFloorProposal"] | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */
@@ -4530,6 +5020,16 @@ export interface components {
                 [key: string]: components["schemas"]["PartitionLag"];
             };
             /**
+             * Scope Values
+             * @default []
+             */
+            scope_values: components["schemas"]["ScopeValue"][];
+            /**
+             * Row Identities
+             * @default []
+             */
+            row_identities: components["schemas"]["RowIdentity"][];
+            /**
              * Unverified
              * @default {}
              */
@@ -4552,6 +5052,20 @@ export interface components {
             partition_rows?: number | null;
             /** Partition Bytes */
             partition_bytes?: number | null;
+            /** Storage Format */
+            storage_format?: string | null;
+            /**
+             * Column Bytes
+             * @default {}
+             */
+            column_bytes: {
+                [key: string]: number;
+            };
+            /**
+             * Column Bytes Unmeasured
+             * @default
+             */
+            column_bytes_unmeasured: string;
             /**
              * Sample Percent
              * @default 100
@@ -4843,6 +5357,29 @@ export interface components {
             value: string;
             /** Count */
             count: number;
+        };
+        /**
+         * ValueDynamics
+         * @description What holding one value of a code column of a daily snapshot is, measured over its
+         *     newest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,
+         *     the share that held it the day before. `sticky`: a state held on (a churned user stays
+         *     churned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,
+         *     held the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:
+         *     too few days, or none holding it.
+         */
+        ValueDynamics: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sticky" | "transition" | "mixed" | "unknown";
+            /** Held Share */
+            held_share?: number | null;
+            /**
+             * Pairs
+             * @default 0
+             */
+            pairs: number;
         };
         /** VerifiedList */
         VerifiedList: {

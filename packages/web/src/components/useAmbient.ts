@@ -18,7 +18,61 @@ export type Frame = {
  * device pixel ratio and drawn in CSS pixels. `t` is seconds since it started. Returns
  * the ref to put on the canvas.
  */
-export function useAmbient(draw: (frame: Frame) => void, deps: readonly unknown[] = []) {
+export type Ambience = {
+  /** At most this many frames a second: what drifts slowly is drawn as often as it shows. */
+  fps?: number;
+  /** Pixels drawn per CSS pixel, of the device's: soft light needs fewer than a line does. */
+  resolution?: number;
+};
+
+// Canvases drawn behind an open modal dialog are covered: they wait until it closes. One
+// observer for the page; it calls back only when a dialog opened, closed, came or went.
+const waiting = new Set<() => void>();
+let watching: MutationObserver | null = null;
+function onModal(change: () => void) {
+  waiting.add(change);
+  if (!watching && typeof MutationObserver !== 'undefined') {
+    watching = new MutationObserver((changes) => {
+      if (changes.some(touchesDialog)) waiting.forEach((f) => f());
+    });
+    watching.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
+  }
+  return () => {
+    waiting.delete(change);
+    if (!waiting.size) {
+      watching?.disconnect();
+      watching = null;
+    }
+  };
+}
+/** Whether a change is a dialog's: its `open`, or a dialog added or removed (one removed
+ * while open closes it without a word to its `open`). */
+export function touchesDialog(change: MutationRecord): boolean {
+  if (change.type === 'attributes') return true;
+  const has = (node: Node) =>
+    node.nodeName === 'DIALOG' ||
+    (node instanceof Element && node.querySelector('dialog') !== null);
+  return [...change.addedNodes].some(has) || [...change.removedNodes].some(has);
+}
+
+/** Whether `el` is under a modal dialog it is not in. */
+function covered(el: Element) {
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    if (dialog.matches(':modal') && !dialog.contains(el)) return true;
+  }
+  return false;
+}
+
+export function useAmbient(
+  draw: (frame: Frame) => void,
+  deps: readonly unknown[] = [],
+  { fps = 60, resolution = 1 }: Ambience = {},
+) {
   const paint = useRef(draw);
   useLayoutEffect(() => {
     paint.current = draw;
@@ -48,18 +102,24 @@ export function useAmbient(draw: (frame: Frame) => void, deps: readonly unknown[
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       paint.current({ ctx, width, height, t: still ? 0 : (now - start) / 1000, still });
     };
+    const every = 1000 / fps;
+    let last = -Infinity;
     const loop = (now: number) => {
-      once(now);
+      // Within a frame's time of the last one drawn, this one is skipped.
+      if (now - last >= every - 1) {
+        last = now;
+        once(now);
+      }
       frame = requestAnimationFrame(loop);
     };
     const run = () => {
       cancelAnimationFrame(frame);
       if (still) once(performance.now());
-      else if (visible && !document.hidden) frame = requestAnimationFrame(loop);
+      else if (visible && !document.hidden && !covered(el)) frame = requestAnimationFrame(loop);
     };
     const size = () => {
       const box = el.getBoundingClientRect();
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const ratio = Math.min(window.devicePixelRatio || 1, 2) * resolution;
       width = box.width;
       height = box.height;
       el.width = Math.round(width * ratio);
@@ -74,14 +134,16 @@ export function useAmbient(draw: (frame: Frame) => void, deps: readonly unknown[
     });
     seen.observe(el);
     document.addEventListener('visibilitychange', run);
+    const leave = onModal(run);
     size();
     return () => {
       cancelAnimationFrame(frame);
       resized.disconnect();
       seen.disconnect();
       document.removeEventListener('visibilitychange', run);
+      leave();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, ...deps]);
+  }, [shown, fps, resolution, ...deps]);
   return attach;
 }

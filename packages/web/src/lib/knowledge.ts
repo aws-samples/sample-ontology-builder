@@ -161,6 +161,20 @@ export type RelationType = {
   source: string;
 };
 
+/**
+ * Two metrics named as one figure that count one entity on two tables, measured by day
+ * (knowledge/definitions.py): `agree` false, two definitions of one figure, for a person
+ * to decide which is the project's; `smaller` the smaller count on every day they differ
+ * (a smaller count, not a subset).
+ */
+export type DefinitionPair = {
+  metrics: [string, string];
+  days: { day: string; values: [number | null, number | null] }[];
+  agree: boolean | null;
+  smaller: string | null;
+  decided: string | null;
+};
+
 export type KnowledgeSnapshot = {
   project_id: string;
   version: number;
@@ -173,6 +187,7 @@ export type KnowledgeSnapshot = {
   relation_types?: RelationType[];
   concept_relations?: ConceptRelation[];
   terms?: TermKnowledge[];
+  definition_pairs?: DefinitionPair[];
 };
 
 export type KnowledgeVersion = {
@@ -212,6 +227,8 @@ export type Change =
       scope?: ExclusionScope | null;
     }
   | { kind: 'exclusion.reject'; table: string; column: string }
+  | { kind: 'definition.decide'; metrics: [string, string]; metric: string }
+  | { kind: 'definition.undecide'; metrics: [string, string] }
   | {
       kind: 'metric.update';
       metric: string;
@@ -397,6 +414,9 @@ function changeKey(change: Change): string {
     case 'concept.update':
     case 'concept.remove':
       return `concept:${change.concept}`;
+    case 'definition.decide':
+    case 'definition.undecide':
+      return `definition:${change.metrics.join('|')}`;
     default:
       return `metric:${change.metric}`;
   }
@@ -583,6 +603,15 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
         table: table(change.table),
         column: change.column,
       });
+    case 'definition.decide':
+      return t('knowledge:change.definitionDecided', {
+        metric: metric(change.metric),
+        table: table(snapshot.metrics.find((m) => m.id === change.metric)?.table ?? ''),
+      });
+    case 'definition.undecide':
+      return t('knowledge:change.definitionUndecided', {
+        metrics: change.metrics.map(metric).join(', '),
+      });
     case 'metric.update': {
       // What it changes, in the metric's own terms: a proposal is read before it is accepted.
       const found = snapshot.metrics.find((m) => m.id === change.metric);
@@ -768,7 +797,14 @@ export type Proposal =
   | { kind: 'metric'; table: TableKnowledge | undefined; metric: MetricKnowledge }
   | { kind: 'exclusion'; table: TableKnowledge; column: ColumnKnowledge }
   | { kind: 'no_value'; table: TableKnowledge; column: ColumnKnowledge }
-  | { kind: 'exclusion_scope'; table: TableKnowledge; column: ColumnKnowledge };
+  | { kind: 'exclusion_scope'; table: TableKnowledge; column: ColumnKnowledge }
+  | {
+      kind: 'definition_pair';
+      table: TableKnowledge | undefined;
+      pair: DefinitionPair;
+      metrics: [MetricKnowledge, MetricKnowledge];
+      tables: [TableKnowledge | undefined, TableKnowledge | undefined];
+    };
 
 /** The analysis run a proposal names; older snapshots did not record it. */
 export function proposedBy(proposal: Proposal): string | null {
@@ -779,13 +815,20 @@ export function proposedBy(proposal: Proposal): string | null {
       return proposal.column.proposed_exclusion_by ?? null;
     case 'exclusion_scope':
       return proposal.column.proposed_exclusion_scope_by ?? null;
+    case 'definition_pair':
+      return null;
     default:
       return proposal.column.proposed_no_value_marker_by ?? null;
   }
 }
 
-export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]): Proposal[] {
+export function proposalsOf(
+  tables: TableKnowledge[],
+  metrics: MetricKnowledge[],
+  pairs: DefinitionPair[] = [],
+): Proposal[] {
   const byId = new Map(tables.map((t) => [t.id, t]));
+  const metricById = new Map(metrics.map((m) => [m.id, m]));
   return [
     ...metrics
       .filter((m) => m.proposed)
@@ -805,19 +848,39 @@ export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]
         .filter(scopeWaits)
         .map((column) => ({ kind: 'exclusion_scope' as const, table, column })),
     ),
+    // Two definitions of one figure measured apart, not decided yet.
+    ...pairs.flatMap((pair) => {
+      const [a, b] = pair.metrics.map((id) => metricById.get(id));
+      if (pair.agree !== false || pair.decided || !a || !b) return [];
+      return [
+        {
+          kind: 'definition_pair' as const,
+          table: byId.get(a.table),
+          pair,
+          metrics: [a, b] as [MetricKnowledge, MetricKnowledge],
+          tables: [byId.get(a.table), byId.get(b.table)] as [
+            TableKnowledge | undefined,
+            TableKnowledge | undefined,
+          ],
+        },
+      ];
+    }),
   ];
 }
 
 /** One proposal, the same wherever it is shown or pointed at. */
 export function proposalKey(proposal: Proposal): string {
-  return proposal.kind === 'metric'
-    ? `metric:${proposal.metric.id}`
-    : `${proposal.kind}:${proposal.table.id}.${proposal.column.name}`;
+  if (proposal.kind === 'metric') return `metric:${proposal.metric.id}`;
+  if (proposal.kind === 'definition_pair')
+    return `definition_pair:${proposal.pair.metrics.join('|')}`;
+  return `${proposal.kind}:${proposal.table.id}.${proposal.column.name}`;
 }
 
 /** The table a proposal is about. */
 export function proposalTable(proposal: Proposal): string {
-  return proposal.kind === 'metric' ? proposal.metric.table : proposal.table.id;
+  if (proposal.kind === 'metric') return proposal.metric.table;
+  if (proposal.kind === 'definition_pair') return proposal.metrics[0].table;
+  return proposal.table.id;
 }
 
 /**
@@ -874,6 +937,12 @@ export function proposalChoices(proposal: Proposal): { accept: Change; reject: C
       });
       return { accept: decide(proposed), reject: decide(proposed === 'entity' ? 'row' : 'entity') };
     }
+    case 'definition_pair': {
+      // Either side may be the project's: "accept" the first of the pair, "reject" the other.
+      const { metrics } = proposal.pair;
+      const decide = (metric: string): Change => ({ kind: 'definition.decide', metrics, metric });
+      return { accept: decide(metrics[0]), reject: decide(metrics[1]) };
+    }
   }
 }
 
@@ -895,7 +964,12 @@ export type ChangeFamily = 'word' | 'metric' | 'rule' | 'shape';
 
 export function changeFamily(change: Change): ChangeFamily {
   if (change.kind.startsWith('term.')) return 'word';
-  if (change.kind.startsWith('metric.') || change.kind.startsWith('proposal.')) return 'metric';
+  if (
+    change.kind.startsWith('metric.') ||
+    change.kind.startsWith('proposal.') ||
+    change.kind.startsWith('definition.')
+  )
+    return 'metric';
   if (
     change.kind.startsWith('exclusion.') ||
     (change.kind === 'column.update' &&
@@ -932,6 +1006,9 @@ export function changeTables(change: Change, snapshot: KnowledgeSnapshot): strin
       case 'proposal.accept':
       case 'proposal.reject':
         return ofMetric(change.metric);
+      case 'definition.decide':
+      case 'definition.undecide':
+        return change.metrics.flatMap(ofMetric);
       case 'term.add':
         return ofTerm(change.term);
       case 'term.update':

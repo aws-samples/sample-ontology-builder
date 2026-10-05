@@ -150,3 +150,80 @@ test('what the analysis proposes fills its map as it is answered, and a row goes
   await userEvent.click(row);
   expect(document.activeElement).toHaveAttribute('data-table', 'shop.customers');
 });
+
+test('two definitions of one figure, measured apart, are decided in one card: either side', async () => {
+  const metric = (id: string, label: string, table: string) => ({
+    id,
+    name: id.split('.').pop(),
+    label,
+    description: '',
+    synonyms: [],
+    table,
+    aggregation: 'count_distinct',
+    target_column: 'player_id',
+    filters: [],
+    time_column: 'day',
+    status: 'valid',
+  });
+  const day = (d: string, a: number, b: number) => ({ day: d, values: [a, b] });
+  const paired = {
+    ...snapshot,
+    tables: [
+      ...snapshot.tables,
+      { id: 'shop.daily', name: 'daily', label: 'Daily', role: 'event', columns: [] },
+    ],
+    metrics: [
+      metric('shop.daily.active', '활동 플레이어 수 (AU)', 'shop.daily'),
+      metric('shop.orders.active', '활동 플레이어 수', 'shop.orders'),
+    ],
+    definition_pairs: [
+      {
+        metrics: ['shop.daily.active', 'shop.orders.active'],
+        days: [day('2026-07-27', 1204, 1204), day('2026-07-28', 1251, 1388)],
+        agree: false,
+        smaller: 'shop.daily.active',
+        decided: null,
+      },
+      // Equal on every day, or decided: nothing to ask.
+      {
+        metrics: ['shop.daily.active', 'shop.x.y'],
+        days: [],
+        agree: true,
+        smaller: null,
+        decided: null,
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  serve([]);
+  inClient(
+    <ProposalReview
+      projectId="p1"
+      snapshot={paired}
+      canApply
+      open
+      onClose={() => {}}
+      onOpenKnowledge={() => {}}
+    />,
+  );
+  const dialog = await screen.findByRole('dialog', { name: '분석이 제안한 변경' });
+  // The kind line names no table: one side's table would mislead on a pair of two.
+  const card = dialog.querySelector("li.proposal[data-kind='definition_pair']") as HTMLElement;
+  expect(within(card).getByText('같은 수치의 두 정의')).toHaveClass('proposal-kind');
+  expect(within(card).getByText(/최근 2일을 재 보니 1일 값이 달랐습니다/)).toBeInTheDocument();
+  expect(within(card).getByText('1,388')).toHaveClass('apart');
+  expect(
+    within(card).getByText(
+      /측정한 2일 중 1일 다름 · 활동 플레이어 수 \(AU\) 쪽이 다른 날마다 더 작은 수/,
+    ),
+  ).toBeInTheDocument();
+  // Either side is the project's: each choice drafts definition.decide for it.
+  const first = within(card).getByRole('button', {
+    name: '활동 플레이어 수 (AU) (Daily)로 정하기',
+  });
+  const second = within(card).getByRole('button', { name: '활동 플레이어 수 (Orders)로 정하기' });
+  await userEvent.click(second);
+  expect(card).toHaveAttribute('data-answer', 'reject');
+  expect(first).toBeEnabled();
+  await userEvent.click(within(dialog).getByRole('button', { name: /^검토하고 / }));
+  expect(screen.getByText('이 프로젝트의 정의: 활동 플레이어 수 (Orders)')).toBeInTheDocument();
+});

@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -299,3 +300,91 @@ def test_a_label_edit_does_not_make_an_invalid_metric_valid():
         "invalid",
         broken.problems,
     )
+
+
+SENTENCE = "게임별 결제 거래를 한 건씩 담는 테이블입니다."
+
+
+@pytest.mark.parametrize(
+    "change, where",
+    [
+        (TableUpdate(table="dw.sales", label=SENTENCE), "table dw.sales"),
+        (
+            ColumnUpdate(table="dw.sales", column="amt", label="결제 금액 " * 9),
+            "column dw.sales.amt",
+        ),
+        (MetricUpdate(metric="dw.sales.revenue", label=SENTENCE), "metric dw.sales.revenue"),
+        (
+            MetricAdd(
+                table="dw.sales",
+                name="pay_count",
+                definition=MetricDefinition(label=SENTENCE, aggregation="count"),
+            ),
+            "metric dw.sales.pay_count",
+        ),
+    ],
+)
+def test_an_edit_writes_no_label_that_names_nothing_by_the_rule_an_analysis_writes_by(
+    change, where
+):
+    with pytest.raises(EditError, match=rf"\[label\.not_a_name\] {re.escape(where)}"):
+        apply_changes(snapshot(), [change])
+
+
+def test_a_label_already_naming_nothing_is_not_the_edits():
+    # Knowledge an analysis wrote before the rule: an edit of something else applies.
+    old = snapshot(tables=[SALES.model_copy(update={"label": SENTENCE}), COUNTRY])
+    edited = apply_changes(old, [TableUpdate(table="dw.sales", description="결제 한 줄")])
+    assert edited.table("dw.sales").label == SENTENCE
+
+
+def _kept(*changes) -> KnowledgeSnapshot:
+    """Knowledge holding edits a person made before labels were held to be names."""
+    return snapshot(edits=[c.model_dump(mode="json") for c in changes])
+
+
+def test_a_replayed_edit_from_before_the_rule_keeps_its_decisions_and_its_label_as_description():
+    only_filter = Filter(column="yn", op="=", value="N")
+    merged, said = replay(
+        _kept(MetricUpdate(metric="dw.sales.revenue", label=SENTENCE, filters=[only_filter]))
+    )
+    [revenue] = merged.metrics
+    # The person's filter stands; the sentence is the description it lacked, not its label.
+    assert revenue.filters == [only_filter]
+    assert (revenue.label, revenue.description) == ("매출", SENTENCE)
+    assert said == [
+        "metric.update: [label.not_a_name] replayed edit dw.sales.revenue: "
+        "label kept as description"
+    ]
+
+
+def test_a_replayed_label_beside_a_description_is_dropped_and_one_alone_is_not_applied_said():
+    merged, said = replay(
+        _kept(
+            TableUpdate(table="dw.sales", label=SENTENCE, description="결제 한 줄"),
+            ColumnUpdate(table="dw.sales", column="amt", label=SENTENCE),
+        )
+    )
+    sales = merged.table("dw.sales")
+    assert (sales.label, sales.description) == ("매출", "결제 한 줄")
+    amt = next(c for c in sales.columns if c.name == "amt")
+    assert (amt.label, amt.description) == ("", "")
+    assert said == [
+        "table.update: [label.not_a_name] replayed edit dw.sales: label dropped",
+        "column.update: [label.not_a_name] replayed edit dw.sales.amt: "
+        "its label alone, which is no name: not applied",
+    ]
+
+
+def test_a_replayed_metric_added_before_the_rule_is_named_by_its_name():
+    added = MetricAdd(
+        table="dw.sales",
+        name="pay_count",
+        definition=MetricDefinition(label=SENTENCE, aggregation="count"),
+    )
+    merged, said = replay(_kept(added))
+    pay = merged.metrics[-1]
+    assert (pay.id, pay.label, pay.description) == ("dw.sales.pay_count", "pay_count", SENTENCE)
+    assert said == [
+        "metric.add: [label.not_a_name] replayed edit dw.sales.pay_count: label kept as description"
+    ]

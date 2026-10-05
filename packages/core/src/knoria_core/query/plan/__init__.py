@@ -13,12 +13,13 @@ from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.contradiction import SPEC_CODE, in_spec
 from knoria_core.query.key_days import CODE as KEY_CONDITION
 from knoria_core.query.key_days import KeyConditionRefused, as_period
-from knoria_core.query.notes import Note, note
+from knoria_core.query.notes import Note, compared_unknown, note
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan.bound import BoundMeasure, BoundSpec
 from knoria_core.query.plan.check import (
@@ -32,7 +33,7 @@ from knoria_core.query.plan.check import (
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
-from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY, lower
 from knoria_core.query.plan.nodes import Filter, Part, Plan, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
@@ -40,6 +41,7 @@ from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import QuerySpec
+from knoria_core.query.sticky import readings_said
 from knoria_core.sqltree import render
 
 __all__ = [
@@ -70,11 +72,16 @@ class PlanCompiled:
     labels: tuple[str, ...]
     code_columns: dict[str, str] = field(default_factory=dict)
     name_columns: dict[str, str] = field(default_factory=dict)
+    # 정의 표 id.per_group: d{i} -> the other identifier its breakdown's rows may be by.
+    kind_columns: dict[str, str] = field(default_factory=dict)
     # A time series longer than an answer kept its newest periods.
     newest_kept: bool = False
     # The columns after the answer's own (answer_rows takes them off), and the first day
     # read back when they name the groups only the buckets read back hold.
     carried: tuple[str, ...] = ()
+    # The measures compares read, by label: how many groups were not compared is carried
+    # last (lower.COMPARED_UNKNOWN), said by answer_rows.
+    compared: tuple[str, ...] = ()
     lookback_only: str = ""
     basis: tuple[Note, ...] = ()
     plan: Plan | None = field(default=None, compare=False, repr=False)
@@ -135,7 +142,7 @@ def compile_plan(
         unnamed = unchecked_values(snapshot, spec, question)
     except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
-    if getattr(spec, "period_relative", None) is not None:
+    if spec.period_relative is not None:
         # Its days are found once, on the answer path (relative_days.resolved).
         raise Unsupported("period.relative_unresolved")
     try:
@@ -158,9 +165,10 @@ def compile_plan(
         plan = share_scans(plan)
         check_plan(plan, bound, rewritten=True)
     lowered = lower(plan)
-    hidden = any(f.hidden for f in _filters(plan))
-    checked = lower(plan, drop_hidden=True) if hidden else None
-    stripped = lower(_without_hidden(plan)) if hidden else None
+    checked = stripped = None
+    if any(f.hidden for f in _filters(plan)):
+        checked = lower(plan, drop_hidden=True)
+        stripped = lower(_without_hidden(plan))
     check_i11(snapshot, lowered, checked, stripped)
     check_i17(render(lowered.tree))
     shown = project_of(plan)
@@ -169,6 +177,8 @@ def compile_plan(
     check_i12(plan, said.noted)
     said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)
+    # Which reading of each value held on day after day was counted (query/sticky.py).
+    said.notes.extend(n for n in readings_said(snapshot, spec) if n not in said.notes)
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
     spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
@@ -185,9 +195,29 @@ def compile_plan(
         labels=tuple(o.label for o in shown.outputs),
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
         name_columns={f"d{i}": d.name.name for i, d in dims.items() if d.name},
+        kind_columns={
+            f"d{i}": r.instead
+            for i, d in dims.items()
+            if d.grain is None
+            and not d.bins
+            and (r := row_identity_of(d.column.table.knowledge, d.column.name))
+        },
         newest_kept=_newest_kept(plan),
         carried=shown.carried,
-        lookback_only=str(spine.start) if spine and spine.read_back and shown.carried else "",
+        compared=tuple(
+            spec.measures[i].label
+            for i in sorted(
+                {c.measure for c in spec.compare}
+                | {c.other for c in spec.compare if c.other is not None}
+            )
+        ),
+        # The groups only the lookback holds are carried when LOOKBACK_ONLY is, not when
+        # anything is (a compare's count of groups not compared is too).
+        lookback_only=(
+            str(spine.start)
+            if spine and spine.read_back and set(LOOKBACK_ONLY) <= set(shown.carried)
+            else ""
+        ),
         plan=plan,
         bound=bound,
     )
@@ -215,4 +245,7 @@ def answer_rows(
         if count and named:
             code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
             said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
+    if compiled.compared:
+        unknown = side[COMPARED_UNKNOWN] if side is not None else None
+        said += compared_unknown(list(compiled.compared), unknown)
     return own, said

@@ -31,14 +31,24 @@ from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.counted import counted_entity
+from knoria_core.knowledge.definitions import catalog_marks
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import COVERED, PER_BUCKET, READING, catalog_counts
+from knoria_core.knowledge.semantics import (
+    COVERED,
+    PER_BUCKET,
+    READING,
+    STICKY,
+    catalog_counts,
+    dynamics_shown,
+    shows_dynamics,
+)
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
+from knoria_core.query.path import StatedPeriod
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.untrusted import BLOCK
 
@@ -53,7 +63,7 @@ COUNTED = """- A count of rows counts the table's rows. A count of something its
   order written as several lines counts orders by its order id) is COUNT(DISTINCT that
   id), as the metric counting it does: never the rows."""
 
-SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
+SYSTEM_ALL = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
 
 You get a vocabulary: for each table its class IRI, its columns as property IRIs (with
@@ -75,13 +85,19 @@ Rules:
   column and filters. A count of rows is COUNT(?row).
 {COUNTED}
 {READING}
+{STICKY}
+  On such a column, entries are the rows holding it whose entity has no row of the day
+  before holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
 {PER_BUCKET}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.
 - A join property reaches the parent's row of the same day, or of the parent's newest
   day: do not filter the parent's day.
-- Periods: resolve relative dates against the newest data date, not today.
+- Periods: `periods`, when given, are the question's relative periods with their days,
+  found from the data's newest day: filter those days as written, never read those words
+  of the question again. Any other relative date: resolve it against the newest data
+  date, not today.
 {COVERED}
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.
@@ -107,6 +123,22 @@ Rules:
   never count or aggregate them.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
+# The path's lifecycle rule: STICKY and how this path writes entries.
+LIFECYCLE = (
+    STICKY
+    + """
+  On such a column, entries are the rows holding it whose entity has no row of the day
+  before holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
+"""
+)
+# The prompt of a project whose knowledge shows no `dynamics`: without the lifecycle rule.
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1)
+
+
+def system_for(snapshot: KnowledgeSnapshot) -> str:
+    """The rules the writer is sent for this knowledge: the lifecycle rule only where a
+    column shows `dynamics`."""
+    return SYSTEM_ALL if shows_dynamics(snapshot) else SYSTEM
 
 
 class SparqlAnswer(BaseModel):
@@ -210,6 +242,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "label": c.label,
                         "type": _value_type(table, c),
                         **({"values": c.values} if c.values else {}),
+                        **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                     }
                     for c in table.columns
                     if c.role != "other" or (table.id, c.name) in named
@@ -219,6 +252,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         )
     # What a metric counts in time, beside those whose label names several things.
     counts = catalog_counts(snapshot)
+    defined = catalog_marks(snapshot, lambda m: f"{m.label} ({m.table})")
     metrics = [
         {
             "label": m.label,
@@ -228,6 +262,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
             **({"counts": counts[m.id]} if m.id in counts else {}),
+            **defined.get(m.id, {}),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered
@@ -303,7 +338,7 @@ def fitted_vocabulary(snapshot: KnowledgeSnapshot) -> Fitted:
         "sparql",
         snapshot,
         lambda shown, taken: "VOCABULARY " + json.dumps(vocabulary(shown), ensure_ascii=False),
-        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
@@ -339,13 +374,15 @@ def to_sparql(
     today: date,
     *,
     fitted: Fitted | None = None,
+    periods: tuple[StatedPeriod, ...] = (),
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     """One model call; what it writes goes back once with what is wrong: SPARQL that
     does not parse, values not written as their columns hold them, no SPARQL for an
     answer it says it can give, or SPARQL for one it says it cannot. The same wrong twice
     is refused by its code; so is an answer cut off at the output limit, never asked
     again.
-    `fitted`: the vocabulary, fitted already (fitted_vocabulary)."""
+    `fitted`: the vocabulary, fitted already (fitted_vocabulary). `periods`: the
+    question's relative periods with the days code found (path.StatedPeriod)."""
     shown = fitted or fitted_vocabulary(snapshot)
     messages: list[dict[str, Any]] = [
         {
@@ -353,7 +390,12 @@ def to_sparql(
             "content": [
                 {
                     "text": json.dumps(
-                        {"today": today.isoformat(), "question": question}, ensure_ascii=False
+                        {
+                            "today": today.isoformat(),
+                            "question": question,
+                            **({"periods": [p.payload() for p in periods]} if periods else {}),
+                        },
+                        ensure_ascii=False,
                     )
                 }
             ],
@@ -362,7 +404,7 @@ def to_sparql(
     tokens: dict[str, int] = {}
     said = ""
     for _ in range(2):
-        written, used, cut = _write(shown, client, model_id, messages)
+        written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
             return SparqlAnswer(
@@ -421,7 +463,11 @@ def to_sparql(
 
 
 def _write(
-    fitted: Fitted, client: Any, model_id: str, messages: list[dict[str, Any]]
+    fitted: Fitted,
+    system: str,
+    client: Any,
+    model_id: str,
+    messages: list[dict[str, Any]],
 ) -> tuple[SparqlAnswer, dict[str, int], bool]:
     """The model's answer, its tokens, and whether it was cut off at the output limit."""
     response = converse_within(
@@ -429,7 +475,7 @@ def _write(
         "sparql",
         modelId=model_id,
         system=[
-            {"text": SYSTEM},
+            {"text": system},
             BLOCK,
             *fitted.blocks(),
         ],

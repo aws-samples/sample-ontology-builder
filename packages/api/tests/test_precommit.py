@@ -38,43 +38,48 @@ def _report(folder: Path, head: str, digests: dict[str, str]) -> None:
 
 
 def test_a_changed_request_with_no_report_warns(tmp_path):
-    said = precommit.warning_for({"direct": "d1"}, tmp_path / "none", {"h1", "h0"})
+    said = precommit.warning_for({"direct": "d1"}, tmp_path / "none")
     assert said.startswith("WARNING")
     assert "prompt changed (direct)" in said and "mise run prompt-ab" in said
 
 
-def test_a_report_of_head_or_its_parent_that_measured_the_same_request_silences_it(tmp_path):
-    _report(tmp_path, "h0", {"direct": "d1", "intent": "i1"})
-    assert precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path, {"h1", "h0"}) == ""
+def test_a_report_that_measured_the_same_requests_silences_it_from_whichever_commit(tmp_path):
+    # The branch's commit, measured, then merged or rewritten: the requests are the same.
+    _report(tmp_path, "branch", {"direct": "d1", "intent": "i1"})
+    assert precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path) == ""
 
 
-def test_a_report_of_an_older_commit_or_of_another_request_does_not(tmp_path):
-    _report(tmp_path, "older", {"direct": "d1"})
+def test_a_report_of_other_requests_does_not(tmp_path):
     _report(tmp_path, "h1", {"direct": "d0", "intent": "i1"})
-    said = precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path, {"h1", "h0"})
-    assert "prompt changed (direct)" in said
+    said = precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path)
+    assert "prompt changed (direct)" in said and "intent" not in said
+
+
+def test_the_reports_are_ones_every_worktree_shares_and_git_never_holds():
+    common = Path(_git(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    assert precommit.reports(ROOT) == common / "knoria" / "prompt-ab"
 
 
 def test_a_partial_report_a_ceiling_stopped_does_not_silence_it(tmp_path):
     tmp_path.mkdir(exist_ok=True)
     stopped = {"head": "h1", "digests": {"direct": "d1"}, "partial": True}
     (tmp_path / "stopped.json").write_text(json.dumps(stopped), encoding="utf-8")
-    assert "prompt changed (direct)" in precommit.warning_for({"direct": "d1"}, tmp_path, {"h1"})
+    assert "prompt changed (direct)" in precommit.warning_for({"direct": "d1"}, tmp_path)
 
 
 def test_no_changed_request_says_nothing(tmp_path):
-    assert precommit.warning_for({}, tmp_path, set()) == ""
+    assert precommit.warning_for({}, tmp_path) == ""
 
 
 def test_an_unreadable_report_is_passed_over(tmp_path):
     tmp_path.mkdir(exist_ok=True)
     (tmp_path / "broken.json").write_text("{", encoding="utf-8")
     _report(tmp_path, "h1", {"direct": "d1"})
-    assert precommit.warning_for({"direct": "d1"}, tmp_path, {"h1"}) == ""
+    assert precommit.warning_for({"direct": "d1"}, tmp_path) == ""
 
 
 def test_a_staged_change_outside_the_core_package_asks_nothing(tmp_path):
-    assert precommit.prompt_warning(["scripts/x.py"], tmp_path, set(), tmp_path) == ""
+    assert precommit.prompt_warning(["scripts/x.py"], tmp_path, tmp_path) == ""
 
 
 @pytest.fixture(autouse=True)
@@ -120,14 +125,14 @@ def test_a_staged_change_outside_the_prompt_modules_that_reshapes_the_direct_cat
 ):
     root = _repo(tmp_path)
     _staged(root, RESHAPED)
-    said = precommit.prompt_warning([SQL], tmp_path / "none", set(), root)
+    said = precommit.prompt_warning([SQL], tmp_path / "none", root)
     assert "prompt changed (direct)" in said
 
 
 def test_a_staged_change_that_alters_no_request_says_nothing(tmp_path):
     root = _repo(tmp_path)
     _staged(root, "\n# A comment changes no request.\n")
-    assert precommit.prompt_warning([SQL], tmp_path / "none", set(), root) == ""
+    assert precommit.prompt_warning([SQL], tmp_path / "none", root) == ""
 
 
 def _bare(tmp_path: Path) -> Path:
@@ -336,3 +341,60 @@ def test_a_change_to_what_the_api_types_are_made_from_has_them_checked():
     assert precommit.api_types_due(["packages/web/src/lib/api/schema.gen.ts"])
     assert precommit.api_types_due(["scripts/api_types.py"])
     assert not precommit.api_types_due(["packages/web/src/pages/Home.tsx", "docs/BRIEF.md"])
+
+
+class Ran:
+    """subprocess.run as prettier answers: the files it would write, listed."""
+
+    def __init__(self, listed: str = "", code: int = 0):
+        self.calls: list[list[str]] = []
+        self.listed, self.code, self.err = listed, code, ""
+
+    def __call__(self, command, **_):
+        self.calls.append(command)
+        return subprocess.CompletedProcess(command, self.code, self.listed, self.err)
+
+
+def test_a_staged_web_source_prettier_would_write_is_refused():
+    ran = Ran("src/i18n/locales/ko/notes.ts\n", code=1)
+    staged = ["packages/web/src/i18n/locales/ko/notes.ts", "packages/web/src/app.tsx", "a.py"]
+    assert precommit.prettier_problems(staged, run=ran) == [
+        "packages/web/src/i18n/locales/ko/notes.ts"
+    ]
+    # Run as CI's lint is, over the web's sources only (paths from packages/web).
+    assert ran.calls == [
+        [
+            "pnpm", "--dir", "packages/web", "exec", "prettier", "--list-different",
+            "src/i18n/locales/ko/notes.ts", "src/app.tsx",
+        ]
+    ]  # fmt: skip
+    assert precommit.prettier_problems(staged, run=Ran()) == []
+
+
+def test_prettier_that_cannot_run_refuses_and_says_how_to_install_it():
+    ran = Ran(code=1)
+    ran.err = 'ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command "prettier" not found'
+    [said] = precommit.prettier_problems(["packages/web/src/app.tsx"], run=ran)
+    assert 'Command "prettier" not found' in said
+    assert "the web app's dependencies are not installed in this worktree" in said
+    assert said.endswith("run: pnpm install --frozen-lockfile")
+
+
+def test_no_staged_web_source_runs_no_prettier():
+    ran = Ran()
+    staged = ["scripts/precommit.py", "packages/web/package.json", "packages/web/e2e/a.spec.ts"]
+    assert precommit.prettier_problems(staged, run=ran) == [] and ran.calls == []
+
+
+@pytest.mark.skipif(shutil.which("pnpm") is None, reason="the web's tools are not installed")
+def test_prettier_itself_lists_a_mis_formatted_web_source(tmp_path):
+    web = ROOT / "packages" / "web"
+    if not (web / "node_modules").exists():
+        pytest.skip("the web's dependencies are not installed in this worktree")
+    bad = web / "src" / "zz_precommit_probe.ts"
+    bad.write_text("export const  a = {b:1}\n", encoding="utf-8")
+    try:
+        found = precommit.prettier_problems(["packages/web/src/zz_precommit_probe.ts"])
+    finally:
+        bad.unlink()
+    assert found == ["packages/web/src/zz_precommit_probe.ts"]

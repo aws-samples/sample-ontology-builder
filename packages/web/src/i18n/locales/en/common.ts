@@ -48,4 +48,17 @@ export default {
     failed: 'Upload failed ({{status}})',
     disconnected: 'The connection dropped during the upload.',
   },
+  landing: {
+    title: 'Data into knowledge, questions into answers',
+    pitch:
+      'Knoria analyses your tables and documents into your project’s knowledge, and answers questions from it. Every answer shows what it read and how it counted.',
+    chip: {
+      knowledge: 'Knowledge it builds',
+      ask: 'Ask in your own words',
+      basis: 'Answers with their basis',
+    },
+    signIn: 'Sign in to start',
+    going: 'Going to sign-in',
+    footer: 'Answers from knowledge, with their basis.',
+  },
 } satisfies Messages<typeof ko>;

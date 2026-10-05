@@ -252,6 +252,35 @@ def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measu
     )
 
 
+def test_an_intent_answer_only_the_plan_answers_is_compiled_by_the_plan_never_refused():
+    """A spec carrying a plan-only construct (query/plan_only.py) is refused by phase 1 by
+    design: read as compiling where the answer path compiles it, the plan."""
+    from knoria_core.knowledge.model import CodeSet
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    stores = CodeSet(
+        id="shop.store_codes#store_cd=*",
+        name="직영점",
+        table="shop.store_codes",
+        code_column="store_cd",
+        key=[],
+        codes=["S1", "S2"],
+        columns=["shop.orders.store_cd"],
+    )
+    inputs.snapshot = inputs.snapshot.model_copy(update={"code_sets": [stores]})
+    kept = {
+        "answerable": True,
+        "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+        "filters": [
+            {"table": "shop.orders", "column": "store_cd", "op": "in", "code_set": stores.id}
+        ],
+        "period": {"start": "2026-07-01", "end": "2026-07-31"},
+    }
+    read = prompt_ab.read_answer("intent", inputs.questions[0], _tool(kept), inputs, "m")
+    assert read["compile_error"] == 0, read["detail"].get("compile_error")
+    assert read["detail"]["plan_only"] == "code_set"
+
+
 def test_an_intent_answer_that_also_asks_back_is_a_compile_error_never_an_answer():
     # The compiler refuses a spec answerable and asking back at once (a contradiction):
     # counted there, not also as answered nor as a choice of figures, which read so
@@ -739,6 +768,54 @@ def test_the_rewrite_request_is_the_one_the_product_sends():
     assert client.calls[1]["messages"] == sent["messages"]
 
 
+def test_an_intent_answer_only_the_plan_answers_is_compiled_by_the_plan_not_refused():
+    """Phase 1 refuses a plan-only construct by its key, by design: the A/B compiles it
+    as an answer would, so a right reading is never counted a compile error."""
+    sys.path.insert(0, str(Path(__file__).parents[3] / "packages/core/tests"))
+    try:
+        from test_plan_entered import churned, spec
+    finally:
+        sys.path.pop(0)
+    from knoria_core.query.plan_only import plan_only
+
+    # The A/B compiles by the plan what the registry calls plan-only (the test above).
+    assert plan_only(spec(churned("entries"))) == "entered"
+    assert plan_only(spec(churned("holders"))) is None
+
+
+def test_each_path_s_prefix_is_written_once_its_first_call_alone_then_the_rest_fanned_out(
+    monkeypatch,
+):
+    """A cache is written by a call no earlier call of its prefix has finished before:
+    fanned out cold, every worker's first call wrote it again (2026-10-02, a run paying
+    twice). The first call of each path is made alone, so each prefix is written once."""
+    import threading
+    import time
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    written: dict[str, int] = {}
+    done: set[str] = set()
+    lock = threading.Lock()
+
+    class Cache:
+        def converse(self, **request):
+            prefix = json.dumps([request.get("system"), request.get("toolConfig")], sort_keys=True)
+            with lock:
+                cold = prefix not in done
+                if cold:
+                    written[prefix] = written.get(prefix, 0) + 1
+            time.sleep(0.02)
+            with lock:
+                done.add(prefix)
+            return {"output": {"message": {"content": []}}, "usage": {}, "stopReason": "end_turn"}
+
+    monkeypatch.setattr(prompt_ab, "_client", lambda workers: Cache())
+    answers, _ = prompt_ab.measure(inputs, ["direct", "sparql"], 2, "m", 6)
+    assert len(answers) == 2 * (len(inputs.cases("direct")) + len(inputs.cases("sparql")))
+    assert all(answers)
+    assert sorted(written.values()) == [1, 1]
+
+
 @pytest.mark.parametrize(
     ("sql", "by_time"),
     [
@@ -794,3 +871,10 @@ def test_an_intent_answer_s_time_breakdown_is_judged_by_the_gold_s_shape_not_its
     assert read("date_by_date_en", daily) == (0, 0, 0)
     assert read("total_month", daily) == (0, 0, 1)
     assert {"time_unasked", "time_dropped"} <= set(prompt_ab.BAD["intent"])
+
+
+def test_a_report_outside_this_tree_is_named_whole_not_refused(tmp_path):
+    """The reports sit in the git common dir: from a worktree other than the main one,
+    outside it. Naming one from the tree raised and lost the run's last lines."""
+    assert prompt_ab.shown(prompt_ab.ROOT / "a" / "b.json") == "a/b.json"
+    assert prompt_ab.shown(tmp_path / "r.json") == str(tmp_path / "r.json")

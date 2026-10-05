@@ -1,11 +1,13 @@
 """Combine a source's new knowledge with what the project already knows."""
 
 from collections import Counter
+from collections.abc import Callable
 
 from knoria_core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     ColumnKnowledge,
     Concept,
+    DefinitionPair,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricComputation,
@@ -143,8 +145,10 @@ def replace_source(
             ]
             + fresh.unconfirmed_pairs,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
+            "code_sets": [s for s in active.code_sets if keeps(s.table)] + fresh.code_sets,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
+            "definition_pairs": _definition_pairs(active, fresh, keeps, metrics),
             # Terms belong to the project's users, not to an analysis: they stay.
             "terms": active.terms,
             "relation_types": active.relation_types,
@@ -175,8 +179,27 @@ def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapsho
                 if d.table not in held and d.other_table not in held
             ],
             "code_domains": [d for d in fresh.code_domains if d.table not in held],
+            "code_sets": [s for s in fresh.code_sets if s.table not in held],
+            "definition_pairs": [
+                p
+                for p in fresh.definition_pairs
+                if all(i.rsplit(".", 1)[0] not in held for i in p.metrics)
+            ],
         }
     )
+
+
+def _definition_pairs(
+    active: KnowledgeSnapshot,
+    fresh: KnowledgeSnapshot,
+    keeps: Callable[[str], bool],
+    metrics: list[MetricKnowledge],
+) -> list[DefinitionPair]:
+    """The active version's pairs whose two metrics stay: what they measured and the
+    person's decision, read again by the analysis on the knowledge as published
+    (definitions.measure_definition_pairs, after people's corrections replay)."""
+    ids = {m.id for m in metrics}
+    return [p for p in active.definition_pairs if all(i in ids for i in p.metrics)]
 
 
 def _held_joins(
@@ -233,7 +256,22 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
         update["proposed_exclusion"] = old.excludes_rows_when
     if update.get("proposed_exclusion", proposed) is None and applied is None:
         update |= NO_SCOPE_PROPOSAL  # no rule left to be about anyone
-    return column.model_copy(update=update | _carried_no_value(column, old))
+    return column.model_copy(
+        update=update | _carried_no_value(column, old) | _carried_dynamics(column, old)
+    )
+
+
+def _carried_dynamics(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
+    """What the version before measured of its values' dynamics, for a column this analysis
+    did not measure (semantics.measure_semantics, before the merge, reads within a budget):
+    the values it still holds. Of the same code dictionary, every one measured: they were
+    its codes (dynamics.dynamics_columns), whatever the profile's sample saw this time."""
+    if column.value_dynamics or not old.value_dynamics:
+        return {}
+    if column.code_domain and column.code_domain == old.code_domain:
+        return {"value_dynamics": dict(old.value_dynamics)}
+    held = set(column.values)
+    return {"value_dynamics": {v: d for v, d in old.value_dynamics.items() if v in held}}
 
 
 def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:

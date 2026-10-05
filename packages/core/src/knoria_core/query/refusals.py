@@ -1,10 +1,10 @@
-"""What each refusal code says, in Korean: the closed set of codes a spec is refused by
+"""What each refusal code says, in Korean: the closed set of codes a spec or an answer is refused by
 (query/plan/errors.py raises them), one table for every compiler to draw its codes from.
 
 In blocks by who keeps them, each sorted by code, so two units adding codes meet only
 where their codes do: the plan's (query/plan), the snapshot block's, phase 1's own
-(query/compiler: a refusal the plan has no code for), and the codes both compilers
-raise, listed by name.
+(query/compiler: a refusal the plan has no code for), the answer reviewer's (an answer
+it doubts, refused), and the codes both compilers raise, listed by name.
 
 One meaning per placeholder, for both compilers, a reader of a refusal and the screen's
 words alike: {table} and {column} are as the knowledge names them (database.table, a
@@ -37,6 +37,7 @@ PLAN = {
     "bug.contradiction": "SQL이 {column}에 서로 다른 두 값을 동시에 요구합니다(I17).",
     "bug.date_form": "날짜 형식을 모르는 {column}이(가) {use}에 쓰였습니다.",
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
+    "bug.no_target": "{measure}: 읽을 열이 없는 값이라 SQL 타입을 정할 수 없습니다.",
     "bug.node": "{node}: {detail}",
     "bug.note": "의미를 바꾼 노드 {node}에 노트가 없습니다.",
     "bug.order": "집계 뒤의 순서(D11)에서 {above}이(가) {below} 위에 놓였습니다.",
@@ -56,6 +57,24 @@ PLAN = {
         "날짜·글자는 같은 종류의 값과 비교합니다."
     ),
     "compare.value": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
+    "condition.entries_mixed": (
+        "{column}의 entries는 유지되는 상태인 값({values})에만 씁니다. 그 밖의 값은 조건을 "
+        "나눠 적으세요."
+    ),
+    "condition.entries_where": (
+        "{column}의 entries(그날 새로 그 값이 된 대상)는 질문이나 측정값의 조건에서, 세는 "
+        "테이블의 자기 컬럼에만 씁니다."
+    ),
+    "condition.reading_unneeded": (
+        "{column}의 조건에는 reading({reading})을 쓰지 않습니다: 그날그날 바뀌는 값이거나 "
+        "유지되는 상태가 아닌 값입니다. reading을 비우세요."
+    ),
+    "condition.sticky_reading": (
+        "{column}의 {values}은(는) 한 번 그 값이 되면 다음 날에도 유지되는 상태입니다. "
+        "조건의 reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 "
+        "holders(그날 그 값인 대상). 질문이 사건(이탈한, 가입한)을 묻는지 상태(~상태인, 기준, "
+        "보유)를 묻는지로 정합니다."
+    ),
     "date.form_unknown": "{column}의 날짜 형식을 몰라 {use}(으)로 읽을 수 없습니다.",
     "derive.fields": (
         "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
@@ -87,6 +106,16 @@ PLAN = {
     ),
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
+    "filter.code_set_column": "코드 묶음 {code_set}은(는) {column}의 코드 묶음이 아닙니다.",
+    "filter.code_set_day": (
+        "코드 묶음 {code_set}에 드는지는 날마다 다른데, {table}의 행에는 그 날이 없고 "
+        "사전의 최신 날짜도 알 수 없습니다."
+    ),
+    "filter.code_set_op": (
+        "코드 묶음 조건 {column}에는 in(묶음에 드는 것)이나 not in(들지 않는 것)만 쓰고 "
+        "값은 비웁니다: {op}."
+    ),
+    "filter.code_set_unknown": "없는 코드 묶음 {code_set}입니다.",
     "filter.empty_list": "조건 {column} {op}에 값이 없습니다(빈 목록). 값을 하나 이상 주세요.",
     "filter.no_value": "조건 {column} {op}에 값이 없습니다.",
     "filter.one_value": "조건 {column} {op}에는 값을 하나만 씁니다.",
@@ -120,6 +149,15 @@ PLAN = {
     ),
     "measure.not_number": (
         "{measure}: {aggregation}은(는) 숫자에만 쓸 수 있는데 {column_label}은(는) 숫자가 아닙니다."
+    ),
+    "measure.reading_unneeded": (
+        "{measure}에는 reading({reading})을 쓰지 않습니다: 그 지표는 이어지는 상태를 세지 "
+        "않습니다. reading을 비우세요."
+    ),
+    "measure.sticky_reading": (
+        "{measure}의 지표는 한 번 그 값이 되면 이어지는 상태({values})를 셉니다. 측정값의 "
+        "reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 "
+        "그 값인 대상). 질문이 사건(이탈한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다."
     ),
     "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
@@ -248,6 +286,11 @@ PHASE1 = {
         "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
     ),
     "measure.ratio_metrics": "비율은 등록된 지표끼리만 계산합니다.",
+    "meet.row_identity": (
+        "{column}: 이 컬럼은 행마다 다른 식별자(값이 비면 다른 컬럼)로 누구인지 말해서, 다른 표나 "
+        "다른 기간의 수치와 이 컬럼의 값으로 맞추지 않습니다. 한 표, 한 기간의 수치로 나눠 물어 "
+        "주세요."
+    ),
     "over.fields_unsupported": "안쪽 질의 위의 {fields}은(는) 아직 지원하지 않습니다.",
     "over.rows_unsupported": "안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.",
     "rows_in.no_key": "{table_label}의 행을 세는 대상과 이을 키가 없습니다.{hint}",
@@ -277,6 +320,8 @@ SHARED = frozenset(
         "compare.index",
         "compare.unlike",
         "compare.value",
+        "condition.reading_unneeded",
+        "condition.sticky_reading",
         "derive.fields",
         "derive.no_time",
         "derive.not_additive",
@@ -300,6 +345,8 @@ SHARED = frozenset(
         "measure.incomplete",
         "measure.needs_column",
         "measure.not_number",
+        "measure.reading_unneeded",
+        "measure.sticky_reading",
         "metric.denominator_missing",
         "metric.invalid",
         "metric.rule_only",
@@ -336,4 +383,19 @@ SHARED = frozenset(
     }
 )
 
-KO = {**PLAN, **SNAPSHOT, **PHASE1}
+# The answer reviewer's (query/review.py): an answer doubted in a difference no doubted
+# answer was found right in (review.REFUSED_KINDS), refused with the doubt's {problem}
+# ({stated}: the question's words for it, for the screen).
+REVIEW = {
+    "review.condition_extra": (
+        "답을 질문과 대조해 보니 질문에 없는 조건이 걸려 다른 수치를 계산했습니다: {problem}"
+    ),
+    "review.condition_missing": (
+        "답을 질문과 대조해 보니 질문이 말한 조건이 빠져 다른 수치를 계산했습니다: {problem}"
+    ),
+    "review.figure": (
+        "답을 질문과 대조해 보니 질문이 묻는 것과 다른 수치를 계산했습니다: {problem}"
+    ),
+}
+
+KO = {**PLAN, **SNAPSHOT, **PHASE1, **REVIEW}

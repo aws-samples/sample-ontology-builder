@@ -221,13 +221,218 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
-    cap = latest["budget_bytes"] // 4
-    assert caps == [cap] and latest["semantics_budget_bytes"] == cap
-    assert source_queries.limits[source_queries.sql.index("SELECT 1")] == cap
+    cap = latest["budget_bytes"] // 2
+    # The movement queries have half of it; the other half is reserved for what follows.
+    assert caps == [cap // 2] and latest["semantics_budget_bytes"] == cap
+    assert source_queries.limits[source_queries.sql.index("SELECT 1")] == cap // 2
     stages = latest["scanned_by_stage"]
     assert stages["profile"] >= latest["budget_bytes"] and stages["semantics"] == 7
     assert latest["scanned_bytes"] == sum(stages.values())
     assert [r["outcome"] for r in latest["semantics"]] == ["measured"]
+
+
+def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_share(
+    client, source, as_user, monkeypatch, source_queries
+):
+    from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.discriminator import ScopeRead
+    from knoria_core.knowledge.semantics import MovementRead
+
+    def moved(snapshot, query_within, budget, profiles):
+        read = MovementRead(
+            table="dw.t", columns=1, bound_bytes=8, scanned_bytes=30, probe_bytes=10,
+            outcome="measured",
+        )  # fmt: skip
+        return snapshot, [read]
+
+    caps = []
+
+    def scoped(snapshot, query_within, budget):
+        caps.append(budget)
+        source_queries.result = QueryResult([], [], 5)
+        query_within(budget)("SELECT 2")
+        source_queries.result = QueryResult([], [], 0)
+        read = ScopeRead(members=["dw.a"], coded="dw.c", scanned_bytes=5, outcome="measured")
+        return snapshot, [read]
+
+    monkeypatch.setattr(analysis, "measure_semantics", moved)
+    monkeypatch.setattr(analysis, "measure_scope_values", scoped)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    share = latest["semantics_budget_bytes"]
+    # What the movements left (40 of theirs), less the part held for the pairs.
+    left = share - 40 - int((share - share // 2) * analysis.PAIRS_SHARE)
+    assert caps == [left]
+    assert source_queries.limits[source_queries.sql.index("SELECT 2")] == left
+    assert latest["scanned_by_stage"]["semantics"] == 5
+    assert latest["scopes"] == [
+        {
+            "members": ["dw.a"],
+            "coded": "dw.c",
+            "scanned_bytes": 5,
+            "estimate": None,
+            "outcome": "measured",
+            "reason": "",
+        }
+    ]
+
+
+def test_definition_pairs_are_measured_within_what_the_row_identities_left(
+    client, source, as_user, monkeypatch, source_queries
+):
+    from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.definitions import PairRead
+    from knoria_core.knowledge.row_identity import RowIdentityRead
+
+    def identified(snapshot, profiles, query_within, budget):
+        return snapshot, [RowIdentityRead(table="dw.t", scanned_bytes=30, outcome="measured")]
+
+    caps, read_on = [], []
+
+    def paired(snapshot, query_within, budget, *, source_id, done):
+        caps.append(budget)
+        read_on.append((snapshot.edits, source_id))
+        source_queries.result = QueryResult([], [], 7)
+        query_within(budget)("SELECT 3")
+        source_queries.result = QueryResult([], [], 0)
+        read = PairRead(metrics=("dw.a.n", "dw.b.n"), scanned_bytes=7, outcome="measured")
+        return snapshot, [read]
+
+    monkeypatch.setattr(analysis, "measure_row_identities", identified)
+    monkeypatch.setattr(analysis, "measure_definition_pairs", paired)
+    replayed = analysis.replay
+
+    def marked(snapshot):
+        # People's corrections replayed, marked: what the pairs are read on is after it.
+        after, skipped = replayed(snapshot)
+        return after.model_copy(update={"edits": [*after.edits, {"kind": "replayed"}]}), skipped
+
+    monkeypatch.setattr(analysis, "replay", marked)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    scanned = sum(s["scanned_bytes"] or 0 for s in [*latest["semantics"], *latest["scopes"]])
+    probed = sum(s.get("probe_bytes") or 0 for s in latest["semantics"])
+    left = latest["semantics_budget_bytes"] - scanned - probed - 30
+    assert caps == [left]
+    assert source_queries.limits[source_queries.sql.index("SELECT 3")] == left
+    assert latest["definition_pairs"] == [
+        {
+            "metrics": ["dw.a.n", "dw.b.n"],
+            "scanned_bytes": 7,
+            "estimate": None,
+            "outcome": "measured",
+            "reason": "",
+        }
+    ]
+    # Read on the knowledge as published (merged, corrections replayed), not the fresh
+    # analysis: once, for this source.
+    [(edits, read_source)] = read_on
+    assert {"kind": "replayed"} in edits and read_source == source["id"]
+
+
+def test_movement_queries_that_spend_all_of_theirs_leave_the_stages_after_their_reserve(
+    client, source, as_user, monkeypatch, source_queries
+):
+    """One movement query stopped at its cap spent the whole measuring share (2026-10-04):
+    the family pick and the person key were not measured. The movements may spend half;
+    the scope values, then the row identities, then the pairs, read the reserved half and
+    whatever the stage before left of it, each read stopped past it as always."""
+    from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.semantics import MovementRead
+
+    caps = {}
+
+    def spent_all(snapshot, query_within, budget, profiles):
+        caps["movements"] = budget
+        read = MovementRead(
+            table="dw.t", columns=1, bound_bytes=budget * 9, scanned_bytes=budget,
+            outcome="semantics.failed",
+        )  # fmt: skip
+        return snapshot, [read]
+
+    def scoped(snapshot, query_within, budget):
+        caps["scopes"] = budget
+        source_queries.result = QueryResult([], [], 3)
+        query_within(budget)("SELECT 4")
+        source_queries.result = QueryResult([], [], 0)
+        return snapshot, []
+
+    monkeypatch.setattr(analysis, "measure_semantics", spent_all)
+    monkeypatch.setattr(analysis, "measure_scope_values", scoped)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    share = latest["semantics_budget_bytes"]
+    assert caps["movements"] == share // 2
+    reserve = share - share // 2
+    # The reserve, less the part held for the pairs (no row identity read here).
+    assert caps["scopes"] == reserve - int(reserve * analysis.PAIRS_SHARE)
+    assert source_queries.limits[source_queries.sql.index("SELECT 4")] == caps["scopes"]
+
+
+def test_the_row_identities_are_read_before_the_scope_values_that_would_take_the_reserve(
+    client, source, as_user, monkeypatch, source_queries
+):
+    """Cheapest first (2026-10-04: the scope values took the whole reserve and no row
+    identity was read): the row identities, one partition a table, read the whole of what
+    the movements left; the scope values read after them, never before."""
+    from knoria_api import analysis
+    from knoria_core.knowledge.discriminator import ScopeRead
+    from knoria_core.knowledge.row_identity import RowIdentityRead
+
+    order, caps = [], {}
+
+    def identified(snapshot, profiles, query_within, budget):
+        order.append("identities")
+        caps["identities"] = budget
+        return snapshot, [RowIdentityRead(table="dw.t", scanned_bytes=2, outcome="measured")]
+
+    def greedy(snapshot, query_within, budget):
+        order.append("scopes")
+        caps["scopes"] = budget
+        return snapshot, [
+            ScopeRead(members=["dw.a"], coded="dw.c", scanned_bytes=budget, outcome="measured")
+        ]
+
+    monkeypatch.setattr(analysis, "measure_row_identities", identified)
+    monkeypatch.setattr(analysis, "measure_scope_values", greedy)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    share = latest["semantics_budget_bytes"]
+    moved = sum(
+        (m["scanned_bytes"] or 0) + (m.get("probe_bytes") or 0) for m in latest["semantics"]
+    )
+    assert order == ["identities", "scopes"]
+    assert caps["identities"] == share - moved
+    assert latest["row_identities"][0]["outcome"] == "measured"
+
+
+def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
+    client, source, as_user, monkeypatch
+):
+    from knoria_api import analysis
+
+    # The fake's labels are names: none noted.
+    assert analyses(client, source, as_user).json()["analyses"][0]["label_notes"] == []
+    seen = []
+
+    def notes(interpretations):
+        seen.append(sorted(interpretations))
+        return ["[label.not_a_name] table game_dw.sales_txn"]
+
+    monkeypatch.setattr(analysis, "label_notes", notes)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    # Read from every table's interpretation of the run.
+    assert seen == [["game_dw.sales_txn", "game_dw.user_mst"]]
+    assert latest["label_notes"] == ["[label.not_a_name] table game_dw.sales_txn"]
 
 
 def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_run(

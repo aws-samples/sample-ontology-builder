@@ -19,11 +19,13 @@ from typing import Any, TypeVar
 
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import (
+    CodeSet,
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     PartitionLag,
+    RowIdentity,
     TableKnowledge,
 )
 from knoria_core.query.spec import (
@@ -105,6 +107,7 @@ class DrawChooser(Chooser):
 
 DB = "o"
 PLAYERS, PAY, LOGINS, DAILY, SERVERS = "o.players", "o.pay", "o.logins", "o.daily", "o.servers"
+MEMBERS = "o.members"  # a daily snapshot with no parent: its own subject (D8 rows_in.own)
 
 DAYS = [
     date(2026, 7, 1),
@@ -423,7 +426,7 @@ def world(c: Chooser) -> World:
         concepts=[],
         metrics=metrics,
     )
-    return World(
+    w = World(
         snapshot,
         rows,
         features,
@@ -434,6 +437,7 @@ def world(c: Chooser) -> World:
         snapshot_key_dropped=key_dropped,
         composite=composite,
     )
+    return _with_members(c, w)
 
 
 def day_of(value: Any) -> date:
@@ -491,12 +495,15 @@ def _conditions_for(w: World, table: str) -> list[tuple[str, str, str]]:
         PAY: [(PAY, "platform", "code"), (PAY, "status", "code"), (PAY, "amt", "number")],
         LOGINS: [],
         DAILY: [(DAILY, "grade", "code"), (DAILY, "level", "number")],
+        MEMBERS: [(MEMBERS, "active", "number")],
     }[table]
+    if table == MEMBERS:
+        return own  # no parent to be conditioned by
     return [*own, (PLAYERS, "country", "code"), (PLAYERS, "test_yn", "code")]
 
 
 def _time_column(w: World, table: str) -> str:
-    return {PAY: "paid_on", LOGINS: "login_on", DAILY: "base_dt"}[table]
+    return {PAY: "paid_on", LOGINS: "login_on", DAILY: "base_dt", MEMBERS: "base_dt"}[table]
 
 
 def _measure(c: Chooser, w: World, table: str, feats: set[str], *, allow_rows_in=True) -> Measure:
@@ -529,6 +536,7 @@ def _measure(c: Chooser, w: World, table: str, feats: set[str], *, allow_rows_in
                 "max": "level",
                 "count_distinct": "player_id",
             },
+            MEMBERS: {"sum": "active", "max": "active", "count_distinct": "member_id"},
         }[table].get(agg)
         if column is None and agg != "count":
             agg, column = "count", None
@@ -547,6 +555,24 @@ def _measure(c: Chooser, w: World, table: str, feats: set[str], *, allow_rows_in
 
 
 def _rows_in(c: Chooser, w: World, counted: str, feats: set[str]) -> RowsIn:
+    if counted == MEMBERS:
+        # Its own rows, of a later period or (asking nothing) none: no other table shares
+        # its subject.
+        dated = c.chance(0.85)
+        feats.add("rows_in.own_subject")
+        return RowsIn(
+            table=MEMBERS,
+            present=c.chance(0.7),
+            **(
+                {
+                    "date": "base_dt",
+                    "of": ColumnRef(table=MEMBERS, column="base_dt"),
+                    "grain": c.pick(["month", "week", "day"]),
+                }
+                if dated
+                else {}
+            ),
+        )
     other = c.pick([t for t in (PAY, LOGINS, DAILY)])
     ri = RowsIn(table=other, present=c.chance(0.6), within=c.pick(["question", "ever"]))
     if c.chance(0.3):
@@ -576,6 +602,8 @@ def _dimension(c: Chooser, w: World, table: str, feats: set[str], *, across: boo
         kinds = ["time", "parent"]
     if table == LOGINS:
         kinds = [k for k in kinds if k != "own"]
+    if table == MEMBERS:
+        kinds = [k for k in kinds if k != "parent"]
     kind = c.pick([*kinds, "time"])
     if kind == "time":
         grain = c.pick(["month", "day", "week", "year"])
@@ -595,7 +623,7 @@ def _dimension(c: Chooser, w: World, table: str, feats: set[str], *, across: boo
         feats.add("dimension.parent")
         return Dimension(table=PLAYERS, column="country", label="국가")
     feats.add("dimension.own")
-    column = {PAY: c.pick(["platform", "status"]), DAILY: "grade"}[table]
+    column = {PAY: c.pick(["platform", "status"]), DAILY: "grade", MEMBERS: "active"}[table]
     return Dimension(table=table, column=column, label=column)
 
 
@@ -611,7 +639,7 @@ def _period(c: Chooser, w: World, table: str, feats: set[str]) -> Period:
             ref = ColumnRef(table=PAY, column="shipped_on")
             feats.add("period.column.second_date")
         elif choice == "not_time":
-            ref = ColumnRef(table=table, column="player_id")
+            ref = ColumnRef(table=table, column="member_id" if table == MEMBERS else "player_id")
             feats.add("period.column.invalid")
         else:
             ref = ColumnRef(table=PLAYERS, column="signup_on")
@@ -654,7 +682,7 @@ def example(c: Chooser, w: World | None = None) -> Example:
     w = w or world(c)
     feats = set(w.features)
     shape = c.pick(
-        ["single", "single", "single", "snapshot", "across", "gap", "funnel", "lookback"]
+        ["single", "single", "single", "snapshot", "members", "across", "gap", "funnel", "lookback"]
     )
     feats.add(f"shape.{shape}")
     if shape == "lookback":
@@ -669,6 +697,9 @@ def example(c: Chooser, w: World | None = None) -> Example:
         tables = [PAY, LOGINS] if c.chance(0.7) else [PAY, DAILY]
     elif shape == "snapshot":
         tables = [DAILY]
+        feats.add("snapshot")
+    elif shape == "members":
+        tables = [MEMBERS]
         feats.add("snapshot")
     else:
         tables = [c.pick([PAY, PAY, LOGINS])]
@@ -690,7 +721,7 @@ def example(c: Chooser, w: World | None = None) -> Example:
         dims.append(
             Dimension(
                 table=tables[0],
-                column="player_id",
+                column="member_id" if tables[0] == MEMBERS else "player_id",
                 label="rows_in",
                 rows_in=_rows_in(c, w, tables[0], feats),
             )
@@ -1021,6 +1052,137 @@ def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
         dimensions=[Dimension(table="over", column="m0", label="첫 플랫폼")],
     )
     return Example(w, spec, feats)
+
+
+CODES = "o.codes"
+# The column a set is of, the table counted, and the codes its values are.
+CODE_SET_ON = [
+    (PAY, "platform", PAY, ["aos", "ios"]),
+    (DAILY, "grade", DAILY, ["VIP", "STD"]),
+    (PLAYERS, "country", PAY, ["KR", "JP"]),
+]
+
+
+def code_set_example(c: Chooser, w: World | None = None) -> Example:
+    """A question kept to the rows whose code is (is not) in a set a dictionary lists, on
+    the row's own day (정의 표 cond.code_set): a member for part of the period, another
+    from mid-period, a dictionary row its rule leaves out, an older partition saying
+    otherwise. Drawn apart, so the numbered examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"cond.code_set"}
+    table, column, counted, codes = c.pick(CODE_SET_ON)
+    newest, older = "2026-07-31", "2026-07-30"
+    rule = c.chance(0.5)
+    rows = []
+    for code in codes:
+        start, end = c.pick(
+            [
+                ("0001-01-01", "9999-12-31"),
+                ("0001-01-01", "2026-07-05"),
+                ("2026-07-06", "9999-12-31"),
+                ("2026-07-15", "2026-07-31"),
+            ]
+        )
+        use = c.pick(["Y", "Y", "N"]) if rule else "Y"
+        rows.append(("G1", code, use, start, end, newest))
+        rows.append(("G1", code, "Y", "0001-01-01", "9999-12-31", older))
+    rows.append(("G2", codes[0], "Y", "0001-01-01", "9999-12-31", newest))
+    dictionary = _table(
+        CODES,
+        [
+            _col("grp", "string", "code"),
+            _col("cd", "string", "code"),
+            _col("use_yn", "string", "code", excludes_rows_when="N" if rule else None),
+            _col("valid_from", "string", "time"),
+            _col("valid_to", "string", "time"),
+            _col("dt", "string", "time", partition_key=True),
+        ],
+        role="dimension",
+        temporal_partition_keys=["dt"],
+        latest_partition={"dt": newest},
+    )
+    code_set = CodeSet(
+        id=f"{CODES}#grp=G1",
+        name="묶음",
+        table=CODES,
+        code_column="cd",
+        key=[("grp", "G1")],
+        valid=("valid_from", "valid_to"),
+        codes=sorted(codes),
+        columns=[f"{table}.{column}"],
+    )
+    snapshot = w.snapshot.model_copy(
+        update={"tables": [*w.snapshot.tables, dictionary], "code_sets": [code_set]}
+    )
+    world_ = World(**{**w.__dict__, "snapshot": snapshot, "rows": {**w.rows, CODES: rows}})
+    condition = Condition(
+        table=table, column=column, op=c.pick(["in", "not in"]), code_set=code_set.id
+    )
+    if counted == DAILY:
+        measure = Measure(table=DAILY, aggregation="count", label="행")
+    else:
+        measure = _measure(c, world_, counted, feats, allow_rows_in=False)
+    spec: dict[str, Any] = {"measures": [measure], "filters": [condition]}
+    if c.chance(0.5):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.4):
+        spec["dimensions"] = [Dimension(table=table, column=column, label="코드")]
+    return Example(world_, QuerySpec(answerable=True, **spec), feats)
+
+
+PAID = "o.kept"
+
+
+def identity_example(c: Chooser, w: World | None = None) -> Example:
+    """A question over rows of several groups, some of which leave one reference as its
+    placeholder and say who the row is in another (정의 표 id.per_group): counted,
+    broken down, counted over each subject, by segment or not. Drawn apart, so the numbered
+    examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"id.per_group"}
+    marker = c.pick(["-", "~"])
+    keyed = c.subset(["g1", "g2", "g3"], 1, 2)
+    rows = []
+    for _ in range(c.int(0, 16)):
+        game = c.pick(["g1", "g2", "g3"])
+        other = c.pick(["m1", "m2", "p1", None])  # another reference's value can equal this one's
+        player = marker if game in keyed else c.pick(["p1", "p2", "p3", None])
+        rows.append((c.pick(DAYS[:6]), game, player, other, c.pick([1.0, 5.0, None])))
+    paid = _table(
+        PAID,
+        [
+            _col("paid_on", "date", "time"),
+            _col("segment", "string", "code"),
+            _col("account_ref", "string", "identifier"),
+            _col("alt_ref", "string", "identifier"),
+            _col("amt", "double", "measure"),
+        ],
+        row_identities=[RowIdentity(column="account_ref", marker=marker, instead="alt_ref")],
+    )
+    snapshot = w.snapshot.model_copy(update={"tables": [*w.snapshot.tables, paid]})
+    world_ = World(**{**w.__dict__, "snapshot": snapshot, "rows": {**w.rows, PAID: rows}})
+    count = Measure(
+        table=PAID, column="account_ref", aggregation="count_distinct", label="subjects"
+    )
+    by_game = [Dimension(table=PAID, column="segment", label="segment")] if c.chance(0.5) else []
+    kind = c.pick(["count", "breakdown", "over"])
+    if kind == "count":
+        spec = QuerySpec(answerable=True, measures=[count], dimensions=by_game)
+    elif kind == "breakdown":
+        rows_ = Measure(table=PAID, aggregation="count", label="rows")
+        who = Dimension(table=PAID, column="account_ref", label="who")
+        spec = QuerySpec(answerable=True, measures=[rows_], dimensions=[who])
+    else:
+        inner = InnerQuery(
+            measures=[Measure(table=PAID, aggregation="count", label="n")],
+            dimensions=[Dimension(table=PAID, column="account_ref", label="who"), *by_game],
+        )
+        spec = QuerySpec(
+            answerable=True,
+            over=inner,
+            measures=[Measure(table="over", aggregation="count", label="subjects")],
+        )
+    return Example(world_, spec, feats)
 
 
 SHAPES = ("bins", "first_last", "between", "window", "shift")
@@ -1538,6 +1700,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
     shape, field, kind, _ = targets[0]
     if field == "rows_in.choice":
         return two_subjects_example(c, kind)
+    if field == "rows_in.own":
+        return own_retention_example(c, kind == "dated")
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -1806,4 +1970,73 @@ def snapshot_day_example(c: Chooser) -> Example:
     if c.chance(0.4):
         spec["dimensions"] = [Dimension(table=DAILY, column="grade", label="등급")]
     feats = set(w.features) | {"shape.snapshot", f"snapshot_day.{on}"}
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+def _with_members(c: Chooser, w: World) -> World:
+    """A daily snapshot of members with no parent: its subject is itself, its key (day,
+    member) less the day (D8 own subject; a user master of a game, keyed by its day and
+    its user). Its rows span two months, some members active again the next. In every
+    world, so it meets every other construct (d5, 2026-10-03)."""
+    members = _table(
+        MEMBERS,
+        [
+            _col("base_dt", "string", "time", partition_key=True),
+            _col("member_id", "string", "identifier"),
+            _col("active", "bigint", "measure"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-07-31"},
+        earliest_partition={"base_dt": "2026-06-01"},
+        key_columns=["base_dt", "member_id"],
+        key_verified=True,
+    )
+    rows = []
+    for m in [f"m{i}" for i in range(c.pick([3, 5, 8]))]:
+        for day in sorted({date(2026, 6, c.pick([1, 9, 20, 30])), date(2026, 6, 15)}):
+            rows.append((day.isoformat(), m, c.pick([0, 1, 1])))
+        if c.chance(0.5):
+            rows.append((date(2026, 7, c.pick([1, 15, 31])).isoformat(), m, c.pick([0, 1])))
+    w.rows[MEMBERS] = rows
+    w.snapshot = w.snapshot.model_copy(update={"tables": [*w.snapshot.tables, members]})
+    return w
+
+
+def own_subject_world(c: Chooser) -> World:
+    """`world`, read for its members' own subject."""
+    w = world(c)
+    w.features.add("own_subject")
+    return w
+
+
+def own_retention_example(c: Chooser, dated: bool | None = None) -> Example:
+    """Of a month's members (active, or all), how many have rows of the same table the
+    next month (or not): rows_in on the counted table itself, its subject its own key less
+    its day. With no date to read the rows by (`dated` False), it asks nothing (refused by
+    both)."""
+    w = own_subject_world(c)
+    feats = set(w.features) | {"shape.rows_in", "rows_in.own_subject"}
+    active = Condition(table=MEMBERS, column="active", op="=", value="1")
+    dated = c.chance(0.85) if dated is None else dated
+    ri = RowsIn(
+        table=MEMBERS,
+        present=c.chance(0.7),
+        filters=[active] if c.chance(0.6) else [],
+        **(
+            {"date": "base_dt", "of": ColumnRef(table=MEMBERS, column="base_dt"), "grain": "month"}
+            if dated
+            else {}
+        ),
+    )
+    counted = Measure(table=MEMBERS, aggregation="count_distinct", column="member_id", label="n")
+    kept = counted.model_copy(update={"rows_in": [ri], "label": "다음 달"})
+    spec: dict[str, Any] = {
+        "measures": [counted, kept] if c.chance(0.6) else [kept],
+        "period": Period(start=date(2026, 6, 1), end=date(2026, 6, 30)),
+    }
+    if c.chance(0.5):
+        spec["filters"] = [active]
+    if len(spec["measures"]) == 2 and c.chance(0.5):
+        spec["measures"].append(Measure(label="비율", derive=Derived(op="ratio", of=1, other=0)))
     return Example(w, QuerySpec(answerable=True, **spec), feats)

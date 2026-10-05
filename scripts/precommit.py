@@ -22,8 +22,9 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
-from prompt_ab import CORE, REPORTS, staged_changes
+from prompt_ab import CORE, reports, staged_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 # The binary files a commit may hold: each one path (no folder, no pattern) and why it
@@ -271,35 +272,58 @@ _API_TYPES_FROM = re.compile(
 )
 
 
+# The web's sources CI formats with prettier (`mise run lint`: prettier --check src).
+WEB_SRC = "packages/web/src/"
+FORMATTED = frozenset({".ts", ".tsx", ".js", ".jsx", ".css", ".json", ".md", ".html"})
+
+
+def prettier_problems(
+    paths: list[str], run: Callable[..., Any] = subprocess.run, root: Path = ROOT
+) -> list[str]:
+    """The staged web sources prettier would write otherwise, a merge's too (what it
+    stages is staged): CI's lint refuses them, so the commit does. None staged: no run."""
+    web = [p.removeprefix("packages/web/") for p in paths if p.startswith(WEB_SRC)]
+    web = [p for p in web if Path(p).suffix in FORMATTED]
+    if not web:
+        return []
+    out = run(
+        ["pnpm", "--dir", "packages/web", "exec", "prettier", "--list-different", *web],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if out.returncode == 0:
+        return []
+    listed = [f"packages/web/{line.strip()}" for line in out.stdout.splitlines() if line.strip()]
+    if listed:
+        return listed
+    # Prettier itself did not run (no node_modules here): refused, saying how to fix it.
+    said = (out.stderr or "prettier did not run").strip()[:300]
+    return [
+        f"{said}; the web app's dependencies are not installed in this worktree; "
+        "run: pnpm install --frozen-lockfile"
+    ]
+
+
 def api_types_due(paths: list[str]) -> bool:
     """A staged change the committed API types are made from: they are checked (no test
     module imports what the schema reads)."""
     return any(_API_TYPES_FROM.match(p) for p in paths)
 
 
-def heads(root: Path = ROOT) -> set[str]:
-    """HEAD and its parent: a report over either is over the change being committed."""
-    found = set()
-    for ref in ("HEAD", "HEAD^"):
-        out = subprocess.run(
-            ["git", "rev-parse", "--verify", "-q", ref], cwd=root, capture_output=True, text=True
-        )
-        if out.returncode == 0:
-            found.add(out.stdout.strip())
-    return found
-
-
-def warning_for(changed: dict[str, str], reports: Path, commits: set[str]) -> str:
+def warning_for(changed: dict[str, str], folder: Path) -> str:
     """A warning naming the changed paths (path -> its requests' digest) no prompt A/B
-    report of `commits` measured those requests of; '' when there are none."""
+    report measured those requests of; '' when there are none. The digest is the
+    requests themselves: a report of them, from whichever commit or worktree, measured
+    what is committed (a merge of the measured branch, the branch rewritten since)."""
     measured: set[tuple[str, str]] = set()
-    for report in sorted(reports.glob("*.json")) if reports.is_dir() else []:
+    for report in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         try:
             read = json.loads(report.read_text(encoding="utf-8"))
         except ValueError:
             continue
         # A run its cost ceiling stopped measured nothing (prompt_ab.partial).
-        if isinstance(read, dict) and read.get("head") in commits and not read.get("partial"):
+        if isinstance(read, dict) and not read.get("partial"):
             measured.update((read.get("digests") or {}).items())
     missing = [p for p, d in changed.items() if (p, d) not in measured]
     if not missing:
@@ -309,12 +333,12 @@ def warning_for(changed: dict[str, str], reports: Path, commits: set[str]) -> st
     )
 
 
-def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Path = ROOT) -> str:
+def prompt_warning(paths: list[str], folder: Path, root: Path = ROOT) -> str:
     """When the staged change touches the core package, which answer paths' requests it
     alters (no model is called), warned about unless a report measured them."""
     if not any(p.startswith(f"{CORE}/") for p in paths):
         return ""
-    return warning_for(staged_changes(root), reports, commits)
+    return warning_for(staged_changes(root), folder)
 
 
 def main(argv: list[str]) -> int:
@@ -367,10 +391,14 @@ def main(argv: list[str]) -> int:
         print(f"precommit: a line names an identifier of {listed}: {', '.join(named)}")
         print("precommit: put a neutral name in its place (the list itself is never committed)")
         return 1
+    if unformatted := prettier_problems(staged_files()):
+        print(f"precommit: prettier would write {', '.join(unformatted)}")
+        print("precommit: run `pnpm --dir packages/web exec prettier --write` on them")
+        return 1
     paths = staged()
     if not paths:
         return 0
-    warning = prompt_warning(paths, REPORTS, heads())
+    warning = prompt_warning(paths, reports())
     if warning:
         print(warning)
     for command in (["ruff", "check", *paths], ["ruff", "format", "--check", *paths]):

@@ -40,6 +40,8 @@ export default {
   },
   groups: {
     elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
+    other_identifier:
+      '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
     lookback_only:
       '{{names}}は質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
     lookback_only_more:
@@ -73,6 +75,12 @@ export default {
     gap_no_subject:
       '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
+  },
+  condition: {
+    entries:
+      '{{column}}の{{value}}は一度なると続く状態のため、その日に新たに{{value}}になった対象（前日は{{value}}ではない）として数えました。その日に{{value}}である対象全体を見るには、状態として尋ねてください。',
+    holders:
+      '{{column}}の{{value}}は一度なると続く状態のため、その日に{{value}}である対象全体として数えました。その日に新たになった対象だけを見るには、出来事として尋ねてください。',
   },
   rows: {
     excluded: '{{column}} = {{value}}の行は集計から除きました。',
@@ -150,7 +158,11 @@ export default {
     year_ago: '1年前は{{start}}〜{{end}}で計算しました。',
   },
   top: { per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。' },
-  compare: { kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。' },
+  compare: {
+    kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。',
+    unknown: '{{n}}個のグループは{{measures}}の値がないため比較していません。',
+    none_kept: '条件を満たすグループはありません。値のないグループは比較していません。',
+  },
   over: {
     twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
     population: '対象は{{measures}}がある{{by}}のみです。',
@@ -166,6 +178,12 @@ export default {
       '名前または構造が同じテーブル {{others}} もあります。この答えは {{table}} によるものです。',
     default_scope:
       '質問が {{others}} のどれかを言っていないため、既定に定めた {{table}} で答えました(用語「{{term}}」)。',
+  },
+  figure: {
+    other_definition:
+      '{{metric}}({{table}})と同じ数値を別に定義した指標 {{other}}({{other_table}})もあります。測った日に両者の値が異なり、このプロジェクトがどちらを指すかはまだ決まっていません。',
+    project_definition:
+      'このプロジェクトの定義は {{project}}({{project_table}})です。この回答はもう一方の定義 {{metric}}({{table}})で数えました。',
   },
   filter: {
     value_unnamed:

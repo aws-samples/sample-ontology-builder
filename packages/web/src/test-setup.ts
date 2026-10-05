@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import { configure } from '@testing-library/react';
-import i18n from './i18n';
+import i18n, { ready } from './i18n';
 
 // The screens are written and tested in Korean; the browser here says en-US.
+// After the language the browser says (en-US) has come, or it would arrive after this.
+await ready;
 await i18n.changeLanguage('ko');
 
 // jsdom does not implement modal dialogs; model just the open state.

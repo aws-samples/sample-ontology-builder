@@ -726,6 +726,12 @@ def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
     assert (case.match, case.ontop.match, case.direct.match) == (False, False, True)
     assert (case.cascade_engine, case.cascade_match) == ("direct", True)
     assert case.fallthrough[0].shape == "재집계"
+    # The QuerySpec path's status beside how the cascade the person sees ended, in the
+    # report as written.
+    assert case.status != "answered"
+    assert (case.final_status, case.final_engine) == ("answered", "direct")
+    written = case.model_dump(mode="json")
+    assert (written["final_status"], written["final_engine"]) == ("answered", "direct")
     assert (report.matched, report.direct_matched, report.cascade_matched) == (0, 1, 1)
     assert report.by_path == {"direct": {"answered": 1, "matched": 1}}
 
@@ -760,6 +766,7 @@ def test_an_evaluation_lists_questions_without_gold_and_says_whose_gold_it_score
         "queryspec",
         False,
     )
+    assert (answered.final_status, answered.final_engine) == ("not_answerable", "")
     assert report.by_path == {"queryspec": {"answered": 0, "matched": 0}}
 
 
@@ -1726,7 +1733,7 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
 
     def compared(rows: int) -> OntopRun:
         def engine(**kwargs):
-            def answer(text, snapshot):
+            def answer(text, snapshot, periods=()):
                 sql = f'SELECT guid AS "유저" FROM {table} ORDER BY 1'
                 found = kwargs["run_sql"](snapshot)(table, sql)
                 return PathAnswer(
