@@ -11457,6 +11457,56 @@
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next)."
    },
+   "ScanFloorProposal": {
+    "properties": {
+     "floor": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Floor"
+     },
+     "samples": {
+      "type": "integer",
+      "title": "Samples"
+     },
+     "shapes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shapes"
+     },
+     "low": {
+      "type": "number",
+      "title": "Low"
+     },
+     "high": {
+      "type": "number",
+      "title": "High"
+     },
+     "run": {
+      "type": "string",
+      "title": "Run"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "floor",
+     "samples",
+     "shapes",
+     "low",
+     "high",
+     "run"
+    ],
+    "title": "ScanFloorProposal",
+    "description": "A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):\nthe least scanned / estimated ratio over its reads of it alone, each estimated by its\ncolumns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,\nis not set from it until the samples are read and ruled on."
+   },
    "ScopeInput": {
     "properties": {
      "tables": {
@@ -12134,6 +12184,16 @@
        }
       ],
       "title": "Scan Floor"
+     },
+     "scan_floor_proposal": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScanFloorProposal"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "newest_date": {
       "anyOf": [

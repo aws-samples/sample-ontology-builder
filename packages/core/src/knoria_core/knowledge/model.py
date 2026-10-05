@@ -161,6 +161,23 @@ class ScopeValue(Persisted):
     entities: int
 
 
+class ScanFloorProposal(Persisted):
+    """A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+    the least scanned / estimated ratio over its reads of it alone, each estimated by its
+    columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+    is not set from it until the samples are read and ruled on."""
+
+    # The least ratio, where the samples are enough (MIN_SQL distinct SQL texts of
+    # MIN_SHAPES kinds of read at least); None where they are not: unvalidated.
+    floor: float | None
+    samples: int
+    shapes: list[str]
+    # The spread of the ratios: the least and the most.
+    low: float
+    high: float
+    run: str
+
+
 class RowIdentity(Persisted):
     """Who a row of the table is: `column`, except on the rows where it holds its no-value
     `marker`, where `instead` (another identifier of the same thing) says it: measured
@@ -208,6 +225,9 @@ class TableKnowledge(Persisted):
     # skip what the estimate counts, so only the estimate times this floor is a bound a
     # question may be refused by. None: not validated; the estimate refuses nothing.
     scan_floor: float | None = None
+    # What the latest analysis's reads measure the floor at, apart from it: nothing
+    # refuses by a proposal (re-derived each version).
+    scan_floor_proposal: ScanFloorProposal | None = None
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None

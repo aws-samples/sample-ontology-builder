@@ -64,6 +64,7 @@ from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.row_identity import measure_row_identities
+from knoria_core.knowledge.scan_floor import propose_floors
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
     carry_unverified,
@@ -598,6 +599,19 @@ class Pipeline:
             unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
             # A label that names metrics of different semantics: distinct labels proposed.
             snapshot = propose_labels(snapshot, run.id)
+            # The scan floor each table's own reads measure, proposed apart from the one a
+            # question is refused by (scan_floor.py).
+            snapshot = propose_floors(
+                snapshot,
+                [
+                    *((m.kind, m) for m in movements),
+                    *(("row_identity", r) for r in identities),
+                    *(("scope", r) for r in scopes),
+                    *(("pair", r) for r in pairs),
+                ],
+                run.id,
+                run.source_id,
+            )
             try:
                 version = publish_version(
                     self.artifacts,
