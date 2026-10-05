@@ -18,7 +18,6 @@ lifecycle). A column of no dictionary is measured on its profiled values.
 
 from collections.abc import Iterable
 from itertools import pairwise
-from math import sqrt
 
 from sqlglot import exp
 
@@ -27,6 +26,7 @@ from knoria_core.knowledge.sql import LiteralError, column_type, typed
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
+from knoria_core.stats import wilson
 
 # A column with more values than this is not a code of states and changes.
 MAX_VALUES = 30
@@ -34,16 +34,6 @@ MAX_VALUES = 30
 # (its lower bound), a day's change at most TRANSITION (its upper bound).
 STICKY = 0.90
 TRANSITION = 0.10
-_Z = 1.96
-
-
-def wilson(held: int, holders: int) -> tuple[float, float]:
-    """Wilson's 95% interval of held / holders (holders > 0)."""
-    p = held / holders
-    centre = p + _Z * _Z / (2 * holders)
-    spread = _Z * sqrt(p * (1 - p) / holders + _Z * _Z / (4 * holders * holders))
-    scale = 1 + _Z * _Z / holders
-    return max(0.0, (centre - spread) / scale), min(1.0, (centre + spread) / scale)
 
 
 def kind_of(pairs: list[tuple[int, int]]) -> ValueDynamics:

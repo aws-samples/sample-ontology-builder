@@ -130,7 +130,7 @@ def independence_lines(report: dict[str, Any]) -> list[str]:
     """Each path's EX by the comparison by type, and the cascade's, with its Wilson
     interval and, beside it, the same by who wrote each case's gold (an empty gold_by: the
     builder's)."""
-    from knoria_core.query.evaluate import wilson
+    from knoria_core.stats import wilson
 
     scored = [c for c in report["cases"] if c.get("status") not in ("no_gold", "gold_failed")]
     levels = list(dict.fromkeys(c.get("gold_by") or "builder" for c in scored))

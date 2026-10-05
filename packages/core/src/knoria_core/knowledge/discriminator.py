@@ -41,7 +41,7 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.knowledge.labels import table_families
 from knoria_core.knowledge.model import KnowledgeSnapshot, ScopeValue, TableKnowledge
-from knoria_core.query.evaluate import wilson
+from knoria_core.stats import wilson
 
 # The Wilson lower bound a value's containment in a member must reach, and its margin over
 # the next member's upper bound: 2 of 2 entities gives a lower bound of 0.34 (no scope
