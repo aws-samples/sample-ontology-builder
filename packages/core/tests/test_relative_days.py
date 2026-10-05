@@ -17,6 +17,7 @@ from knoria_core.query.path import Path as LaterPath
 from knoria_core.query.path import PathAnswer, StatedPeriod
 from knoria_core.query.plan.periods import relative_days
 from knoria_core.query.relative_days import (
+    clock_of,
     data_clock,
     days_not_stated,
     resolved,
@@ -270,3 +271,71 @@ def test_a_spec_given_again_is_not_asked_its_days_again():
         engine=ReplayEngine(stored),
     )
     assert found.status == "answered" and found.fallthrough == []
+
+
+@pytest.mark.parametrize(
+    "kind, fields, clock",
+    [
+        ("named", {"month": 7}, "asked"),
+        ("named", {"month": 7, "day": 3}, "asked"),
+        ("named_range", {"month": 7, "day": 1, "to_month": 7, "to_day": 15}, "asked"),
+        ("today", {}, "data"),
+        ("yesterday", {}, "data"),
+        ("this_week", {}, "data"),
+        ("last_week", {}, "data"),
+        ("this_month", {}, "data"),
+        ("last_month", {}, "data"),
+        ("this_year", {}, "data"),
+        ("last_year", {}, "data"),
+        ("last_n_days", {"n": 7}, "data"),
+        ("last_n_months", {"n": 3}, "data"),
+    ],
+)
+def test_a_period_by_name_is_found_on_the_asked_day_one_anchored_to_now_on_the_data_clock(
+    kind, fields, clock
+):
+    asked = D(2026, 10, 5)
+    r = RelativePeriod(relative=kind, **fields)
+    found = clock_of(r, SNAPSHOT, by_country(period_relative=r), asked)
+    assert found == {"asked": asked, "data": WED}[clock]  # dw.sales holds to 07-29
+
+
+def test_a_month_by_name_past_the_data_is_its_whole_month_said_to_be_of_the_days_held():
+    """2026-10-05, sg: "7월" asked on 10-05 was 07-01..07-29, the data's days, said as the
+    month's. On the asked day it is July whole, and the answer says the part held."""
+    july = by_country(period_relative=RelativePeriod(relative="named", month=7))
+    found, said = resolved(SNAPSHOT, july, D(2026, 10, 5))
+    assert found.period == Period(start=D(2026, 7, 1), end=D(2026, 7, 31))
+    assert [n.text for n in said] == [
+        "7월(2026-07-01~2026-07-31) 기준입니다.",
+        "데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다.",
+    ]
+    # A day or a month the data holds whole says nothing more.
+    day = by_country(period_relative=RelativePeriod(relative="named", month=7, day=29))
+    assert [n.code for n in resolved(SNAPSHOT, day, D(2026, 10, 5))[1]] == ["period.relative"]
+    june = by_country(period_relative=RelativePeriod(relative="named", month=6))
+    assert [n.code for n in resolved(SNAPSHOT, june, D(2026, 10, 5))[1]] == ["period.relative"]
+    # A month the data holds none of yet: none of its days.
+    sept = by_country(period_relative=RelativePeriod(relative="named", month=9))
+    assert [n.code for n in resolved(SNAPSHOT, sept, D(2026, 10, 5))[1]] == [
+        "period.relative",
+        "period.no_data",
+    ]
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_either_compiler_s_answer_says_the_part_held_once(planned):
+    from knoria_core.query.plan.shadow import SHAPES, PlanUse
+
+    july = by_country(period_relative=RelativePeriod(relative="named", month=7))
+    found = answer(
+        "7월 국가별 매출",
+        SNAPSHOT,
+        client=FakeModel(july.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *a: result_rows(),
+        today=D(2026, 10, 5),
+        plan=PlanUse(shapes=SHAPES) if planned else PlanUse(),
+    )
+    assert found.status == "answered"
+    assert [n.code for n in found.notes].count("period.covered_until") == 1
