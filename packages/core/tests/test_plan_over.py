@@ -5,6 +5,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.nodes import InnerRows, walk
 from knoria_core.query.spec import Condition, Dimension, InnerQuery, Measure, Period, QuerySpec
@@ -121,6 +123,80 @@ def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar(
     phase1 = compile_spec(PAYING, spec)
     got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
     assert sorted(got) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]
+
+
+def test_a_figure_of_two_outer_ones_by_a_bucket_of_an_inner_value_walks_no_calendar_either():
+    """Oracle 7994 (2026-10-05): with a figure of two outer ones beside them, the outer
+    counts by the month of an inner date walked a calendar on both compilers, a row of 0
+    for a day no inner row was of. An inner query's result has no dated columns (D9): the
+    bucket groups its rows, as without the figure."""
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.spec import Derived
+
+    last_day = InnerQuery(
+        measures=[
+            Measure(table="dw.pay", column="paid_on", aggregation="max", label="마지막 결제일")
+        ],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+        period=PAY_DAYS,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=last_day,
+        measures=[
+            Measure(
+                table="over",
+                aggregation="count",
+                label="7/2 뒤",
+                filters=[Condition(table="over", column="m0", op=">", value="2026-07-02")],
+            ),
+            Measure(table="over", aggregation="count", label="전체"),
+            Measure(label="비율", derive=Derived(op="ratio", of=0, other=1)),
+        ],
+        dimensions=[Dimension(table="over", column="m0", label="마지막 결제일", time_grain="day")],
+    )
+    want = [(date(2026, 7, 1), 0, 1, 0.0), (date(2026, 7, 3), 1, 1, 1.0)]
+    rows, _ = answer(spec)
+    assert sorted(rows) == want
+    phase1 = compile_spec(PAYING, spec)
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
+    assert sorted(got) == want
+
+
+def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_the_definition():
+    """over step 1 (b1, 2026-10-03; the repeat buyers' shape, 15 stored specs): the share
+    of the inner rows whose figure is at least k was plan.unplanned while phase 1 answered.
+    A figure of two outer ones in a group is planned as a table's (D20), with the
+    interpreter's own definition beside it; one read along time stays unplanned."""
+    from oracle.engine import differ
+    from oracle.generator import RandomChooser, over_example
+
+    from knoria_core.query.plan import PlanRefusal
+    from knoria_core.query.plan.shadow import shapes_of
+    from knoria_core.query.spec import Derived
+
+    # The first draw of the shape: a figure of two outer ones, by a group (the draws move
+    # as the generator grows, so the seed is searched, not fixed).
+    ex = next(
+        e
+        for e in (over_example(RandomChooser(seed)) for seed in range(500))
+        if any(m.derive for m in e.spec.measures) and e.spec.dimensions
+    )
+    for compiler in ("phase1", "plan"):
+        assert differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler).kind == "match"
+    planned = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27))
+    assert shapes_of(planned) == {"derived", "over"}
+    along = ex.spec.model_copy(
+        update={
+            "measures": [
+                *ex.spec.measures[:2],
+                Measure(label="직전", derive=Derived(op="previous", of=0)),
+            ]
+        }
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(ex.world.snapshot, along, today_is=date(2026, 9, 27))
+    assert refused.value.code == "plan.unplanned"
 
 
 def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written():

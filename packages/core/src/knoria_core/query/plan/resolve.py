@@ -84,6 +84,7 @@ from knoria_core.query.spec import (
     Between,
     ColumnRef,
     Condition,
+    Derived,
     Dimension,
     Measure,
     Period,
@@ -1387,6 +1388,12 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
     return "double"
 
 
+def _of_two(d: Derived) -> bool:
+    """A figure made of two others of the same group: their difference, sum, ratio or
+    change from one to the other (no reading along time)."""
+    return d.op in ("difference", "sum", "ratio") or (d.op == "change_rate" and d.other is not None)
+
+
 def _over(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None
 ) -> BoundSpec:
@@ -1401,8 +1408,11 @@ def _over(
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
-        if m.derive or m.rows_in:
+        if m.rows_in or (m.derive is not None and not _of_two(m.derive)):
+            # A figure read along time over an inner result: not yet planned.
             raise Unsupported("plan.unplanned", field=f"measures[{i}]")
+        if m.derive is not None:
+            continue  # of two outer figures in one group, planned as a table's (D20)
         if m.metric or not m.aggregation:
             raise ResolveError("over.aggregation", measure=m.label)
     if spec.period and over.period and spec.period != over.period:
