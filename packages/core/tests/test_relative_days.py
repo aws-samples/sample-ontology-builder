@@ -16,7 +16,12 @@ from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.path import Path as LaterPath
 from knoria_core.query.path import PathAnswer, StatedPeriod
 from knoria_core.query.plan.periods import relative_days
-from knoria_core.query.relative_days import data_clock, resolved, stated_for_relative
+from knoria_core.query.relative_days import (
+    data_clock,
+    days_not_stated,
+    resolved,
+    stated_for_relative,
+)
 from knoria_core.query.spec import Period, RelativePeriod
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -157,8 +162,9 @@ def test_a_later_path_is_told_the_days_code_found_for_the_question_s_relative_pe
     told = _later_after("지난주 국가별 매출", by_country(period_relative=rel("last_week")), _empty)
     assert told == [(StatedPeriod("지난주", D(2026, 7, 20), D(2026, 7, 26)),)]
     # Without a relative period read, they are told none: they read dates by their rule.
-    stated = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19)))
-    assert _later_after("7월 13일부터 19일까지 국가별 매출", stated, _empty) == [()]
+    asked = "2026년 7월 13일부터 19일까지"
+    stated = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19), quote=asked))
+    assert _later_after(f"{asked} 국가별 매출", stated, _empty) == [()]
 
 
 def test_the_sql_writer_is_given_the_stated_days_beside_the_question_and_never_without_them():
@@ -192,3 +198,75 @@ def test_the_sparql_writer_is_given_the_stated_days_too():
     )
     payload = json.loads(model.calls[0]["messages"][0]["content"][0]["text"])
     assert payload["periods"] == [{"said": "어제", "start": "2026-07-29", "end": "2026-07-29"}]
+
+
+def test_stated_days_are_the_question_s_words_naming_their_year():
+    """2026-10-05: "7월" written as 07-01..07-29, the data's days: stated days carry the
+    question's words naming their year (Period.quote), checked as the plan checks them."""
+
+    def said(question, quote):
+        return by_country(period=Period(start=D(2026, 7, 1), end=D(2026, 7, 31), quote=quote))
+
+    assert not days_not_stated("2026년 7월 매출", said("2026년 7월 매출", "2026년 7월"))
+    # No quote, a quote the question does not say, a quote without its year: not stated.
+    assert days_not_stated("7월 매출", said("7월 매출", None))
+    assert days_not_stated("2026년 7월 매출", said("", "2025년 7월"))
+    assert days_not_stated("7월 매출", said("", "7월"))
+    # A relative phrase is the kind's, whatever the quote says.
+    assert days_not_stated("작년 7월 매출", said("", "작년 7월"))  # 작년: a relative phrase
+    assert days_not_stated("지난주 매출", said("", "2026년 7월"))
+    # A relative period, or none: nothing stated to check.
+    assert not days_not_stated(
+        "7월 매출", by_country(period_relative=RelativePeriod(relative="named", month=7))
+    )
+    assert not days_not_stated("매출", by_country())
+
+
+def test_days_the_question_does_not_state_are_read_again_then_not_answered_here():
+    """Written as days twice, the QuerySpec path does not answer: the days would be the
+    model's. The question goes on, coded."""
+    written = by_country(period=Period(start=D(2026, 7, 1), end=D(2026, 7, 29)))
+    model = FakeModel(written.model_dump(mode="json"))
+    ran: list[str] = []
+    found = answer(
+        "7월 국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *a: ran.append(a[1]) or result_rows(),
+        today=D(2026, 10, 5),
+    )
+    assert ran == [] and len(model.calls) == 2
+    assert [f.kind for f in found.fallthrough] == ["period.unstated"]
+    assert "quote" in json.dumps(model.calls[1]["messages"], ensure_ascii=False)
+
+
+def test_a_range_of_days_without_its_year_is_named_and_found_by_code():
+    found, said = resolved(
+        SNAPSHOT,
+        by_country(
+            period_relative=RelativePeriod(
+                relative="named_range", month=7, day=13, to_month=7, to_day=19
+            )
+        ),
+        D(2026, 9, 24),
+    )
+    assert found.period == Period(start=D(2026, 7, 13), end=D(2026, 7, 19))
+    assert [n.text for n in said] == ["7월 13일~7월 19일(2026-07-13~2026-07-19) 기준입니다."]
+
+
+def test_a_spec_given_again_is_not_asked_its_days_again():
+    """A replayed spec (written before, stored without a quote) is compiled as it was."""
+    from knoria_core.query.engines import ReplayEngine
+
+    stored = by_country(period=Period(start=D(2026, 7, 1), end=D(2026, 7, 29)))
+    found = answer(
+        "7월 국가별 매출",
+        SNAPSHOT,
+        client=None,
+        model_id="m",
+        run_sql=lambda *a: result_rows(),
+        today=D(2026, 10, 5),
+        engine=ReplayEngine(stored),
+    )
+    assert found.status == "answered" and found.fallthrough == []

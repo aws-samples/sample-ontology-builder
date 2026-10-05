@@ -170,6 +170,8 @@ def test_the_reading_sent_back_after_the_refusal_is_told_how_to_write_the_days()
 
     from knoria_core.query.spec import QuerySpec as Spec
 
+    ASKED = "2026년 7월 21일~26일"
+
     first = SELF.model_copy(
         update={
             "measures": [
@@ -188,7 +190,7 @@ def test_the_reading_sent_back_after_the_refusal_is_told_how_to_write_the_days()
                 for label, start, end in (("전", -3, 0), ("후", 0, 3))
             ],
             "dimensions": [Dimension(table="dw.sales", column="country_cd", label="국가")],
-            "period": Period(start=date(2026, 7, 21), end=date(2026, 7, 26)),
+            "period": Period(start=date(2026, 7, 21), end=date(2026, 7, 26), quote=ASKED),
         }
     )
     second = Spec(
@@ -210,7 +212,7 @@ def test_the_reading_sent_back_after_the_refusal_is_told_how_to_write_the_days()
             )
         ],
         dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
-        period=Period(start=date(2026, 7, 21), end=date(2026, 7, 26)),
+        period=Period(start=date(2026, 7, 21), end=date(2026, 7, 26), quote=ASKED),
     )
     answers = [first.model_dump(mode="json"), second.model_dump(mode="json")]
 
@@ -220,7 +222,7 @@ def test_the_reading_sent_back_after_the_refusal_is_told_how_to_write_the_days()
             return super().converse(**request)
 
     model = Twice(answers[0])
-    result = ask(model, lambda *_: result_rows())
+    result = ask(model, lambda *_: result_rows(), question=f"{ASKED} 국가별 전후 이용자")
     assert result.status == "answered"
     assert "answer.retried_compile" in [n.code for n in result.notes]
     asked_again = str(model.calls[1]["messages"])

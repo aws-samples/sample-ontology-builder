@@ -21,7 +21,7 @@ from test_definition_pairs import ACTIVE_BY_DAY, ACTIVE_BY_EVENT, knowing
 from test_query import FakeModel
 
 IDS = ("g.daily.active", "g.events.active")
-JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 3))
+JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 3), quote="2026년 7월 1일~3일")
 
 
 def paired(agree: bool = False, decided: str | None = None):
@@ -32,7 +32,7 @@ def paired(agree: bool = False, decided: str | None = None):
 def by_spec(known, metric: str):
     spec = QuerySpec(answerable=True, measures=[Measure(metric=metric, label="활동")], period=JULY)
     return answer(
-        "7월 활동 플레이어 수", known, client=FakeModel(spec.model_dump(mode="json")),
+        f"{JULY.quote} 활동 플레이어 수", known, client=FakeModel(spec.model_dump(mode="json")),
         model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["7"]], 0),
         today=date(2026, 7, 30),
     )  # fmt: skip
