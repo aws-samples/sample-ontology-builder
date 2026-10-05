@@ -497,10 +497,13 @@ def test_an_average_says_the_days_asked_before_and_after_the_data_hold_none():
     average = Measure(table="dw.orders", aggregation="avg", column="amt", label="평균")
     asked = _on_key(date(2026, 7, 1), date(2026, 8, 31), measures=[average])
     assert answer(asked, FROM_JULY_2, ROWS_FROM_JULY_2) == [(1.5,)]
-    assert set(_empties(compiled(asked, FROM_JULY_2))) == {
-        "empty.after_newest",
-        "empty.before_earliest",
-    }
+    found = compiled(asked, FROM_JULY_2)
+    # A total: its value is of the days up to the newest (period.covered_until), said once,
+    # not as buckets after it (d5, 2026-10-05); the days before the first, as before.
+    assert set(_empties(found)) == {"empty.before_earliest"}
+    assert [n.code for n in found.head if n.code == "period.covered_until"] == [
+        "period.covered_until"
+    ]
 
 
 def test_a_total_is_0_where_the_period_meets_the_data_by_a_day_and_empty_where_it_misses_it():
@@ -651,3 +654,30 @@ def test_a_sum_of_small_integers_is_whole_and_past_their_range_an_average_not_wh
     assert answer(spec(measures=figures), scored, rows) == [(4_000_000_001, 60_000, 201, 100.5, 2)]
     [shown] = [n for n in _nodes(c.explain_json) if n["node"] == "Project"]
     assert [o["type"] for o in shown["outputs"]] == ["BIGINT"] * 3 + ["DOUBLE", "BIGINT"]
+
+
+@pytest.mark.parametrize(
+    "dimensions, said",
+    [
+        (lambda: _by_key("day"), "empty.after_newest"),
+        (lambda: [], "period.covered_until"),
+        (
+            lambda: [Dimension(table="dw.orders", column="status", label="상태")],
+            "period.covered_until",
+        ),
+    ],
+    ids=["along time", "a total", "a total of each group"],
+)
+def test_a_period_past_the_data_s_newest_day_is_said_once_by_the_answer_s_time_axis(
+    dimensions, said
+):
+    """The newest day before the period's end, said once (d5, 2026-10-05): along time, by
+    the buckets after it, blank, not 0; a total (a group's too), by the days its value is
+    of. Never both, and never neither."""
+    asked = _on_key(
+        date(2026, 7, 1), date(2026, 8, 31), measures=[amount()], dimensions=dimensions()
+    )
+    found = compiled(asked)
+    codes = [n.code for n in [*found.head, *found.notes]]
+    cover = [c for c in codes if c in ("empty.after_newest", "period.covered_until")]
+    assert cover == [said]
