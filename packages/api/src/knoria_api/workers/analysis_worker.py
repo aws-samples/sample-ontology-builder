@@ -224,15 +224,20 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     # One day for the run, every path's (the operator's `today`, else the run's first day
     # where the users are): two runs asked on different days are not compared as alike.
     day = date.fromisoformat(event["today"]) if event.get("today") else today_here()
-    ontop = (
-        ontop_engine(runner, project_id, settings.ontop_function_name, today=day)
-        if runner.translate is not None
-        else None
-    )
-    [direct] = [
-        p.run for p in runner.later(project_id, EVERYTHING, today=day) if p.engine == "direct"
-    ]
-    report = evaluate(runner, project_id, cases, ontop=ontop, direct=direct, today=day)
+
+    def later_at(asked: date) -> dict[str, Any]:
+        """The later paths as a case of `asked` is asked them (its `as_of`, its today)."""
+        paths: dict[str, Any] = {}
+        if runner.translate is not None:
+            paths["ontop"] = ontop_engine(
+                runner, project_id, settings.ontop_function_name, today=asked
+            )
+        [paths["direct"]] = [
+            p.run for p in runner.later(project_id, EVERYTHING, today=asked) if p.engine == "direct"
+        ]
+        return paths
+
+    report = evaluate(runner, project_id, cases, today=day, later_at=later_at)
     # Named by the version too: an operator evaluates the active one and a candidate.
     key = (
         f"projects/{project_id}/evaluations/"
@@ -242,11 +247,11 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     return {
         "key": key,
         "matched": report.matched,
-        "ontop_matched": report.ontop_matched if ontop else None,
+        "ontop_matched": report.ontop_matched if runner.translate is not None else None,
         "direct_matched": report.direct_matched,
         "cascade_matched": report.cascade_matched,
         "matched_v2": report.matched_v2,
-        "ontop_matched_v2": report.ontop_matched_v2 if ontop else None,
+        "ontop_matched_v2": report.ontop_matched_v2 if runner.translate is not None else None,
         "direct_matched_v2": report.direct_matched_v2,
         "cascade_matched_v2": report.cascade_matched_v2,
         "cascade_v2": report.cascade_v2,
