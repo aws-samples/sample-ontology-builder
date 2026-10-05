@@ -79,5 +79,54 @@ def test_a_proposal_is_of_the_latest_run_and_another_source_s_table_keeps_its_ow
     stale = before.tables[0].model_copy(update={"scan_floor_proposal": theirs})
     before = before.model_copy(update={"tables": [stale, *before.tables[1:]]})
     after = propose_floors(before, [], "run-2", "s")
-    assert after.tables[0].scan_floor_proposal is None  # re-derived: no sample this run
+    assert after.tables[0].scan_floor_proposal is None  # no sample, none held before it
     assert next(t for t in after.tables if t.id == "dw.elsewhere").scan_floor_proposal == theirs
+
+
+def test_a_floor_is_never_above_the_least_ratio_it_was_read_from():
+    # 2/3 rounds to 0.666667, above the ratio; floored, 0.666666.
+    reads = [("movement", read("dw.sales", f"m{i}", 2000, estimated=3000)) for i in range(3)]
+    reads += [("dynamics", read("dw.sales", f"d{i}", 3000, estimated=3000)) for i in range(2)]
+    p = propose_floors(known(), reads, "run-1", "s").tables[0].scan_floor_proposal
+    assert p is not None and p.floor == p.low == 0.666666 and p.floor <= 2 / 3
+    assert p.high == 1.0
+
+
+def test_samples_pool_over_the_versions_until_the_rule_is_met_and_a_re_layout_drops_them():
+    """One analysis reads a table once a kind: three runs' distinct texts, carried from the
+    version before at each publish, reach five of two kinds; the least ratio of them all is
+    the floor. A table laid out again (another stripe size) starts its samples anew."""
+    laid = known().model_copy(
+        update={
+            "tables": [t.model_copy(update={"file_layout": "orc:2^23"}) for t in known().tables]
+        }
+    )
+    first = propose_floors(
+        laid,
+        [("movement", read("dw.sales", "m1", 600)), ("row_identity", read("dw.sales", "r1", 900))],
+        "run-1",
+        "s",
+    )
+    p = first.tables[0].scan_floor_proposal
+    assert p is not None and (p.floor, p.samples) == (None, 2)
+    second = propose_floors(
+        laid,
+        [("movement", read("dw.sales", "m2", 500)), ("dynamics", read("dw.sales", "d2", 700))],
+        "run-2",
+        "s",
+        previous=first,
+    )
+    assert second.tables[0].scan_floor_proposal.samples == 4
+    third = propose_floors(
+        laid, [("movement", read("dw.sales", "m3", 450))], "run-3", "s", previous=second
+    )
+    p = third.tables[0].scan_floor_proposal
+    assert p is not None and (p.floor, p.samples, p.low) == (0.45, 5, 0.45)
+    assert {s.seen for s in third.tables[0].scan_floor_samples} == {"run-1", "run-2", "run-3"}
+    # Laid out again: the pool held under the old layout says nothing of the new one.
+    relaid = laid.model_copy(
+        update={"tables": [t.model_copy(update={"file_layout": "orc:2^27"}) for t in laid.tables]}
+    )
+    after = propose_floors(relaid, [("movement", read("dw.sales", "m4", 800))], "run-4", "s", third)
+    p = after.tables[0].scan_floor_proposal
+    assert p is not None and (p.floor, p.samples, p.low) == (None, 1, 0.8)

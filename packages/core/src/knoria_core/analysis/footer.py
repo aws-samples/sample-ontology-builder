@@ -121,8 +121,9 @@ class _Reader:
             self.skip(kind)
 
 
-def column_bytes(footer: bytes) -> dict[str, int]:
-    """Each top-level column's compressed bytes over the file's row groups."""
+def column_bytes(footer: bytes, groups: list[int] | None = None) -> dict[str, int]:
+    """Each top-level column's compressed bytes over the file's row groups; each row
+    group's compressed bytes (its chunks') appended to `groups`, the file's layout."""
     r = _Reader(footer)
     found: dict[str, int] = {}
     for field, kind in r.fields():
@@ -131,7 +132,10 @@ def column_bytes(footer: bytes) -> dict[str, int]:
             for _ in range(size):
                 if inner != _STRUCT:
                     raise NotParquet("row group is no struct")
+                before = sum(found.values())
                 _row_group(r, found)
+                if groups is not None:
+                    groups.append(sum(found.values()) - before)
         else:
             r.skip(kind)
     return found
