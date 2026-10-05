@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot
 from model_budget import Budgeted, BudgetSpent
+from snapshot_file import load_snapshot_file
 from sqlglot import exp
 
 if TYPE_CHECKING:
@@ -1488,6 +1489,8 @@ def main() -> int:
         " question, and a larger call budget",
     )
     parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
+    parser.add_argument("--expect-project", help="refuse a --snapshot of another project")
+    parser.add_argument("--expect-version", type=int, help="refuse a --snapshot of another version")
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
     parser.add_argument(
         "--reviews",
@@ -1555,6 +1558,11 @@ def main() -> int:
     started = time.monotonic()
     head = git("rev-parse", "HEAD")
     base = git("merge-base", args.base, "HEAD")
+    if args.snapshot:
+        # Said and checked once, here: the sides' workers read it on a core of their own.
+        load_snapshot_file(
+            args.snapshot, expect_project=args.expect_project, expect_version=args.expect_version
+        )
     common = worker_inputs(args)
     report: dict[str, Any] = {
         "head": head,

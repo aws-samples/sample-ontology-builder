@@ -11,7 +11,13 @@ ones evaluation reports kept (their `cases[].spec`), read over the knowledge sna
 were asked of, as the answer path reads them (settle, then the sense of time).
 
     uv run python scripts/flip_evidence.py --shape single --today 2026-10-01 \\
-        --project SNAPSHOT.json 'REPORTS-GLOB' [--project SNAPSHOT.json 'GLOB' ...]
+        --project SNAPSHOT.json 'REPORTS-GLOB' [--project SNAPSHOT.json 'GLOB' ...] \\
+        [--expect-project ID --expect-version N, once per --project, in its order]
+
+Each snapshot is said by its own project, version and size (snapshot_file), and refused
+when it is not the one expected. A project whose specs its snapshot does not know (a
+metric, table or column unknown) past UNKNOWN_SHARE stops the run with the count: the
+snapshot is not the one the reports were asked of, and its table would be of the rest.
 
 A flip carries this table with the shadow gate (knoria_ops shadow-report --gate: 100 specs
 of the shape on the build to be switched, or every stored one replayed when fewer exist,
@@ -30,7 +36,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from knoria_core.knowledge.model import STORED, KnowledgeSnapshot
+from snapshot_file import load_snapshot_file
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query import refusals
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.notes import Note
 from knoria_core.query.plan import PlanCompiled, compile_plan
@@ -140,10 +149,20 @@ def specs(pattern: str) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
                 yield case, raw
 
 
+# The refusals that say the snapshot does not know what a spec names (derived from the
+# table, never listed), and how many of a project's specs may say one before the snapshot
+# is taken for the wrong one.
+UNKNOWN = frozenset(code for code in refusals.KO if code.endswith(".unknown"))
+UNKNOWN_SHARE = 0.2
+
+
 def tabulate(
     snapshot: KnowledgeSnapshot, pattern: str, shape: str, today: date, table: Table
 ) -> None:
+    read = 0
+    unknown: Counter[str] = Counter()
     for case, raw in specs(pattern):
+        read += 1
         reading = by_sense(snapshot, settle(snapshot, QuerySpec.model_validate(raw)))
         if reading.refused:
             continue
@@ -153,12 +172,22 @@ def tabulate(
             planned = compile_plan(
                 snapshot, reading.spec, today_is=today, question=question, sense_read=reading.read
             )
-        except Exception:  # either refuses it: the shape's switch does not answer it
+        except Exception as error:  # either refuses it: the shape's switch does not answer it
+            code = getattr(error, "code", "")
+            if code in UNKNOWN:
+                unknown[code] += 1
             continue
         if shapes_of(planned) != {shape}:
             continue
         table.specs += 1
         compare(first.notes, planned, table)
+    if read and sum(unknown.values()) > UNKNOWN_SHARE * read:
+        said = ", ".join(f"{code} {n}" for code, n in sorted(unknown.items()))
+        raise SystemExit(
+            f"{sum(unknown.values())} of {read} specs of {pattern} name what "
+            f"{snapshot.project_id} v{snapshot.version} does not know ({said}): "
+            "is it the snapshot the reports were asked of?"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,11 +195,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shape", required=True)
     parser.add_argument("--today", type=date.fromisoformat, required=True)
     parser.add_argument("--project", nargs=2, action="append", metavar=("SNAPSHOT", "REPORTS"))
+    parser.add_argument("--expect-project", action="append", default=[], metavar="ID")
+    parser.add_argument("--expect-version", action="append", default=[], type=int, metavar="N")
     args = parser.parse_args(argv)
+    projects = args.project or []
+    for given in (args.expect_project, args.expect_version):
+        if given and len(given) != len(projects):
+            parser.error("--expect-project and --expect-version: one per --project, or none")
     table = Table()
-    for snapshot_path, pattern in args.project or []:
-        snapshot = KnowledgeSnapshot.model_validate(
-            json.loads(Path(snapshot_path).read_text(encoding="utf-8")), context=STORED
+    for i, (snapshot_path, pattern) in enumerate(projects):
+        snapshot = load_snapshot_file(
+            snapshot_path,
+            expect_project=args.expect_project[i] if args.expect_project else None,
+            expect_version=args.expect_version[i] if args.expect_version else None,
         )
         tabulate(snapshot, pattern, args.shape, args.today, table)
     print("\n".join(table.lines(args.shape)))
