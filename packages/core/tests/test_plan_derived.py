@@ -719,7 +719,7 @@ def test_a_calendar_crossed_with_its_own_column_is_a_plan_bug(monkeypatch):
     from knoria_core.query.plan import derived as derived_rules
     from knoria_core.query.plan.errors import PlanBug
 
-    monkeypatch.setattr(derived_rules, "own_time_grouped", lambda keys, axis: None)
+    monkeypatch.setattr(derived_rules, "own_time_key", lambda rows, axis: None)
     raw = Dimension(table="x.events", column="day", label="날")
     with pytest.raises(PlanBug) as bug:
         compiled(spec([ROWS], [raw, month()], period=None))
