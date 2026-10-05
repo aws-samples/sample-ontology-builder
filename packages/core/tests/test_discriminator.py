@@ -26,9 +26,9 @@ from knoria_core.knowledge.model import (
     TermRef,
 )
 from knoria_core.query.alike_tables import family_choice, family_gate
-from knoria_core.query.evaluate import wilson
 from knoria_core.query.firewall import guard_sql, source_columns
 from knoria_core.query.spec import Condition, Measure, QuerySpec
+from knoria_core.stats import wilson
 
 GAMES = ("alpha", "bravo", "charlie")
 

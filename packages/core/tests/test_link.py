@@ -182,6 +182,54 @@ def test_numbers_two_groups_hold_alike_take_no_group_and_one_group_alone_s_take_
     assert [r.parent_conditions[0].value for r in rels] == ["G1"] and said == []
 
 
+def _hierarchy(subs: list[str]):
+    """A dictionary of two levels, a type over its sub-groups: type A's sub X lists the
+    column's numbers (rows 0..2), sub Y two more; type B shares one code with A (no
+    plain key) and none of the column's."""
+    rows = [
+        ["A", subs[0], "10001", "a1"],
+        ["A", subs[0], "10002", "a2"],
+        ["A", subs[0], "99999", "a9"],
+        ["A", subs[1], "10003", "a3"],
+        ["A", subs[1], "10004", "a4"],
+        ["B", subs[2], "10003", "b3"],
+        ["B", subs[2], "20001", "b1"],
+    ]
+    codes = Counter(r[2] for r in rows)
+    dictionary = table(
+        "codes",
+        [
+            column("type_id", ["A", "B"], counts=[5, 2]),
+            column("sub", subs, counts=[3, 2, 2]),
+            column("code", sorted(codes), counts=[codes[c] for c in sorted(codes)]),
+            column("label", [r[3] for r in rows]),
+        ],
+        rows=len(rows),
+    )
+    held = ["10001", "10002", "99999"]
+    fact = table("user", [column("market_cd", held, counts=[5] * 3)], rows=50, partitioned=True)
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["type_id", "sub", "code", "label"], rows, 0)
+        return QueryResult([], [["0"] * 10], 0)
+
+    found = discover([dictionary, fact], {}, query)
+    rels = [r for r in found.relationships if r.parent_conditions]
+    return [(c.column, c.value) for r in rels for c in r.parent_conditions], found.ambiguous_domains
+
+
+def test_a_level_over_or_under_the_picked_group_reading_the_same_rows_is_no_rival():
+    """Type A and its sub X read the very same rows (labels) for the column's numbers:
+    the one picked by rank is taken, the other no rival. Picked the smaller (X, both
+    named alike), A over it reads the same rows; picked A (its id preferred over X's
+    display name), X under it reads them too."""
+    picked, said = _hierarchy(["X1", "Y1", "Z1"])
+    assert picked == [("sub", "X1")] and said == []
+    picked, said = _hierarchy(["하위가", "하위나", "하위다"])
+    assert picked == [("type_id", "A")] and said == []
+
+
 def test_a_composite_that_measured_no_join_does_not_keep_a_code_from_its_group():
     """A code column that also formed a composite candidate with another column (which
     measurement then finds no join) is looked for again among the groups the dictionary
