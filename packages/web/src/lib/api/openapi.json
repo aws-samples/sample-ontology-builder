@@ -11417,9 +11417,13 @@
    },
    "ScopeRead": {
     "properties": {
-     "member": {
-      "type": "string",
-      "title": "Member"
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Members",
+      "default": []
      },
      "coded": {
       "type": "string",
@@ -11453,12 +11457,11 @@
     },
     "type": "object",
     "required": [
-     "member",
      "coded",
      "outcome"
     ],
     "title": "ScopeRead",
-    "description": "One containment query of an analysis: the member, the table across its family, what\nit scanned, and how it ended (`measured`, or why the family stays unmeasured)."
+    "description": "One containment query of an analysis: the family's members, the table across it,\nwhat it scanned, and how it ended (`measured`, or why the family stays unmeasured)."
    },
    "ScopeValue": {
     "properties": {

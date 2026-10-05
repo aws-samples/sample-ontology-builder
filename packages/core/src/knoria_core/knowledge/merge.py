@@ -264,9 +264,12 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
 def _carried_dynamics(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
     """What the version before measured of its values' dynamics, for a column this analysis
     did not measure (semantics.measure_semantics, before the merge, reads within a budget):
-    the values it still holds."""
+    the values it still holds. Of the same code dictionary, every one measured: they were
+    its codes (dynamics.dynamics_columns), whatever the profile's sample saw this time."""
     if column.value_dynamics or not old.value_dynamics:
         return {}
+    if column.code_domain and column.code_domain == old.code_domain:
+        return {"value_dynamics": dict(old.value_dynamics)}
     held = set(column.values)
     return {"value_dynamics": {v: d for v, d in old.value_dynamics.items() if v in held}}
 

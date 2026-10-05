@@ -359,6 +359,7 @@ class Pipeline:
                     "shared_axes": [a.model_dump() for a in result.shared_axes],
                     "widespread_values": result.widespread_values,
                     "errors": result.errors,
+                    "ambiguous_domains": result.ambiguous_domains,
                     "dictionary_rows": result.dictionary_rows,
                     "scanned": result.scanned,
                 },
