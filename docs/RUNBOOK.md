@@ -85,9 +85,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
    - `docker build --platform linux/arm64 packages/ocr`를 실행한다. 이 빌드가 엔진을 불러오는 것까지가 확인이다.
 5. **Lambda 번들:** `uv.lock`이 곧 고정값이다. `uv lock --upgrade-package <p>`로 올리면 해시도 함께 바뀐다.
 6. **CI:**
-   - 액션은 커밋으로 고정한다. `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`로 태그가 가리키는 커밋을 얻어 `.github/workflows/ci.yml`의 `uses: …@<sha> # <tag>`에 넣는다.
    - GitLab 이미지는 digest로 고정한다. `docker buildx imagetools inspect jdxcode/mise:<v>`의 `Digest:`를 `.gitlab-ci.yml`에 넣는다.
-   - 워크플로의 mise `version:`도 같은 `<v>`로 바꾼다.
    - 그 뒤 GitLab 작업의 이미지 안에서 새 clone으로 `mise run ci`를 리허설한다(자격 증명 없이).
 7. **권장(사용자 결정):**
    - 원격 저장소가 생기면 Renovate나 Dependabot으로 위 1–5를 PR로 받는다.
@@ -95,11 +93,13 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## CI: 원격을 만드는 날
 
-- **무엇을 돌리나:** `.github/workflows/ci.yml`과 `.gitlab-ci.yml`은 `mise run ci-setup`, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
+- **어디서 돌리나(2026-10-05부터):** 회사 GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`만 돈다. GitHub는 push만 받는 거울이고 CI가 없다(Actions 분이 바닥나 사용자가 정했다). `origin`은 GitLab에서 받고, GitLab과 GitHub 두 곳에 push한다.
+- **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise run ci-setup`, push된 커밋의 훅 점검, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
+- **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다.
 - **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
   - 배포, model-smoke, 배포된 릴리스를 상대로 한 rollback-check는 AWS가 필요하다. 이 셋은 OIDC(이 저장소를 신뢰하는 역할)를 만든 뒤에 붙인다.
-- **롤백 읽기 ref:** 저장소(GitHub) 또는 프로젝트(GitLab) 변수 `KNORIA_ROLLBACK_REF`에 릴리스 태그를 둔다(예: `release-4`).
-  - 태그는 push해야 CI의 clone에 있다. 두 파이프라인은 전체 이력을 받는다(GitHub `fetch-depth: 0`, GitLab `GIT_DEPTH: 0`).
+- **롤백 읽기 ref:** GitLab 프로젝트 변수 `KNORIA_ROLLBACK_REF`에 릴리스 태그를 둔다(예: `release-4`).
+  - 태그는 push해야 CI의 clone에 있다. 파이프라인은 전체 이력을 받는다(`GIT_DEPTH: 0`).
   - 변수가 없으면 이 단계는 건너뛰고 그렇다고 말한다.
   - 릴리스를 배포할 때마다 태그를 새로 달고 변수를 옮긴다.
 - **건너뛴 테스트:** 모든 실행이 건너뛴 수를 이유별로 적는다.
@@ -136,7 +136,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## 병합과 CI (2026-10-02부터)
 
-GitHub CI(`.github/workflows/ci.yml`의 `mise run ci`)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
+GitLab CI(`.gitlab-ci.yml`의 `mise run ci`; 2026-10-05 전에는 GitHub CI)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
 
 - **병합**(`scripts/merge_one.sh`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 mypy, `mise run lint`, rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
 - **main의 CI가 빨갛다면** 새 병합을 받지 않는다. 그 병합의 작성자가 앞으로 고치거나, 그 병합 하나를 되돌린다. 빨간 상태로 조용히 넘어가지 않는다.

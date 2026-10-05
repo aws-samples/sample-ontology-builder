@@ -1,6 +1,7 @@
 #!/bin/bash
-# Merge one reviewed branch into main and push it: CI on GitHub runs the full suite on the
-# pushed commit and is the gate of record (BRIEF §8.3); here only what is fast and local runs:
+# Merge one reviewed branch into main and push it: CI on the company GitLab (origin) runs the
+# full suite on the pushed commit and is the gate of record (BRIEF §8.3; GitHub is a push mirror
+# with no CI since 2026-10-05); here only what is fast and local runs:
 # lint (ruff, mypy, the plan types, the web's), rollback-check against the deployed release, and
 # the commit hooks (the staged change's ruff and tests). Kept in the repository so a reboot
 # that wipes /tmp does not take it.
@@ -23,9 +24,8 @@ if [ -n "$accepted" ] && [ "${sha#"$accepted"}" = "$sha" ]; then
 fi
 
 # A red main is fixed forward before anything else lands on it.
-ci=$(gh run list --branch main --workflow ci --status completed --limit 1 \
-  --json conclusion,headSha --jq '.[0].conclusion + " " + .[0].headSha')
-[ "${ci%% *}" = success ] || fail "main's last completed CI run is ${ci}: fix it forward first"
+ci=$(uv run python scripts/ci_status.py last) || fail "no finished pipeline on main ($ci)"
+[ "${ci%% *}" = success ] || fail "main's last finished pipeline is ${ci}: fix it forward first"
 
 # The branch's commits pass the hooks, whatever made them: refused before the merge.
 uv run python scripts/precommit.py --range "HEAD..$sha" || fail "a commit of $ref fails the hooks"
