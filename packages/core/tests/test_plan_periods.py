@@ -90,10 +90,13 @@ def test_a_relative_period_of_no_kind_the_table_has_is_a_bug_naming_it():
 @pytest.mark.parametrize(
     "relative, fields, needs, extra",
     [
-        ("last_n_days", {}, "n", "day, month"),
-        ("named", {}, "month", "n"),
-        ("named", {"day": 3}, "month", "n"),
-        ("today", {"n": 3}, "없음", "day, month, n"),
+        ("last_n_days", {}, "n", "day, month, to_day, to_month"),
+        ("named", {}, "month", "n, to_day, to_month"),
+        ("named", {"day": 3}, "month", "n, to_day, to_month"),
+        ("today", {"n": 3}, "없음", "day, month, n, to_day, to_month"),
+        # A range needs both its ends, and takes no count.
+        ("named_range", {"month": 7, "day": 1}, "month, day, to_month, to_day", "n"),
+        ("named", {"month": 7, "to_month": 7, "to_day": 15}, "month", "n, to_day, to_month"),
     ],
 )
 def test_a_relative_period_missing_or_holding_the_wrong_fields_is_refused(
@@ -180,8 +183,10 @@ def test_a_quote_states_a_year_or_does_not(quote, stated):
 
 
 def test_a_stated_period_is_the_question_s_own_words_naming_a_year():
-    check_quote(None, "7월 매출")  # no quote: the model is not asked for one yet
+    check_quote(None, "7월 매출")  # no quote: a spec stored before quotes were asked
     check_quote("2026년 7월", "2026년 7월 매출")
+    # Its spacing aside (2026-10-05: the model wrote the range without the spaces asked).
+    check_quote("2026-06-10~2026-06-21", "2026-06-10 ~ 2026-06-21 기간 매출")
     with pytest.raises(ResolveError) as not_asked:
         check_quote("2026년 7월", "지난달 매출")
     assert not_asked.value.code == "period.quote_not_asked"
@@ -197,7 +202,8 @@ def test_the_model_names_a_relative_period_s_kind_apart_and_its_period_is_stated
     # the days (relative_days); `period` is stated days only, as before.
     schema = QuerySpec.model_json_schema()
     assert schema["properties"]["period_relative"]["anyOf"][0]["$ref"].endswith("RelativePeriod")
-    assert "quote" not in schema["$defs"]["Period"]["properties"]
+    # Stated days carry the question's words naming their year (2026-10-05).
+    assert "quote" in schema["$defs"]["Period"]["properties"]
     answer = {
         "answerable": True,
         "measures": [{"metric": "m", "label": "매출"}],
@@ -212,3 +218,36 @@ def test_the_model_names_a_relative_period_s_kind_apart_and_its_period_is_stated
     assert stated.period == Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     assert stated.period.quote is None
     assert QuerySpec(answerable=True, measures=[Measure(metric="m", label="매출")]).period is None
+
+
+@pytest.mark.parametrize(
+    "first, last, clock, found",
+    [
+        # Begun and ended before today: this year's.
+        ((7, 1), (7, 15), date(2026, 9, 27), (date(2026, 7, 1), date(2026, 7, 15))),
+        # Begun, not ended: to today, as named(month) runs to today.
+        ((7, 1), (7, 15), date(2026, 7, 10), (date(2026, 7, 1), date(2026, 7, 10))),
+        # Not begun yet this year: last year's.
+        ((10, 1), (10, 15), date(2026, 9, 27), (date(2025, 10, 1), date(2025, 10, 15))),
+        # Across the new year: from the year before its last day.
+        ((12, 20), (1, 5), date(2026, 9, 27), (date(2025, 12, 20), date(2026, 1, 5))),
+        ((12, 20), (1, 5), date(2026, 12, 25), (date(2026, 12, 20), date(2026, 12, 25))),
+        # 29 February: the latest leap year's.
+        ((2, 29), (3, 2), date(2026, 9, 27), (date(2024, 2, 29), date(2024, 3, 2))),
+        # One day said as a range is that day.
+        ((7, 3), (7, 3), date(2026, 9, 27), (date(2026, 7, 3), date(2026, 7, 3))),
+    ],
+)
+def test_a_range_of_days_without_its_year_is_the_latest_begun_by_today(first, last, clock, found):
+    period = RelativePeriod(
+        relative="named_range", month=first[0], day=first[1], to_month=last[0], to_day=last[1]
+    )
+    assert relative_days(period, clock) == found
+
+
+def test_a_range_naming_a_day_no_year_has_is_refused():
+    period = RelativePeriod(relative="named_range", month=2, day=30, to_month=3, to_day=2)
+    with pytest.raises(ResolveError) as refused:
+        relative_days(period, T)
+    assert refused.value.code == "period.no_such_range"
+    assert refused.value.params == {"start": "2/30", "end": "3/2"}

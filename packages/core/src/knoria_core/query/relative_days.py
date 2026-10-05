@@ -7,8 +7,11 @@ data clock: the newest day the knowledge holds of the measure's table, else toda
 spec the compilers read, and the one stored, says its days; the answer says them with
 the words asked ("지난주(07-20~07-26) 기준입니다").
 
-A question that says a relative period and a spec that writes its days instead is read
-once more, asked to name the kind (`stated_for_relative`).
+Stated days are the question's own words naming a year (Period.quote, checked as the plan
+checks it: plan.periods.check_quote). A spec writing days the question does not state so
+(a relative phrase, a month or a day without its year, or no quote at all) is read once
+more, asked to name the kind (`days_not_stated`); read so twice, the QuerySpec path does
+not answer it (period.unstated): its days would be the model's.
 """
 
 import re
@@ -17,7 +20,8 @@ from datetime import date
 from knoria_core.knowledge.days import newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.notes import Note, note
-from knoria_core.query.plan.periods import relative_days
+from knoria_core.query.plan.errors import ResolveError
+from knoria_core.query.plan.periods import check_quote, relative_days
 from knoria_core.query.spec import Period, QuerySpec, RelativePeriod
 
 # Words that say a period relative to now, in the languages questions are asked in.
@@ -44,6 +48,23 @@ def stated_for_relative(question: str, spec: QuerySpec) -> bool:
     )
 
 
+def days_not_stated(question: str, spec: QuerySpec) -> bool:
+    """The spec writes days the question does not state: for a relative phrase, or with no
+    quote of the question's words naming their year (2026-10-05: "7월" written as
+    07-01..07-29, the data's days, not the question's)."""
+    if stated_for_relative(question, spec):
+        return True
+    if not spec.answerable or spec.period is None or spec.period_relative is not None:
+        return False
+    if spec.period.quote is None:
+        return True
+    try:
+        check_quote(spec.period.quote, question)
+    except ResolveError:
+        return True
+    return False
+
+
 def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
     """The day a relative period is said from: the newest the knowledge holds of the first
     measure's table (its metric's), else today."""
@@ -64,6 +85,14 @@ def _asked(r: RelativePeriod) -> Note:
         if r.day is None:
             return note("relative.named_month", month=r.month or 0)
         return note("relative.named_day", month=r.month or 0, day=r.day)
+    if r.relative == "named_range":
+        return note(
+            "relative.named_range",
+            month=r.month or 0,
+            day=r.day or 0,
+            to_month=r.to_month or 0,
+            to_day=r.to_day or 0,
+        )
     return note(f"relative.{r.relative}")
 
 

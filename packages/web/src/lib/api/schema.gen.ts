@@ -3926,6 +3926,11 @@ export interface components {
             end: string;
             /** @description 기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다 */
             column?: components["schemas"]["ColumnRef"] | null;
+            /**
+             * Quote
+             * @description 이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative
+             */
+            quote?: string | null;
         };
         /** PreviewResponse */
         PreviewResponse: {
@@ -4420,14 +4425,15 @@ export interface components {
          * RelativePeriod
          * @description A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
          *     on the calendar by the plan compiler (plan/periods.py), never written by the model.
-         *     `named` is a month, or a day of it, said without its year.
+         *     `named` is a month, or a day of it, said without its year; `named_range` a range of
+         *     days said without its year ("7월 1일~15일").
          */
         RelativePeriod: {
             /**
              * Relative
              * @enum {string}
              */
-            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named";
+            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named" | "named_range";
             /**
              * N
              * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수
@@ -4435,14 +4441,24 @@ export interface components {
             n?: number | null;
             /**
              * Month
-             * @description named일 때 그 달
+             * @description named일 때 그 달, named_range일 때 첫날의 달
              */
             month?: number | null;
             /**
              * Day
-             * @description named일 때 그 날. 없으면 그 달 전체
+             * @description named일 때 그 날(없으면 그 달 전체), named_range일 때 첫날
              */
             day?: number | null;
+            /**
+             * To Month
+             * @description named_range일 때 마지막 날의 달
+             */
+            to_month?: number | null;
+            /**
+             * To Day
+             * @description named_range일 때 마지막 날
+             */
+            to_day?: number | null;
             column?: components["schemas"]["ColumnRef"] | null;
         };
         /** RememberInput */

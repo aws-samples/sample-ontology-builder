@@ -3,8 +3,9 @@
 A relative period is found on the calendar, today in LOCAL_ZONE, whatever day the data
 reaches (one clock for every project, the user's decision of 2026-09-27). A week starts
 on Monday; the last n days are the n whole days before today.
-A stated period's `quote` must be the question's own words and state a year: a month or
-a day said without one is a `named` relative period, whose year the calendar decides.
+A stated period's `quote` must be the question's own words and state a year: a month, a
+day or a range of days said without one is a `named` or `named_range` relative period,
+whose year the calendar decides.
 """
 
 import re
@@ -40,21 +41,33 @@ def _previous_month(day: date) -> date:
     return (day.replace(day=1) - timedelta(days=1)).replace(day=1)
 
 
-# The one field a kind needs, and the fields it takes (no kind takes all three).
-_NEEDS = {"last_n_days": "n", "last_n_months": "n", "named": "month"}
-_TAKES = {"last_n_days": {"n"}, "last_n_months": {"n"}, "named": {"month", "day"}}
+# The fields a kind needs, and the fields it takes (no kind takes them all).
+_FIELDS = ("n", "month", "day", "to_month", "to_day")
+_RANGE = ("month", "day", "to_month", "to_day")
+_NEEDS = {
+    "last_n_days": ("n",),
+    "last_n_months": ("n",),
+    "named": ("month",),
+    "named_range": _RANGE,
+}
+_TAKES = {
+    "last_n_days": {"n"},
+    "last_n_months": {"n"},
+    "named": {"month", "day"},
+    "named_range": set(_RANGE),
+}
 
 
 def _fields_as_asked(period: RelativePeriod) -> None:
-    needs = _NEEDS.get(period.relative)
+    needs = _NEEDS.get(period.relative, ())
     takes = _TAKES.get(period.relative, set())
-    given = {f for f in ("n", "month", "day") if getattr(period, f) is not None}
-    if (needs is not None and getattr(period, needs) is None) or given - takes:
+    given = {f for f in _FIELDS if getattr(period, f) is not None}
+    if any(getattr(period, f) is None for f in needs) or given - takes:
         raise ResolveError(
             "period.relative_fields",
             relative=period.relative,
-            needs=needs or "없음",
-            extra=", ".join(sorted({"n", "month", "day"} - takes)),
+            needs=", ".join(needs) or "없음",
+            extra=", ".join(sorted(set(_FIELDS) - takes)) or "없음",
         )
 
 
@@ -100,6 +113,9 @@ def relative_days(period: RelativePeriod, clock: date) -> tuple[date, date]:
                 start = _month_start(year, period.month)
                 return start, min(month_end(start), t)
             return (named_day := _named_day(period.month, period.day, t)), named_day
+        case "named_range":
+            assert period.month and period.day and period.to_month and period.to_day
+            return _named_range((period.month, period.day), (period.to_month, period.to_day), t)
     raise AssertionError(period.relative)
 
 
@@ -113,6 +129,23 @@ def _named_day(month: int, day: int, clock: date) -> date:
         if found <= clock:
             return found
     raise ResolveError("period.no_such_day", month=month, day=day)
+
+
+def _named_range(first: tuple[int, int], last: tuple[int, int], clock: date) -> tuple[date, date]:
+    """The latest (month, day)..(month, day) begun on or before today, as named(month) is:
+    its end today while it runs. A last day before the first in the year ends in the next
+    year (12월 20일~1월 5일)."""
+    for year in range(clock.year, clock.year - _YEARS_BACK, -1):
+        try:
+            start = date(year, *first)
+            end = date(year + (last < first), *last)
+        except ValueError:
+            continue
+        if start <= clock:
+            return start, min(end, clock)
+    raise ResolveError(
+        "period.no_such_range", start=f"{first[0]}/{first[1]}", end=f"{last[0]}/{last[1]}"
+    )
 
 
 # A year in a date as people write it: 2026년, 2026-07, 2026.7, 2026/07, '26, 26년, and the
@@ -129,12 +162,17 @@ def states_year(quote: str) -> bool:
     return bool(_YEAR.search(quote))
 
 
+def _unspaced(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
 def check_quote(quote: str | None, question: str | None) -> None:
-    """A stated period is the question's own words (a substring of it) naming a year.
-    Without a quote (the model is not asked for one yet) nothing is checked."""
+    """A stated period is the question's own words (a substring of it, its spacing aside:
+    "2026-06-10~2026-06-21" quotes "2026-06-10 ~ 2026-06-21") naming a year. Without a
+    quote (a spec stored before quotes were asked) nothing is checked here."""
     if quote is None:
         return
-    if question is not None and quote not in question:
+    if question is not None and _unspaced(quote) not in _unspaced(question):
         raise ResolveError("period.quote_not_asked", quote=quote)
     if not states_year(quote):
         raise ResolveError("period.quote_without_year", quote=quote)
