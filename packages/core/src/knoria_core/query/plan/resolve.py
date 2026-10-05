@@ -1016,6 +1016,10 @@ def resolve(
 ) -> BoundSpec:
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
+    if spec.parts:
+        # Parts are a question split, never a figure's (answer._split): both at once is two
+        # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.
+        raise ResolveError("spec.parts_answerable")
     _unplanned(spec)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)

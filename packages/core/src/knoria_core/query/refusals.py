@@ -246,6 +246,11 @@ PLAN = {
     ),
     "spec.over_dimension": OVER_COLUMN,
     "spec.over_measure": OVER_COLUMN,
+    # Independent questions (parts) read with a figure at once: two readings of one spec.
+    "spec.parts_answerable": (
+        "독립된 질문들(parts)은 answerable이 false일 때만 적습니다. 한 번에 답할 수 있으면 "
+        "parts를 비우세요."
+    ),
     "table.unknown": "없는 테이블 {table}입니다. 카탈로그의 테이블(database.table)만 씁니다.",
     "time.ambiguous": (
         "{table_label}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
@@ -372,6 +377,7 @@ SHARED = frozenset(
         "spec.contradiction",
         "spec.over_dimension",
         "spec.over_measure",
+        "spec.parts_answerable",
         "table.unknown",
         "time.ambiguous",
         "time.not_time",
