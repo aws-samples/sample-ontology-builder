@@ -75,6 +75,9 @@ class Table:
     specs: int = 0
     lost: Counter[str] = field(default_factory=Counter)
     same: Counter[tuple[str, str]] = field(default_factory=Counter)
+    # One meaning the plan says twice, in two codes, phase 1 in neither: counted once
+    # gained, the second here (a doubled note, not a same-meaning pair of the compilers).
+    twice: Counter[tuple[str, str]] = field(default_factory=Counter)
     gained: Counter[tuple[str, str]] = field(default_factory=Counter)
     # Phase 1's reader notes the plan says in its basis, and the plan's basis notes.
     to_basis: Counter[str] = field(default_factory=Counter)
@@ -90,6 +93,9 @@ class Table:
         out += [f"  {code}: {n}" for code, n in sorted(self.lost.items())]
         out.append(f"same meaning, another code: {sum(self.same.values())}")
         out += [f"  {a} -> {b}: {n}" for (a, b), n in sorted(self.same.items())]
+        if self.twice:
+            out.append(f"said twice by the plan, one meaning: {sum(self.twice.values())}")
+            out += [f"  {a} + {b}: {n}" for (a, b), n in sorted(self.twice.items())]
         out.append(
             "moved to the basis (phase 1 says, the plan in its read): "
             f"{sum(self.to_basis.values())}"
@@ -123,10 +129,10 @@ def compare(first: list[Note], planned: PlanCompiled, table: Table) -> None:
         else:
             table.lost[code] += n
     for one in ONE_MEANING:
-        # One fact the plan says twice, in two codes: once gained, the other the same.
+        # One fact the plan says twice, in two codes: once gained, the second doubled.
         said_twice = sorted(c for c in one if gained[c])
         for other in said_twice[1:]:
-            table.same[(said_twice[0], other)] += gained[other]
+            table.twice[(said_twice[0], other)] += gained[other]
             gained[other] = 0
     for code in +gained:
         check = TRUE_IN_SQL.get(code)
