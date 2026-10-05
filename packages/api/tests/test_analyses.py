@@ -253,7 +253,7 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
         source_queries.result = QueryResult([], [], 5)
         query_within(budget)("SELECT 2")
         source_queries.result = QueryResult([], [], 0)
-        read = ScopeRead(member="dw.a", coded="dw.c", scanned_bytes=5, outcome="measured")
+        read = ScopeRead(members=["dw.a"], coded="dw.c", scanned_bytes=5, outcome="measured")
         return snapshot, [read]
 
     monkeypatch.setattr(analysis, "measure_semantics", moved)
@@ -268,7 +268,13 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
     assert source_queries.limits[source_queries.sql.index("SELECT 2")] == left
     assert latest["scanned_by_stage"]["semantics"] == 5
     assert latest["scopes"] == [
-        {"member": "dw.a", "coded": "dw.c", "scanned_bytes": 5, "outcome": "measured", "reason": ""}
+        {
+            "members": ["dw.a"],
+            "coded": "dw.c",
+            "scanned_bytes": 5,
+            "outcome": "measured",
+            "reason": "",
+        }
     ]
 
 
@@ -383,7 +389,7 @@ def test_the_row_identities_are_read_before_the_scope_values_that_would_take_the
         order.append("scopes")
         caps["scopes"] = budget
         return snapshot, [
-            ScopeRead(member="dw.a", coded="dw.c", scanned_bytes=budget, outcome="measured")
+            ScopeRead(members=["dw.a"], coded="dw.c", scanned_bytes=budget, outcome="measured")
         ]
 
     monkeypatch.setattr(analysis, "measure_row_identities", identified)
