@@ -3686,16 +3686,6 @@
         "type": "null"
        }
       ]
-     },
-     "plan_crash": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/PlanCrash"
-       },
-       {
-        "type": "null"
-       }
-      ]
      }
     },
     "type": "object",

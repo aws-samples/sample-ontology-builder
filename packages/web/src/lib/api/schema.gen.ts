@@ -1282,7 +1282,6 @@ export interface components {
              */
             evidence: components["schemas"]["DocumentEvidence"][];
             read?: components["schemas"]["Read"] | null;
-            plan_crash?: components["schemas"]["PlanCrash"] | null;
         };
         /** ApplyInput */
         ApplyInput: {
