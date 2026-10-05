@@ -510,6 +510,11 @@ def main() -> None:
                 metavar=("ACTIVE_KEY", "CANDIDATE_KEY"),
                 help="the two evaluations' S3 keys, compared and kept with the promotion",
             )
+            decide.add_argument(
+                "--other-days",
+                action="store_true",
+                help="the compared runs were asked on different days (kept with the decision)",
+            )
     comparing = commands.add_parser("compare-versions")
     comparing.add_argument(
         "--other-days", action="store_true", help="compare runs asked on different days"
@@ -590,6 +595,7 @@ def main() -> None:
                 "evaluations": args.evaluation,
                 **({"force": True} if getattr(args, "force", False) else {}),
                 **({"compare": args.compare} if getattr(args, "compare", None) else {}),
+                **({"other_days": True} if getattr(args, "other_days", False) else {}),
             },
         )
         if "refused" in decided:

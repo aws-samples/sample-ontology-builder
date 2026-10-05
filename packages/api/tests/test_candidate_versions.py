@@ -555,6 +555,39 @@ def test_a_promotion_keeps_the_comparison_it_was_decided_on_with_its_condition(
     assert decision.comparison["candidate"]["queryspec"]["matched"] == 1
 
 
+def test_a_promotion_on_runs_of_different_days_is_refused_unless_said_and_said_kept(
+    app, client, project_id, as_user, connector, worker
+):
+    """As compare-versions: runs asked on different days ("어제" reads otherwise on each)
+    are not compared unless the operator says so (other_days), and the decision keeps
+    that it was said."""
+    from datetime import date
+
+    candidate(app, client, project_id, as_user, connector)
+    artifacts = app.state.artifacts
+    keys = {}
+    for version, day in ((1, date(2026, 10, 4)), (2, date(2026, 10, 5))):
+        keys[version] = f"projects/{project_id}/evaluations/d-v{version:04d}.json"
+        report = _report(project_id, version, [("a", version == 2, True)], ["queryspec"])
+        artifacts.put_json(
+            keys[version], report.model_copy(update={"today": day}).model_dump_json()
+        )
+    asked = {
+        "action": "promote_version",
+        "project_id": project_id,
+        "version": 2,
+        "reason": "v2",
+        "compare": [keys[1], keys[2]],
+    }
+    refused = worker(dict(asked))
+    assert "물은 날이 다릅니다" in refused["refused"]
+    assert find_version(app.state.knowledge, project_id, 2).decisions == []
+    promoted = worker({**asked, "other_days": True})
+    assert promoted["comparison"]["condition"]["other_days"] is True
+    [decision] = find_version(app.state.knowledge, project_id, 2).decisions
+    assert decision.comparison["condition"]["other_days"] is True
+
+
 def test_the_versions_list_reads_a_version_never_decided_on_and_one_decided():
     import sys
     from datetime import UTC, datetime
