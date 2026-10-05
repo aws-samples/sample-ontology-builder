@@ -240,6 +240,7 @@ export default {
       exclusion: '除外する行',
       no_value: '値なしの印',
       exclusion_scope: '除外の対象',
+      definition_pair: '同じ数値の二つの定義',
     },
     state: { accept: '採用 (塗り)', reject: '現状維持 (輪郭)' },
   },

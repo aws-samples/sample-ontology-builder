@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
-import i18n from './i18n';
+import i18n, { ready } from './i18n';
 import { AuthBoundary, clearKeptTokens } from './app/auth';
 import { loadConfig } from './lib/config';
 import { setStewardRuntime } from './lib/knowledgeChat';
@@ -14,8 +14,8 @@ markRefraction();
 clearKeptTokens();
 const root = createRoot(document.getElementById('root')!);
 
-loadConfig().then(
-  (config) => {
+Promise.all([loadConfig(), ready]).then(
+  ([config]) => {
     setStewardRuntime(config.auth === 'cognito' ? config.stewardRuntimeArn : undefined);
     root.render(
       <StrictMode>

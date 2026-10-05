@@ -71,6 +71,39 @@
    "id": "period_only_week",
    "question": "지난주 구매 고객 수",
    "gold_sql": "SELECT COUNT(DISTINCT t.customer_id) AS buyers FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26'"
+  },
+  {
+   "id": "relative_yesterday",
+   "question": "어제 매출 합계",
+   "periods": [
+    {
+     "said": "어제",
+     "start": "2026-07-28",
+     "end": "2026-07-28"
+    }
+   ]
+  },
+  {
+   "id": "relative_last_week",
+   "question": "지난주 주문 채널별 매출",
+   "periods": [
+    {
+     "said": "지난주",
+     "start": "2026-07-20",
+     "end": "2026-07-26"
+    }
+   ]
+  },
+  {
+   "id": "relative_last_7_days",
+   "question": "최근 7일 매출 합계",
+   "periods": [
+    {
+     "said": "최근 7일",
+     "start": "2026-07-22",
+     "end": "2026-07-28"
+    }
+   ]
   }
  ],
  "reviews": [

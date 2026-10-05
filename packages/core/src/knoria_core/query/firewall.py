@@ -611,6 +611,10 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                 r for r in snapshot.relation_types if r.domain in names and r.range in names
             ],
             "metrics": metrics,
+            # A pair one of whose metrics this person may not see is no pair to them.
+            "definition_pairs": [
+                p for p in snapshot.definition_pairs if set(p.metrics) <= {m.id for m in metrics}
+            ],
             "terms": terms,
             "edits": [],
         }

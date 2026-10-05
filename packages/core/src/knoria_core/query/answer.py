@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, PrivateAttr, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
@@ -23,11 +23,19 @@ from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
+from knoria_core.query.definition_notes import definition_notes
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, plain, texts
-from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
+from knoria_core.query.path import (
+    Fallthrough,
+    Path,
+    PathAnswer,
+    StatedPeriod,
+    parallel_types,
+    stated_periods,
+)
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan.shadow import (
     OFF,
@@ -107,6 +115,9 @@ class Answer(BaseModel):
     # What the answering path read (read.py); None: not recorded (an answer stored before
     # it was, or one that did not answer).
     read: Read | None = None
+    # The relative periods the QuerySpec path found the days of, for the paths after it
+    # (said to them as facts); not stored or shown.
+    _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -381,6 +392,7 @@ def _by_spec(
         except ResolveError as error:
             failed, why = (spec, str(error)), "relative_days"
             continue
+        result._periods = stated_periods(period_said)
         spec = settle(snapshot, spec)
         # Each metric among its namesakes as the question's sense of time says (events,
         # a day's state, a total to date); a sense no metric has is the answer itself,
@@ -878,7 +890,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     question did not pick, and that is not the family's default, is asked back instead,
     whichever path gave it, the path's answer kept as a fall-through; one read from the
     default says so. The QuerySpec path decided it before compiling (family_choice): for
-    its answers this is the backstop."""
+    its answers this is the backstop. A figure with another definition says which
+    (definition_notes), whichever path counted it."""
     given = _cascade(question, snapshot, **options)
     if given.status != "answered" or not given.sql:
         return given
@@ -915,9 +928,16 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "fallthrough": [*given.fallthrough, unpicked],
             }
         )
-    if said is not None and said not in given.notes:
-        return given.model_copy(update={"notes": [*given.notes, said]})
-    return given
+    # The figure's other definition, when it has one (query/definition_notes.py).
+    defined = definition_notes(
+        snapshot,
+        spec=given.spec,
+        sql=given.sql,
+        read=given.read,
+        by_spec=given.engine == "queryspec",
+    )
+    added = [n for n in [*([said] if said else []), *defined] if n not in given.notes]
+    return given.model_copy(update={"notes": [*given.notes, *added]}) if added else given
 
 
 def _cascade(
@@ -1022,7 +1042,7 @@ def _cascade(
         started = time.monotonic()
         refused = ""
         try:
-            got = path.run(question, snapshot)
+            got = path.run(question, snapshot, first._periods)
         except (ContextTooLarge, ModelBusy) as error:
             got, refused = PathAnswer(status="failed", message=str(error)), error.code
         except Exception as error:  # a later path failing is reported, not raised

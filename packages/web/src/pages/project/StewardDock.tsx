@@ -1,3 +1,4 @@
+import { touchesDialog } from '../../components/useAmbient';
 import {
   createContext,
   useCallback,
@@ -67,7 +68,11 @@ const topmost = (): HTMLElement =>
 function useHost(): HTMLElement {
   const [host, setHost] = useState<HTMLElement>(() => topmost());
   useEffect(() => {
-    const observer = new MutationObserver(() => setHost(topmost()));
+    // Only a dialog's own changes move the dock: every other insertion (a table drawn, a
+    // streamed token) used to query the page for open dialogs.
+    const observer = new MutationObserver((changes) => {
+      if (changes.some(touchesDialog)) setHost(topmost());
+    });
     observer.observe(document.body, {
       subtree: true,
       childList: true,

@@ -240,3 +240,68 @@ def test_a_role_refusing_the_read_leaves_the_table_unmeasured_coded_access_denie
 
     aws.client = client  # type: ignore[method-assign]
     assert measured(aws, table, why=True) == ({}, "column_bytes.AccessDenied")
+
+
+def orc_file(tmp_path: Path, rows: int, names: tuple[str, str]) -> bytes:
+    import pyarrow as pa
+    import pyarrow.orc as orc
+
+    path = tmp_path / f"f{rows}-{names[0]}.orc"
+    table = pa.table({names[0]: list(range(rows)), names[1]: [f"v{i % 7}" for i in range(rows)]})
+    orc.write_table(table, path, compression="zlib", stripe_size=64 * 1024)
+    return path.read_bytes()
+
+
+def orc_sizes(data: bytes) -> list[int]:
+    """Each field's bytes in file order, read whole (every stripe)."""
+    from knoria_core.analysis.orc_footer import (
+        POSTSCRIPT_MAX,
+        footer,
+        postscript,
+        streams,
+    )
+    from knoria_core.analysis.orc_footer import (
+        column_bytes as fields,
+    )
+
+    ps = postscript(data[-POSTSCRIPT_MAX:])
+    end = len(data) - ps.length - 1
+    file = footer(data[end - ps.footer_length : end], ps)
+    read = [streams(data[s.footer_at : s.footer_at + s.footer_length], ps) for s in file.stripes]
+    return list(fields(file, read).values())
+
+
+@pytest.mark.parametrize("names", [("ref", "label"), ("_col0", "_col1")])
+def test_an_orc_table_s_columns_are_its_fields_streams_by_name_else_by_position(
+    aws, tmp_path, names
+):
+    """An ORC file's fields are the table's columns by name, or by position where the file
+    does not name them so (Hive writes _col0, ...): Athena reads ORC by position."""
+    import boto3
+
+    from knoria_core.sources.catalog import Column
+
+    table = catalogued(f"orc{names[0]}", location=f"s3://{BUCKET}/orc{names[0]}/").model_copy(
+        update={
+            "storage_format": "orc",
+            "columns": [Column(name="Ref", type="bigint"), Column(name="label", type="string")],
+        }
+    )
+    data = orc_file(tmp_path, 20000, names)
+    boto3.client("s3").put_object(Bucket=BUCKET, Key=f"orc{names[0]}/0.orc", Body=data)
+    found = measured(aws, table)
+    assert near(found, shared(dict(zip(("ref", "label"), orc_sizes(data), strict=True)), len(data)))
+
+
+def test_an_orc_file_of_a_codec_not_read_leaves_the_table_unmeasured_coded(aws, tmp_path):
+    import boto3
+    import pyarrow as pa
+    import pyarrow.orc as orc
+
+    table = catalogued("lz4", location=f"s3://{BUCKET}/lz4/").model_copy(
+        update={"storage_format": "orc"}
+    )
+    path = tmp_path / "lz4.orc"
+    orc.write_table(pa.table({"amount": [1.5] * 100}), path, compression="lz4")
+    boto3.client("s3").put_object(Bucket=BUCKET, Key="lz4/0.orc", Body=path.read_bytes())
+    assert measured(aws, table, why=True) == ({}, "column_bytes.orc_codec_lz4")

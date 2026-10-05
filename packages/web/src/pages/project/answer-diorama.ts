@@ -69,6 +69,8 @@ export type AnswerModel = {
   place: (step: AnswerStep, i: number) => Place;
   flight: (from: AnswerStep, to: AnswerStep) => Flight;
   view: (step: AnswerStep) => { target: THREE.Vector3; size: number };
+  /** What a step shows, to be framed whole: its pieces, and its arcs or sieves. */
+  bounds: (step: AnswerStep) => THREE.Box3;
   /** Atoms that are columns a join pairs (lit in the join step). */
   keyed: boolean[];
 };
@@ -332,6 +334,39 @@ export function answerModel(
     };
   };
 
+  const bounds = (step: AnswerStep) => {
+    const box = new THREE.Box3();
+    const half = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      const p = place(step, i);
+      if (p.alpha < 0.03 || p.w < 0.5) continue;
+      half.set(p.w / 2, p.h / 2, p.d / 2);
+      box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z).sub(half));
+      box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z).add(half));
+    }
+    if (step === 'join') {
+      for (const { from, to } of joins) {
+        const a = place('join', from);
+        const b = place('join', to);
+        const reach = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        box.expandByPoint(
+          new THREE.Vector3(
+            (a.x + b.x) / 2,
+            Math.max(a.y, b.y) + 20 + reach * 0.35,
+            (a.z + b.z) / 2,
+          ),
+        );
+      }
+    }
+    if (step === 'filter') {
+      for (const sieve of sieves) {
+        box.expandByPoint(new THREE.Vector3(sieve.x, 0, -45));
+        box.expandByPoint(new THREE.Vector3(sieve.x, 64, 45));
+      }
+    }
+    return box;
+  };
+
   return {
     towers,
     joins,
@@ -343,6 +378,7 @@ export function answerModel(
     place,
     flight,
     view,
+    bounds,
     keyed: [...keyed, ...Array(ROWS + bars.length).fill(false)],
   };
 }

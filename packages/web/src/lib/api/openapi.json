@@ -3436,6 +3436,14 @@
       "title": "Row Identities",
       "default": []
      },
+     "definition_pairs": {
+      "items": {
+       "$ref": "#/components/schemas/PairRead"
+      },
+      "type": "array",
+      "title": "Definition Pairs",
+      "default": []
+     },
      "semantics_budget_bytes": {
       "anyOf": [
        {
@@ -4068,6 +4076,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -4082,6 +4096,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -4258,6 +4274,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -4272,6 +4294,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -4580,6 +4604,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -4594,6 +4624,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -6360,6 +6392,182 @@
     "title": "DatePoint",
     "description": "A date of each counted row: a column it joins to, or one picked among the rows of\nits subject in another table (the player's first purchase)."
    },
+   "DefinitionDay": {
+    "properties": {
+     "day": {
+      "type": "string",
+      "title": "Day"
+     },
+     "values": {
+      "prefixItems": [
+       {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Values"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "day",
+     "values"
+    ],
+    "title": "DefinitionDay",
+    "description": "One measured day of a definition pair: each metric's value that day, in the pair's\norder (None: no value that day)."
+   },
+   "DefinitionDecide": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "definition.decide",
+      "title": "Kind",
+      "default": "definition.decide"
+     },
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics",
+      "description": "the pair's two metric ids, as it holds them"
+     },
+     "metric": {
+      "type": "string",
+      "title": "Metric",
+      "description": "the one the project means"
+     }
+    },
+    "type": "object",
+    "required": [
+     "metrics",
+     "metric"
+    ],
+    "title": "DefinitionDecide",
+    "description": "Which of two definitions of one figure (DefinitionPair) is the project's: a\nperson's decision, the measured days beside it; never a rule (definitions.py)."
+   },
+   "DefinitionPair": {
+    "properties": {
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics"
+     },
+     "days": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionDay"
+      },
+      "type": "array",
+      "title": "Days",
+      "default": []
+     },
+     "agree": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agree"
+     },
+     "smaller": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Smaller"
+     },
+     "decided": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decided"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "metrics"
+    ],
+    "title": "DefinitionPair",
+    "description": "Two valid metrics that count one entity on different tables, with no filter: two\ndefinitions of one figure, or one figure written twice. Found from the structure only\n(knowledge/definitions.py), measured per day over the newest days; which is the\nproject's definition is a person's decision (definition.decide), never a rule.\n\n`agree`: equal on every measured day (None: not measured); `smaller`: the metric whose\nvalue is below the other's on some measured day and above it on none, if one is (a\nsmaller count, not a subset: containment is not measured)."
+   },
+   "DefinitionUndecide": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "definition.undecide",
+      "title": "Kind",
+      "default": "definition.undecide"
+     },
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics"
+     }
+    },
+    "type": "object",
+    "required": [
+     "metrics"
+    ],
+    "title": "DefinitionUndecide"
+   },
    "DeleteInput": {
     "properties": {
      "confirm": {
@@ -7711,6 +7919,12 @@
         },
         {
          "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
         }
        ],
        "discriminator": {
@@ -7725,6 +7939,8 @@
          "concept.remove": "#/components/schemas/ConceptRemove",
          "concept.unbind": "#/components/schemas/ConceptUnbind",
          "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "join.remove": "#/components/schemas/JoinRemove",
@@ -8209,6 +8425,14 @@
       },
       "type": "array",
       "title": "Metrics"
+     },
+     "definition_pairs": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionPair"
+      },
+      "type": "array",
+      "title": "Definition Pairs",
+      "default": []
      },
      "terms": {
       "items": {
@@ -9237,6 +9461,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -9623,6 +9857,67 @@
     ],
     "title": "PageAnalysis",
     "description": "What the page is about, read from its image and text together."
+   },
+   "PairRead": {
+    "properties": {
+     "metrics": {
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Metrics"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "pair.unmeasurable",
+       "pair.over_budget",
+       "pair.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "metrics",
+     "outcome"
+    ],
+    "title": "PairRead",
+    "description": "One pair's query of an analysis: the two metrics, what it scanned, how it ended."
    },
    "PartitionLag": {
     "properties": {
@@ -10340,6 +10635,49 @@
     "title": "ReadCounted",
     "description": "One side of a ratio as its SQL counts it (query/ratios.py), with the knowledge's\nlabels: the aggregate, the column, the tables its rows are read from, the rows it alone\nkeeps (as the SQL writes them), or the SQL itself when it is none of these."
    },
+   "ReadEstimate": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes"
+     },
+     "measured": {
+      "type": "boolean",
+      "title": "Measured"
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "bytes",
+     "measured",
+     "table"
+    ],
+    "title": "ReadEstimate",
+    "description": "What one measuring read of an analysis was estimated to scan, kept beside what it\nscanned: the samples a table's scan_floor is derived from, where the read is of one\ntable and its estimate is by the columns read (scanned / bytes, per distinct SQL)."
+   },
    "ReadFilter": {
     "properties": {
      "table": {
@@ -10971,6 +11309,16 @@
       ],
       "title": "Scanned Bytes"
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -11109,6 +11457,56 @@
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next)."
    },
+   "ScanFloorProposal": {
+    "properties": {
+     "floor": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Floor"
+     },
+     "samples": {
+      "type": "integer",
+      "title": "Samples"
+     },
+     "shapes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shapes"
+     },
+     "low": {
+      "type": "number",
+      "title": "Low"
+     },
+     "high": {
+      "type": "number",
+      "title": "High"
+     },
+     "run": {
+      "type": "string",
+      "title": "Run"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "floor",
+     "samples",
+     "shapes",
+     "low",
+     "high",
+     "run"
+    ],
+    "title": "ScanFloorProposal",
+    "description": "A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):\nthe least scanned / estimated ratio over its reads of it alone, each estimated by its\ncolumns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,\nis not set from it until the samples are read and ruled on."
+   },
    "ScopeInput": {
     "properties": {
      "tables": {
@@ -11142,9 +11540,13 @@
    },
    "ScopeRead": {
     "properties": {
-     "member": {
-      "type": "string",
-      "title": "Member"
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Members",
+      "default": []
      },
      "coded": {
       "type": "string",
@@ -11160,6 +11562,16 @@
        }
       ],
       "title": "Scanned Bytes"
+     },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "outcome": {
       "type": "string",
@@ -11178,12 +11590,11 @@
     },
     "type": "object",
     "required": [
-     "member",
      "coded",
      "outcome"
     ],
     "title": "ScopeRead",
-    "description": "One containment query of an analysis: the member, the table across its family, what\nit scanned, and how it ended (`measured`, or why the family stays unmeasured)."
+    "description": "One containment query of an analysis: the family's members, the table across it,\nwhat it scanned, and how it ended (`measured`, or why the family stays unmeasured)."
    },
    "ScopeValue": {
     "properties": {
@@ -11773,6 +12184,16 @@
        }
       ],
       "title": "Scan Floor"
+     },
+     "scan_floor_proposal": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScanFloorProposal"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "newest_date": {
       "anyOf": [

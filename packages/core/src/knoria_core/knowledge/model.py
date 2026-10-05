@@ -161,6 +161,23 @@ class ScopeValue(Persisted):
     entities: int
 
 
+class ScanFloorProposal(Persisted):
+    """A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+    the least scanned / estimated ratio over its reads of it alone, each estimated by its
+    columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+    is not set from it until the samples are read and ruled on."""
+
+    # The least ratio, where the samples are enough (MIN_SQL distinct SQL texts of
+    # MIN_SHAPES kinds of read at least); None where they are not: unvalidated.
+    floor: float | None
+    samples: int
+    shapes: list[str]
+    # The spread of the ratios: the least and the most.
+    low: float
+    high: float
+    run: str
+
+
 class RowIdentity(Persisted):
     """Who a row of the table is: `column`, except on the rows where it holds its no-value
     `marker`, where `instead` (another identifier of the same thing) says it: measured
@@ -192,8 +209,8 @@ class TableKnowledge(Persisted):
     earliest_partition: dict[str, str] = {}
     # Rows in the newest partition (or the table), as profiled.
     rows: int | None = None
-    # Bytes of one partition of the first dated key (every part under it), averaged over
-    # the newest ones; of the whole table when it has no dated partition. Read from
+    # Bytes of one partition of the first dated key (every part under it), the largest of
+    # the newest ones (an upper bound); of the whole table when it has no dated partition. Read from
     # metadata as profiled (analysis/size.py), for the cost of a plan. None: not measured.
     partition_bytes: int | None = None
     # How its files are written (the catalog's storage descriptor: "parquet", "orc",
@@ -208,6 +225,9 @@ class TableKnowledge(Persisted):
     # skip what the estimate counts, so only the estimate times this floor is a bound a
     # question may be refused by. None: not validated; the estimate refuses nothing.
     scan_floor: float | None = None
+    # What the latest analysis's reads measure the floor at, apart from it: nothing
+    # refuses by a proposal (re-derived each version).
+    scan_floor_proposal: ScanFloorProposal | None = None
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None
@@ -425,6 +445,31 @@ class MetricKnowledge(Persisted):
     declined: list[MetricComputation] = []
 
 
+class DefinitionDay(Persisted):
+    """One measured day of a definition pair: each metric's value that day, in the pair's
+    order (None: no value that day)."""
+
+    day: str
+    values: tuple[float | None, float | None]
+
+
+class DefinitionPair(Persisted):
+    """Two valid metrics that count one entity on different tables, with no filter: two
+    definitions of one figure, or one figure written twice. Found from the structure only
+    (knowledge/definitions.py), measured per day over the newest days; which is the
+    project's definition is a person's decision (definition.decide), never a rule.
+
+    `agree`: equal on every measured day (None: not measured); `smaller`: the metric whose
+    value is below the other's on some measured day and above it on none, if one is (a
+    smaller count, not a subset: containment is not measured)."""
+
+    metrics: tuple[str, str]
+    days: list[DefinitionDay] = []
+    agree: bool | None = None
+    smaller: str | None = None
+    decided: str | None = None
+
+
 class TermRef(Persisted):
     """What a term points at: a table, a column of it, and optionally some of its values."""
 
@@ -481,6 +526,8 @@ class KnowledgeSnapshot(Persisted):
     concept_relations: list[ConceptRelation] = []
     relation_types: list[RelationType] = []
     metrics: list[MetricKnowledge]
+    # Valid metrics counting one entity on two tables, measured per day (definitions.py).
+    definition_pairs: list[DefinitionPair] = []
     terms: list[TermKnowledge] = []
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.

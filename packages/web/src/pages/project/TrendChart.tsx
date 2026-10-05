@@ -94,6 +94,8 @@ export function TrendChart({
       if (peak && reveal >= 1) paintMarker(ctx, peak, hueOf(0, 1), time);
     },
     [drawn],
+    // A shimmer, not a motion to follow: twenty frames a second.
+    { fps: 20 },
   );
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {

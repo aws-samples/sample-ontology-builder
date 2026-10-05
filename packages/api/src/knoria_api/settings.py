@@ -8,7 +8,13 @@ from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
 from knoria_core.query.plan.shadow import PlanUse, named_shapes
 
 # The default share of a run's budget its time-semantics measurement may scan.
-SEMANTICS_BUDGET_SHARE = 0.25
+SEMANTICS_BUDGET_SHARE = 0.5
+# Of that, what the time semantics' movement queries may spend; the rest is reserved for
+# the measuring stages after them (analysis.py).
+MOVEMENT_SHARE = 0.5
+# Of what the movements leave, what the scope values leave to the definition pairs read at
+# publish, so the last stage of the reserve is not starved by the one before it.
+PAIRS_SHARE = 0.25
 
 
 class Settings(BaseSettings):
