@@ -18,6 +18,9 @@ export function useProjectActivity(projectId: string, sourceIds: string[]) {
       queryFn: () => analysesApi.list(projectId, sourceId),
       refetchInterval: (query: { state: { data?: { analyses: AnalysisRun[] } } }) =>
         refetchWhile(query.state.data?.analyses[0]?.status === 'running'),
+      // The page is drawn again when a run's record changes, not each time one is looked at
+      // (every 20 s for every source, a run or not).
+      notifyOnChangeProps: ['data' as const],
     })),
   });
   const latest = runs.map((r) => r.data?.analyses[0]).filter((r): r is AnalysisRun => !!r);

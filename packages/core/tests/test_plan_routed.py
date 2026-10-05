@@ -59,7 +59,7 @@ def test_a_refusal_of_the_plan_is_the_answer_and_no_later_path_reads_it(monkeypa
     monkeypatch.setattr(plan_compiler, "compile_plan", refused)
     asked: list[str] = []
 
-    def later(question, snapshot):
+    def later(question, snapshot, periods):
         asked.append(question)
         raise AssertionError("a later path read a routed spec")
 
@@ -109,7 +109,7 @@ def test_the_inner_calendar_counts_its_empty_buckets_as_the_interpreter_does():
 
 
 def _never_later(asked: list[str]):
-    def later(question, snapshot):
+    def later(question, snapshot, periods):
         asked.append(question)
         raise AssertionError("a later path read a plan-only spec")
 

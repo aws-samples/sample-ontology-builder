@@ -194,6 +194,21 @@ describe('app', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', { DeletionProtection: 'ACTIVE' });
   });
 
+  test('the hosted sign-in is Managed Login in the app palette, with no logo', () => {
+    app.hasResourceProperties('AWS::Cognito::UserPoolDomain', { ManagedLoginVersion: 2 });
+    app.hasResourceProperties('AWS::Cognito::ManagedLoginBranding', {
+      UseCognitoProvidedValues: false,
+      Assets: [],
+      Settings: Match.objectLike({
+        categories: Match.objectLike({ global: Match.objectLike({ colorSchemeMode: 'DARK' }) }),
+        components: Match.objectLike({
+          pageBackground: Match.objectLike({ darkMode: { color: '0b1216ff' } }),
+          form: Match.objectLike({ logo: Match.objectLike({ enabled: false }) }),
+        }),
+      }),
+    });
+  });
+
   test('users are created by administrators and sign in with a username or email', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', {
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },

@@ -51,6 +51,10 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event.forced }}" = true ]; then
+            # A forced push (a history rewrite): the old tip is in no ref, so the range is
+            # the whole of the new history, every commit read.
+            range="${{ github.sha }}"
           else
             range="${{ github.event.before }}..${{ github.sha }}"
           fi

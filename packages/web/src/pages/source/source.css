@@ -2408,6 +2408,120 @@
   border-color: var(--brand);
 }
 
+/* Leaving a value's rows out (KnowledgeEditor ExclusionPick): a switch, then the column's
+   own values to pick from. */
+.exclusion-pick {
+  gap: 10px;
+}
+
+.exclusion-switch {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.edit-field .exclusion-switch input {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--soft);
+  appearance: none;
+  cursor: pointer;
+  transition: background var(--duration-fast, 0.2s) ease-out;
+}
+
+.exclusion-switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform var(--duration-fast, 0.2s) ease-out;
+}
+
+.edit-field .exclusion-switch input:checked {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--primary) 85%, transparent);
+}
+
+.exclusion-switch input:checked::after {
+  background: var(--ink);
+  transform: translateX(14px);
+}
+
+.exclusion-switch input:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.exclusion-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 50%);
+}
+
+.exclusion-values legend {
+  padding: 0 4px;
+  color: var(--muted);
+}
+
+.exclusion-value {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.exclusion-value[data-picked] {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.edit-field .exclusion-value input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.exclusion-value:has(input:focus-visible) {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.exclusion-values small {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
+.exclusion-typed {
+  display: grid;
+  gap: 6px;
+}
+
+.exclusion-typed small {
+  color: var(--muted);
+}
+
 .edit-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2937,4 +3051,141 @@
   height: 100%;
   border-radius: 2px;
   background: var(--hue, var(--viz-single));
+}
+
+/* Two definitions of one figure: the two sides, and the days they were measured on. */
+.definition-why {
+  margin: 0;
+  padding: 0 11px 6px;
+  white-space: normal;
+}
+
+/* Its choices name a metric and a table: wrapped between words only, never mid-word. */
+.proposal[data-kind='definition_pair'] .draft-button {
+  word-break: keep-all;
+}
+
+.definition-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.definition-side {
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.definition-side small {
+  display: block;
+  opacity: 0.72;
+}
+
+.definition-days {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.definition-days th,
+.definition-days td {
+  padding: 2px 6px;
+  text-align: right;
+}
+
+.definition-days th:first-child,
+.definition-days td:first-child {
+  text-align: left;
+}
+
+.definition-days td.apart {
+  color: var(--warn, #f0b35a);
+}
+
+/* A table's no-value proposals (TableDetail NoValueProposals): one line, opened to a list
+   picked by box, one confirm and one reject for those picked. */
+.novalue-summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.novalue-summary small {
+  margin-left: auto;
+  color: var(--warning-ink);
+}
+
+.novalue-summary svg {
+  transition: transform var(--duration-fast, 0.2s) ease-out;
+}
+
+.novalue-summary[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.novalue-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.novalue-list ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  list-style: none;
+}
+
+.novalue-list li + li {
+  border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.novalue-list label {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.novalue-list li[data-done] label {
+  color: var(--muted);
+  cursor: default;
+}
+
+.novalue-column {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.novalue-list small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.novalue-queued {
+  grid-column: 2 / -1;
+  color: var(--success-ink) !important;
+}
+
+.novalue-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }

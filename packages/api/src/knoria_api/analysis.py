@@ -40,7 +40,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
-from knoria_api.settings import SEMANTICS_BUDGET_SHARE, get_settings
+from knoria_api.settings import MOVEMENT_SHARE, PAIRS_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import (
@@ -58,11 +58,13 @@ from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filt
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble, label_notes
 from knoria_core.knowledge.code_sets import by_scope
+from knoria_core.knowledge.definitions import measure_definition_pairs
 from knoria_core.knowledge.discriminator import measure_scope_values
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.row_identity import measure_row_identities
+from knoria_core.knowledge.scan_floor import propose_floors
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
     carry_unverified,
@@ -358,6 +360,7 @@ class Pipeline:
                     "shared_axes": [a.model_dump() for a in result.shared_axes],
                     "widespread_values": result.widespread_values,
                     "errors": result.errors,
+                    "ambiguous_domains": result.ambiguous_domains,
                     "dictionary_rows": result.dictionary_rows,
                     "scanned": result.scanned,
                 },
@@ -508,35 +511,48 @@ class Pipeline:
         # all of them within a cap of their own, a share of the run's budget.
         measuring = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "semantics")  # noqa: E731
         semantics_budget = int(run.budget_bytes * self.semantics_budget_share)
+        # The time semantics may spend MOVEMENT_SHARE of it at most: the rest is reserved for
+        # the stages after it. On 2026-10-04 one movement query stopped at its cap spent the
+        # whole share, and the family pick and the person key were not measured.
+        movements_budget = int(semantics_budget * MOVEMENT_SHARE)
         fresh, movements = measure_semantics(
             fresh,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            semantics_budget,
+            movements_budget,
             profiles,
         )
-        # Which code value each table of a family (one per game) holds the rows of, from
-        # what the time semantics left of their share: a term naming the code then picks
-        # the table (knowledge/discriminator.py).
+        # The reserve and what the movements left of theirs, read cheapest first, so one
+        # stage's appetite does not starve a cheaper one (2026-10-04: the scope values took
+        # it all, and no row identity was read): the row identities (one partition a table),
+        # then the scope values (DAYS partitions a read), leaving PAIRS_SHARE of the reserve
+        # to the definition pairs read at publish (two tables over their newest days).
         left = semantics_budget - sum(
             (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
         )
-        fresh, scopes = measure_scope_values(
-            fresh,
-            lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            left,
-        )
-        # A family member reads the code sets keyed by its own scope value (code_sets.py).
-        fresh = by_scope(fresh)
+        held_for_pairs = int((semantics_budget - movements_budget) * PAIRS_SHARE)
         # Who a row is where its identifier holds its no-value marker by group (a group keyed
-        # by another identifier), from what the scope values left (row_identity.py).
-        left -= sum(s.scanned_bytes or 0 for s in scopes)
+        # by another identifier): row_identity.py.
         fresh, identities = measure_row_identities(
             fresh,
             profiles,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
             left,
         )
+        left -= sum(r.scanned_bytes or 0 for r in identities)
+        # Which code value each table of a family (one per game) holds the rows of: a term
+        # naming the code then picks the table (knowledge/discriminator.py).
+        fresh, scopes = measure_scope_values(
+            fresh,
+            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            max(0, left - held_for_pairs),
+        )
+        # A family member reads the code sets keyed by its own scope value (code_sets.py).
+        fresh = by_scope(fresh)
         fresh = verify_identities(verify_exclusions(fresh, query), query)
+        # What is left, for the definition pairs read on the knowledge as published (below),
+        # measured once whatever the publish tries.
+        left -= sum(s.scanned_bytes or 0 for s in scopes)
+        paired: dict = {}
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
         failed = {
@@ -569,9 +585,33 @@ class Pipeline:
             snapshot = verify_changed(snapshot, fresh, planned)
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
+            # Two metrics named as one figure counting one entity on two tables, by day:
+            # one figure written twice or two definitions of it, for a person to decide
+            # (definitions.py), nominated on the knowledge as published: people's labels
+            # and synonyms name most namesakes, and the fresh analysis holds none of them.
+            snapshot, pairs = measure_definition_pairs(
+                snapshot,
+                lambda cap: every_row(self.query_factory(source, measuring, cap)),
+                left,
+                source_id=run.source_id,
+                done=paired,
+            )
             unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
             # A label that names metrics of different semantics: distinct labels proposed.
             snapshot = propose_labels(snapshot, run.id)
+            # The scan floor each table's own reads measure, proposed apart from the one a
+            # question is refused by (scan_floor.py).
+            snapshot = propose_floors(
+                snapshot,
+                [
+                    *((m.kind, m) for m in movements),
+                    *(("row_identity", r) for r in identities),
+                    *(("scope", r) for r in scopes),
+                    *(("pair", r) for r in pairs),
+                ],
+                run.id,
+                run.source_id,
+            )
             try:
                 version = publish_version(
                     self.artifacts,
@@ -608,6 +648,7 @@ class Pipeline:
                     "semantics": movements,
                     "scopes": scopes,
                     "row_identities": identities,
+                    "definition_pairs": pairs,
                     "semantics_budget_bytes": semantics_budget,
                     # Tables still sharing a label in what was published: shown apart by
                     # their names, theirs to relabel (labels.py).

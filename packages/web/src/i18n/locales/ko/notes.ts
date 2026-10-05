@@ -190,6 +190,12 @@ export default {
     default_scope:
       "질문이 {{others}} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {{table}} 기준으로 답했습니다(용어 '{{term}}').",
   },
+  figure: {
+    other_definition:
+      '{{metric}}({{table}})과(와) 같은 수치를 다르게 정의한 지표 {{other}}({{other_table}})도 있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 정해지지 않았습니다.',
+    project_definition:
+      '이 프로젝트의 정의는 {{project}}({{project_table}})입니다. 이 답은 다른 정의인 {{metric}}({{table}})으로 셌습니다.',
+  },
   filter: {
     value_unnamed:
       '{{table}}.{{column}}: 값 {{values}}은(는) 지식이 이름으로 확인하지 못한 코드입니다. 이름으로 거르면 이름 목록에 없는 행을 잃을 수 있어 코드 그대로 셌습니다.',

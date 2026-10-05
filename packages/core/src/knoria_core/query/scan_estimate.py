@@ -15,11 +15,13 @@ whose key bounds cannot be read (a function on the key, an OR of ranges, SQL tha
 parse) counts every partition and refuses nothing, never dropped from the sum.
 """
 
+import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 
 import sqlglot
+from pydantic import BaseModel
 from sqlglot import exp
 
 from knoria_core.knowledge.days import day_of, earliest_day, newest_day
@@ -201,6 +203,34 @@ def _read(
     if table.partition_bytes is None or partitions is None:
         return TableRead(table.id, partitions, None, False, start, end)
     return TableRead(table.id, partitions, table.partition_bytes * partitions, False, start, end)
+
+
+class ReadEstimate(BaseModel):
+    """What one measuring read of an analysis was estimated to scan, kept beside what it
+    scanned: the samples a table's scan_floor is derived from, where the read is of one
+    table and its estimate is by the columns read (scanned / bytes, per distinct SQL)."""
+
+    # The SQL's digest: a sample counts once per distinct text, not per day it ran.
+    sql_digest: str
+    # None: a table it reads has no size known (or the SQL did not parse).
+    bytes: int | None
+    # Every table it reads is estimated by its columns' bytes (column_bytes), not whole.
+    measured: bool
+    # The one table it reads; None when it reads several (no one table's sample).
+    table: str | None
+
+
+def read_estimate(snapshot: KnowledgeSnapshot, sql: str) -> ReadEstimate:
+    """The estimate of a measuring read's SQL, as a question's is made (estimate)."""
+    found = estimate(snapshot, sql)
+    tables = {r.table for r in found.reads}
+    known = bool(found.reads) and all(r.bytes is not None for r in found.reads)
+    return ReadEstimate(
+        sql_digest=hashlib.sha256(sql.encode()).hexdigest()[:16],
+        bytes=found.bytes if known and not found.unparsed else None,
+        measured=bool(found.reads) and all(r.measured for r in found.reads),
+        table=next(iter(tables)) if len(tables) == 1 else None,
+    )
 
 
 def estimate(snapshot: KnowledgeSnapshot, sql: str) -> Estimate:

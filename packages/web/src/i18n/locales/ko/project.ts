@@ -237,6 +237,7 @@ export default {
       exclusion: '제외할 행',
       no_value: '값 없음 표시',
       exclusion_scope: '제외 대상',
+      definition_pair: '같은 수치의 두 정의',
     },
     state: { accept: '받아들임 (채움)', reject: '지금대로 (테두리)' },
   },

@@ -41,7 +41,7 @@ def _identifiers(table: TableKnowledge) -> set[str]:
     return {c.name for c in table.columns if c.role == "identifier" and not c.partition_key}
 
 
-def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
+def same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
     """(base column, other column) pairs measured to hold the same subject: both joining
     one parent key, or holding the same values with no join between them. A table's rows
     elsewhere in itself (the same players a month later) hold it in the same column."""
@@ -163,7 +163,7 @@ def _tie(
     measured ties two tables: a join, or values found to be the same subject's.
     """
     base = snapshot.table(base_id)
-    same = _same_subject(snapshot, base_id, other_id)
+    same = same_subject(snapshot, base_id, other_id)
     # The counted rows' own subject, held by the other table too (a player's id in both):
     # tied on it directly, whatever else the two join through.
     direct = sorted((mine, theirs) for mine, theirs in same if mine in counted)

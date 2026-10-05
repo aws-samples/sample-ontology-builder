@@ -78,7 +78,7 @@ KNOWLEDGE = snapshot(
 
 def test_hangul_is_cut_into_pairs_and_snake_case_into_its_parts():
     assert tokens("결제금액") == ["결제", "제금", "금액"]
-    assert tokens("payment_amount 매") == ["매", "payment_amount", "payment", "amt"]
+    assert tokens("payment_amount 매") == ["매", "payment_amount", "payment", "amount"]
 
 
 def test_a_question_ranks_first_the_table_its_words_are_about():
