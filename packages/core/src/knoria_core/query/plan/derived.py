@@ -559,11 +559,16 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     # A time bucket of each figure's own date has a row for each period its data covers
     # within the question's (COMPILER-DESIGN §2.3), as phase 1's; a bucket of another
     # date, or one of two, is a calendar of no figure's data, walked only when fill or a
-    # figure read along time asks for it.
+    # figure read along time asks for it. An inner query's result has no dated columns
+    # (D9, the interpreter's dated_columns): a bucket of one is not its figures' time.
     calendar = axis is not None and (
         any(d.fill for d in spec.dimensions)
         or any(d.along_time for d in spec.derived)
-        or (not any(k.grain and k is not axis for k in keys) and _off_own_time(base) is None)
+        or (
+            spec.inner is None
+            and not any(k.grain and k is not axis for k in keys)
+            and _off_own_time(base) is None
+        )
     )
     _unplanned(spec, base, calendar)
     _refuse_readding(spec, base)
