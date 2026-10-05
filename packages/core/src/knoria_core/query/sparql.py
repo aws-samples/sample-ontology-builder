@@ -1189,6 +1189,15 @@ class TranslationError(ValueError):
 _NATIVE = re.compile(r"^\s*NATIVE \[.*\]\s*$")
 
 
+def native_head(reformulation: str) -> str:
+    """Ontop's reformulation above its SQL: the query's answer variables, the CONSTRUCT
+    that makes each from the native columns, and the NATIVE node naming those columns
+    (Ontop's own mapping of the SQL's columns to the SPARQL's variables)."""
+    lines = reformulation.splitlines()
+    starts = [i for i, line in enumerate(lines) if _NATIVE.match(line)]
+    return "\n".join(lines[: starts[0] + 1] if len(starts) == 1 else lines).strip()
+
+
 def native_sql(reformulation: str) -> str:
     """The SQL of Ontop's reformulation: what follows its one NATIVE node."""
     lines = reformulation.splitlines()
