@@ -3656,6 +3656,16 @@
       "title": "Scanned Bytes",
       "default": 0
      },
+     "estimate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadEstimate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "source": {
       "type": "string",
       "title": "Source",
@@ -10719,6 +10729,17 @@
        }
       ],
       "title": "Table"
+     },
+     "layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Layout"
      }
     },
     "type": "object",

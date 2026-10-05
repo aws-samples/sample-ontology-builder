@@ -125,3 +125,22 @@ def test_an_upper_bound_alone_never_refuses_the_question_runs():
     # Whole partitions of 10 GB, the columns read not measured: an upper bound, so it runs.
     found, ran = _asked(_sized(None, 10 * 1024**3))
     assert found.status == "answered" and len(ran) == 1
+
+
+def test_an_answer_keeps_its_estimate_beside_what_it_scanned_a_sample_of_the_floor():
+    """The QuerySpec path's estimate of its SQL is kept on the answer, beside what the SQL
+    scanned: a sample of the table's scan floor (knowledge/scan_floor.py)."""
+    import hashlib
+
+    from knoria_core.query.scan_estimate import read_estimate
+
+    sized = _sized({"country_cd": 2 * 1024**2, "amt": 1024**2}, 10 * 1024**3)
+    found, ran = _asked(sized)
+    assert found.status == "answered" and found.estimate is not None
+    assert found.estimate.sql_digest == hashlib.sha256(ran[0].encode()).hexdigest()[:16]
+    assert found.estimate == read_estimate(sized, ran[0])
+    # It reads the sales and the country dictionary, of no size: no one table's sample.
+    assert (found.estimate.table, found.estimate.bytes) == (None, None)
+    # Refused before it runs, or not answered by this path: none is kept.
+    refused, _ = _asked(_sized({"country_cd": 2 * 1024**4, "amt": 1024**4}, 10 * 1024**5, 1.0))
+    assert refused.estimate is None

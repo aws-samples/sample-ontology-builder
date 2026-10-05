@@ -27,6 +27,7 @@ proposal, so until then the answers' samples join at publish.
 
 import math
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Protocol
 
 from knoria_core.knowledge.model import FloorSample, KnowledgeSnapshot, ScanFloorProposal
@@ -56,11 +57,12 @@ class MeasuringRead(Protocol):
     def outcome(self) -> str: ...
 
 
-def samples(reads: Iterable[tuple[str, MeasuringRead]]) -> dict[str, dict[str, tuple[str, float]]]:
-    """Table -> SQL digest -> (the kind of read, scanned / estimated): the reads of one
-    table measured, estimated by its columns. A text read twice keeps its least ratio."""
-    found: dict[str, dict[str, tuple[str, float]]] = {}
-    for kind, read in reads:
+def samples(reads: Iterable[tuple[str, str, MeasuringRead]]) -> list[tuple[str, FloorSample]]:
+    """Each (kind, where it was seen, read) of one table measured, estimated by its
+    columns, as (its table, a sample): what it scanned over its estimate, under the layout
+    its estimate was made with."""
+    found = []
+    for kind, seen, read in reads:
         e = read.estimate
         if (
             read.outcome != "measured"
@@ -71,24 +73,56 @@ def samples(reads: Iterable[tuple[str, MeasuringRead]]) -> dict[str, dict[str, t
             or read.scanned_bytes is None
         ):
             continue
-        ratio = read.scanned_bytes / e.bytes
-        kept = found.setdefault(e.table, {})
-        if e.sql_digest not in kept or ratio < kept[e.sql_digest][1]:
-            kept[e.sql_digest] = (kind, ratio)
+        found.append(
+            (
+                e.table,
+                FloorSample(
+                    sql_digest=e.sql_digest,
+                    kind=kind,
+                    ratio=read.scanned_bytes / e.bytes,
+                    seen=seen,
+                    layout=e.layout,
+                ),
+            )
+        )
+    return found
+
+
+@dataclass
+class AnsweredRead:
+    """A stored answer as a measuring read: what its SQL scanned beside its estimate."""
+
+    scanned_bytes: int | None
+    estimate: ReadEstimate | None
+    outcome: str
+
+
+def answered(questions: Iterable[tuple[str, object]]) -> list[tuple[str, str, MeasuringRead]]:
+    """(question id, its answer) as (kind, seen, read): answers the QuerySpec path ran."""
+    found: list[tuple[str, str, MeasuringRead]] = []
+    for question_id, answer in questions:
+        e = getattr(answer, "estimate", None)
+        if e is None:
+            continue
+        status = "measured" if getattr(answer, "status", "") == "answered" else "unanswered"
+        read = AnsweredRead(getattr(answer, "scanned_bytes", None), e, status)
+        found.append(("answer", f"answer:{question_id}", read))
     return found
 
 
 def propose_floors(
     snapshot: KnowledgeSnapshot,
-    reads: Iterable[tuple[str, MeasuringRead]],
+    reads: Iterable[tuple[str, str, MeasuringRead]],
     run: str,
     source_id: str,
     previous: KnowledgeSnapshot | None = None,
 ) -> KnowledgeSnapshot:
     """The source's tables, each with its samples pooled (those `previous` held under the
-    table's layout, and this run's) and the floor they propose; scan_floor itself is left
-    as it is."""
-    by_table = samples(reads)
+    table's layout, and `reads`: this run's, the stored answers') and the floor they
+    propose; scan_floor itself is left as it is."""
+    by_table: dict[str, list[FloorSample]] = {}
+    for table_id, sample in samples(reads):
+        by_table.setdefault(table_id, []).append(sample)
     held = {t.id: t.scan_floor_samples for t in previous.tables} if previous else {}
     tables = []
     for table in snapshot.tables:
@@ -96,11 +130,7 @@ def propose_floors(
             tables.append(table)
             continue
         pool: dict[str, FloorSample] = {}
-        fresh = [
-            FloorSample(sql_digest=d, kind=k, ratio=r, seen=run, layout=table.file_layout)
-            for d, (k, r) in by_table.get(table.id, {}).items()
-        ]
-        for sample in [*held.get(table.id, []), *fresh]:
+        for sample in [*held.get(table.id, []), *by_table.get(table.id, [])]:
             if sample.layout != table.file_layout:
                 continue  # read under another layout: it says nothing of this one
             kept = pool.get(sample.sql_digest)

@@ -40,6 +40,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
+from knoria_api.question_store import QuestionRepository
 from knoria_api.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
@@ -64,7 +65,7 @@ from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.row_identity import measure_row_identities
-from knoria_core.knowledge.scan_floor import propose_floors
+from knoria_core.knowledge.scan_floor import answered, propose_floors
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
     carry_unverified,
@@ -257,6 +258,10 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
 PUBLISH_TRIES = 3
 
 
+# The newest stored answers of a project read for the scan floor's samples at publish.
+ANSWERS_SAMPLED = 500
+
+
 @dataclass
 class Pipeline:
     runs: AnalysisRepository
@@ -268,6 +273,8 @@ class Pipeline:
     interpret_fn: InterpretFn = interpret_with_bedrock
     # What share of a run's budget its time-semantics measurement may scan.
     semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
+    # The project's questions, whose answers' scans are samples of the scan floor.
+    questions: QuestionRepository | None = None
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
         run = self.runs.get(event["project_id"], event["run_id"])
@@ -544,6 +551,17 @@ class Pipeline:
         left -= sum(s.scanned_bytes or 0 for s in scopes)
         identified: dict = {}
         paired: dict = {}
+        # The project's stored answers the QuerySpec path ran: samples of the scan floor
+        # beside the analysis's own reads (scan_floor.py).
+        answers = (
+            answered(
+                (q.id, q.answer)
+                for q in self.questions.list(run.project_id, ANSWERS_SAMPLED)
+                if q.answer is not None
+            )
+            if self.questions is not None
+            else []
+        )
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
         failed = {
@@ -606,10 +624,11 @@ class Pipeline:
             snapshot = propose_floors(
                 snapshot,
                 [
-                    *((m.kind, m) for m in movements),
-                    *(("row_identity", r) for r in identities),
-                    *(("scope", r) for r in scopes),
-                    *(("pair", r) for r in pairs),
+                    *((m.kind, run.id, m) for m in movements),
+                    *(("row_identity", run.id, r) for r in identities),
+                    *(("scope", run.id, r) for r in scopes),
+                    *(("pair", run.id, r) for r in pairs),
+                    *answers,
                 ],
                 run.id,
                 run.source_id,

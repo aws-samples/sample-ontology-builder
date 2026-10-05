@@ -1266,6 +1266,7 @@ export interface components {
              * @default 0
              */
             scanned_bytes: number;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Source
              * @default
@@ -4253,6 +4254,8 @@ export interface components {
             measured: boolean;
             /** Table */
             table: string | null;
+            /** Layout */
+            layout?: string | null;
         };
         /**
          * ReadFilter
