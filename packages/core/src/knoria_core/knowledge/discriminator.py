@@ -8,11 +8,11 @@ column (game_id) and the same entity (guid), and each code's entities are held b
 member, its game's. Measured, that member gets the code as its scope value; a term or a
 condition naming the code then picks it (query/alike_tables._picked), never through words.
 
-Measured per member, in one query: for each candidate code column of each table across
-the family (2 to CODE_VALUES known values, not a partition key, whatever role the
-analysis gave it: what tells the members apart is measured, never read from a role), the
-distinct entities of each value over the table's newest DAYS partitions, and how many of
-them the member's newest partition holds. A value is the member's when the evidence says
+Measured per table across the family, in one query that reads its days once: for each
+candidate code column (2 to CODE_VALUES known values, not a partition key, whatever role
+the analysis gave it: what tells the members apart is measured, never read from a role),
+the distinct entities of each value over the table's newest DAYS partitions, and how many
+of them each member's newest partition holds. A value is the member's when the evidence says
 so at 95%: the Wilson lower bound of its containment is at least CONTAINED, and above the
 upper bound of the next member's by MARGIN; a value every member holds (a platform's
 code) has no margin and is no one's. No count is set by hand: the fewest entities that
@@ -111,14 +111,24 @@ def _days(table: TableKnowledge) -> tuple[str, str] | None:
     return (first.isoformat() if "-" in newest else first.strftime("%Y%m%d")), newest
 
 
-def containment_query(member: TableKnowledge, coded: Coded) -> str | None:
+def containment_query(family: list[TableKnowledge], coded: Coded) -> str | None:
     """Per code column and value of `coded`, its distinct entities over its newest DAYS
-    partitions and how many the member's newest partition holds."""
+    partitions and how many each member's newest partition holds (found_0, found_1, ...
+    in the family's order). The days are read once, whatever the members: a query per
+    member read them again for each. None when a member has no newest partition (a margin
+    needs every member)."""
     days = _days(coded.table)
-    member_key = member.temporal_partition_keys[0] if member.temporal_partition_keys else None
-    newest = member.latest_partition.get(member_key) if member_key else None
-    if days is None or member_key is None or newest is None:
-        return None
+    held = []
+    for i, member in enumerate(family):
+        member_key = member.temporal_partition_keys[0] if member.temporal_partition_keys else None
+        newest = member.latest_partition.get(member_key) if member_key else None
+        if days is None or member_key is None or newest is None:
+            return None
+        held.append(
+            f"SELECT DISTINCT {i} AS {_id('member')}, {_id(coded.entity)} AS {_id('entity')} "
+            f"FROM {_id(member.database)}.{_id(member.name)} WHERE {_id(member_key)} = '{newest}'"
+        )
+    assert days is not None
     key = coded.table.temporal_partition_keys[0]
     source = f"{_id(coded.table.database)}.{_id(coded.table.name)}"
     # One scan of the days, grouping sets: a select per code column read them again for
@@ -134,14 +144,18 @@ def containment_query(member: TableKnowledge, coded: Coded) -> str | None:
         f"{entity} AS {_id('entity')} FROM {source} "
         f"WHERE {_id(key)} BETWEEN '{days[0]}' AND '{days[1]}' GROUP BY GROUPING SETS ({sets})"
     )
-    held = (
-        f"SELECT DISTINCT {_id(coded.entity)} AS {_id('entity')} FROM "
-        f"{_id(member.database)}.{_id(member.name)} WHERE {_id(member_key)} = '{newest}'"
+    # g is named once below: a CTE named twice is read twice (Athena inlines it). An entity
+    # several members hold joins once to each; it is counted once among the entities. A row
+    # of no entity is no one's: not counted (a query per member counted it as one).
+    found = ", ".join(
+        f"count_if(m.{_id('member')} = {i}) AS {_id(f'found_{i}')}" for i in range(len(family))
     )
     return (
-        f"WITH g AS (SELECT * FROM ({grouped}) WHERE {_id('code')} IS NOT NULL), m AS ({held}) "
-        f"SELECT g.{_id('code_column')}, g.{_id('code')}, count(*) AS {_id('entities')}, "
-        f"count(m.{_id('entity')}) AS {_id('found')} FROM g LEFT JOIN m "
+        f"WITH g AS (SELECT * FROM ({grouped}) "
+        f"WHERE {_id('code')} IS NOT NULL AND {_id('entity')} IS NOT NULL), "
+        f"m AS ({' UNION ALL '.join(held)}) "
+        f"SELECT g.{_id('code_column')}, g.{_id('code')}, "
+        f"count(DISTINCT g.{_id('entity')}) AS {_id('entities')}, {found} FROM g LEFT JOIN m "
         f"ON g.{_id('entity')} = m.{_id('entity')} GROUP BY 1, 2"
     )
 
@@ -149,8 +163,14 @@ def containment_query(member: TableKnowledge, coded: Coded) -> str | None:
 Matrix = dict[str, dict[tuple[str, str], tuple[int, int]]]  # member -> (column, value) -> n
 
 
-def read_containment(result: QueryResult) -> dict[tuple[str, str], tuple[int, int]]:
-    return {(str(r[0]), str(r[1])): (int(r[2] or 0), int(r[3] or 0)) for r in result.rows}
+def read_containment(result: QueryResult, family: list[TableKnowledge]) -> Matrix:
+    """Member -> (code column, value) -> (its entities, of them the member's)."""
+    matrix: Matrix = {m.id: {} for m in family}
+    for row in result.rows:
+        pair, entities = (str(row[0]), str(row[1])), int(row[2] or 0)
+        for i, member in enumerate(family):
+            matrix[member.id][pair] = (entities, int(row[3 + i] or 0))
+    return matrix
 
 
 def scope_values(matrix: Matrix, coded: Coded) -> dict[str, ScopeValue]:
@@ -191,10 +211,10 @@ def scope_values(matrix: Matrix, coded: Coded) -> dict[str, ScopeValue]:
 
 
 class ScopeRead(BaseModel):
-    """One containment query of an analysis: the member, the table across its family, what
-    it scanned, and how it ended (`measured`, or why the family stays unmeasured)."""
+    """One containment query of an analysis: the family's members, the table across it,
+    what it scanned, and how it ended (`measured`, or why the family stays unmeasured)."""
 
-    member: str
+    members: list[str] = []
     coded: str
     scanned_bytes: int | None = None
     outcome: Literal["measured", "scope.over_budget", "scope.failed"]
@@ -206,56 +226,69 @@ def measure_scope_values(
     query_within: Callable[[int], Callable[[str], QueryResult]],
     budget_bytes: int,
 ) -> tuple[KnowledgeSnapshot, list[ScopeRead]]:
-    """Each family member's scope values, measured: one query per member and table across
-    its family, each stopped past what `budget_bytes` has left (`query_within(left)`); a
-    family any of whose queries was not run or failed keeps none from that table, said."""
+    """Each family member's scope values, measured: one query per table across its family,
+    each stopped past what `budget_bytes` has left (`query_within(left)`); a table whose
+    query was not run or failed gives the family none, said. What is read stays within the
+    budget plus one read's overshoot: Athena stops a query some bytes past its cap.
+
+    A member told by two tables across its family (the payments and the refunds, both of
+    every game) holds the value once, as the table with the strongest evidence says it."""
     reads: list[ScopeRead] = []
-    measured: dict[str, list[ScopeValue]] = {}
+    measured: dict[str, dict[tuple[str, str], ScopeValue]] = {}
     left = budget_bytes
     for family in table_families(snapshot.tables):
+        members = [m.id for m in family]
         for coded in coded_tables(snapshot, family):
-            matrix: Matrix = {}
-            for member in family:
-                sql = containment_query(member, coded)
-                if sql is None:
-                    continue
-                if left <= 0:
-                    reads.append(
-                        ScopeRead(
-                            member=member.id, coded=coded.table.id, outcome="scope.over_budget"
-                        )
-                    )
-                    continue
-                try:
-                    result = query_within(left)(sql)
-                except QueryFailed as error:
-                    spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
-                    left -= spent or 0
-                    reads.append(
-                        ScopeRead(
-                            member=member.id,
-                            coded=coded.table.id,
-                            scanned_bytes=spent,
-                            outcome="scope.failed",
-                            reason=str(error)[:300],
-                        )
-                    )
-                    continue
-                left -= result.scanned_bytes
-                matrix[member.id] = read_containment(result)
+            sql = containment_query(family, coded)
+            if sql is None:
+                continue
+            if left <= 0:
+                reads.append(
+                    ScopeRead(members=members, coded=coded.table.id, outcome="scope.over_budget")
+                )
+                continue
+            try:
+                result = query_within(left)(sql)
+            except QueryFailed as error:
+                spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
+                left -= spent or 0
                 reads.append(
                     ScopeRead(
-                        member=member.id,
+                        members=members,
                         coded=coded.table.id,
-                        scanned_bytes=result.scanned_bytes,
-                        outcome="measured",
+                        scanned_bytes=spent,
+                        outcome="scope.failed",
+                        reason=str(error)[:300],
                     )
                 )
-            if len(matrix) == len(family):  # a margin needs every member measured
-                for member_id, value in scope_values(matrix, coded).items():
-                    measured.setdefault(member_id, []).append(value)
+                continue
+            left -= result.scanned_bytes
+            reads.append(
+                ScopeRead(
+                    members=members,
+                    coded=coded.table.id,
+                    scanned_bytes=result.scanned_bytes,
+                    outcome="measured",
+                )
+            )
+            matrix = read_containment(result, family)
+            for member_id, value in scope_values(matrix, coded).items():
+                kept = measured.setdefault(member_id, {})
+                pair = (value.column, value.value)
+                if pair not in kept or _stronger(value, kept[pair]):
+                    kept[pair] = value
     tables = [
-        t.model_copy(update={"scope_values": measured[t.id]}) if t.id in measured else t
+        t.model_copy(update={"scope_values": list(measured[t.id].values())})
+        if t.id in measured
+        else t
         for t in snapshot.tables
     ]
     return snapshot.model_copy(update={"tables": tables}), reads
+
+
+def _stronger(one: ScopeValue, other: ScopeValue) -> bool:
+    return (one.containment, one.margin, one.entities) > (
+        other.containment,
+        other.margin,
+        other.entities,
+    )

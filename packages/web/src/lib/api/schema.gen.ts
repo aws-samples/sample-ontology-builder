@@ -4638,12 +4638,15 @@ export interface components {
         };
         /**
          * ScopeRead
-         * @description One containment query of an analysis: the member, the table across its family, what
-         *     it scanned, and how it ended (`measured`, or why the family stays unmeasured).
+         * @description One containment query of an analysis: the family's members, the table across it,
+         *     what it scanned, and how it ended (`measured`, or why the family stays unmeasured).
          */
         ScopeRead: {
-            /** Member */
-            member: string;
+            /**
+             * Members
+             * @default []
+             */
+            members: string[];
             /** Coded */
             coded: string;
             /** Scanned Bytes */
