@@ -303,3 +303,55 @@ def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
     _, asked = family_choice(known, asking("alpha"), "어제 NRU")
     assert "bravo_user_mst" in [o.label for o in asked.options]
     assert all("적재한다" not in o.label for o in asked.options)
+
+
+def test_a_member_picked_earlier_in_the_conversation_answers_the_next_question_and_says_so():
+    """2026-10-05, the user: no silent default; a game-less question is asked back, and the
+    game the person picks holds for the questions after it in the conversation (`chosen`),
+    said; naming another wins; it never reaches a table the person's view lacks."""
+    import sys
+    from datetime import date
+    from pathlib import Path
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import answer
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import FakeModel
+
+    def asked(known, question, chosen=()):
+        return answer(
+            question, known, client=FakeModel(asking("bravo").model_dump(mode="json")),
+            model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["7"]], 0),
+            today=date(2026, 7, 30), chosen=chosen,
+        )  # fmt: skip
+
+    picked = asked(knowing(), "어제 NRU 알려줘", chosen=["dw.charlie_user_mst"])
+    assert picked.status == "answered" and "charlie_user_mst" in picked.sql
+    codes = [n.code for n in picked.notes]
+    assert "table.chosen_before" in codes and "table.alike" not in codes
+    # A member the question names wins over the one picked before.
+    named = asked(knowing(), "alpha NRU 알려줘", chosen=["dw.charlie_user_mst"])
+    assert "alpha_user_mst" in named.sql and "table.chosen_before" not in [
+        n.code for n in named.notes
+    ]
+    # The latest pick of a family is the one held.
+    later = asked(knowing(), "어제 NRU", chosen=["dw.charlie_user_mst", "dw.alpha_user_mst"])
+    assert "alpha_user_mst" in later.sql
+    # Nothing picked (another conversation): asked back.
+    assert asked(knowing(), "어제 NRU").status == "needs_clarification"
+    # A table the person's view lacks is never taken: their view is the snapshot given.
+    view = knowing(tables=[master("alpha"), master("bravo")])
+    view = view.model_copy(update={"metrics": [nru("alpha"), nru("bravo")]})
+    kept_out = asked(view, "어제 NRU", chosen=["dw.charlie_user_mst"])
+    assert kept_out.status == "needs_clarification" and "charlie" not in kept_out.sql
+
+
+def test_a_later_path_s_answer_from_the_member_picked_before_passes_the_gate_said():
+    asked, said = family_gate(
+        knowing(), "어제 NRU", {"dw.bravo_user_mst"}, [], ["dw.bravo_user_mst"]
+    )
+    assert asked is None and said is not None and said.code == "table.chosen_before"
+    # Another member than the one picked: asked back, as with nothing picked.
+    asked, _ = family_gate(knowing(), "어제 NRU", {"dw.alpha_user_mst"}, [], ["dw.bravo_user_mst"])
+    assert asked is not None

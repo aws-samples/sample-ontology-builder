@@ -180,6 +180,8 @@ export default {
   table: {
     alike:
       'Other tables share its name or its structure: {{others}}. This answer is from {{table}}.',
+    chosen_before:
+      'This answer is from {{table}}, the scope picked earlier in this conversation. Name another in the question to ask of it.',
     default_scope:
       "The question did not say which of {{others}} it meant, so this answer is from {{table}}, set as the default (term '{{term}}').",
   },
