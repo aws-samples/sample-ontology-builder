@@ -328,7 +328,7 @@
   "before": null
  },
  "plan:period.no_such_range": {
-  "after": "<AttributeError>",
+  "after": "상대 기간의 날짜를 아직 찾지 않았습니다.",
   "before": null
  },
  "plan:period.no_time": {
