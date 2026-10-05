@@ -40,7 +40,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
-from knoria_api.settings import MOVEMENT_SHARE, PAIRS_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
+from knoria_api.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import (
@@ -519,39 +519,30 @@ class Pipeline:
             fresh,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
             movements_budget,
-            profiles,
         )
-        # The reserve and what the movements left of theirs, read cheapest first, so one
-        # stage's appetite does not starve a cheaper one (2026-10-04: the scope values took
-        # it all, and no row identity was read): the row identities (one partition a table),
-        # then the scope values (DAYS partitions a read), leaving PAIRS_SHARE of the reserve
-        # to the definition pairs read at publish (two tables over their newest days).
+        # The reserve and what the movements left of theirs: the scope values (DAYS partitions
+        # a read) leave PUBLISH_SHARE of the reserve to the stages read at publish, on the
+        # knowledge as published, so neither starves the other (2026-10-04: the scope values
+        # took it all, and no row identity was read): the row identities (one partition a
+        # table), then the definition pairs (two tables over their newest days).
         left = semantics_budget - sum(
             (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
         )
-        held_for_pairs = int((semantics_budget - movements_budget) * PAIRS_SHARE)
-        # Who a row is where its identifier holds its no-value marker by group (a group keyed
-        # by another identifier): row_identity.py.
-        fresh, identities = measure_row_identities(
-            fresh,
-            profiles,
-            lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            left,
-        )
-        left -= sum(r.scanned_bytes or 0 for r in identities)
+        held_for_publish = int((semantics_budget - movements_budget) * PUBLISH_SHARE)
         # Which code value each table of a family (one per game) holds the rows of: a term
         # naming the code then picks the table (knowledge/discriminator.py).
         fresh, scopes = measure_scope_values(
             fresh,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
-            max(0, left - held_for_pairs),
+            max(0, left - held_for_publish),
         )
         # A family member reads the code sets keyed by its own scope value (code_sets.py).
         fresh = by_scope(fresh)
         fresh = verify_identities(verify_exclusions(fresh, query), query)
-        # What is left, for the definition pairs read on the knowledge as published (below),
-        # measured once whatever the publish tries.
+        # What is left, for the row identities and the definition pairs read on the knowledge
+        # as published (below), each measured once whatever the publish tries.
         left -= sum(s.scanned_bytes or 0 for s in scopes)
+        identified: dict = {}
         paired: dict = {}
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
@@ -578,6 +569,17 @@ class Pipeline:
                 run.source_id,
                 held=frozenset(failed),
             )
+            # Who a row is where its identifier holds its no-value marker by group (a group
+            # keyed by another identifier), read on the knowledge as merged: its concepts,
+            # not one run's grouping of them, say which identifiers are of one thing
+            # (row_identity.py). Before the replay: a person's word on it wins.
+            snapshot, identities = measure_row_identities(
+                snapshot,
+                profiles,
+                lambda cap: every_row(self.query_factory(source, measuring, cap)),
+                left,
+                done=identified,
+            )
             # People's corrections come after the analysis: they win where both speak.
             snapshot, skipped = replay(snapshot)
             # What the analysis did not verify itself (a published metric it kept, an edit
@@ -592,7 +594,7 @@ class Pipeline:
             snapshot, pairs = measure_definition_pairs(
                 snapshot,
                 lambda cap: every_row(self.query_factory(source, measuring, cap)),
-                left,
+                left - sum(r.scanned_bytes or 0 for r in identities),
                 source_id=run.source_id,
                 done=paired,
             )
