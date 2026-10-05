@@ -10103,6 +10103,37 @@
     ],
     "title": "Period"
    },
+   "PlanCrash": {
+    "properties": {
+     "spec_hash": {
+      "type": "string",
+      "title": "Spec Hash"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/QuerySpec"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error"
+     },
+     "frames": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Frames",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec_hash",
+     "spec",
+     "error"
+    ],
+    "title": "PlanCrash",
+    "description": "A plan.crash of one spec: what was compiled, the exception's type and words, and the\nframes of the plan compiler it passed through (file:function:line), to reproduce it."
+   },
    "PreviewResponse": {
     "properties": {
      "encoding": {

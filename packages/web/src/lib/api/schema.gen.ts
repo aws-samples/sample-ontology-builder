@@ -3952,6 +3952,23 @@ export interface components {
              */
             quote?: string | null;
         };
+        /**
+         * PlanCrash
+         * @description A plan.crash of one spec: what was compiled, the exception's type and words, and the
+         *     frames of the plan compiler it passed through (file:function:line), to reproduce it.
+         */
+        PlanCrash: {
+            /** Spec Hash */
+            spec_hash: string;
+            spec: components["schemas"]["QuerySpec"];
+            /** Error */
+            error: string;
+            /**
+             * Frames
+             * @default []
+             */
+            frames: string[];
+        };
         /** PreviewResponse */
         PreviewResponse: {
             /** Encoding */

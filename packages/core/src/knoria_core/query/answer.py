@@ -4,13 +4,14 @@ import hashlib
 import json
 import logging
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
@@ -82,6 +83,16 @@ def _refusal(code: str, params: dict[str, Any]) -> Refusal:
     )
 
 
+class PlanCrash(BaseModel):
+    """A plan.crash of one spec: what was compiled, the exception's type and words, and the
+    frames of the plan compiler it passed through (file:function:line), to reproduce it."""
+
+    spec_hash: str
+    spec: QuerySpec
+    error: str
+    frames: list[str] = []
+
+
 class Answer(BaseModel):
     question: str
     status: str  # answered | needs_clarification | not_answerable | failed | chat | split
@@ -125,6 +136,12 @@ class Answer(BaseModel):
     # What the answering path read (read.py); None: not recorded (an answer stored before
     # it was, or one that did not answer).
     read: Read | None = None
+    # The plan compiler's crash on this question's spec (plan.crash), kept with the answer
+    # so one occurrence is read back by its spec_hash (shadow-report): the spec as it was
+    # compiled, never in the logs. Never served either (its frames are the server's): the
+    # question store writes it (question_store.stored_json). None: no crash, or an answer
+    # stored before this was.
+    plan_crash: PlanCrash | None = Field(default=None, exclude=True)
     # The relative periods the QuerySpec path found the days of, for the paths after it
     # (said to them as facts); not stored or shown.
     _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
@@ -241,6 +258,7 @@ def _compiled(
     except Exception as error:  # the plan failing never fails the answer
         planned = None
         shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+        shadow.crash = _crash(shadow.spec_hash, spec, error)
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
     if planned is not None and shadow.shapes and set(shadow.shapes) <= use.shapes:
         shadow.ran = "plan"
@@ -285,6 +303,7 @@ def _routed(
         return None, str(error), shadow, _refusal(error.code, error.params), str(error)
     except Exception as error:  # the plan's mistake: refused, said, never another reading
         shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+        shadow.crash = _crash(shadow.spec_hash, spec, error)
         shadow.plan_ms = int((time.monotonic() - started) * 1000)
         return None, _ROUTED_CRASH, shadow, None, _ROUTED_CRASH
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
@@ -466,6 +485,8 @@ def _by_spec(
         compiled, refused, shadow, refusal, said = _compiled(
             snapshot, spec, question, today, plan, sense_read=reading.read
         )
+        if shadow and shadow.crash and result.plan_crash is None:
+            result.plan_crash = shadow.crash  # one record per question, its first crash
         if compiled is None:
             if shadow:
                 shadow.write()
@@ -1126,4 +1147,19 @@ def _cascade(
     return _gated(
         first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
         fell,
+    )
+
+
+def _crash(spec_hash: str, spec: QuerySpec, error: Exception) -> PlanCrash:
+    """The record of a plan.crash: the spec compiled and the plan's frames it raised in."""
+    frames = [
+        f"{f.filename.rsplit('/', 1)[-1]}:{f.name}:{f.lineno}"
+        for f in traceback.extract_tb(error.__traceback__)
+        if "/query/plan/" in f.filename
+    ]
+    return PlanCrash(
+        spec_hash=spec_hash,
+        spec=spec,
+        error=f"{type(error).__name__}: {error}"[:500],
+        frames=frames,
     )

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
 try:
-    from knoria_ops import shadow_entries, shadow_summary
+    from knoria_ops import crash_records, shadow_entries, shadow_summary
 finally:
     sys.path.pop(0)
 
@@ -89,3 +89,19 @@ def test_the_report_reads_lines_since_a_given_time(monkeypatch, capsys):
     knoria_ops.main()
     assert calls["startTime"] == 1790963969000
     assert "single: 1 same SQL" in capsys.readouterr().out
+
+
+def test_each_crash_is_named_beside_the_question_that_keeps_its_record():
+    """A plan.crash line holds its spec_hash alone; the spec is kept with the answer
+    (Answer.plan_crash), and the report says which question keeps it, or that none does."""
+    from types import SimpleNamespace as Q
+
+    entries = shadow_entries(
+        [line(spec_hash="h1", plan_code="plan.crash"), line(spec_hash="h2", plan_code="plan.crash")]
+    )
+    kept = Q(project_id="p", id="q1", answer=Q(plan_crash=Q(spec_hash="h1")))
+    other = Q(project_id="p", id="q2", answer=Q(plan_crash=None))
+    assert crash_records(entries, [kept, other, Q(project_id="p", id="q3", answer=None)]) == [
+        "crash h1: p/q1",
+        "crash h2: no stored record (answered before records were kept)",
+    ]
