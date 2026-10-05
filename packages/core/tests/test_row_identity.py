@@ -159,6 +159,8 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
         "segment": ["B"]
     }
     assert [r.outcome for r in reads] == ["measured"]
+    # Its estimate kept beside what it scanned: one table, one SQL (scan_floor's sample).
+    assert reads[0].estimate is not None and reads[0].estimate.table == SALES.id
 
     def stopped(cap):
         def query(sql):

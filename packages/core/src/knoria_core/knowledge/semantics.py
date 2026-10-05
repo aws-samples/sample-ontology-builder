@@ -31,6 +31,7 @@ from knoria_core.knowledge.model import (
     ValueDynamics,
 )
 from knoria_core.knowledge.sql import column_type, date_form, typed
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
@@ -257,6 +258,8 @@ class MovementRead(BaseModel):
     # first (probe_query); the query ran only if PAIRS + 1 times that fitted.
     probe_bytes: int | None = None
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "semantics.over_budget", "semantics.failed"]
     reason: str = ""
     # A metric's movement, or a snapshot's codes' values (knowledge/dynamics.py).
@@ -359,7 +362,7 @@ def measure_semantics(
     coded.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     movement: dict[tuple[str, str], str] = {}
     reads: list[MovementRead] = []
-    budget = _Budget(budget_bytes, query_within)
+    budget = _Budget(budget_bytes, query_within, snapshot)
     for table_id, columns, sql, bound in queries:
         read, result = budget.run(tables[table_id], columns, sql, bound)
         reads.append(read)
@@ -417,16 +420,24 @@ class _Budget:
     says how)."""
 
     def __init__(
-        self, budget_bytes: int, query_within: Callable[[int], Callable[[str], QueryResult]]
+        self,
+        budget_bytes: int,
+        query_within: Callable[[int], Callable[[str], QueryResult]],
+        snapshot: KnowledgeSnapshot,
     ) -> None:
         self.left = budget_bytes
         self.query_within = query_within
+        self.snapshot = snapshot
 
     def run(
         self, table: TableKnowledge, columns: list[str], sql: str, bound: int | None
     ) -> tuple[MovementRead, QueryResult | None]:
         read = MovementRead(
-            table=table.id, columns=len(columns), bound_bytes=bound, outcome="measured"
+            table=table.id,
+            columns=len(columns),
+            bound_bytes=bound,
+            estimate=read_estimate(self.snapshot, sql),
+            outcome="measured",
         )
         over = read.model_copy(update={"outcome": "semantics.over_budget"})
         if self.left <= 0:

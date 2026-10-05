@@ -3628,6 +3628,7 @@ export interface components {
             probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -3847,6 +3848,7 @@ export interface components {
             ];
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4215,6 +4217,22 @@ export interface components {
             sql: string;
         };
         /**
+         * ReadEstimate
+         * @description What one measuring read of an analysis was estimated to scan, kept beside what it
+         *     scanned: the samples a table's scan_floor is derived from, where the read is of one
+         *     table and its estimate is by the columns read (scanned / bytes, per distinct SQL).
+         */
+        ReadEstimate: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Bytes */
+            bytes: number | null;
+            /** Measured */
+            measured: boolean;
+            /** Table */
+            table: string | null;
+        };
+        /**
          * ReadFilter
          * @description A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
          *     of a column the person may see, with the literals the SQL shown to them compares it
@@ -4542,6 +4560,7 @@ export interface components {
             table: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4651,6 +4670,7 @@ export interface components {
             coded: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
