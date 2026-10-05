@@ -11,9 +11,11 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import Filter as MetricFilter
 from knoria_core.query import refusals as refusal_table
+from knoria_core.query.firewall import Refused, guard_sql, source_columns
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
+    changes_meaning,
     check_i1,
     check_i2,
     check_i3,
@@ -26,6 +28,9 @@ from knoria_core.query.plan.check import (
     check_i12,
     check_i13,
     check_i14,
+    check_i16,
+    check_i17,
+    check_plan,
     project_of,
 )
 from knoria_core.query.plan.derived import plan_derived
@@ -34,14 +39,21 @@ from knoria_core.query.plan.lower import lower
 from knoria_core.query.plan.nodes import (
     Aggregate,
     Combine,
+    Coverage,
+    Derive,
+    Empty,
     Filter,
+    GrainKey,
     InPeriod,
+    Keep,
     Limit,
     Meet,
     Part,
+    Scan,
     SemiJoin,
     Sort,
     TimedAgg,
+    TimeSpine,
     walk,
 )
 from knoria_core.query.plan.resolve import resolve
@@ -69,6 +81,7 @@ from knoria_core.query.spec import (
     TopPerGroup,
     Window,
 )
+from knoria_core.sqltree import DIALECT
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_join_days import BY_COUNTRY as DAYS_ASKED
@@ -97,10 +110,13 @@ def amount(**extra):
     return Measure(table="dw.orders", aggregation="sum", column="amt", label="금액", **extra)
 
 
-def bug(code, check, *args):
+def bug(code, check, *args, said=None):
+    """The PlanBug `check` raises of `args`: its code, and its values when `said`."""
     with pytest.raises(PlanBug) as found:
         check(*args)
     assert found.value.code == code, found.value
+    if said is not None:
+        assert found.value.params == said
     return found.value
 
 
@@ -115,12 +131,12 @@ def test_i1_a_plan_that_leaves_a_set_field_out_is_a_bug():
         dimensions=[
             Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
         ],
-        top=Top(n=2),
+        top=Top(n=2, lowest=True),
     )
     check_i1(plan, bound)
     assert isinstance(plan, Sort) and isinstance(plan.input, Limit)
     forgot = replace(plan, input=replace(plan.input, source=frozenset()))
-    assert "top.n" in bug("bug.unconsumed", check_i1, forgot, bound).text
+    bug("bug.unconsumed", check_i1, forgot, bound, said={"fields": "top.lowest, top.n"})
 
 
 def _replace_node(plan, old, new):
@@ -142,9 +158,9 @@ def test_i2_a_period_off_the_measures_time_or_a_measure_without_its_period_is_a_
     moved = _replace_node(
         plan, period, replace(period, predicate=replace(period.predicate, column=shipped))
     )
-    bug("bug.period_column", check_i2, moved, bound)
+    bug("bug.period_column", check_i2, moved, bound, said={"column": "shipped_on"})
     dropped = _replace_node(plan, period, period.input)
-    bug("bug.period_column", check_i2, dropped, bound)
+    bug("bug.period_column", check_i2, dropped, bound, said={"column": "ordered_on"})
 
 
 def test_i6_a_table_reached_two_ways_in_one_plan_is_a_bug():
@@ -178,7 +194,16 @@ def test_i6_a_table_reached_two_ways_in_one_plan_is_a_bug():
     key = grouped.grain[0]
     guilds = replace(key.column, via=(through_copy, replace(key.column.via[1], child="dw.users2")))
     two = replace(grouped, grain=(key, replace(key, name="d1", column=guilds)))
-    bug("bug.path", check_i6, _replace_node(plan, grouped, two))
+    bug(
+        "bug.path",
+        check_i6,
+        _replace_node(plan, grouped, two),
+        said={
+            "table": "dw.guilds",
+            "chains": "dw.orders->dw.users → dw.users->dw.guilds"
+            " | dw.orders->dw.users2 → dw.users->dw.guilds",
+        },
+    )
 
 
 def test_i8_a_snapshot_count_over_several_days_without_one_day_each_is_a_bug():
@@ -190,7 +215,12 @@ def test_i8_a_snapshot_count_over_several_days_without_one_day_each_is_a_bug():
     [counted] = grouped.measures
     assert isinstance(counted, TimedAgg) and counted.pick is not None
     every_day = replace(grouped, measures=(replace(counted, pick=None),))
-    bug("bug.snapshot_days", check_i8, _replace_node(plan, grouped, every_day))
+    bug(
+        "bug.snapshot_days",
+        check_i8,
+        _replace_node(plan, grouped, every_day),
+        said={"measure": "유저"},
+    )
 
 
 def test_i9_a_text_date_of_unknown_form_is_no_period_s_and_no_bucket_s():
@@ -223,21 +253,40 @@ def test_i11_sql_and_its_checked_query_read_what_the_plan_reads():
     lowered = lower(plan)
     check_i11(SHOP, lowered, None, None)
     short = replace(lowered, reads=frozenset({"dw.orders"}))
-    bug("bug.reads", check_i11, SHOP, short, None, None)
+    read = ["dw.guilds", "dw.orders", "dw.users"]
+    said = {"plan": ["dw.orders"], "sql": read}
+    bug("bug.reads", check_i11, SHOP, short, None, None, said=said)
+    # A column the firewall does not let the plan read: its refusal, said.
+    unknown = lowered.tree.copy()
+    unknown.expressions[0].set("this", exp.column("secret", table="t0"))
+    with pytest.raises(Refused) as firewall:
+        guard_sql(unknown.sql(dialect=DIALECT), source_columns(SHOP))
+    said = {"plan": read, "sql": str(firewall.value)}
+    bug("bug.reads", check_i11, SHOP, replace(lowered, tree=unknown), None, None, said=said)
     unlike = lower(replace(plan, n=5))
-    bug("bug.scope", check_i11, SHOP, lowered, lowered, unlike)
+    bug(
+        "bug.scope",
+        check_i11,
+        SHOP,
+        lowered,
+        lowered,
+        unlike,
+        said={"detail": "checked_sql is not the plan without its hidden rules"},
+    )
 
 
 def test_i12_a_node_that_changes_what_is_counted_without_a_note_is_a_bug():
     _, plan = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
-    bug("bug.note", check_i12, plan, set())
+    bug("bug.note", check_i12, plan, set(), said={"node": "Filter"})
 
 
 def test_i13_a_partitioned_scan_neither_pinned_ranged_nor_said_to_be_read_whole_is_a_bug():
     _, plan = planned(measures=[amount()])
     check_i13(plan)
     pin = next(n for n in walk(plan) if isinstance(n, Filter) and n.scope == "partition")
-    bug("bug.partition", check_i13, _replace_node(plan, pin, pin.input))
+    bug(
+        "bug.partition", check_i13, _replace_node(plan, pin, pin.input), said={"table": "dw.orders"}
+    )
 
 
 def test_i14_an_output_lowered_to_another_type_than_declared_is_a_bug():
@@ -246,7 +295,13 @@ def test_i14_an_output_lowered_to_another_type_than_declared_is_a_bug():
     check_i14(project_of(plan), lowered)
     select = lowered.select.copy()
     select.expressions[0].set("this", exp.column("amt"))
-    bug("bug.output_type", check_i14, project_of(plan), replace(lowered, select=select))
+    bug(
+        "bug.output_type",
+        check_i14,
+        project_of(plan),
+        replace(lowered, select=select),
+        said={"output": "m0", "declared": "DOUBLE", "lowered": "amt"},
+    )
 
 
 def _anywhere(plan, old, new):
@@ -290,17 +345,18 @@ def test_i3_the_parts_a_lookback_combines_are_alike_but_for_their_periods():
     question, earlier = combine.parts
     rule = next(n for n in walk(earlier) if isinstance(n, Filter) and n.scope == "rule")
     loose = _anywhere(plan, rule, rule.input)
-    assert "rules and conditions" in bug("bug.combine", check_i3, loose).text
+    bug("bug.combine", check_i3, loose, said={"detail": "rules and conditions"})
     period = next(
         n
         for n in walk(earlier)
         if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == "row"
     )
     overlapping = replace(period, predicate=replace(period.predicate, end=JULY.end))
-    assert "overlap" in bug("bug.combine", check_i3, _anywhere(plan, period, overlapping)).text
+    overlap = {"detail": "periods, which overlap"}
+    bug("bug.combine", check_i3, _anywhere(plan, period, overlapping), said=overlap)
     grouped = question.input
     other = replace(grouped, grain=grouped.grain[:0])
-    assert "grain" in bug("bug.combine", check_i3, _anywhere(plan, grouped, other)).text
+    bug("bug.combine", check_i3, _anywhere(plan, grouped, other), said={"detail": "grain"})
 
 
 def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
@@ -319,11 +375,12 @@ def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
         if isinstance(n, Filter) and isinstance(n.predicate, InPeriod)
     )
     shorter = replace(period, predicate=replace(period.predicate, end=date(2026, 7, 15)))
-    assert "periods" in bug("bug.meet", check_i3, _anywhere(plan, period, shorter)).text
+    bug("bug.meet", check_i3, _anywhere(plan, period, shorter), said={"detail": "periods"})
     condition = Condition(table="dw.users", column="guild_id", op="=", value="g1")
     _, plan = derived_plan(dimensions=[by_guild], measures=[amount(), logs], filters=[condition])
     asked = next(n for n in walk(plan) if isinstance(n, Filter) and "filters[0]" in n.source)
-    assert "conditions" in bug("bug.meet", check_i3, _anywhere(plan, asked, asked.input)).text
+    unasked = _anywhere(plan, asked, asked.input)
+    bug("bug.meet", check_i3, unasked, said={"detail": "question's conditions"})
     # A moved figure's part counts the question's period moved as it names (shift.period).
     moved = amount().model_copy(update={"period_shift": "previous", "label": "전월"})
     _, plan = derived_plan(
@@ -334,7 +391,7 @@ def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
     check_i3(plan)
     [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
     renamed = replace(meet, shifts=(None, "year_ago"))
-    assert "moved" in bug("bug.meet", check_i3, _anywhere(plan, meet, renamed)).text
+    bug("bug.meet", check_i3, _anywhere(plan, meet, renamed), said={"detail": "periods, moved"})
 
 
 def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
@@ -362,6 +419,257 @@ def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
     semi = replace(rows.measure, additivity=Additivity("semi_additive", "ordered_on"))
     along = _anywhere(plan, grouped, replace(grouped, measures=(replace(rows, measure=semi),)))
     bug("bug.additive", check_i5, along)
+
+
+def _lookback(**fields):
+    """A month's figure beside the month before (a Combine), and its parts."""
+    bound, plan = derived_plan(
+        Measure(label="직전", derive=Derived(op="previous", of=0)),
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+        **fields,
+    )
+    check_plan(plan, bound)
+    [combine] = [n for n in walk(plan) if isinstance(n, Combine)]
+    return bound, plan, combine.parts[1]
+
+
+def _rows_filter(part, scope="row"):
+    return next(
+        n
+        for n in walk(part)
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == scope
+    )
+
+
+def test_i3_a_lookback_s_part_of_other_measures_or_tables_is_a_bug():
+    _, plan, earlier = _lookback()
+    grouped = earlier.input
+    [figure] = grouped.measures
+    # Its figure read on another time: the measure alike, its time dimension not.
+    shipped = replace(figure, time_dim=replace(figure.time_dim, name="shipped_on"))
+    timed = _anywhere(plan, grouped, replace(grouped, measures=(shipped,)))
+    bug("bug.combine", check_i3, timed, said={"detail": "measures"})
+    scan = next(n for n in walk(earlier) if isinstance(n, Scan))
+    _, logs = planned(measures=[Measure(table="dw.logs", aggregation="count", label="로그")])
+    elsewhere = replace(scan, table=next(n for n in walk(logs) if isinstance(n, Scan)).table)
+    bug("bug.combine", check_i3, _anywhere(plan, scan, elsewhere), said={"detail": "tables"})
+
+
+def test_i3_a_lookback_s_part_of_no_period_or_one_ending_on_the_question_s_first_day_is_a_bug():
+    _, plan, earlier = _lookback()
+    period = _rows_filter(earlier)
+    unbounded = _anywhere(plan, period, period.input)
+    bug("bug.combine", check_i3, unbounded, said={"detail": "periods"})
+    # June to 1 July: the question's first day counted in both.
+    touching = replace(period, predicate=replace(period.predicate, end=JULY.start))
+    overlap = {"detail": "periods, which overlap"}
+    bug("bug.combine", check_i3, _anywhere(plan, period, touching), said=overlap)
+    june = (period.predicate.start, period.predicate.end)
+    assert june == (date(2026, 6, 1), date(2026, 6, 30))
+
+
+def test_i3_a_lookback_s_part_kept_by_another_value_or_other_rows_elsewhere_is_a_bug():
+    ok = Condition(table="dw.orders", column="status", op="=", value="OK")
+    _, plan, earlier = _lookback(filters=[ok])
+    asked = next(n for n in walk(earlier) if isinstance(n, Filter) and "filters[0]" in n.source)
+    other = replace(asked, predicate=replace(asked.predicate, values=("CANCEL",)))
+    said = {"detail": "rules and conditions"}
+    bug("bug.combine", check_i3, _anywhere(plan, asked, other), said=said)
+    _, plan, earlier = _lookback(rows_in=[RowsIn(table="dw.logs")])
+    [semi] = [n for n in walk(earlier) if isinstance(n, SemiJoin)]
+    rule = next(n for n in walk(semi.other) if isinstance(n, Filter) and n.scope == "rule")
+    loose = replace(semi, other=_anywhere(semi.other, rule, rule.input))
+    holder = next(n for n in walk(earlier) if isinstance(n, Filter) and n.predicate is semi)
+    unruled = _anywhere(plan, holder, replace(holder, predicate=loose))
+    bug("bug.combine", check_i3, unruled, said=said)
+
+
+def test_i3_is_checked_unless_the_plan_was_rewritten():
+    bound, plan, earlier = _lookback()
+    rule = next(n for n in walk(earlier) if isinstance(n, Filter) and n.scope == "rule")
+    loose = _anywhere(plan, rule, rule.input)
+    bug("bug.combine", check_plan, loose, bound, said={"detail": "rules and conditions"})
+    check_plan(loose, bound, rewritten=True)
+
+
+def test_i3_the_parts_a_drill_across_meets_hold_one_grain():
+    logs = Measure(table="dw.logs", aggregation="count", label="로그")
+    by_guild = Dimension(table="dw.guilds", column="guild_id", label="길드")
+    _, plan = derived_plan(dimensions=[by_guild], measures=[amount(), logs])
+    [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
+    # Unmoved, a part's move may go unnamed.
+    check_i3(_anywhere(plan, meet, replace(meet, shifts=())))
+    grouped = meet.parts[1].input
+    [key] = grouped.grain
+    renamed = replace(grouped, grain=(replace(key, name="d9"),))
+    bug("bug.meet", check_i3, _anywhere(plan, grouped, renamed), said={"detail": "grain"})
+
+
+def test_i8_a_snapshot_count_after_another_figure_is_read_too():
+    _, plan = planned(
+        measures=[
+            Measure(table="dw.daily", aggregation="count_distinct", column="user_id", label="유저"),
+            Measure(table="dw.daily", aggregation="count", label="행"),
+        ],
+        period=JULY,
+    )
+    check_i8(plan)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    first, counted = grouped.measures
+    every_day = replace(grouped, measures=(first, replace(counted, pick=None)))
+    said = {"measure": "행"}
+    bug("bug.snapshot_days", check_i8, _replace_node(plan, grouped, every_day), said=said)
+
+
+def _text_date(column):
+    return replace(column, type="string", form=None)
+
+
+def test_i9_a_text_date_of_unknown_form_names_its_column_and_its_use():
+    def refused(plan):
+        with pytest.raises(Unsupported) as found:
+            check_i9(plan)
+        assert found.value.code == "date.form_unknown"
+        return found.value.params
+
+    by_day = Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+    _, plan = planned(
+        measures=[amount()],
+        dimensions=[by_day],
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    period = _rows_filter(plan)
+    text = replace(period.predicate, column=_text_date(period.predicate.column))
+    asked = _replace_node(plan, period, replace(period, predicate=text))
+    assert refused(asked) == {"column": period.predicate.column.label, "use": "기간"}
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [key] = grouped.grain
+    bucketed = replace(grouped, grain=(replace(key, column=_text_date(key.column)),))
+    said = {"column": key.column.label, "use": "시간 단위"}
+    assert refused(_replace_node(plan, grouped, bucketed)) == said
+    [figure] = grouped.measures
+    own = replace(figure, period=text, time_dim=text.column)
+    figured = _replace_node(plan, grouped, replace(grouped, measures=(own,)))
+    figured = _replace_node(figured, period, period.input)
+    assert refused(figured) == {"column": period.predicate.column.label, "use": "기간"}
+    _, plan = planned(
+        measures=[Measure(table="dw.daily", aggregation="count", label="유저")], period=JULY
+    )
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [counted] = grouped.measures
+    day = _text_date(counted.pick.day)
+    picked = replace(counted, pick=replace(counted.pick, day=day))
+    said = {"column": day.label, "use": "기준일"}
+    assert refused(_replace_node(plan, grouped, replace(grouped, measures=(picked,)))) == said
+
+
+def test_i12_the_nodes_that_change_what_is_counted_are_the_ones_owed_a_note():
+    _, plan = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
+    filters = {n.scope: n for n in walk(plan) if isinstance(n, Filter)}
+    assert changes_meaning(filters["rule"]) and changes_meaning(filters["partition"])
+    assert changes_meaning(filters["row"])  # the period
+    not_ok = Condition(table="dw.orders", column="status", op="!=", value="OK")
+    _, asked_plan = planned(measures=[amount()], filters=[not_ok])
+    asked = next(n for n in walk(asked_plan) if isinstance(n, Filter) and "filters[0]" in n.source)
+    nullable = replace(asked.predicate.column, nullable=True)
+    asked = replace(asked, predicate=replace(asked.predicate, column=nullable))
+    for op, kept in [
+        ("!=", True),
+        ("not in", True),
+        ("not like", True),
+        ("=", False),
+        ("in", False),
+    ]:
+        changed = replace(asked, predicate=replace(asked.predicate, op=op))
+        assert changes_meaning(changed) is kept, op
+    plain = replace(asked.predicate, column=replace(asked.predicate.column, nullable=False))
+    assert not changes_meaning(replace(asked, predicate=plain))
+    [figure] = next(n for n in walk(plan) if isinstance(n, Aggregate)).measures
+    bare = replace(figure, empty=Empty(), period=None, pick=None)
+    assert not changes_meaning(bare)
+    assert changes_meaning(replace(bare, empty=Empty(past_data=T)))
+    assert changes_meaning(replace(bare, empty=Empty(before_data=T)))
+    assert changes_meaning(replace(bare, period=filters["row"].predicate))
+    bound = resolve(
+        SHOP,
+        QuerySpec(answerable=True, measures=[amount()], rows_in=[RowsIn(table="dw.logs")]),
+        today=T,
+    )
+    [semi] = [n for n in walk(plan_single(bound)) if isinstance(n, SemiJoin)]
+    assert changes_meaning(replace(filters["row"], predicate=semi))
+    assert changes_meaning(replace(bare, presence=(semi,)))
+
+
+def test_i12_a_calendar_is_owed_a_note_when_it_reads_back_or_its_data_does_not_cover_it():
+    _, plan = derived_plan(
+        Measure(label="누적", derive=Derived(op="running_total", of=0)),
+        dimensions=[
+            Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+        ],
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    [spine] = [n for n in walk(plan) if isinstance(n, TimeSpine)]
+    [figure] = spine.figures
+
+    def covered(coverage, **fields):
+        return changes_meaning(
+            replace(spine, figures=(replace(figure, coverage=coverage),), **fields)
+        )
+
+    assert not covered(Coverage())
+    assert covered(Coverage(until=T)) and covered(Coverage(since=T))
+    day = next(n for n in walk(plan) if isinstance(n, GrainKey)).column
+    assert covered(Coverage(taken=day))
+    back = {"start": date(2026, 6, 1), "end": date(2026, 7, 31), "question_start": JULY.start}
+    assert covered(Coverage(), **back)
+
+
+def test_i16_a_figure_derived_after_compare_or_on_no_aggregate_is_out_of_order():
+    share = Measure(label="비중", derive=Derived(op="share", of=0))
+    _, plan = derived_plan(
+        share,
+        dimensions=[Dimension(table="dw.orders", column="status", label="s")],
+        compare=[MeasureCompare(measure=0, op=">", value=1)],
+    )
+    check_i16(plan)
+    [keep] = [n for n in walk(plan) if isinstance(n, Keep)]
+    [derive] = [n for n in walk(plan) if isinstance(n, Derive)]
+    assert keep.input is derive or derive in walk(keep.input)
+    swapped = replace(derive, input=replace(keep, input=derive.input))
+    said = {"above": "Derive", "below": "Keep"}
+    bug("bug.order", check_i16, _anywhere(plan, keep, swapped), said=said)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    rows = _anywhere(plan, keep, replace(keep, input=grouped.input))
+    below = type(grouped.input).__name__
+    # The first node after the aggregate, down from the top, finds none under it.
+    bug("bug.order", check_i16, rows, said={"above": "Limit", "below": below})
+
+
+def test_i14_an_output_carried_past_the_declared_is_a_bug_and_a_cast_needs_no_alias():
+    _, plan = planned(measures=[amount()])
+    lowered = lower(plan)
+    shown = project_of(plan)
+    select = lowered.select.copy()
+    select.expressions[0].replace(select.expressions[0].this)
+    check_i14(shown, replace(lowered, select=select))
+    extra = lowered.select.copy()
+    extra.set("expressions", [*extra.expressions, exp.alias_(exp.column("amt"), "sd9")])
+    said = {"output": "sd9", "declared": "carried", "lowered": "-"}
+    bug("bug.output_type", check_i14, shown, replace(lowered, select=extra), said=said)
+    long = lowered.select.copy()
+    long.expressions[0].set("this", exp.column("a" * 80))
+    found = bug("bug.output_type", check_i14, shown, replace(lowered, select=long))
+    assert found.params["lowered"] == "a" * 60
+
+
+def test_i17_a_select_requiring_one_column_to_be_two_values_is_a_bug():
+    check_i17("SELECT a FROM t WHERE x = 1")
+    bug(
+        "bug.contradiction",
+        check_i17,
+        "SELECT a FROM t WHERE x = 1 AND x = 2",
+        said={"column": "x"},
+    )
 
 
 def _funnel_refusals() -> set[str]:
@@ -601,6 +909,7 @@ def test_i10_rows_elsewhere_read_without_their_table_s_rules_are_a_bug():
         check_i10,
         _anywhere(plan, holder, replace(holder, predicate=loose)),
         bound,
+        said={"table": "dw.logs", "rules": 1},
     )
 
 
@@ -686,7 +995,8 @@ def _refusal(spec, knowledge=SHOP, **options):
 
 def _bugs() -> set[str]:
     """The plan bugs the tests above each make (bug.node: test_plan_nodes; bug.order:
-    test_post_aggregation_order; bug.contradiction: test_snapshot_day)."""
+    test_post_aggregation_order; bug.contradiction: test_snapshot_day; bug.no_target:
+    test_plan_compile)."""
     return {
         "bug.unconsumed",
         "bug.period_column",
@@ -704,6 +1014,7 @@ def _bugs() -> set[str]:
         "bug.semi_rules",
         "bug.order",
         "bug.contradiction",
+        "bug.no_target",
     }
 
 

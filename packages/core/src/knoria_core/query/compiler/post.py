@@ -51,6 +51,7 @@ from knoria_core.query.compiler.result import (
 )
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
+from knoria_core.query.readding import readds_snapshot_days
 from knoria_core.query.spec import Derived, Dimension, Measure, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
@@ -175,45 +176,69 @@ def _snapshot_day(table: TableKnowledge) -> str | None:
     return table.temporal_partition_keys[0]
 
 
-def _by_day(spec: QuerySpec, table: TableKnowledge, day: str) -> list[int]:
-    """The dimensions that break a snapshot's rows down by the day they were taken."""
-    return [
-        i
-        for i, d in enumerate(spec.dimensions)
-        if d.time_grain and d.table == table.id and d.column == day
-    ]
+def _by_day(
+    spec: QuerySpec,
+    table: TableKnowledge,
+    day: str,
+    snapshot: KnowledgeSnapshot | None = None,
+    measure: Measure | None = None,
+) -> list[int]:
+    """The dimensions that break a snapshot's rows down by the day they were taken: its
+    own day, or (given the figure) a trend over another table's date its part reads along
+    its day (a drill-across's shared time, read_along)."""
+    found = []
+    for i, d in enumerate(spec.dimensions):
+        if not d.time_grain:
+            continue
+        if d.table == table.id and d.column == day:
+            found.append(i)
+        elif snapshot is not None and measure is not None:
+            read = _along(snapshot, spec, measure, i)
+            if read.table == table.id and read.column == day:
+                found.append(i)
+    return found
 
 
-def _one_day_each(spec: QuerySpec, table: TableKnowledge, day: str) -> bool:
+def _one_day_each(
+    spec: QuerySpec,
+    table: TableKnowledge,
+    day: str,
+    snapshot: KnowledgeSnapshot | None = None,
+    measure: Measure | None = None,
+) -> bool:
     """Whether each group of a snapshot's distinct subjects is of one of its days: the
     newest (no period, no trend by its day), the one day a period is, or a day of a daily
     trend."""
-    along = _by_day(spec, table, day)
+    along = _by_day(spec, table, day, snapshot, measure)
     if along:
         return spec.dimensions[along[0]].time_grain == "day"
     return spec.period is None or spec.period.start == spec.period.end
 
 
 def _adds_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, derived: Derived) -> bool:
-    """Whether a running total or a share adds up a snapshot's counts of different days:
-    each day's count is a state of that day, its subjects counted again the next. A sum
-    of a snapshot is added over its days, and said so (`period.snapshot`)."""
+    """Whether a running total, a share or a sum adds up a snapshot's counts of different
+    days (I5, query/readding.py, the plan's rule): each day's count is a state of that
+    day, its subjects counted again the next. A sum of a snapshot's values is added over
+    its days, and said so (`period.snapshot`)."""
     aggregation, ratio_of = _aggregation(snapshot, measure)
     table_id = _counted_on(snapshot, measure)
     if ratio_of or aggregation not in {"count", "count_distinct"} or table_id in {None, "over"}:
         return False
     table = snapshot.table(table_id)
     day = _snapshot_day(table)
-    if day is None or derived.op not in {"running_total", "share"}:
+    if day is None or derived.op not in {"running_total", "share", "sum"}:
         return False
-    if aggregation == "count_distinct" and not _one_day_each(spec, table, day):
-        # Each group's subjects of several days: a subject of two groups is in both.
-        return True
-    by_day = _by_day(spec, table, day)
+    by_day = _by_day(spec, table, day, snapshot, measure)
     if derived.op == "running_total":
         time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
-        return time_at in by_day
-    return any(i != derived.within for i in by_day)
+        sums = time_at in by_day
+    else:
+        sums = derived.op == "share" and any(i != derived.within for i in by_day)
+    return readds_snapshot_days(
+        aggregation,
+        one_day_each=_one_day_each(spec, table, day, snapshot, measure),
+        sums_its_day=sums,
+    )
 
 
 def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str:
@@ -224,7 +249,7 @@ def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str
     by = [
         d.label
         for i, d in enumerate(spec.dimensions)
-        if i not in _by_day(spec, table, day) and not d.time_grain
+        if i not in _by_day(spec, table, day, snapshot, measure) and not d.time_grain
     ]
     last = (
         f"기간의 마지막 날({spec.period.end}) 하루로" if spec.period else "기간 없이 최신일 하루로"

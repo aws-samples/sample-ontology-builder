@@ -21,6 +21,7 @@ from knoria_core.query.spec import (
     PlanSpec,
     QuerySpec,
     RelativePeriod,
+    RowsIn,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -383,3 +384,135 @@ def test_the_fields_a_spec_sets_are_its_leaves_other_than_the_answer_s_words():
         "period.start",
         "period.end",
     }
+
+
+# A daily snapshot with no parent, its own subject (D8 rows_in.own): keyed by its day and
+# its member.
+MEMBERS = table(
+    "dw.members",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("member_id", "string", "identifier"),
+        column("active", "bigint", "measure"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-31"},
+    key_columns=["base_dt", "member_id"],
+    key_verified=True,
+)
+MEMBERED = snapshot([MEMBERS])
+JUNE = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+
+
+def _kept(knowledge=MEMBERED, **rows_in):
+    """Of June's members, those with rows of their own table as `rows_in` reads them."""
+    kept = RowsIn(table="dw.members", **rows_in)
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.members",
+                aggregation="count_distinct",
+                column="member_id",
+                label="남은",
+                rows_in=[kept],
+            )
+        ],
+        period=JUNE,
+    )
+
+
+NEXT_MONTH = {"date": "base_dt", "of": ColumnRef(table="dw.members", column="base_dt")}
+
+
+def test_its_own_rows_of_a_later_period_are_tied_by_its_key_less_its_day():
+    [measure] = bound(_kept(**NEXT_MONTH, grain="month"), MEMBERED).measures
+    [kept] = measure.rows_in
+    assert kept.subject.id == kept.other.id == "dw.members"
+    assert [c.name for c in kept.mine] == [c.name for c in kept.theirs] == ["member_id"]
+    assert kept.later is not None and kept.span is None
+
+
+@pytest.mark.parametrize(
+    "knowledge",
+    [MEMBERED, snapshot([MEMBERS.model_copy(update={"key_verified": False})])],
+    ids=["undated", "dated, its key unverified"],
+)
+def test_its_own_rows_with_no_date_or_no_key_to_tie_by_are_refused_naming_the_table(knowledge):
+    fields = {} if knowledge is MEMBERED else {**NEXT_MONTH, "grain": "month"}
+    said = refused("rows_in.tie", _kept(knowledge, **fields), knowledge)
+    assert said.params == {"table": "dw.members", "subject": "dw.members"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"date": "base_dt"}, {"start_days": 0, "end_days": 7}, {"start_days": 1}, {"end_days": 7}],
+    ids=["a date, of nothing", "a range, no date", "a start alone", "an end alone"],
+)
+def test_rows_read_by_a_date_or_a_range_need_both_the_date_and_what_it_is_of(fields):
+    """Any of them dates the rows (so they ask something), and each needs `date` and `of`."""
+    said = refused("rows_in.of", _kept(**fields), MEMBERED)
+    assert said.params == {"table": "dw.members", "table_label": "dw.members"}
+
+
+@pytest.mark.parametrize(
+    "start, end", [(3, None), (None, 3), (7, 7), (7, 3)], ids=["start", "end", "empty", "reversed"]
+)
+def test_a_range_of_days_has_both_ends_and_some_days_between(start, end):
+    fields = {k: v for k, v in (("start_days", start), ("end_days", end)) if v is not None}
+    said = refused("rows_in.range", _kept(**NEXT_MONTH, **fields), MEMBERED)
+    assert said.params == {"start": start, "end": end}
+
+
+def test_rows_elsewhere_are_kept_by_their_own_table_s_conditions_only():
+    elsewhere = Condition(table="dw.users", column="guild_id", op="=", value="g1")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[amount()],
+        rows_in=[RowsIn(table="dw.logs", filters=[elsewhere])],
+    )
+    said = refused("rows_in.filter_table", spec)
+    assert said.params == {"table": "dw.users", "other": "dw.logs"}
+
+
+def _two_subjects():
+    """Plays and logins, each of a player and of a game: two subjects equally near."""
+    keyed = {"role": "dimension", "key_verified": True}
+    players = table("t.players", [column("player_id", "string", "identifier")], **keyed)
+    players = players.model_copy(update={"key_columns": ["player_id"]})
+    games = table("t.games", [column("game_id", "string", "identifier")], **keyed)
+    games = games.model_copy(update={"key_columns": ["game_id"]})
+    both = [column("player_id", "string", "identifier"), column("game_id", "string", "identifier")]
+    return snapshot(
+        [players, games, table("t.plays", both), table("t.logins", both)],
+        [
+            join("t.plays", "t.players", ("player_id", "player_id")),
+            join("t.plays", "t.games", ("game_id", "game_id")),
+            join("t.logins", "t.players", ("player_id", "player_id")),
+            join("t.logins", "t.games", ("game_id", "game_id")),
+        ],
+    )
+
+
+def test_rows_elsewhere_of_two_subjects_equally_near_name_both_and_one_named_is_taken():
+    known = _two_subjects()
+    rows = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="t.plays", aggregation="count", label="n")],
+        rows_in=[RowsIn(table="t.logins", within="ever")],
+    )
+    said = refused("rows_in.subject", rows, known)
+    assert said.params == {"table": "t.logins", "candidates": "t.games, t.players"}
+    named = rows.model_copy(
+        update={
+            "measures": [
+                Measure(
+                    table="t.plays", aggregation="count_distinct", column="player_id", label="n"
+                )
+            ]
+        }
+    )
+    [kept] = bound(named, known).rows_in
+    assert kept.subject.id == "t.players"
+    assert [c.name for c in kept.mine] == [c.name for c in kept.theirs] == ["player_id"]
