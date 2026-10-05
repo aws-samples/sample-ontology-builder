@@ -38,6 +38,7 @@ beforeAll(() => {
     artifacts: dataStack.artifacts,
     datalake: dataStack.datalake,
     documents: dataStack.documents,
+    copies: dataStack.copies,
     dbAccessRoleName: 'text2sql-api-role',
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5',
@@ -876,6 +877,48 @@ test('the CSV scoped reader reads CSV data alone, and only the worker may assume
   // Reads and query results: nothing that deletes or creates.
   expect(granted.filter((a: string) => /Delete|Create|BatchCreate/.test(a))).toEqual([]);
   expect(granted).toContain('athena:StartQueryExecution');
+});
+
+test('a copied warehouse is kept private, encrypted, owned by us, and unversioned', () => {
+  const buckets = data.findResources('AWS::S3::Bucket');
+  const [copies] = Object.entries(buckets).filter(([id]) => id.startsWith('Copies'));
+  expect(copies).toBeDefined();
+  const props = copies[1].Properties;
+  expect(props.PublicAccessBlockConfiguration).toEqual({
+    BlockPublicAcls: true,
+    BlockPublicPolicy: true,
+    IgnorePublicAcls: true,
+    RestrictPublicBuckets: true,
+  });
+  expect(JSON.stringify(props.BucketEncryption)).toContain('AES256');
+  expect(props.OwnershipControls.Rules).toEqual([{ ObjectOwnership: 'BucketOwnerEnforced' }]);
+  expect(props.VersioningConfiguration).toBeUndefined();
+  // TLS only: the bucket policy denies a request not over TLS.
+  const policies = Object.values(data.findResources('AWS::S3::BucketPolicy'));
+  const own = policies.filter((p) => JSON.stringify(p.Properties.Bucket).includes(copies[0]));
+  expect(JSON.stringify(own)).toContain('aws:SecureTransport');
+});
+
+test('the copy reader reads the copies alone, and only the worker may assume it', () => {
+  const roles = app.findResources('AWS::IAM::Role');
+  const [reader] = Object.entries(roles).filter(([id]) => id.startsWith('CopyScopedReader'));
+  expect(reader).toBeDefined();
+  expect(JSON.stringify(reader[1].Properties.AssumeRolePolicyDocument)).toContain(
+    'text2sql-api-role',
+  );
+  const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+    .filter((p) => JSON.stringify(p.Properties.Roles).includes(reader[0]))
+    .flatMap((p) => p.Properties.PolicyDocument.Statement);
+  const granted = statements.flatMap((s: { Action: string | string[] }) => [s.Action].flat());
+  expect(granted.filter((a: string) => /Delete|Create|BatchCreate/.test(a))).toEqual([]);
+  // Its Glue reach is the copies' databases alone, never the CSV ones (knoria_*).
+  const glue = JSON.stringify(
+    statements.filter((s: { Action: string | string[] }) =>
+      [s.Action].flat().some((a) => a.startsWith('glue:')),
+    ),
+  );
+  expect(glue).toContain('database/kcopy_*');
+  expect(glue).not.toContain('knoria_*');
 });
 
 describe('the steward image context', () => {

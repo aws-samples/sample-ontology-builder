@@ -64,3 +64,7 @@ s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator
+s3 AbortMultipartUpload | s3:AbortMultipartUpload | worker
+s3 CompleteMultipartUpload | s3:PutObject | worker
+s3 CreateMultipartUpload | s3:PutObject | worker
+s3 UploadPart | s3:PutObject | worker

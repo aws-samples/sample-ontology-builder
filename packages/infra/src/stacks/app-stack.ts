@@ -88,6 +88,8 @@ export interface AppStackProps extends StackProps {
   artifacts: IBucket;
   datalake: IBucket;
   documents: IBucket;
+  /** Warehouses copied into our account (DataStack.copies). */
+  copies: IBucket;
   /**
    * Existing IAM role the worker runs as: the one function that reaches customer accounts.
    * Customer roles trust it by name, so it lives outside every stack; CDK only attaches
@@ -570,6 +572,83 @@ export class AppStack extends Stack {
       new PolicyStatement({ actions: ['sts:AssumeRole'], resources: [csvScopedReader.roleArn] }),
     );
 
+    // Copied warehouses (a warehouse_copy source): their own Glue databases (kcopy_*, apart
+    // from the CSV ones' knoria_*), workgroup and bucket, read with the worker's own role,
+    // no customer role. The worker writes the copy (reading the customer's objects with
+    // its session) and erases it; a scoped member reads as the copy reader, held to their
+    // session policy, as the CSV reader is, but reaching the copies alone.
+    const copyWorkgroupName = 'knoria-copy';
+    const copyGlue = [
+      `arn:aws:glue:${this.region}:${this.account}:catalog`,
+      `arn:aws:glue:${this.region}:${this.account}:database/kcopy_*`,
+      `arn:aws:glue:${this.region}:${this.account}:table/kcopy_*/*`,
+    ];
+    const copyAthena = [
+      `arn:aws:athena:${this.region}:${this.account}:workgroup/${copyWorkgroupName}`,
+    ];
+    const athenaReads = [
+      'athena:StartQueryExecution',
+      'athena:GetQueryExecution',
+      'athena:GetQueryResults',
+      'athena:StopQueryExecution',
+      'athena:GetWorkGroup',
+    ];
+    new CfnWorkGroup(this, 'CopyWorkgroup', {
+      name: copyWorkgroupName,
+      recursiveDeleteOption: true,
+      workGroupConfiguration: {
+        enforceWorkGroupConfiguration: true,
+        resultConfiguration: {
+          outputLocation: `s3://${props.copies.bucketName}/athena-results/`,
+          encryptionConfiguration: { encryptionOption: 'SSE_S3' },
+        },
+        bytesScannedCutoffPerQuery: 100 * 1024 ** 3,
+        engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
+      },
+    });
+    grantObjects(props.copies, workerRole);
+    new Policy(this, 'CopyCatalog', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({ actions: athenaReads, resources: copyAthena }),
+        new PolicyStatement({
+          actions: [
+            'glue:CreateDatabase',
+            'glue:GetDatabase',
+            'glue:DeleteDatabase',
+            'glue:CreateTable',
+            'glue:DeleteTable',
+            'glue:GetTable',
+            'glue:GetTables',
+            'glue:GetPartitions',
+            'glue:BatchCreatePartition',
+          ],
+          resources: [
+            ...copyGlue,
+            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/kcopy_*/*`,
+          ],
+        }),
+      ],
+    });
+    const copyScopedReader = new Role(this, 'CopyScopedReader', {
+      assumedBy: new ArnPrincipal(workerRole.roleArn),
+      maxSessionDuration: Duration.hours(1),
+    });
+    copyScopedReader.addToPolicy(
+      new PolicyStatement({ actions: athenaReads, resources: copyAthena }),
+    );
+    copyScopedReader.addToPolicy(
+      new PolicyStatement({
+        actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetTables', 'glue:GetPartitions'],
+        resources: copyGlue,
+      }),
+    );
+    props.copies.grantRead(copyScopedReader);
+    props.copies.grantPut(copyScopedReader, 'athena-results/*');
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({ actions: ['sts:AssumeRole'], resources: [copyScopedReader.roleArn] }),
+    );
+
     // A deleted project's CSV databases go with it; projects are erased in the worker.
     // DeleteDatabase is also authorized on the database's functions (none are made): without
     // them it is refused, and the project stays deleting (release 4's scratch run).
@@ -898,6 +977,9 @@ export class AppStack extends Stack {
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
       KNORIA_CSV_SCOPED_READER_ROLE_ARN: csvScopedReader.roleArn,
+      KNORIA_COPIES_BUCKET: props.copies.bucketName,
+      KNORIA_COPY_WORKGROUP: copyWorkgroupName,
+      KNORIA_COPY_SCOPED_READER_ROLE_ARN: copyScopedReader.roleArn,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
       KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
