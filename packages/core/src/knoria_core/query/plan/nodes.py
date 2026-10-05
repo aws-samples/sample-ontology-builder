@@ -969,6 +969,31 @@ def walk_own(node: Part) -> Iterator[Part]:
         yield from walk_own(child)
 
 
+def own_time_key(rows: Part, axis: str) -> tuple[GrainKey, GrainKey] | None:
+    """A figure's time bucket `axis` and a key beside it on the column that bucket is on
+    (its raw value, or another bucket of it), which decides the bucket: crossed with a
+    calendar it makes groups no row can be of (COMPILER-DESIGN §2.3). Each figure is
+    bucketed on its own date (rule 1), so any figure's (oracle 4302, 6817)."""
+    for aggregate in (n for n in walk_own(rows) if isinstance(n, Aggregate)):
+        on = next((k for k in aggregate.grain if k.name == axis), None)
+        if on is None:
+            continue
+        column = (on.column.table.id, on.column.name, on.column.via)
+        beside = next(
+            (
+                k
+                for k in aggregate.grain
+                if k is not on
+                and k.presence is None
+                and (k.column.table.id, k.column.name, k.column.via) == column
+            ),
+            None,
+        )
+        if beside is not None:
+            return on, beside
+    return None
+
+
 def consumed(plan: Part) -> frozenset[SpecPath]:
     return frozenset(path for part in walk(plan) for path in part.source)
 
