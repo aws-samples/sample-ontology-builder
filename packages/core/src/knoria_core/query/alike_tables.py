@@ -24,6 +24,7 @@ spec reading several on purpose is answered as it asks.
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from knoria_core.knowledge.labels import alike_groups, name_words, note_names, table_families
@@ -239,28 +240,84 @@ def _retarget(snapshot: KnowledgeSnapshot, spec: QuerySpec, old: str, new: str) 
         return None
 
 
-def _ask(term: str, ids: list[str], shown: dict[str, str]) -> Clarification:
-    """Which of `ids` the question means, asked back, each an option."""
+# A pick of every member at once (the option "범위마다 따로 보기"), as the conversation
+# carries it (questions.chosen_of): EACH and the members, comma-joined.
+EACH = "each:"
+
+
+def _ask(term: str, ids: list[str], shown: dict[str, str], each: bool = False) -> Clarification:
+    """Which of `ids` the question means, asked back, each an option; `each`: one more,
+    every member's figure apart, never summed (a figure per member is right for every
+    aggregation; a total across members is not one, a person counted in two)."""
+    options = [
+        Option(label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)])
+        for i in ids
+    ]
+    if each and len(ids) > 1:
+        options.append(
+            Option(
+                label="범위마다 따로 보기",
+                description="범위마다 값을 하나씩 따로 보여 줍니다(합치지 않습니다)",
+                refers=[TermRef(table=i) for i in ids],
+            )
+        )
     return Clarification(
         kind="choice",
         term=term,
         question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
-        options=[
-            Option(
-                label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)]
-            )
-            for i in ids
-        ],
+        options=options,
     )
 
 
+def _each_spec(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table_id: str,
+    ids: list[str],
+    shown: dict[str, str],
+) -> QuerySpec | None:
+    """`spec`'s figures once per member of the family, each labelled with its member, side
+    by side: where every figure is of the member read and nothing else of the spec is
+    (no breakdown, condition, ranking or figure made of others on it). None: not so."""
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def of(m: Any) -> str | None:
+        metric = metrics.get(m.metric) if m.metric else None
+        return metric.table if metric else m.table
+
+    if (
+        spec.over is not None
+        or spec.funnel is not None
+        or spec.top is not None
+        or spec.top_per_group is not None
+        or any(d.table == table_id for d in spec.dimensions)
+        or any(f.table == table_id for f in spec.filters)
+        or any(m.derive is not None or of(m) != table_id for m in spec.measures)
+    ):
+        return None
+    measures = []
+    for member in ids:
+        moved = spec if member == table_id else _retarget(snapshot, spec, table_id, member)
+        if moved is None:
+            return None
+        measures += [
+            m.model_copy(update={"label": f"{m.label} ({shown[member]})"}) for m in moved.measures
+        ]
+    return spec.model_copy(update={"measures": measures})
+
+
 def family_choice(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    chosen: Sequence[str] = (),
 ) -> tuple[QuerySpec, Clarification | None]:
     """The spec reading the member of each family its question picked (_picked) or,
-    picking none, the family's default; otherwise the question to ask back, the members
-    it narrowed to (or all) its options. A spec reading several members is left as it
-    asks."""
+    picking none, the one the person picked earlier in the conversation (`chosen`), else
+    the family's default; otherwise the question to ask back, the members it narrowed to
+    (or all) its options. A spec reading several members is left as it asks. `chosen`
+    holds only members of the snapshot given, which is the person's view: a choice never
+    reaches a table their scope keeps from them."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     if not families:
         return spec, None
@@ -281,6 +338,14 @@ def family_choice(
         if picked == [table_id]:
             continue
         target = picked[0] if len(picked) == 1 else None
+        if target is None and not picked:
+            target = _chosen_of(ids, chosen)
+        if target is not None and target.startswith(EACH):
+            # Every member apart, as the person picked: a figure per member, labelled.
+            apart = _each_spec(snapshot, spec, table_id, ids, shown)
+            if apart is not None:
+                return apart, None
+            target = None
         if target is None and not picked and table_id in defaults:
             target = defaults[table_id][0]
         if target == table_id:
@@ -290,7 +355,9 @@ def family_choice(
             spec = moved
             continue
         term = next((m.label for m in spec.measures if m.label), shown[table_id])
-        return spec, _ask(term, picked if len(picked) > 1 else ids, shown)
+        options = picked if len(picked) > 1 else ids
+        each = _each_spec(snapshot, spec, table_id, options, shown) is not None
+        return spec, _ask(term, options, shown, each=each)
     return spec, None
 
 
@@ -299,6 +366,7 @@ def family_gate(
     question: str,
     tables: set[str],
     used_terms: list[str] | None = None,
+    chosen: Sequence[str] = (),
 ) -> tuple[Clarification | None, Note | None]:
     """For an answer any path gave (QuerySpec, Ontop, SQL a model wrote), from the tables
     its SQL read: the question to ask back when it read one member of a family that the
@@ -333,6 +401,10 @@ def family_gate(
         picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs))
         if picked == [table_id]:
             continue
+        if not picked and _chosen_of(ids, chosen) == table_id:
+            # The member the person picked earlier in the conversation: said, not asked.
+            said = note("table.chosen_before", table=shown[table_id])
+            continue
         others = [i for i in ids if i != table_id]
         joining = {
             j.child_table
@@ -363,3 +435,37 @@ def family_gate(
             continue
         return _ask(shown[table_id], picked if len(picked) > 1 else ids, shown), None
     return None, said
+
+
+def _chosen_of(ids: list[str], chosen: Sequence[str]) -> str | None:
+    """The member of a family (`ids`) picked earlier in the conversation, the latest; or
+    EACH, its members joined, where every member apart was."""
+    for c in reversed(chosen):
+        if c in ids or (c.startswith(EACH) and set(c.removeprefix(EACH).split(",")) <= set(ids)):
+            return c
+    return None
+
+
+def chosen_notes(
+    snapshot: KnowledgeSnapshot, notes: list[Note], tables: set[str], chosen: Sequence[str]
+) -> list[Note]:
+    """The answer's notes with a family member read because the person picked it earlier
+    in the conversation said so (table.chosen_before), in place of what the compilers say
+    of a member the question did not name (table.alike, table.default_scope)."""
+    families = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
+    shown = note_names(snapshot)
+    picks = {t: _chosen_of(families[t], chosen) for t in sorted(tables) if t in families}
+    used = [t for t, c in picks.items() if c == t]
+    apart = [t for t, c in picks.items() if c is not None and c.startswith(EACH)]
+    if not used and not apart:
+        return notes
+    named = {shown[t] for t in [*used, *apart]}
+    kept = [
+        n
+        for n in notes
+        if not (n.code in ("table.alike", "table.default_scope") and n.params.get("table") in named)
+    ]
+    said = [note("table.chosen_before", table=shown[t]) for t in used]
+    if apart:
+        said.append(note("table.each", tables=", ".join(shown[t] for t in apart)))
+    return [*kept, *(n for n in said if n not in kept)]
