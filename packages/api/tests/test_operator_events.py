@@ -13,7 +13,7 @@ SOURCE = Path(__file__).parents[1] / "src" / "knoria_api"
 # The worker's own actions the API never asks: an operator's alone.
 OPERATOR = {
     "evaluate", "probe", "replay", "promote_version", "discard_version", "scope_probe",
-    "source_inventory", "copy_manifest", "copy_objects",
+    "source_inventory", "copy_manifest", "copy_objects", "copy_catalog",
 }  # fmt: skip
 
 

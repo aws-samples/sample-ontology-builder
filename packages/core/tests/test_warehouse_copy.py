@@ -78,3 +78,32 @@ def test_a_source_changed_under_the_copy_leaves_nothing_said(aws, buckets):
     listing = buckets.list_objects_v2(Bucket=COPIES).get("Contents", [])
     assert listing == []
     assert buckets.list_multipart_uploads(Bucket=COPIES).get("Uploads", []) == []
+
+
+def test_a_source_s_tables_are_made_again_in_our_database_their_locations_the_copy_s(aws):
+    """The same columns, SerDe, format and partition keys; every location under the
+    import's prefix; every partition registered. Run again, nothing is made twice."""
+    from test_partition_bytes import catalogued, partition
+
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import copy_catalog, glue_clients
+
+    table = catalogued("events", ["part_day"], location=f"s3://{BUCKET}/events/")
+    for day in ("2026-09-01", "2026-09-02"):
+        partition(table, (day,), location=f"s3://{BUCKET}/events/part_day={day}")
+    customer_glue, our_glue = glue_clients(aws)
+    tables = [(table.database, table.name, glue_partitions(aws, table))]
+    made = copy_catalog(customer_glue, our_glue, tables, COPIES, "imp1", "kcopy_imp1")
+    assert (made["tables"], made["partitions"], made["refused"]) == (1, 2, [])
+    ours = our_glue.get_table(DatabaseName="kcopy_imp1", Name="events")["Table"]
+    theirs = customer_glue.get_table(DatabaseName=table.database, Name="events")["Table"]
+    assert ours["StorageDescriptor"]["Location"] == f"s3://{COPIES}/imp1/{BUCKET}/events/"
+    assert ours["StorageDescriptor"]["Columns"] == theirs["StorageDescriptor"]["Columns"]
+    assert ours["PartitionKeys"] == theirs["PartitionKeys"]
+    parts = our_glue.get_partitions(DatabaseName="kcopy_imp1", TableName="events")["Partitions"]
+    assert sorted(p["StorageDescriptor"]["Location"] for p in parts) == [
+        f"s3://{COPIES}/imp1/{BUCKET}/events/part_day=2026-09-01",
+        f"s3://{COPIES}/imp1/{BUCKET}/events/part_day=2026-09-02",
+    ]
+    again = copy_catalog(customer_glue, our_glue, tables, COPIES, "imp1", "kcopy_imp1")
+    assert (again["tables"], again["refused"]) == (0, [])

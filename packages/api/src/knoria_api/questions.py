@@ -64,7 +64,14 @@ from knoria_api.question_store import (
     update,
 )
 from knoria_api.settings import get_settings
-from knoria_api.source_store import CsvConfig, Source, SourceRepository, load_catalog
+from knoria_api.source_access import copy_output
+from knoria_api.source_store import (
+    CsvConfig,
+    Source,
+    SourceRepository,
+    WarehouseCopyConfig,
+    load_catalog,
+)
 from knoria_api.verified_store import (
     InMemoryVerifiedRepository,
     VerifiedQuery,
@@ -1186,6 +1193,8 @@ class QuestionRunner:
         readable = readable_under(snapshot, scope)
         if isinstance(source.config, CsvConfig):
             return self._csv_policy(source, readable)
+        if isinstance(source.config, WarehouseCopyConfig):
+            return self._copy_policy(source, readable)
         if not isinstance(source.config, AthenaGlueConfig):
             return None
         if source.config.connection not in (None, "glue"):
@@ -1213,6 +1222,23 @@ class QuestionRunner:
             region=os.environ.get("AWS_REGION", "ap-northeast-2"),
             workgroup=settings.csv_workgroup,
             output_location=project_output(settings.csv_query_output, source.project_id),
+            readable=readable,
+            known=self._located(source),
+            captured_at=source.capture.captured_at if source.capture else None,
+        )
+
+    def _copy_policy(self, source: Source, readable: set[str]) -> str | None:
+        """The policy a scoped member's questions of a copied warehouse are read under, as
+        the copy reader (ours); None where none is deployed: the firewall's alone."""
+        settings = get_settings()
+        role = settings.copy_scoped_reader_role_arn
+        if not role:
+            return None
+        return scope_policy.session_policy(
+            account=scope_policy.account_of(role),
+            region=os.environ.get("AWS_REGION", "ap-northeast-2"),
+            workgroup=settings.copy_workgroup,
+            output_location=project_output(copy_output(settings), source.project_id),
             readable=readable,
             known=self._located(source),
             captured_at=source.capture.captured_at if source.capture else None,
