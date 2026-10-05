@@ -4865,11 +4865,11 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "athena_glue" | "csv_upload";
+            kind: "athena_glue" | "csv_upload" | "warehouse_copy";
             /** Name */
             name: string;
             /** Config */
-            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["CsvConfig"];
+            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["CsvConfig"] | components["schemas"]["WarehouseCopyConfig"];
             /**
              * Status
              * @default ready
@@ -5535,6 +5535,17 @@ export interface components {
         VersionList: {
             /** Versions */
             versions: components["schemas"]["KnowledgeVersion"][];
+        };
+        /**
+         * WarehouseCopyConfig
+         * @description A customer's warehouse copied once into our account (sources/warehouse_copy.py):
+         *     its Glue database of our own (kcopy_*), read with our role, no customer role.
+         */
+        WarehouseCopyConfig: {
+            /** Import Id */
+            import_id: string;
+            /** Glue Database */
+            glue_database: string;
         };
         /**
          * Window

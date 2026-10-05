@@ -11974,7 +11974,8 @@
       "type": "string",
       "enum": [
        "athena_glue",
-       "csv_upload"
+       "csv_upload",
+       "warehouse_copy"
       ],
       "title": "Kind"
      },
@@ -11989,6 +11990,9 @@
        },
        {
         "$ref": "#/components/schemas/CsvConfig"
+       },
+       {
+        "$ref": "#/components/schemas/WarehouseCopyConfig"
        }
       ],
       "title": "Config"
@@ -13422,6 +13426,26 @@
      "versions"
     ],
     "title": "VersionList"
+   },
+   "WarehouseCopyConfig": {
+    "properties": {
+     "import_id": {
+      "type": "string",
+      "title": "Import Id"
+     },
+     "glue_database": {
+      "type": "string",
+      "title": "Glue Database"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "import_id",
+     "glue_database"
+    ],
+    "title": "WarehouseCopyConfig",
+    "description": "A customer's warehouse copied once into our account (sources/warehouse_copy.py):\nits Glue database of our own (kcopy_*), read with our role, no customer role."
    },
    "Window": {
     "properties": {

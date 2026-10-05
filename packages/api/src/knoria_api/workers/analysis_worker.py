@@ -660,6 +660,36 @@ def _copy_objects(event: dict[str, Any]) -> dict[str, Any]:
     return {"objects": [d.model_dump() for d in done]}
 
 
+def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): a source's tables made again in our
+    Glue database for the import (kcopy_<import>): the same definitions, read with the
+    customer's session, their locations the copy's, every partition registered."""
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import copy_catalog, glue_clients
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    customer_glue, our_glue = glue_clients(session)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    tables = [
+        (t.database, t.name, glue_partitions(session, t) if t.partition_keys else [])
+        for t in catalog.tables
+    ]
+    return copy_catalog(
+        customer_glue,
+        our_glue,
+        tables,
+        get_settings().copies_bucket,
+        event["import_id"],
+        f"kcopy_{event['import_id']}",
+    )
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied). The API
     guarded it over its person's scope; here it must still read only that source's
@@ -727,6 +757,7 @@ ACTIONS = {
     "source_inventory": lambda: _source_inventory,
     "copy_manifest": lambda: _copy_manifest,
     "copy_objects": lambda: _copy_objects,
+    "copy_catalog": lambda: _copy_catalog,
     "scope_probe": lambda: _scope_probe,
 }
 

@@ -13,6 +13,7 @@ by its prefix alone.
 """
 
 from collections.abc import Iterable
+from contextlib import suppress
 from typing import Any
 
 import boto3
@@ -22,9 +23,24 @@ from pydantic import BaseModel
 RUNS_AS = {
     "_source_part": ("customer",),
     "_listed": ("customer",),
+    "_source_table": ("customer",),
     "_copied": ("worker",),
     "_upload": ("worker",),
+    "_create_database": ("worker",),
+    "_create_table": ("worker",),
+    "_create_partitions": ("worker",),
 }
+# The Glue fields a table or a partition is made with (TableInput, PartitionInput).
+TABLE_INPUT = (
+    "Name",
+    "Description",
+    "StorageDescriptor",
+    "PartitionKeys",
+    "TableType",
+    "Parameters",
+)
+PARTITION_INPUT = ("Values", "StorageDescriptor", "Parameters")
+PARTITIONS_A_CALL = 100
 PART = 64 * 1024 * 1024
 
 
@@ -135,3 +151,87 @@ def copy_object(
         from knoria_core.analysis.size import _kind
 
         return Copied(key=obj.key, size=obj.size, outcome="failed", reason=_kind(error))
+
+
+def glue_clients(customer: boto3.Session) -> tuple[Any, Any]:
+    """The customer's Glue (their session: reads) and ours (the worker's role: writes)."""
+    customer_glue = customer.client("glue")
+    our_glue = boto3.client("glue")
+    return customer_glue, our_glue
+
+
+def _source_table(customer_glue: Any, database: str, name: str) -> dict[str, Any]:
+    return customer_glue.get_table(DatabaseName=database, Name=name)["Table"]
+
+
+def _moved(storage: dict[str, Any], copies_bucket: str, import_id: str) -> dict[str, Any]:
+    """A storage descriptor as the copy's: its location under the import's prefix."""
+    location = storage.get("Location", "")
+    moved = copy_location(copies_bucket, import_id, location) if location else ""
+    return {**storage, "Location": moved}
+
+
+def _create_database(our_glue: Any, database: str) -> None:
+    # A copy resumed: its database is there already.
+    with suppress(our_glue.exceptions.AlreadyExistsException):
+        our_glue.create_database(DatabaseInput={"Name": database})
+
+
+def _create_table(our_glue: Any, database: str, table: dict[str, Any]) -> bool:
+    """The table made in our database; False where it is there already (a copy resumed)."""
+    try:
+        our_glue.create_table(DatabaseName=database, TableInput=table)
+    except our_glue.exceptions.AlreadyExistsException:
+        return False
+    return True
+
+
+def _create_partitions(
+    our_glue: Any, database: str, table: str, partitions: list[dict[str, Any]]
+) -> list[str]:
+    """The partitions made, PARTITIONS_A_CALL a call; each one refused, said (one there
+    already, a copy resumed, is no failure)."""
+    refused = []
+    for start in range(0, len(partitions), PARTITIONS_A_CALL):
+        chunk = partitions[start : start + PARTITIONS_A_CALL]
+        made = our_glue.batch_create_partition(
+            DatabaseName=database, TableName=table, PartitionInputList=chunk
+        )
+        for error in made.get("Errors", []):
+            code = error.get("ErrorDetail", {}).get("ErrorCode", "")
+            if code != "AlreadyExistsException":
+                refused.append(f"{'/'.join(error.get('PartitionValues', []))}: {code}")
+    return refused
+
+
+def copy_catalog(
+    customer_glue: Any,
+    our_glue: Any,
+    tables: list[tuple[str, str, list[dict[str, Any]]]],
+    copies_bucket: str,
+    import_id: str,
+    database: str,
+) -> dict[str, Any]:
+    """Each (source database, table, its Glue partitions) made again in our database:
+    the same columns, SerDe, format and partition keys, its locations the copy's."""
+    _create_database(our_glue, database)
+    made, partitions, refused = 0, 0, []
+    for source_db, name, parts in tables:
+        raw = _source_table(customer_glue, source_db, name)
+        table = {k: raw[k] for k in TABLE_INPUT if k in raw}
+        table["StorageDescriptor"] = _moved(
+            raw.get("StorageDescriptor", {}), copies_bucket, import_id
+        )
+        made += _create_table(our_glue, database, table)
+        inputs = [
+            {
+                **{k: p[k] for k in PARTITION_INPUT if k in p},
+                "StorageDescriptor": _moved(
+                    p.get("StorageDescriptor", {}), copies_bucket, import_id
+                ),
+            }
+            for p in parts
+        ]
+        refused += [f"{name} {r}" for r in _create_partitions(our_glue, database, name, inputs)]
+        partitions += len(inputs)
+    return {"database": database, "tables": made, "partitions": partitions, "refused": refused}
