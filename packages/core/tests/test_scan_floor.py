@@ -188,3 +188,31 @@ def test_a_stored_answer_s_scan_is_a_sample_beside_the_analysis_s_own_reads():
     assert {(s.kind, s.seen, s.ratio) for s in pool} == {
         ("movement", "run-1", 0.6), ("answer", "answer:q1", 0.3),
     }  # fmt: skip
+
+
+def test_samples_of_a_version_discarded_for_wrong_measurements_leave_every_pool():
+    """Each sample keeps the version it was measured under (this run's, or the version an
+    answer was given on); a version discarded for a defect of its measurements takes its
+    samples out of the pool, whatever version carries it on. Others stay."""
+    from types import SimpleNamespace
+
+    first = propose_floors(
+        known(), at("run-1", [("movement", read("dw.sales", "m1", 600))]), "run-1", "s",
+        version=5,
+    )  # fmt: skip
+    assert [s.version for s in first.tables[0].scan_floor_samples] == [5]
+    e = ReadEstimate(sql_digest="a1", bytes=1000, measured=True, table="dw.sales")
+    stored = [("q1", SimpleNamespace(estimate=e, scanned_bytes=300, status="answered",
+                                     knowledge_version=4))]  # fmt: skip
+    second = propose_floors(
+        known(), [*at("run-2", [("dynamics", read("dw.sales", "d2", 700))]), *answered(stored)],
+        "run-2", "s", previous=first, version=6,
+    )  # fmt: skip
+    assert {(s.seen, s.version) for s in second.tables[0].scan_floor_samples} == {
+        ("run-1", 5), ("run-2", 6), ("answer:q1", 4),
+    }  # fmt: skip
+    # v5 discarded for wrong sizes: its sample goes; the answer's and v6's stay.
+    third = propose_floors(
+        known(), [], "run-3", "s", previous=second, version=7, dropped=frozenset({5})
+    )
+    assert {s.version for s in third.tables[0].scan_floor_samples} == {4, 6}

@@ -7696,6 +7696,17 @@
       "type": "string",
       "title": "Seen"
      },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     },
      "layout": {
       "anyOf": [
        {
@@ -13365,6 +13376,11 @@
      "forced": {
       "type": "boolean",
       "title": "Forced",
+      "default": false
+     },
+     "measurement_defect": {
+      "type": "boolean",
+      "title": "Measurement Defect",
       "default": false
      },
      "comparison": {

@@ -2952,6 +2952,8 @@ export interface components {
             ratio: number;
             /** Seen */
             seen: string;
+            /** Version */
+            version?: number | null;
             /** Layout */
             layout?: string | null;
         };
@@ -5517,6 +5519,11 @@ export interface components {
              * @default false
              */
             forced: boolean;
+            /**
+             * Measurement Defect
+             * @default false
+             */
+            measurement_defect: boolean;
             /** Comparison */
             comparison?: {
                 [key: string]: unknown;
