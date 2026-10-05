@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # (status split). Off until the release before it reads a split question: a
     # rollback to one that cannot would find questions it cannot read.
     split_questions: bool = False
+    # The commit this build was deployed from (deploy-app sets KNORIA_COMMIT); "": a build
+    # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
+    # build.
+    commit: str = ""
     # The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled
     # by it too and the comparison logged (plan_shadow), and the specs of the listed
     # shapes answered by it (plan_shapes, comma-separated). Off: phase 1 alone.
