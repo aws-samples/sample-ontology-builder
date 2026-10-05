@@ -562,6 +562,16 @@ class Pipeline:
             if self.questions is not None
             else []
         )
+        # The scan floor's samples are carried from the newest version, candidate or not
+        # (its reads were reads), less those of versions discarded for wrong measurements.
+        versions = self.knowledge.list(run.project_id)
+        defective = frozenset(
+            v.version
+            for v in versions
+            if v.status == "discarded" and any(d.measurement_defect for d in v.decisions)
+        )
+        latest = max(versions, key=lambda v: v.version, default=None)
+        newest = load_snapshot(self.artifacts, latest) if latest is not None else None
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
         failed = {
@@ -632,7 +642,9 @@ class Pipeline:
                 ],
                 run.id,
                 run.source_id,
-                previous,
+                newest,
+                version=number,
+                dropped=defective,
             )
             try:
                 version = publish_version(

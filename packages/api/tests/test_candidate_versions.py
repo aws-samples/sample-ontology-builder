@@ -696,6 +696,23 @@ def test_two_runs_asked_on_different_days_are_compared_only_when_the_operator_sa
     assert compare_reports(_typed_report(1, cases), _typed_report(2, cases)).active.version == 1
 
 
+def test_a_discard_for_wrong_measurements_is_recorded_so_its_samples_leave_the_pool(
+    app, client, project_id, as_user, connector, worker
+):
+    """A candidate discarded because its sizes or bounds were wrong says so on its
+    decision: the scan floor's samples measured under it are dropped (scan_floor.py)."""
+    candidate(app, client, project_id, as_user, connector)
+    discarded = worker(
+        {
+            "action": "discard_version", "project_id": project_id, "version": 2,
+            "reason": "bounds 10x under the scans", "measurement_defect": True,
+        }
+    )  # fmt: skip
+    assert discarded["measurement_defect"] is True
+    [decision] = find_version(app.state.knowledge, project_id, 2).decisions
+    assert decision.measurement_defect
+
+
 def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_so():
     """2026-10-05: r72's report named no build, so a form its Ontop wrote could not be
     told the build's or the sampling's. A report says its build; two of different builds
