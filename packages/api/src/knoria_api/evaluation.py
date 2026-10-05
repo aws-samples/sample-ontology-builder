@@ -242,6 +242,10 @@ class EvaluationReport(BaseModel):
     # Whether its compound questions were split in parts: the deployed setting, or the
     # operator's for this run (knoria_ops evaluate --split). None: kept before this was.
     split_questions: bool | None = None
+    # The build it ran on (Settings.commit, KNORIA_COMMIT): a run another build makes may
+    # answer otherwise, so two compare only as runs of one (compare_reports). "": kept
+    # before this was, or a build deployed without one.
+    commit: str = ""
 
     @property
     def scored(self) -> int:
@@ -379,6 +383,7 @@ def evaluate(
     direct: Engine | None = None,
     today: date | None = None,
     later_at: Callable[[date], dict[str, Engine]] | None = None,
+    commit: str = "",
 ) -> EvaluationReport:
     """Each path scored on its own, and the cascade from them: the QuerySpec's answer,
     or when it passed the question on, the first later path that answered.
@@ -420,6 +425,7 @@ def evaluate(
         paths=["queryspec", *(name for name, _ in at(day))],
         split_questions=runner.split_questions,
         today=day,
+        commit=commit,
     )
 
 

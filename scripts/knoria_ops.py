@@ -537,9 +537,17 @@ def main() -> None:
                 action="store_true",
                 help="the compared runs were asked on different days (kept with the decision)",
             )
+            decide.add_argument(
+                "--other-builds",
+                action="store_true",
+                help="the compared runs ran on different builds (kept with the decision)",
+            )
     comparing = commands.add_parser("compare-versions")
     comparing.add_argument(
         "--other-days", action="store_true", help="compare runs asked on different days"
+    )
+    comparing.add_argument(
+        "--other-builds", action="store_true", help="compare runs of different builds"
     )
     comparing.add_argument("project_id")
     comparing.add_argument("active_report", help="a report file, or its S3 key")
@@ -618,6 +626,7 @@ def main() -> None:
                 **({"force": True} if getattr(args, "force", False) else {}),
                 **({"compare": args.compare} if getattr(args, "compare", None) else {}),
                 **({"other_days": True} if getattr(args, "other_days", False) else {}),
+                **({"other_builds": True} if getattr(args, "other_builds", False) else {}),
             },
         )
         if "refused" in decided:
@@ -968,9 +977,12 @@ def main() -> None:
             active_key=args.active_report,
             candidate_key=args.candidate_report,
             other_days=args.other_days,
+            other_builds=args.other_builds,
         )
         if compared.active.version == compared.candidate.version:
             print("warning: both reports are of one version")
+        if not all(compared.condition["builds"]):
+            print("warning: a report does not say the build it ran on (kept before it was)")
         print("\n".join(render(compared)))
         return
 
