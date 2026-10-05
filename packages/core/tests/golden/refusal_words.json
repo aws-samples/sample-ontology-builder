@@ -327,6 +327,10 @@
   "after": "<AttributeError>",
   "before": null
  },
+ "plan:period.no_such_range": {
+  "after": "<AttributeError>",
+  "before": null
+ },
  "plan:period.no_time": {
   "after": null,
   "before": null

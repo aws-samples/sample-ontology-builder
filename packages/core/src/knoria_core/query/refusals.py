@@ -194,6 +194,7 @@ PLAN = {
     # A dated partition key fixed by a condition no period can say (query/key_days).
     "period.key_condition": "{said}",
     "period.no_such_day": "{month}월 {day}일은 없는 날짜입니다.",
+    "period.no_such_range": "{start}~{end}에 없는 날짜가 있습니다.",
     "period.no_time": "{measure}: {table}에는 날짜가 없어 기간을 걸 수 없습니다.",
     "period.order": "기간의 시작({start})이 끝({end})보다 늦습니다. start와 end를 바로 적으세요.",
     "period.quote_not_asked": (
