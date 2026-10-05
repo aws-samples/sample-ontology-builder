@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from knoria_core.query.sparql import TranslationError, native_sql
+from knoria_core.query.sparql import TranslationError, native_head, native_sql
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
@@ -26,7 +26,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
     )
     try:
         with urlopen(request, timeout=50) as response:
-            return {"sql": native_sql(response.read().decode())}
+            reformulation = response.read().decode()
+            # Beside the SQL, the head that maps its columns to the SPARQL's variables (read
+            # by nothing yet: measured first, 2026-10-05).
+            return {"sql": native_sql(reformulation), "head": native_head(reformulation)}
     except HTTPError as error:
         return {"error": f"Ontop {error.code}: {error.read().decode()[:500]}"}
     except (URLError, TimeoutError, TranslationError) as error:

@@ -79,6 +79,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermK
 from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query import linking
+from knoria_core.query.alike_tables import EACH
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
 from knoria_core.query.direct import answer_directly
@@ -139,6 +140,33 @@ def history_of(turns: list[Question], question: Question) -> list[dict[str, str]
         for turn in [{"question": q.question, "summary": _summary(q)}]
         if turn["summary"].strip() and turn["question"].strip()
     ][-4:]
+
+
+def chosen_of(turns: list[Question], question: Question) -> list[str]:
+    """The tables the person picked, oldest first, answering a choice asked back earlier in
+    this conversation (an option referring to one table): a later question naming no
+    member of that family is answered from it (alike_tables.family_choice), said so.
+    Conversation state, never knowledge; and only a table of the view the question is
+    read with is ever taken (the snapshot is the person's)."""
+    asked = {q.id: q for q in turns}
+    found: list[str] = []
+    for q in sorted(turns, key=lambda t: t.asked_at):
+        reply = q.term_answer
+        if q.asked_at > question.asked_at or reply is None or reply.option is None:
+            continue
+        before = asked.get(reply.question_id)
+        clarification = before.answer.clarification if before and before.answer else None
+        if clarification is None or clarification.kind != "choice":
+            continue
+        if not 0 <= reply.option < len(clarification.options):
+            continue
+        tables = [r.table for r in clarification.options[reply.option].refers if r.table]
+        if len(tables) == 1:
+            found.append(tables[0])
+        elif tables:
+            # "범위마다 따로 보기": every member apart (alike_tables.EACH).
+            found.append(EACH + ",".join(sorted(tables)))
+    return found
 
 
 def _summary(question: Question) -> str:
@@ -475,10 +503,11 @@ class QuestionRunner:
                 added = self.learn(snapshot, found)
             else:
                 applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
-        earlier = history_of(
-            self.questions.in_conversation(question.project_id, question.conversation_id),
-            question,
-        )
+        turns = self.questions.in_conversation(question.project_id, question.conversation_id)
+        earlier = history_of(turns, question)
+        # A member of a family the person picked earlier in the conversation (a choice
+        # asked back): kept for the questions after it that name none.
+        chosen = chosen_of(turns, question)
         scope = self.scopes(question.project_id, question.asked_by)
 
         # The path now trying and its step, for the person watching the question run.
@@ -519,6 +548,7 @@ class QuestionRunner:
             today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
             split=self.split_questions and not question.parent_id,
             part=bool(question.parent_id),
+            chosen=chosen,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -681,6 +711,7 @@ class QuestionRunner:
         pins: Pins | None = None,
         split: bool = True,
         part: bool = False,
+        chosen: Sequence[str] = (),
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -714,6 +745,7 @@ class QuestionRunner:
                 start_by=start_by,
                 split=split,
                 part=part,
+                chosen=chosen,
             )
 
         if not linking.needed(snapshot):

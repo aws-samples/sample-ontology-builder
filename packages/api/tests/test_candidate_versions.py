@@ -219,7 +219,7 @@ def worker(app, settings, monkeypatch):
 
 
 def test_a_candidate_is_evaluated_and_probed_read_only_by_the_worker(
-    app, client, project_id, as_user, connector, model, worker
+    app, client, project_id, as_user, connector, model, worker, settings
 ):
     candidate(app, client, project_id, as_user, connector)
     model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}
@@ -236,8 +236,10 @@ def test_a_candidate_is_evaluated_and_probed_read_only_by_the_worker(
         "gold_sql": "SELECT count(*) FROM game_dw.refund_txn",
     }
 
+    settings.commit = "c" * 40  # deploy-app's KNORIA_COMMIT
     report = worker({"action": "evaluate", "project_id": project_id, "cases": [case], "version": 2})
     assert report["knowledge_version"] == 2
+    assert report["commit"] == "c" * 40  # the build it ran on
     [scored] = report["cases"]
     assert (scored["status"], scored["match"]) == ("answered", True)
     # The active version cannot answer it: the refunds table is the candidate's.
@@ -692,3 +694,24 @@ def test_two_runs_asked_on_different_days_are_compared_only_when_the_operator_sa
     assert compare_reports(active, candidate, other_days=True).candidate.version == 2
     # Reports kept before the day was said compare as before.
     assert compare_reports(_typed_report(1, cases), _typed_report(2, cases)).active.version == 1
+
+
+def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_so():
+    """2026-10-05: r72's report named no build, so a form its Ontop wrote could not be
+    told the build's or the sampling's. A report says its build; two of different builds
+    compare only when said, and the comparison keeps both."""
+    from knoria_api.comparison import compare_reports, render
+
+    cases = [_typed("a", (True, True), (False, False))]
+    active = _typed_report(1, cases).model_copy(update={"commit": "a" * 40})
+    candidate = _typed_report(2, cases).model_copy(update={"commit": "b" * 40})
+    with pytest.raises(ValueError, match="빌드가 다릅니다"):
+        compare_reports(active, candidate)
+    said = compare_reports(active, candidate, other_builds=True)
+    assert said.condition["builds"] == ["a" * 40, "b" * 40] and said.condition["other_builds"]
+    assert "--other-builds" in "\n".join(render(said))
+    # One build, or a report kept before the build was said: compared as before.
+    same = compare_reports(active, candidate.model_copy(update={"commit": "a" * 40}))
+    assert same.condition["other_builds"] is False
+    old = compare_reports(active, _typed_report(2, cases))
+    assert old.condition["builds"] == ["a" * 40, ""]

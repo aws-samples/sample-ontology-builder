@@ -1995,7 +1995,11 @@ def over_answer(ctx: Context) -> Answer:
         raise Undefined("over.measures", "an inner query of aggregates only")
     if spec.rows_in or spec.windows or any(d.rows_in for d in spec.dimensions):
         raise uncovered("over.outer_rows_in")
-    if any(m.derive or m.rows_in or m.gap or m.between or m.window for m in spec.measures):
+    if any(m.rows_in or m.gap or m.between or m.window for m in spec.measures):
+        raise uncovered("over.outer_figure")
+    if any(m.derive and not of_two(m.derive) for m in spec.measures):
+        # A figure read along time (the one before, a running total) over an inner result:
+        # not defined here.
         raise uncovered("over.outer_figure")
     if any(d.bins for d in spec.dimensions):
         raise uncovered("dimension.bins")
@@ -2042,6 +2046,8 @@ def over_answer(ctx: Context) -> Answer:
         if used not in names:
             raise Undefined("over.column", used)
     for m in spec.measures:
+        if m.derive:
+            continue  # D20: of two outer figures in one group, as of a table's (D9)
         if m.metric or not m.aggregation:
             raise Undefined("over.aggregation", m.label)
         if m.table != "over" or any(c.table != "over" for c in m.filters):
@@ -2065,6 +2071,12 @@ def over_answer(ctx: Context) -> Answer:
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
     outer = spec.model_copy(update={"over": None, "period": None})
     return aggregated_answer(Context(Data(known, rows, data.readings), outer, None))
+
+
+def of_two(d) -> bool:
+    """A figure made of two others of the same group: their difference, sum, ratio or
+    change from one to the other."""
+    return d.op in ("difference", "sum", "ratio") or (d.op == "change_rate" and d.other is not None)
 
 
 def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:

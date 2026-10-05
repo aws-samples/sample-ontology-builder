@@ -11,7 +11,13 @@ ones evaluation reports kept (their `cases[].spec`), read over the knowledge sna
 were asked of, as the answer path reads them (settle, then the sense of time).
 
     uv run python scripts/flip_evidence.py --shape single --today 2026-10-01 \\
-        --project SNAPSHOT.json 'REPORTS-GLOB' [--project SNAPSHOT.json 'GLOB' ...]
+        --project SNAPSHOT.json 'REPORTS-GLOB' [--project SNAPSHOT.json 'GLOB' ...] \\
+        [--expect-project ID --expect-version N, once per --project, in its order]
+
+Each snapshot is said by its own project, version and size (snapshot_file), and refused
+when it is not the one expected. A project whose specs its snapshot does not know (a
+metric, table or column unknown) past UNKNOWN_SHARE stops the run with the count: the
+snapshot is not the one the reports were asked of, and its table would be of the rest.
 
 A flip carries this table with the shadow gate (knoria_ops shadow-report --gate: 100 specs
 of the shape on the build to be switched, or every stored one replayed when fewer exist,
@@ -30,7 +36,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from knoria_core.knowledge.model import STORED, KnowledgeSnapshot
+from snapshot_file import load_snapshot_file
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query import refusals
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.notes import Note
 from knoria_core.query.plan import PlanCompiled, compile_plan
@@ -38,11 +47,18 @@ from knoria_core.query.plan.shadow import shapes_of
 from knoria_core.query.settle import by_sense, settle
 from knoria_core.query.spec import QuerySpec
 
+# Codes of one meaning, whichever compiler says which: one fact, one note.
+ONE_MEANING: tuple[frozenset[str], ...] = (
+    # The data's newest day before the period's end: by the buckets after it, or by the
+    # days the value is of (render._one_cover says one, by the answer's time axis).
+    frozenset({"empty.after_newest", "period.covered_until"}),
+)
 # Codes of one meaning: what phase 1 says (key) the plan says in the codes beside it.
 SAME_MEANING: dict[str, frozenset[str]] = {
     # A period on another date of a partitioned table: phase 1 says it widened the
     # partitions by the lag; the plan says the lag it read them by (render._window_notes).
     "period.partition_lag": frozenset({"scan.lag"}),
+    **{code: one - {code} for one in ONE_MEANING for code in one},
 }
 
 
@@ -68,6 +84,9 @@ class Table:
     specs: int = 0
     lost: Counter[str] = field(default_factory=Counter)
     same: Counter[tuple[str, str]] = field(default_factory=Counter)
+    # One meaning the plan says twice, in two codes, phase 1 in neither: counted once
+    # gained, the second here (a doubled note, not a same-meaning pair of the compilers).
+    twice: Counter[tuple[str, str]] = field(default_factory=Counter)
     gained: Counter[tuple[str, str]] = field(default_factory=Counter)
     # Phase 1's reader notes the plan says in its basis, and the plan's basis notes.
     to_basis: Counter[str] = field(default_factory=Counter)
@@ -83,6 +102,9 @@ class Table:
         out += [f"  {code}: {n}" for code, n in sorted(self.lost.items())]
         out.append(f"same meaning, another code: {sum(self.same.values())}")
         out += [f"  {a} -> {b}: {n}" for (a, b), n in sorted(self.same.items())]
+        if self.twice:
+            out.append(f"said twice by the plan, one meaning: {sum(self.twice.values())}")
+            out += [f"  {a} + {b}: {n}" for (a, b), n in sorted(self.twice.items())]
         out.append(
             "moved to the basis (phase 1 says, the plan in its read): "
             f"{sum(self.to_basis.values())}"
@@ -115,6 +137,12 @@ def compare(first: list[Note], planned: PlanCompiled, table: Table) -> None:
             table.to_basis[code] += n
         else:
             table.lost[code] += n
+    for one in ONE_MEANING:
+        # One fact the plan says twice, in two codes: once gained, the second doubled.
+        said_twice = sorted(c for c in one if gained[c])
+        for other in said_twice[1:]:
+            table.twice[(said_twice[0], other)] += gained[other]
+            gained[other] = 0
     for code in +gained:
         check = TRUE_IN_SQL.get(code)
         for note in [n for n in said if n.code == code][: gained[code]]:
@@ -140,10 +168,20 @@ def specs(pattern: str) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
                 yield case, raw
 
 
+# The refusals that say the snapshot does not know what a spec names (derived from the
+# table, never listed), and how many of a project's specs may say one before the snapshot
+# is taken for the wrong one.
+UNKNOWN = frozenset(code for code in refusals.KO if code.endswith(".unknown"))
+UNKNOWN_SHARE = 0.2
+
+
 def tabulate(
     snapshot: KnowledgeSnapshot, pattern: str, shape: str, today: date, table: Table
 ) -> None:
+    read = 0
+    unknown: Counter[str] = Counter()
     for case, raw in specs(pattern):
+        read += 1
         reading = by_sense(snapshot, settle(snapshot, QuerySpec.model_validate(raw)))
         if reading.refused:
             continue
@@ -153,12 +191,23 @@ def tabulate(
             planned = compile_plan(
                 snapshot, reading.spec, today_is=today, question=question, sense_read=reading.read
             )
-        except Exception:  # either refuses it: the shape's switch does not answer it
+        except Exception as error:  # either refuses it: the shape's switch does not answer it
+            code = getattr(error, "code", "")
+            if code in UNKNOWN:
+                unknown[code] += 1
             continue
-        if shapes_of(planned) != {shape}:
+        # A set of shapes, comma-joined (first_last,over): a pair flips as one.
+        if shapes_of(planned) != set(shape.split(",")):
             continue
         table.specs += 1
         compare(first.notes, planned, table)
+    if read and sum(unknown.values()) > UNKNOWN_SHARE * read:
+        said = ", ".join(f"{code} {n}" for code, n in sorted(unknown.items()))
+        raise SystemExit(
+            f"{sum(unknown.values())} of {read} specs of {pattern} name what "
+            f"{snapshot.project_id} v{snapshot.version} does not know ({said}): "
+            "is it the snapshot the reports were asked of?"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,11 +215,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shape", required=True)
     parser.add_argument("--today", type=date.fromisoformat, required=True)
     parser.add_argument("--project", nargs=2, action="append", metavar=("SNAPSHOT", "REPORTS"))
+    parser.add_argument("--expect-project", action="append", default=[], metavar="ID")
+    parser.add_argument("--expect-version", action="append", default=[], type=int, metavar="N")
     args = parser.parse_args(argv)
+    projects = args.project or []
+    for given in (args.expect_project, args.expect_version):
+        if given and len(given) != len(projects):
+            parser.error("--expect-project and --expect-version: one per --project, or none")
     table = Table()
-    for snapshot_path, pattern in args.project or []:
-        snapshot = KnowledgeSnapshot.model_validate(
-            json.loads(Path(snapshot_path).read_text(encoding="utf-8")), context=STORED
+    for i, (snapshot_path, pattern) in enumerate(projects):
+        snapshot = load_snapshot_file(
+            snapshot_path,
+            expect_project=args.expect_project[i] if args.expect_project else None,
+            expect_version=args.expect_version[i] if args.expect_version else None,
         )
         tabulate(snapshot, pattern, args.shape, args.today, table)
     print("\n".join(table.lines(args.shape)))
