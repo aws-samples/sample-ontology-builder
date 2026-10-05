@@ -6,9 +6,10 @@ no letter or digit), and say who the row is in another identifier of the same th
 row of a group keyed by a second reference holds the marker in the first and the second
 beside it. Counted by the first alone, that group's subjects are one.
 
-Measured on the table's newest partition, one query a table: for each column holding a
-marker (confirmed, else proposed) and each grouping column (2..GROUPS_MAX profiled values,
-whatever its role), the share of each group's rows that hold the marker, and among those,
+Measured on the table's newest partition, one query a table that reads it once (grouping
+sets: a select per grouping column would read it again for each): for each column holding
+a marker (confirmed, else proposed) and each grouping column (2..GROUPS_MAX profiled
+values, whatever its role), the share of each group's rows that hold the marker, and among those,
 the share where each other identifier of the same concept (the interpretation's concept
 identifiers) holds a value. The marker holds a group when the Wilson lower bound of its
 share is at least HELD (ColumnKnowledge.no_value_groups); an RowIdentity is the marker's
@@ -31,7 +32,8 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
-from knoria_core.query.evaluate import wilson
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
+from knoria_core.stats import wilson
 
 HELD = 0.9
 GROUPS_MAX = 30
@@ -84,8 +86,8 @@ def same_concept(snapshot: KnowledgeSnapshot, table: TableKnowledge, column: str
 def row_identity_query(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, profile: TableProfile | None
 ) -> str | None:
-    """One query: per grouping column and group, its rows, those holding each marker,
-    and among them those where each same-concept identifier holds a value."""
+    """One query, one scan: per grouping column and group, its rows, those holding each
+    marker, and among them those where each same-concept identifier holds a value."""
     markers = marked(table)
     groups = [g for g in groupings(table, profile) if g not in markers]
     if not markers or not groups or not table.latest_partition:
@@ -105,12 +107,15 @@ def row_identity_query(
                 filled += f" AND {_id(other)} <> {_text(markers[other])}"
             counts.append(f"count_if({held} AND {filled}) AS {_id(f'f:{column}:{other}')}")
     source = f"{_id(table.database)}.{_id(table.name)}"
-    parts = [
-        f"SELECT {_text(g)} AS {_id('grouping')}, CAST({_id(g)} AS VARCHAR) AS {_id('grp')}, "
-        f"count(*) AS {_id('rows')}, {', '.join(counts)} FROM {source} WHERE {where} GROUP BY 2"
-        for g in groups
-    ]
-    return " UNION ALL ".join(parts)
+    # Each row of a grouping set is of the one grouping column it groups by (grouping() 0).
+    named = " ".join(f"WHEN grouping({_id(g)}) = 0 THEN {_text(g)}" for g in groups)
+    value = " ".join(f"WHEN grouping({_id(g)}) = 0 THEN CAST({_id(g)} AS VARCHAR)" for g in groups)
+    sets = ", ".join(f"({_id(g)})" for g in groups)
+    return (
+        f"SELECT CASE {named} END AS {_id('grouping')}, CASE {value} END AS {_id('grp')}, "
+        f"count(*) AS {_id('rows')}, {', '.join(counts)} FROM {source} WHERE {where} "
+        f"GROUP BY GROUPING SETS ({sets})"
+    )
 
 
 def read_row_identities(
@@ -150,6 +155,8 @@ class RowIdentityRead(BaseModel):
 
     table: str
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "row_identity.over_budget", "row_identity.failed"]
     reason: str = ""
 
@@ -170,8 +177,13 @@ def measure_row_identities(
         if sql is None:
             tables.append(table)
             continue
+        estimated = read_estimate(snapshot, sql)
         if left <= 0:
-            reads.append(RowIdentityRead(table=table.id, outcome="row_identity.over_budget"))
+            reads.append(
+                RowIdentityRead(
+                    table=table.id, estimate=estimated, outcome="row_identity.over_budget"
+                )
+            )
             tables.append(table)
             continue
         try:
@@ -181,7 +193,8 @@ def measure_row_identities(
             left -= spent or 0
             reads.append(
                 RowIdentityRead(
-                    table=table.id, scanned_bytes=spent, outcome="row_identity.failed",
+                    table=table.id, scanned_bytes=spent, estimate=estimated,
+                    outcome="row_identity.failed",
                     reason=str(error)[:300],
                 )
             )  # fmt: skip
@@ -189,7 +202,12 @@ def measure_row_identities(
             continue
         left -= result.scanned_bytes
         reads.append(
-            RowIdentityRead(table=table.id, scanned_bytes=result.scanned_bytes, outcome="measured")
+            RowIdentityRead(
+                table=table.id,
+                scanned_bytes=result.scanned_bytes,
+                estimate=estimated,
+                outcome="measured",
+            )
         )
         groups, found = read_row_identities(result)
         markers = marked(table)

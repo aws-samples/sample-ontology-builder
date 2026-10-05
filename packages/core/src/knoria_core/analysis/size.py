@@ -5,8 +5,11 @@ by it, when the columns read were not measured (column_bytes). A partition is on
 of the first dated key (a day, with every hour or group under it); a table with no dated
 partition is read whole, so its one partition is the whole table. Each part's size is what
 the catalog already holds (its totalSize), else the objects under its location listed from
-S3, less those the engine does not read. A dated table's is the average over its newest
-RECENT_PARTITIONS partitions, the window its partition lags are measured over.
+S3, less those the engine does not read. A dated table's is the largest of its newest
+RECENT_PARTITIONS partitions, the window its partition lags are measured over: an upper
+bound a growing table's newest day does not pass, as the mean did (a read scanned 1.044
+times its bound on a warehouse, 2026-10-04), and the semantics budget and the in-flight
+cap lean on.
 
 Any failure (a location the role may not list, a part with no location, no partitions)
 leaves the table unsized: the estimate reads it without a size and refuses nothing on it.
@@ -27,7 +30,8 @@ RUNS_AS = {
     "_whole": ("api", "customer", "worker"),
     "listed": ("api", "customer", "worker"),
     "_files": ("api", "customer", "worker"),
-    "_footer": ("api", "customer", "worker"),
+    "_parquet_footer": ("api", "customer", "worker"),
+    "_orc_footer": ("api", "customer", "worker"),
 }
 
 
@@ -112,7 +116,7 @@ def partition_bytes(
             return _whole(session, s3, table, partitions)
         at = [k.name for k in table.partition_keys].index(pin.temporal_keys[0])
         days = [[p for p in partitions if p["Values"][at] == day] for day in pin.recent]
-        return round(sum(_sized(s3, parts) for parts in days) / len(days))
+        return max(_sized(s3, parts) for parts in days)
     except Exception as error:
         # The table id alone: an error names the bucket and the role.
         log.warning("partition bytes of %s not measured (%s)", table.qualified_name, _kind(error))
@@ -122,11 +126,16 @@ def partition_bytes(
 def _kind(error: Exception) -> str:
     """What failed, without where: an AWS error's code, or what was missing."""
     from knoria_core.analysis.footer import NotParquet
+    from knoria_core.analysis.orc_footer import NotOrc, UnreadCodec
 
     if isinstance(error, Unsized):
         return str(error)
     if isinstance(error, NotParquet):
         return "not_parquet"
+    if isinstance(error, UnreadCodec):
+        return f"orc_codec_{error}"
+    if isinstance(error, NotOrc):
+        return "not_orc"
     response = getattr(error, "response", None)
     code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
     return str(code or type(error).__name__)
@@ -140,6 +149,11 @@ FILES = 4
 # A footer past this is not read (a file of very many row groups or columns): the table is
 # left unmeasured, said, rather than its footer held whole.
 FOOTER_MAX = 16 * 1024 * 1024
+# An ORC file's columns are measured on the footers of at most STRIPES of its stripes (the
+# largest), one ranged read each, after one of its tail (ORC_TAIL, which holds most files'
+# footers whole).
+STRIPES = 8
+ORC_TAIL = 16 * 1024
 
 
 def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
@@ -158,7 +172,7 @@ def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
     ]
 
 
-def _footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
+def _parquet_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
     """A Parquet file's columns' compressed bytes, from two ranged reads of its tail."""
     from knoria_core.analysis.footer import TAIL, column_bytes, footer_length
 
@@ -174,12 +188,63 @@ def _footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
     return column_bytes(tail(length + TAIL)[:length])
 
 
-def _partition_chunks(s3: Any, locations: list[str]) -> dict[str, int]:
+def _orc_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
+    """An ORC file's top-level fields' bytes on disk, over its STRIPES largest stripes:
+    from a ranged read of its tail (two when the footer is past ORC_TAIL), then one of each
+    stripe's footer."""
+    from knoria_core.analysis.orc_footer import (
+        POSTSCRIPT_MAX,
+        NotOrc,
+        column_bytes,
+        footer,
+        postscript,
+        streams,
+    )
+
+    def read(start: int, n: int) -> bytes:
+        got = s3.get_object(Bucket=bucket, Key=key, Range=f"bytes={start}-{start + n - 1}")
+        return got["Body"].read()
+
+    tail = read(max(size - ORC_TAIL, 0), min(size, ORC_TAIL))
+    ps = postscript(tail[-POSTSCRIPT_MAX:])
+    if ps.footer_length > FOOTER_MAX:
+        raise Unsized("footer over the cap")
+    end = size - ps.length - 1  # where the footer ends
+    if ps.footer_length > end:
+        raise Unsized("footer past the file")
+    if ps.footer_length + ps.length + 1 > len(tail):
+        tail = read(end - ps.footer_length, ps.footer_length + ps.length + 1)
+    held = len(tail) - ps.length - 1
+    file = footer(tail[held - ps.footer_length : held], ps)
+    read_ = []
+    for stripe in sorted(file.stripes, key=lambda s: -(s.index_length + s.data_length))[:STRIPES]:
+        if stripe.footer_at + stripe.footer_length > end - ps.footer_length:
+            raise NotOrc("stripe past the file")
+        if stripe.footer_length > FOOTER_MAX:
+            raise Unsized("footer over the cap")
+        read_.append(streams(read(stripe.footer_at, stripe.footer_length), ps))
+    return column_bytes(file, read_)
+
+
+def _named(found: dict[str, int], table: Table) -> dict[str, int]:
+    """An ORC file's fields as the table's columns: by name where each is one of them, else
+    by position, as Athena reads ORC by default (a file Hive wrote names them _col0, ...)."""
+    names = [c.name.lower() for c in table.columns]
+    if {f.lower() for f in found} <= set(names):
+        return found
+    return {names[i] if i < len(names) else f: n for i, (f, n) in enumerate(found.items())}
+
+
+def _partition_chunks(s3: Any, locations: list[str], table: Table) -> dict[str, int]:
     """The compressed bytes of each column's chunks in a partition's largest files."""
     files = [f for location in locations for f in _files(s3, location)]
     found: dict[str, int] = {}
     for bucket, key, size in sorted(files, key=lambda f: -f[2])[:FILES]:
-        for column, n in _footer(s3, bucket, key, size).items():
+        if table.storage_format == "orc":
+            columns = _named(_orc_footer(s3, bucket, key, size), table)
+        else:
+            columns = _parquet_footer(s3, bucket, key, size)
+        for column, n in columns.items():
             found[column.lower()] = found.get(column.lower(), 0) + n
     return found
 
@@ -202,8 +267,9 @@ def column_bytes(
     pin: PartitionPin | None,
     whole: int | None,
 ) -> tuple[dict[str, int], str]:
-    """Each column's compressed bytes in one partition of a Parquet table: its share of the
-    chunk bytes in the footers of its SAMPLED newest partitions' largest files, times
+    """Each column's compressed bytes in one partition of a Parquet or ORC table: its share
+    of the chunk bytes (an ORC field's streams) in the footers of its SAMPLED newest
+    partitions' largest files (an ORC file's STRIPES largest stripes), times
     `whole` (the table's partition_bytes). They sum to `whole`, to the byte. The share does
     not depend on a partition being whole (a partition still loading has the same columns'
     mix), so no partition is left out; any bias of recency is partition_bytes' alone, and
@@ -211,15 +277,16 @@ def column_bytes(
     footer, the pages' headers) is spread over the columns by their shares, overstating
     each a little, the conservative way, where every file was read; where the largest
     FILES were, the others may mix their columns otherwise, and a column's figure is off
-    its own chunks' by no more than those files' bytes, either way. partition_bytes,
-    averaged over the newest partitions with a newest one possibly partial, is biased low
-    (fewer refusals, the scan cap behind them), measured by that floor.
+    its own chunks' by no more than those files' bytes, either way. partition_bytes, the
+    largest of the newest partitions, is an upper bound of any of them (more refusals
+    than a mean would make, the floor validated over reads scaling them down).
 
     Not measured, why, coded: another format, no partition_bytes, no files, a footer over
-    the cap, the customer's role refusing the read (AccessDenied); then the whole
+    the cap, an ORC codec not read (orc_codec_lz4, orc_codec_lzo), the customer's role
+    refusing the read (AccessDenied); then the whole
     partition is the upper bound. A footer's bytes are neither kept, logged nor said: its
     statistics hold the data's values."""
-    if table.storage_format != "parquet":
+    if table.storage_format not in ("parquet", "orc"):
         return {}, "column_bytes.not_columnar"
     if whole is None:
         return {}, "column_bytes.no_partition_bytes"
@@ -241,7 +308,7 @@ def column_bytes(
             ]
         chunks: dict[str, int] = {}
         for ls in locations:
-            for column, n in _partition_chunks(s3, ls).items():
+            for column, n in _partition_chunks(s3, ls, table).items():
                 chunks[column] = chunks.get(column, 0) + n
         if not sum(chunks.values()):
             return {}, "column_bytes.no_files"

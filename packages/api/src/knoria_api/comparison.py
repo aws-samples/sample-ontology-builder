@@ -157,6 +157,11 @@ def compare_reports(
         "only_candidate": sorted(after.keys() - before.keys()),
         "gold_by": gold_by,
         "gold_differs": gold_differs,
+        # Runs asked on different days, compared because the operator said so: kept with
+        # the comparison (and the promotion decided on it).
+        "other_days": bool(
+            other_days and active.today and candidate.today and active.today != candidate.today
+        ),
     }
     return Comparison(
         condition=condition,
@@ -177,6 +182,8 @@ def render(comparison: Comparison) -> list[str]:
     ]
     if condition.get("verdict") == "mixed":
         lines.append("  (one report was not read by type: its answers are judged by v1)")
+    if condition.get("other_days"):
+        lines.append("  (asked on different days, compared as the operator said: --other-days)")
 
     def row(name: str, x: Score | None, y: Score | None) -> None:
         if x is None or y is None:

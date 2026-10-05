@@ -34,7 +34,10 @@ export function listCount(list: ListKind, scope: KnowledgeScope): number {
       return scope.snapshot.terms?.length ?? 0;
     case 'proposals':
       // What the analysis proposes and what people's changes wait for: one count everywhere.
-      return proposalsOf(scope.tables, scope.metrics).length + scope.pending.length;
+      return (
+        proposalsOf(scope.tables, scope.metrics, scope.snapshot.definition_pairs).length +
+        scope.pending.length
+      );
     case 'reviews':
       return conceptsToReview(scope).length;
   }
@@ -256,7 +259,7 @@ export function KnowledgeList({
           )}
           <Proposals
             projectId={scope.snapshot.project_id}
-            proposals={proposalsOf(scope.tables, scope.metrics)}
+            proposals={proposalsOf(scope.tables, scope.metrics, scope.snapshot.definition_pairs)}
             metrics={scope.snapshot.metrics}
             onFocus={onFocus}
           />

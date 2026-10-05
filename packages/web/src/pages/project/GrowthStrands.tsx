@@ -28,6 +28,8 @@ export function GrowthStrands({ versions }: { versions: KnowledgeVersion[] }) {
       if (reveal >= 1) paintMarker(ctx, pts[pts.length - 1], TEAL, t);
     },
     [key],
+    // A shimmer, not a motion to follow: twenty frames a second.
+    { fps: 20 },
   );
   if (points.length < 2) return null;
   return <canvas ref={canvas} className="growth-strands" aria-hidden="true" />;

@@ -206,3 +206,22 @@ def test_a_persons_detach_and_attach_outlive_a_reanalysis_measuring_otherwise():
         )
     with pytest.raises(EditError, match="없는 컬럼"):
         recorded(knowing, [CodeSetAttach(code_set=game_a, column="dw.a_users.gone")])
+
+
+def test_a_column_of_the_set_s_domain_is_of_it_whatever_its_sample_holds():
+    """The link stage found the column's values in the set's dictionary (its code domain):
+    a sample that saw two of its codes (a rare code missed) keeps it on the set; a domain
+    of the set's dictionary under another key (G1 of GAME_B) is of that key's set alone.
+    A column of no domain is read by its values, as before."""
+    profiles = {"meta.code_bas": dictionary()}
+    profiles |= {
+        "dw.users": user_table("users", COUNTRIES[:2]),
+        "dw.plain": user_table("plain", COUNTRIES[:2]),
+    }
+    coded = {("dw.users", "country_cd"): DOMAIN.id}
+    found = {s.id: s for s in code_sets([DOMAIN], profiles, {"meta.code_bas": ROWS}, DAY, coded)}
+    assert found["meta.code_bas#set_id=G1,scope=GAME_A"].columns == ["dw.users.country_cd"]
+    assert found["meta.code_bas#set_id=G1,scope=GAME_B"].columns == []
+    # The same column by its sample alone: two codes, under PRESENT, of no set.
+    plain = {s.id: s for s in code_sets([DOMAIN], profiles, {"meta.code_bas": ROWS}, DAY)}
+    assert all(not s.columns for s in plain.values())

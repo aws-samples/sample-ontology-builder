@@ -274,21 +274,84 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
         <Field label={t('editor.synonymsComma')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
-        <Field label={t('editor.excludeRowsWith')}>
-          <input
-            list={`values-${column}`}
-            placeholder={t('editor.excludePlaceholder')}
-            value={exclusion}
-            onChange={(e) => setExclusion(e.target.value)}
-          />
-          <datalist id={`values-${column}`}>
-            {current.values.map((v) => (
-              <option key={v} value={v} />
-            ))}
-          </datalist>
-        </Field>
+        <ExclusionPick
+          column={column}
+          values={current.values}
+          value={exclusion}
+          onChange={setExclusion}
+        />
       </EditDialog>
     </>
+  );
+}
+
+/**
+ * Which value, if any, leaves its rows out of every count: switched on, then picked from
+ * the values the analysis saw in the column (a typed "y" is not the column's "Y"). Only a
+ * column of no values seen is written by hand, and it says why.
+ */
+function ExclusionPick({
+  column,
+  values,
+  value,
+  onChange,
+}: {
+  column: string;
+  values: string[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation('knowledge');
+  const [on, setOn] = useState(value !== '');
+  // A value set before, by hand, that the analysis has not seen: still one to pick.
+  const known = value && !values.includes(value) ? [value, ...values] : values;
+  const id = `exclude-${column}`;
+  return (
+    <div className="edit-field exclusion-pick">
+      <label className="exclusion-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={on}
+          onChange={(e) => {
+            setOn(e.target.checked);
+            if (!e.target.checked) onChange('');
+          }}
+        />
+        <span>{t('editor.excludeRowsWith')}</span>
+      </label>
+      {on &&
+        (known.length ? (
+          <fieldset className="exclusion-values" aria-describedby={`${id}-hint`}>
+            <legend>{t('editor.excludePick')}</legend>
+            {known.map((v) => (
+              <label key={v} className="exclusion-value" data-picked={v === value || undefined}>
+                <input
+                  type="radio"
+                  name={id}
+                  value={v}
+                  checked={v === value}
+                  onChange={() => onChange(v)}
+                />
+                <code>{v}</code>
+              </label>
+            ))}
+            <small id={`${id}-hint`}>
+              {value ? t('editor.excludePicked', { value }) : t('editor.excludePickFirst')}
+            </small>
+          </fieldset>
+        ) : (
+          <div className="exclusion-typed">
+            <small>{t('editor.excludeNoValues')}</small>
+            <input
+              aria-label={t('editor.excludeTyped')}
+              placeholder={t('editor.excludeTyped')}
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+            />
+          </div>
+        ))}
+    </div>
   );
 }
 

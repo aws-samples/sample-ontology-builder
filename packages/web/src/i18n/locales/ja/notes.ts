@@ -179,6 +179,12 @@ export default {
     default_scope:
       '質問が {{others}} のどれかを言っていないため、既定に定めた {{table}} で答えました(用語「{{term}}」)。',
   },
+  figure: {
+    other_definition:
+      '{{metric}}({{table}})と同じ数値を別に定義した指標 {{other}}({{other_table}})もあります。測った日に両者の値が異なり、このプロジェクトがどちらを指すかはまだ決まっていません。',
+    project_definition:
+      'このプロジェクトの定義は {{project}}({{project_table}})です。この回答はもう一方の定義 {{metric}}({{table}})で数えました。',
+  },
   filter: {
     value_unnamed:
       '{{table}}.{{column}}: 値 {{values}} は、知識が名前で確かめられなかったコードです。名前で絞ると名前の一覧にない行を失うおそれがあるため、コードのまま数えました。',

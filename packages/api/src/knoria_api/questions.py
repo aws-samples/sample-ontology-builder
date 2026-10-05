@@ -93,7 +93,7 @@ from knoria_core.query.firewall import (
     visible,
 )
 from knoria_core.query.notes import note
-from knoria_core.query.path import Fallthrough, Path, PathAnswer
+from knoria_core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from knoria_core.query.plan.shadow import OFF, PlanUse
 from knoria_core.query.row_cap import at_most
 from knoria_core.query.shapes import merge_shapes
@@ -1006,13 +1006,13 @@ class QuestionRunner:
         today = today or datetime.now(LOCAL_ZONE).date()
         run_sql = self.later_runner(project_id, scope)
 
-        def shown(
-            run: Callable[[str, KnowledgeSnapshot], PathAnswer],
-        ) -> Callable[[str, KnowledgeSnapshot], PathAnswer]:
+        def shown(run: PathRun) -> PathRun:
             """The path, its answer showing the SQL as it ran: capped."""
 
-            def answered(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
-                got = run(text, snapshot)
+            def answered(
+                text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
+            ) -> PathAnswer:
+                got = run(text, snapshot, periods)
                 return got.model_copy(update={"sql": later_sql(got.sql)}) if got.sql else got
 
             return answered
@@ -1030,7 +1030,9 @@ class QuestionRunner:
             paths.append(Path("ontop", shown(ontop)))
         if self.direct:
 
-            def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+            def direct(
+                text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
+            ) -> PathAnswer:
                 # Examples read only tables SQL written for this person may read.
                 seen = {
                     f"{t.database}.{t.name}"
@@ -1047,6 +1049,7 @@ class QuestionRunner:
                     today=today,
                     history=history,
                     examples=examples,
+                    periods=periods,
                 )
 
             paths.append(Path("direct", shown(direct)))

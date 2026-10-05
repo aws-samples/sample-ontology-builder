@@ -1151,6 +1151,11 @@ export interface components {
              * @default []
              */
             row_identities: components["schemas"]["RowIdentityRead"][];
+            /**
+             * Definition Pairs
+             * @default []
+             */
+            definition_pairs: components["schemas"]["PairRead"][];
             /** Semantics Budget Bytes */
             semantics_budget_bytes?: number | null;
             /**
@@ -1424,7 +1429,7 @@ export interface components {
              */
             title: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Apply
              * @default false
@@ -1451,7 +1456,7 @@ export interface components {
             /** Title */
             title: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Status
              * @enum {string}
@@ -1550,7 +1555,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Applies
              * @default []
@@ -2307,6 +2312,87 @@ export interface components {
              */
             per?: string | null;
         };
+        /**
+         * DefinitionDay
+         * @description One measured day of a definition pair: each metric's value that day, in the pair's
+         *     order (None: no value that day).
+         */
+        DefinitionDay: {
+            /** Day */
+            day: string;
+            /** Values */
+            values: [
+                number | null,
+                number | null
+            ];
+        };
+        /**
+         * DefinitionDecide
+         * @description Which of two definitions of one figure (DefinitionPair) is the project's: a
+         *     person's decision, the measured days beside it; never a rule (definitions.py).
+         */
+        DefinitionDecide: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "definition.decide";
+            /**
+             * Metrics
+             * @description the pair's two metric ids, as it holds them
+             */
+            metrics: [
+                string,
+                string
+            ];
+            /**
+             * Metric
+             * @description the one the project means
+             */
+            metric: string;
+        };
+        /**
+         * DefinitionPair
+         * @description Two valid metrics that count one entity on different tables, with no filter: two
+         *     definitions of one figure, or one figure written twice. Found from the structure only
+         *     (knowledge/definitions.py), measured per day over the newest days; which is the
+         *     project's definition is a person's decision (definition.decide), never a rule.
+         *
+         *     `agree`: equal on every measured day (None: not measured); `smaller`: the metric whose
+         *     value is below the other's on some measured day and above it on none, if one is (a
+         *     smaller count, not a subset: containment is not measured).
+         */
+        DefinitionPair: {
+            /** Metrics */
+            metrics: [
+                string,
+                string
+            ];
+            /**
+             * Days
+             * @default []
+             */
+            days: components["schemas"]["DefinitionDay"][];
+            /** Agree */
+            agree?: boolean | null;
+            /** Smaller */
+            smaller?: string | null;
+            /** Decided */
+            decided?: string | null;
+        };
+        /** DefinitionUndecide */
+        DefinitionUndecide: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "definition.undecide";
+            /** Metrics */
+            metrics: [
+                string,
+                string
+            ];
+        };
         /** DeleteInput */
         DeleteInput: {
             /** Confirm */
@@ -2940,7 +3026,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
             /**
              * Applies
              * @default []
@@ -3147,6 +3233,11 @@ export interface components {
             relation_types: components["schemas"]["RelationType"][];
             /** Metrics */
             metrics: components["schemas"]["MetricKnowledge"][];
+            /**
+             * Definition Pairs
+             * @default []
+             */
+            definition_pairs: components["schemas"]["DefinitionPair"][];
             /**
              * Terms
              * @default []
@@ -3537,6 +3628,7 @@ export interface components {
             probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -3743,6 +3835,30 @@ export interface components {
              * @default
              */
             model: string;
+        };
+        /**
+         * PairRead
+         * @description One pair's query of an analysis: the two metrics, what it scanned, how it ended.
+         */
+        PairRead: {
+            /** Metrics */
+            metrics: [
+                string,
+                string
+            ];
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /**
          * PartitionLag
@@ -4101,6 +4217,22 @@ export interface components {
             sql: string;
         };
         /**
+         * ReadEstimate
+         * @description What one measuring read of an analysis was estimated to scan, kept beside what it
+         *     scanned: the samples a table's scan_floor is derived from, where the read is of one
+         *     table and its estimate is by the columns read (scanned / bytes, per distinct SQL).
+         */
+        ReadEstimate: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Bytes */
+            bytes: number | null;
+            /** Measured */
+            measured: boolean;
+            /** Table */
+            table: string | null;
+        };
+        /**
          * ReadFilter
          * @description A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
          *     of a column the person may see, with the literals the SQL shown to them compares it
@@ -4428,6 +4560,7 @@ export interface components {
             table: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4510,6 +4643,27 @@ export interface components {
             within: "question" | "ever";
         };
         /**
+         * ScanFloorProposal
+         * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
+         *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
+         *     columns' bytes, one sample per distinct SQL. Proposed only: scan_floor, which refuses,
+         *     is not set from it until the samples are read and ruled on.
+         */
+        ScanFloorProposal: {
+            /** Floor */
+            floor: number | null;
+            /** Samples */
+            samples: number;
+            /** Shapes */
+            shapes: string[];
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Run */
+            run: string;
+        };
+        /**
          * ScopeInput
          * @description What of the data a member may read. `tables` None: every table; else only these.
          */
@@ -4524,16 +4678,20 @@ export interface components {
         };
         /**
          * ScopeRead
-         * @description One containment query of an analysis: the member, the table across its family, what
-         *     it scanned, and how it ended (`measured`, or why the family stays unmeasured).
+         * @description One containment query of an analysis: the family's members, the table across it,
+         *     what it scanned, and how it ended (`measured`, or why the family stays unmeasured).
          */
         ScopeRead: {
-            /** Member */
-            member: string;
+            /**
+             * Members
+             * @default []
+             */
+            members: string[];
             /** Coded */
             coded: string;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
+            estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Outcome
              * @enum {string}
@@ -4825,6 +4983,7 @@ export interface components {
             };
             /** Scan Floor */
             scan_floor?: number | null;
+            scan_floor_proposal?: components["schemas"]["ScanFloorProposal"] | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */

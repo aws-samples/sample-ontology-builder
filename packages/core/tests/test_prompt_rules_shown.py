@@ -24,11 +24,12 @@ PLAIN = snapshot(
     ]
 )
 # Each path's prompt on main before the lifecycle and the code sets' rules (aaf21c14);
-# direct's with step 5's rule of who each row is (a column with `who`), measured with it.
+# direct's with step 5's rule of who each row is (a column with `who`), measured with it;
+# sparql's and direct's with the stated periods' rule (2026-10-04, prompt-ab N=3).
 BEFORE = {
     intent: "0f349751d278c9a5caadb3f94555896fdfd9c7346a5c2be4eb13ce756fc08424",
-    sparql: "3c717a88c3d367f7983ed7051d4007e5998d9b1d429361b3a0d97502b33342d9",
-    direct: "4a01ee2bd9eb210bdc74a35666e23a1754cb4d147d99c12e62b814681e11e599",
+    sparql: "c6def535f2665209d17e94cab9da2d02b027acf7451446a6a632d83a105f7be3",
+    direct: "5afbff47cdde6e17381b03d9fc9150a82e30d39f609dae7304c22d947fadf0d0",
 }
 PATHS = [intent, sparql, direct]
 
