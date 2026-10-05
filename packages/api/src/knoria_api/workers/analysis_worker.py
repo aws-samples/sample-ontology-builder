@@ -471,11 +471,15 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
             EvaluationReport.model_validate_json(runner.artifacts.get_json(k), context=STORED)
             for k in (active_key, candidate_key)
         ]
-        comparison = compare_reports(
-            *stored,
-            active_key=active_key,
-            candidate_key=candidate_key,
-        ).model_dump(mode="json")
+        try:
+            comparison = compare_reports(
+                *stored,
+                active_key=active_key,
+                candidate_key=candidate_key,
+                other_days=bool(event.get("other_days")),
+            ).model_dump(mode="json")
+        except ValueError as error:  # another project, or days the operator did not say
+            return {"refused": str(error)}
         evaluations = [*dict.fromkeys([*evaluations, candidate_key])]
     try:
         promoted = promote_version(
