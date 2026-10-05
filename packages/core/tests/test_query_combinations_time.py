@@ -769,3 +769,25 @@ def test_a_figure_read_back_from_the_rows_first_month_reads_the_month_its_data_c
         (date(2026, 3, 1), 30.0, 0, 0.0, None),
         (date(2026, 4, 1), 50.0, 1, 30.0, 0),
     ]
+
+
+def test_rows_of_no_date_stay_a_group_of_their_own_when_the_rows_first_is_read_back_from():
+    """2026-10-05 (live golden 0b1f5ab1…): the periods laid before the rows' first, to be
+    read back, were cut away at the rows' first date, and the group of rows of no date with
+    them; it is no period read back, and stays (after the dated ones)."""
+    visits = Measure(table="x.visits", aggregation="count", label="방문")
+    asked = spec(
+        [visits, Measure(label="직전 방문", derive=Derived(op="previous", of=0))],
+        [Dimension(table="x.visits", column="day", label="월", time_grain="month")],
+        period=None,
+    )
+    rows = {
+        "x.sales": [],
+        "x.visits": [(date(2026, 3, 9), "u1"), (date(2026, 4, 9), "u2"), (None, "u3")],
+    }
+    got = run(SALES_AND_VISITS, asked, rows)
+    assert [r for r in got if r[0] is None] == [(None, 1, None)]
+    assert [r for r in got if r[0] is not None] == [
+        (date(2026, 3, 1), 1, None),
+        (date(2026, 4, 1), 1, 1),
+    ]

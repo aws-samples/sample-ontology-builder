@@ -966,8 +966,15 @@ def post_query(
     level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, names("v")))
     cut: list[exp.Expression] = []
     if question_start is not None and time_at is not None:
-        # The periods read before the question's were for the figures of level 2 only.
-        cut.append(exp.GTE(this=col(None, f"d{time_at}"), expression=question_start))
+        # The periods read before the question's were for the figures of level 2 only; the
+        # bucket of rows of no date is none of them, a group of its own (kept).
+        bucket = col(None, f"d{time_at}")
+        cut.append(
+            exp.or_(
+                exp.Is(this=bucket, expression=exp.Null()),
+                exp.GTE(this=bucket.copy(), expression=question_start),
+            )
+        )
     if "had" in carried:
         cut.append(exp.EQ(this=col(None, "had"), expression=number(1)))
     if cut:
