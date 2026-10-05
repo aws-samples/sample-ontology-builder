@@ -262,6 +262,7 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         # in a report kept before the options were stored (likely right, not checked).
         "today": report.today.isoformat() if report.today else None,
         "clarify_matched": report.clarify_matched,
+        "answered_after_pick": report.answered_after_pick,
         "clarify_unverified": report.clarify_unverified,
         # Split where the gold is one question: wrong, counted apart.
         "false_splits": report.false_splits,
