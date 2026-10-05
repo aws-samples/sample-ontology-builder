@@ -29,6 +29,8 @@ RUNS_AS = {
     "_create_database": ("worker",),
     "_create_table": ("worker",),
     "_create_partitions": ("worker",),
+    "_erase_objects": ("worker",),
+    "_erase_database": ("worker",),
 }
 # The Glue fields a table or a partition is made with (TableInput, PartitionInput).
 TABLE_INPUT = (
@@ -235,3 +237,65 @@ def copy_catalog(
         refused += [f"{name} {r}" for r in _create_partitions(our_glue, database, name, inputs)]
         partitions += len(inputs)
     return {"database": database, "tables": made, "partitions": partitions, "refused": refused}
+
+
+def _erase_objects(our_s3: Any, bucket: str, prefix: str) -> int:
+    """Every object under the import's prefix in our copies bucket, deleted; how many."""
+    erased = 0
+    for page in our_s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+        if keys:
+            our_s3.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True})
+            erased += len(keys)
+    return erased
+
+
+def _erase_database(our_glue: Any, database: str) -> int:
+    """Our database for the import, its tables first; how many tables."""
+    tables = [
+        t["Name"]
+        for page in our_glue.get_paginator("get_tables").paginate(DatabaseName=database)
+        for t in page.get("TableList", [])
+    ]
+    for name in tables:
+        our_glue.delete_table(DatabaseName=database, Name=name)
+    our_glue.delete_database(Name=database)
+    return len(tables)
+
+
+def delete_copy(
+    our_s3: Any, our_glue: Any, bucket: str, import_id: str, database: str
+) -> dict[str, Any]:
+    """What a copy made, removed: its objects under the import's prefix (the manifest
+    with them) and its Glue database. Ours alone: the customer's side is only ever read.
+    The project its source is in goes as any project does (its owner deletes it)."""
+    if not database.startswith("kcopy_") or not import_id or "/" in import_id:
+        raise ValueError("only a copy's own prefix and database are deleted")
+    objects = _erase_objects(our_s3, bucket, f"{import_id}/")
+    try:
+        tables = _erase_database(our_glue, database)
+    except our_glue.exceptions.EntityNotFoundException:
+        tables = 0  # no catalog made, or deleted already
+    return {"objects": objects, "tables": tables, "database": database}
+
+
+def our_clients() -> tuple[Any, Any]:
+    """Our S3 and Glue (the worker's role)."""
+    our_s3 = boto3.client("s3")
+    our_glue = boto3.client("glue")
+    return our_s3, our_glue
+
+
+def count_sql(table: Any) -> str:
+    """A table's rows counted per partition (its partition keys' values), or whole."""
+    from sqlglot import exp
+
+    def ident(name: str) -> str:
+        return exp.to_identifier(name, quoted=True).sql(dialect="trino")
+
+    source = f"{ident(table.database)}.{ident(table.name)}"
+    keys = [ident(k.name) for k in table.partition_keys]
+    if not keys:
+        return f"SELECT count(*) FROM {source}"
+    listed = ", ".join(keys)
+    return f"SELECT {listed}, count(*) FROM {source} GROUP BY {listed} ORDER BY {listed}"
