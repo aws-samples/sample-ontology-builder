@@ -143,3 +143,29 @@ def test_specs_the_snapshot_does_not_know_stop_the_run_rather_than_drop_out(tmp_
     with pytest.raises(SystemExit, match=r"1 of 1 specs .*\(metric\.unknown 1\)"):
         main(["--shape", "single", "--today", "2026-10-05", "--project", str(path), str(report)])
     assert {"metric.unknown", "table.unknown", "column.unknown"} <= UNKNOWN
+
+
+def test_a_pair_of_shapes_is_tabulated_as_one(tmp_path, monkeypatch, capsys):
+    import flip_evidence
+
+    path = dumped(tmp_path)
+    report = tmp_path / "report-1.json"
+    spec = {
+        "answerable": True,
+        "measures": [{"metric": None, "label": "n", "aggregation": "count"}],
+    }
+    report.write_text(json.dumps({"cases": [{"question": "n", "spec": spec}]}))
+    planned = SimpleNamespace(head=[], notes=[], sql=SQL)
+    monkeypatch.setattr(
+        flip_evidence,
+        "by_sense",
+        lambda s, spec: SimpleNamespace(refused=None, spec=spec, read=None),
+    )
+    monkeypatch.setattr(flip_evidence, "compile_spec", lambda *a: SimpleNamespace(notes=[]))
+    monkeypatch.setattr(flip_evidence, "compile_plan", lambda *a, **k: planned)
+    monkeypatch.setattr(flip_evidence, "shapes_of", lambda p: {"over", "first_last"})
+    common = ["--today", "2026-10-05", "--project", str(path), str(report)]
+    assert main(["--shape", "first_last,over", *common]) == 0
+    assert "1 specs the plan answers as first_last,over" in capsys.readouterr().out
+    assert main(["--shape", "over", *common]) == 0
+    assert "0 specs the plan answers as over" in capsys.readouterr().out

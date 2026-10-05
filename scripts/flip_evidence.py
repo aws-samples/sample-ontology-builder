@@ -177,7 +177,8 @@ def tabulate(
             if code in UNKNOWN:
                 unknown[code] += 1
             continue
-        if shapes_of(planned) != {shape}:
+        # A set of shapes, comma-joined (first_last,over): a pair flips as one.
+        if shapes_of(planned) != set(shape.split(",")):
             continue
         table.specs += 1
         compare(first.notes, planned, table)
