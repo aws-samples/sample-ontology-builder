@@ -129,3 +129,64 @@ def test_the_values_are_measured_within_the_budget_behind_the_metrics_movement()
     unread, reads = measure_semantics(snap, within, 0, {})
     assert reads[0].outcome == "semantics.over_budget"
     assert unread.tables[0].columns[2].value_dynamics == {}
+
+
+def test_the_values_measured_are_the_dictionary_s_so_a_rare_one_the_sample_missed_is_too():
+    """A profile's sample missed RETURN (a day's change is rare): measured on the code
+    dictionary's codes it is a transition, and the column a lifecycle, whatever the
+    sample saw; the column's own values stay as profiled."""
+    from knoria_core.knowledge.dynamics import lifecycle
+    from knoria_core.knowledge.model import CodeDomain
+
+    domain = CodeDomain(
+        id="dw.codes:group=USER_TYPE", table="dw.codes", code_column="code", label_column=None,
+        values={"ACTIVE": "활성", "CHURN": "이탈", "RETURN": "복귀", "NRU": "신규"},
+    )  # fmt: skip
+    missed = users()
+    columns = [
+        c.model_copy(update={"values": ["ACTIVE", "CHURN"], "code_domain": domain.id})
+        if c.name == "user_type"
+        else c
+        for c in missed.columns
+    ]
+    missed = missed.model_copy(update={"columns": columns, "rows": 10, "partition_bytes": 100})
+    [found] = dynamics_columns(missed, [domain])
+    assert found.values == ["ACTIVE", "CHURN", "RETURN", "NRU"]
+    assert dynamics_columns(missed)[0].values == ["ACTIVE", "CHURN"]  # no dictionary
+    snap = snapshot([missed]).model_copy(update={"code_domains": [domain]})
+
+    def within(cap):
+        def run(sql):
+            [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+            got = loaded(snap, {missed.id: _rows()}).sql(duck).fetchall()
+            rows = [[None if v is None else str(v) for v in r] for r in got]
+            return QueryResult(columns=[], rows=rows, scanned_bytes=400)
+
+        return run
+
+    measured, _ = measure_semantics(snap, within, 10_000, {})
+    [col] = [c for c in measured.tables[0].columns if c.name == "user_type"]
+    assert col.value_dynamics["RETURN"].kind == "transition"
+    assert col.value_dynamics["NRU"].kind == "unknown"  # a code no row holds: said nothing of
+    assert lifecycle(col) and col.values == ["ACTIVE", "CHURN"]
+
+
+def test_a_column_not_read_this_time_keeps_its_dictionary_s_dynamics_whatever_its_sample():
+    """Not read (past the budget), a column keeps what the version before measured: every
+    code of the same dictionary, not only those this analysis's sample saw; of no
+    dictionary, the values it still holds."""
+    from knoria_core.knowledge.merge import _carried
+    from knoria_core.knowledge.model import ValueDynamics
+
+    measured = {
+        "CHURN": ValueDynamics(kind="sticky", held_share=0.99, pairs=7),
+        "RETURN": ValueDynamics(kind="transition", held_share=0.0, pairs=7),
+    }
+    [old] = [c for c in users().columns if c.name == "user_type"]
+    old = old.model_copy(update={"value_dynamics": measured, "code_domain": "dw.codes:g=1"})
+    fresh = old.model_copy(update={"value_dynamics": {}, "values": ["ACTIVE", "CHURN"]})
+    assert set(_carried(fresh, old).value_dynamics) == {"CHURN", "RETURN"}
+    plain = fresh.model_copy(update={"code_domain": None})
+    assert set(_carried(plain, old.model_copy(update={"code_domain": None})).value_dynamics) == {
+        "CHURN"
+    }
