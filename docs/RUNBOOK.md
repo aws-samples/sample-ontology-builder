@@ -93,7 +93,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## CI: 원격을 만드는 날
 
-- **어디서 돌리나(2026-10-05부터):** 회사 GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`만 돈다. GitHub는 push만 받는 거울이고 CI가 없다(Actions 분이 바닥나 사용자가 정했다). `origin`은 GitLab에서 받고, GitLab과 GitHub 두 곳에 push한다.
+- **어디서 돌리나:** GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`이 돈다.
 - **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise run ci-setup`, push된 커밋의 훅 점검, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
 - **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다. 회사 GitLab API는 사내 로그인 뒤에 있어 Midway 쿠키(`~/.midway/cookie`)가 함께 간다. 읽기가 "no JSON"으로 실패하면 `mwinit` 뒤 다시 한다.
 - **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
@@ -136,7 +136,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## 병합과 CI (2026-10-02부터)
 
-GitLab CI(`.gitlab-ci.yml`의 `mise run ci`; 2026-10-05 전에는 GitHub CI)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
+GitLab CI(`.gitlab-ci.yml`의 `mise run ci`)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
 
 - **병합**(`scripts/merge_one.sh`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 mypy, `mise run lint`, rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
 - **main의 CI가 빨갛다면** 새 병합을 받지 않는다. 그 병합의 작성자가 앞으로 고치거나, 그 병합 하나를 되돌린다. 빨간 상태로 조용히 넘어가지 않는다.

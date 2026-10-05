@@ -1,5 +1,4 @@
-# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it. CI runs
-# here, on the company GitLab (origin); GitHub is a push mirror with no CI (2026-10-05).
+# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it.
 # No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.

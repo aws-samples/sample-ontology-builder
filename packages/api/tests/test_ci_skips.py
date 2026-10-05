@@ -1,4 +1,4 @@
-"""A gate that passes because it did not run: in CI (CI set, as GitHub and GitLab set
+"""A gate that passes because it did not run: in CI (CI set, as GitLab sets
 it), a test skipped for a reason the root conftest does not name fails the run; every
 run says how many were skipped, and why."""
 

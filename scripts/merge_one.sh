@@ -1,7 +1,6 @@
 #!/bin/bash
-# Merge one reviewed branch into main and push it: CI on the company GitLab (origin) runs the
-# full suite on the pushed commit and is the gate of record (BRIEF §8.3; GitHub is a push mirror
-# with no CI since 2026-10-05); here only what is fast and local runs:
+# Merge one reviewed branch into main and push it: GitLab CI (origin) runs the full suite on
+# the pushed commit and is the gate of record (BRIEF §8.3); here only what is fast and local runs:
 # lint (ruff, mypy, the plan types, the web's), rollback-check against the deployed release, and
 # the commit hooks (the staged change's ruff and tests). Kept in the repository so a reboot
 # that wipes /tmp does not take it.
