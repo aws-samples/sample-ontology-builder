@@ -79,6 +79,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermK
 from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query import linking
+from knoria_core.query.alike_tables import EACH
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
 from knoria_core.query.direct import answer_directly
@@ -162,6 +163,9 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
         tables = [r.table for r in clarification.options[reply.option].refers if r.table]
         if len(tables) == 1:
             found.append(tables[0])
+        elif tables:
+            # "범위마다 따로 보기": every member apart (alike_tables.EACH).
+            found.append(EACH + ",".join(sorted(tables)))
     return found
 
 

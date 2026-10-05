@@ -240,19 +240,70 @@ def _retarget(snapshot: KnowledgeSnapshot, spec: QuerySpec, old: str, new: str) 
         return None
 
 
-def _ask(term: str, ids: list[str], shown: dict[str, str]) -> Clarification:
-    """Which of `ids` the question means, asked back, each an option."""
+# A pick of every member at once (the option "범위마다 따로 보기"), as the conversation
+# carries it (questions.chosen_of): EACH and the members, comma-joined.
+EACH = "each:"
+
+
+def _ask(term: str, ids: list[str], shown: dict[str, str], each: bool = False) -> Clarification:
+    """Which of `ids` the question means, asked back, each an option; `each`: one more,
+    every member's figure apart, never summed (a figure per member is right for every
+    aggregation; a total across members is not one, a person counted in two)."""
+    options = [
+        Option(label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)])
+        for i in ids
+    ]
+    if each and len(ids) > 1:
+        options.append(
+            Option(
+                label="범위마다 따로 보기",
+                description="범위마다 값을 하나씩 따로 보여 줍니다(합치지 않습니다)",
+                refers=[TermRef(table=i) for i in ids],
+            )
+        )
     return Clarification(
         kind="choice",
         term=term,
         question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
-        options=[
-            Option(
-                label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)]
-            )
-            for i in ids
-        ],
+        options=options,
     )
+
+
+def _each_spec(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table_id: str,
+    ids: list[str],
+    shown: dict[str, str],
+) -> QuerySpec | None:
+    """`spec`'s figures once per member of the family, each labelled with its member, side
+    by side: where every figure is of the member read and nothing else of the spec is
+    (no breakdown, condition, ranking or figure made of others on it). None: not so."""
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def of(m: Any) -> str | None:
+        metric = metrics.get(m.metric) if m.metric else None
+        return metric.table if metric else m.table
+
+    if (
+        spec.over is not None
+        or spec.funnel is not None
+        or spec.top is not None
+        or spec.top_per_group is not None
+        or any(d.table == table_id for d in spec.dimensions)
+        or any(f.table == table_id for f in spec.filters)
+        or any(m.derive is not None or of(m) != table_id for m in spec.measures)
+    ):
+        return None
+    measures = []
+    for member in ids:
+        moved = spec if member == table_id else _retarget(snapshot, spec, table_id, member)
+        if moved is None:
+            return None
+        measures += [
+            m.model_copy(update={"label": f"{m.label} ({shown[member]})"}) for m in moved.measures
+        ]
+    return spec.model_copy(update={"measures": measures})
 
 
 def family_choice(
@@ -289,6 +340,12 @@ def family_choice(
         target = picked[0] if len(picked) == 1 else None
         if target is None and not picked:
             target = _chosen_of(ids, chosen)
+        if target is not None and target.startswith(EACH):
+            # Every member apart, as the person picked: a figure per member, labelled.
+            apart = _each_spec(snapshot, spec, table_id, ids, shown)
+            if apart is not None:
+                return apart, None
+            target = None
         if target is None and not picked and table_id in defaults:
             target = defaults[table_id][0]
         if target == table_id:
@@ -298,7 +355,9 @@ def family_choice(
             spec = moved
             continue
         term = next((m.label for m in spec.measures if m.label), shown[table_id])
-        return spec, _ask(term, picked if len(picked) > 1 else ids, shown)
+        options = picked if len(picked) > 1 else ids
+        each = _each_spec(snapshot, spec, table_id, options, shown) is not None
+        return spec, _ask(term, options, shown, each=each)
     return spec, None
 
 
@@ -372,8 +431,12 @@ def family_gate(
 
 
 def _chosen_of(ids: list[str], chosen: Sequence[str]) -> str | None:
-    """The member of a family (`ids`) picked earlier in the conversation, the latest."""
-    return next((c for c in reversed(chosen) if c in ids), None)
+    """The member of a family (`ids`) picked earlier in the conversation, the latest; or
+    EACH, its members joined, where every member apart was."""
+    for c in reversed(chosen):
+        if c in ids or (c.startswith(EACH) and set(c.removeprefix(EACH).split(",")) <= set(ids)):
+            return c
+    return None
 
 
 def chosen_notes(
@@ -384,17 +447,18 @@ def chosen_notes(
     of a member the question did not name (table.alike, table.default_scope)."""
     families = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
     shown = note_names(snapshot)
-    used = [t for t in sorted(tables) if t in families and _chosen_of(families[t], chosen) == t]
-    if not used:
+    picks = {t: _chosen_of(families[t], chosen) for t in sorted(tables) if t in families}
+    used = [t for t, c in picks.items() if c == t]
+    apart = [t for t, c in picks.items() if c is not None and c.startswith(EACH)]
+    if not used and not apart:
         return notes
-    named = {shown[t] for t in used}
+    named = {shown[t] for t in [*used, *apart]}
     kept = [
         n
         for n in notes
         if not (n.code in ("table.alike", "table.default_scope") and n.params.get("table") in named)
     ]
-    for t in used:
-        said = note("table.chosen_before", table=shown[t])
-        if said not in kept:
-            kept.append(said)
-    return kept
+    said = [note("table.chosen_before", table=shown[t]) for t in used]
+    if apart:
+        said.append(note("table.each", tables=", ".join(shown[t] for t in apart)))
+    return [*kept, *(n for n in said if n not in kept)]

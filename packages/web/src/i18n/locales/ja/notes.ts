@@ -176,6 +176,7 @@ export default {
   table: {
     alike:
       '名前または構造が同じテーブル {{others}} もあります。この答えは {{table}} によるものです。',
+    each: '{{tables}} それぞれの値です(先に選んだとおり合計していません)。',
     chosen_before:
       '{{table}} で答えました(この会話で先に選んだ範囲)。別の範囲は質問にその名前を入れて聞いてください。',
     default_scope:

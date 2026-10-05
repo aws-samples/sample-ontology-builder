@@ -180,6 +180,7 @@ export default {
   table: {
     alike:
       'Other tables share its name or its structure: {{others}}. This answer is from {{table}}.',
+    each: 'These are the values of {{tables}} each, not summed, as picked earlier.',
     chosen_before:
       'This answer is from {{table}}, the scope picked earlier in this conversation. Name another in the question to ask of it.',
     default_scope:
