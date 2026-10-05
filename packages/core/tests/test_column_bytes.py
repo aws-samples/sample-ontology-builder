@@ -305,3 +305,35 @@ def test_an_orc_file_of_a_codec_not_read_leaves_the_table_unmeasured_coded(aws, 
     orc.write_table(pa.table({"amount": [1.5] * 100}), path, compression="lz4")
     boto3.client("s3").put_object(Bucket=BUCKET, Key="lz4/0.orc", Body=path.read_bytes())
     assert measured(aws, table, why=True) == ({}, "column_bytes.orc_codec_lz4")
+
+
+@pytest.mark.parametrize("fmt", ["orc", "parquet"])
+def test_the_file_layout_is_the_format_and_the_power_of_two_its_median_stripe_is_under(
+    aws, tmp_path, fmt
+):
+    """A floor's samples hold for the layout they were read under (Trino reads an ORC
+    stripe under 8 MiB whole): the layout is read from the footers the column bytes read,
+    each stripe's or row group's bytes."""
+    import boto3
+
+    from knoria_core.analysis.size import file_layout
+    from knoria_core.sources.catalog import Column
+
+    table = catalogued(f"lay{fmt}", location=f"s3://{BUCKET}/lay{fmt}/").model_copy(
+        update={
+            "storage_format": fmt,
+            "columns": [Column(name="ref", type="bigint"), Column(name="label", type="string")],
+        }
+    )
+    data = (
+        orc_file(tmp_path, 20000, ("ref", "label")) if fmt == "orc" else parquet(tmp_path, 20000, 0)
+    )
+    boto3.client("s3").put_object(Bucket=BUCKET, Key=f"lay{fmt}/0.{fmt}", Body=data)
+    partitions = glue_partitions(aws, table)
+    pin = pin_of(table, partitions)
+    groups: list[int] = []
+    column_bytes(aws, table, partitions, pin, partition_bytes(aws, table, partitions, pin), groups)
+    assert groups and all(0 < g <= len(data) for g in groups)
+    median = sorted(groups)[len(groups) // 2]
+    assert file_layout(fmt, groups) == f"{fmt}:2^{median.bit_length()}"
+    assert file_layout("text", groups) is None and file_layout(fmt, []) is None

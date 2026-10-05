@@ -161,6 +161,19 @@ class ScopeValue(Persisted):
     entities: int
 
 
+class FloorSample(Persisted):
+    """One measured read of one table alone, estimated by its columns: what it scanned
+    over what its estimate said (knowledge/scan_floor.py)."""
+
+    sql_digest: str
+    kind: str
+    ratio: float
+    # Where it was read: an analysis run's id.
+    seen: str
+    # The table's file layout when it was read; a sample of another layout is dropped.
+    layout: str | None = None
+
+
 class ScanFloorProposal(Persisted):
     """A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
     the least scanned / estimated ratio over its reads of it alone, each estimated by its
@@ -228,6 +241,10 @@ class TableKnowledge(Persisted):
     # What the latest analysis's reads measure the floor at, apart from it: nothing
     # refuses by a proposal (re-derived each version).
     scan_floor_proposal: ScanFloorProposal | None = None
+    # The samples it is read from, pooled over the versions (knowledge/scan_floor.py), and
+    # the layout of the files they were read under (analysis/size.file_layout).
+    scan_floor_samples: list[FloorSample] = []
+    file_layout: str | None = None
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None
