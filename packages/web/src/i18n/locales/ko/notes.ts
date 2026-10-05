@@ -187,6 +187,7 @@ export default {
   },
   table: {
     alike: '이름이나 구조가 같은 테이블 {{others}}도 있습니다. 이 답은 {{table}} 기준입니다.',
+    each: '{{tables}} 각각의 값입니다(앞에서 고른 대로 합치지 않았습니다).',
     chosen_before:
       '{{table}} 기준입니다(앞에서 고른 범위). 다른 범위는 질문에 그 이름을 넣어 물어 주세요.',
     default_scope:

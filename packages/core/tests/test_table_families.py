@@ -18,7 +18,7 @@ from knoria_core.knowledge.model import (
     TermRef,
 )
 from knoria_core.query.alike_tables import alike_tables, family_choice, family_gate
-from knoria_core.query.spec import Measure, QuerySpec
+from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
 GAMES = ("alpha", "bravo", "charlie")
 
@@ -81,7 +81,10 @@ def test_a_family_is_read_from_the_columns_alone_and_its_tolerance_is_one_column
 def test_a_question_naming_no_member_is_asked_back_with_the_members_as_options():
     _, asked = family_choice(knowing(), asking("bravo"), "어제 NRU 알려줘")
     assert asked is not None and asked.kind == "choice"
-    assert [o.refers[0].table for o in asked.options] == [f"dw.{g}_user_mst" for g in GAMES]
+    *members, each = asked.options
+    assert [o.refers[0].table for o in members] == [f"dw.{g}_user_mst" for g in GAMES]
+    # One more: every member apart, never summed (a figure per member).
+    assert each.label == "범위마다 따로 보기" and len(each.refers) == len(GAMES)
 
 
 def test_a_question_naming_a_member_is_answered_from_it_whichever_the_model_read():
@@ -157,7 +160,7 @@ def test_through_the_answer_a_family_member_not_picked_is_asked_and_a_default_an
 
     none = asked(knowing(), "어제 NRU 알려줘")
     assert none.status == "needs_clarification" and none.sql == ""
-    assert len(none.clarification.options) == 3
+    assert len(none.clarification.options) == 3 + 1  # the members, and every one apart
     named = asked(knowing(), "charlie NRU 알려줘")
     assert named.status == "answered" and "charlie_user_mst" in named.sql
     defaulted = asked(knowing(default("alpha")), "어제 NRU 알려줘")
@@ -268,7 +271,7 @@ def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them()
     spec, asked = family_choice(known, asking("bravo"), "알파 NRU 알려줘")
     assert asked is None and [m.metric for m in spec.measures] == [nru("alpha").id]
     _, asked = family_choice(known, asking("alpha"), "브라보 NRU 알려줘")
-    assert [o.refers[0].table for o in asked.options] == [
+    assert [o.refers[0].table for o in asked.options if len(o.refers) == 1] == [
         "dw.bravo_user_mst", "dw.charlie_user_mst",
     ]  # fmt: skip
     # The gate narrows alike, on any path.
@@ -282,7 +285,7 @@ def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them()
         source="t", added_by="a", added_at=datetime.now(UTC),
     )  # fmt: skip
     _, asked = family_choice(knowing(worded), asking("bravo"), "별명 NRU 알려줘")
-    assert asked is not None and len(asked.options) == 3
+    assert asked is not None and len([o for o in asked.options if len(o.refers) == 1]) == 3
 
 
 def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
@@ -355,3 +358,39 @@ def test_a_later_path_s_answer_from_the_member_picked_before_passes_the_gate_sai
     # Another member than the one picked: asked back, as with nothing picked.
     asked, _ = family_gate(knowing(), "어제 NRU", {"dw.alpha_user_mst"}, [], ["dw.bravo_user_mst"])
     assert asked is not None
+
+
+def test_every_member_apart_is_one_figure_each_labelled_and_never_a_total():
+    """The extra option ("범위마다 따로 보기"), picked: the spec's figures once per member,
+    each labelled with its member; no total across them (a person counted in two games is
+    no sum), and the answer says the values are each member's."""
+    import sys
+    from datetime import date
+    from pathlib import Path
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.alike_tables import EACH
+    from knoria_core.query.answer import answer
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import FakeModel
+
+    each = EACH + ",".join(f"dw.{g}_user_mst" for g in GAMES)
+    spec, asked = family_choice(knowing(), asking("bravo"), "어제 NRU", [each])
+    assert asked is None
+    assert [m.metric for m in spec.measures] == [nru(g).id for g in GAMES]
+    assert [m.label for m in spec.measures] == [f"NRU ({g.upper()} 유저 마스터)" for g in GAMES]
+    found = answer(
+        "어제 NRU", knowing(), client=FakeModel(asking("bravo").model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0", "m1", "m2"], [["1", "2", "3"]], 0),
+        today=date(2026, 7, 30), chosen=[each],
+    )  # fmt: skip
+    assert found.status == "answered" and len(found.columns) == 3
+    codes = [n.code for n in found.notes]
+    assert "table.each" in codes and "table.alike" not in codes
+    # Not offered where a figure is not of the member alone (a breakdown on it).
+    by = asking("bravo").model_copy(
+        update={"dimensions": [Dimension(table="dw.bravo_user_mst", column="c00", label="x")]}
+    )
+    _, asked = family_choice(knowing(), by, "어제 NRU")
+    assert all(len(o.refers) == 1 for o in asked.options)

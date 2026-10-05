@@ -48,3 +48,18 @@ def test_the_picks_answering_choices_asked_earlier_are_kept_oldest_first():
     assert (
         chosen_of([termed, turn("q7", 1, reply=TermAnswer(question_id="q6", option=0))], now) == []
     )
+
+
+def test_every_member_apart_picked_is_carried_as_one_pick_of_them_all():
+    from knoria_core.query.alike_tables import EACH
+
+    asked = turn("q1", 0)
+    both = Option(
+        label="범위마다 따로 보기",
+        refers=[TermRef(table="dw.alpha_user_mst"), TermRef(table="dw.bravo_user_mst")],
+    )
+    asked.answer.clarification.options.append(both)
+    picked = turn("q2", 1, reply=TermAnswer(question_id="q1", option=2))
+    assert chosen_of([asked, picked], turn("q3", 2)) == [
+        EACH + "dw.alpha_user_mst,dw.bravo_user_mst"
+    ]
