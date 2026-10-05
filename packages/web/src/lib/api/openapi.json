@@ -7663,6 +7663,47 @@
     ],
     "title": "Filter"
    },
+   "FloorSample": {
+    "properties": {
+     "sql_digest": {
+      "type": "string",
+      "title": "Sql Digest"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "ratio": {
+      "type": "number",
+      "title": "Ratio"
+     },
+     "seen": {
+      "type": "string",
+      "title": "Seen"
+     },
+     "layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Layout"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "sql_digest",
+     "kind",
+     "ratio",
+     "seen"
+    ],
+    "title": "FloorSample",
+    "description": "One measured read of one table alone, estimated by its columns: what it scanned\nover what its estimate said (knowledge/scan_floor.py)."
+   },
    "Funnel": {
     "properties": {
      "table": {
@@ -12195,6 +12236,25 @@
        }
       ]
      },
+     "scan_floor_samples": {
+      "items": {
+       "$ref": "#/components/schemas/FloorSample"
+      },
+      "type": "array",
+      "title": "Scan Floor Samples",
+      "default": []
+     },
+     "file_layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Layout"
+     },
      "newest_date": {
       "anyOf": [
        {
@@ -12365,6 +12425,17 @@
       "type": "string",
       "title": "Column Bytes Unmeasured",
       "default": ""
+     },
+     "file_layout": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Layout"
      },
      "sample_percent": {
       "type": "number",

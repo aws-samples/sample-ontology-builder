@@ -2933,6 +2933,23 @@ export interface components {
             value: string | string[];
         };
         /**
+         * FloorSample
+         * @description One measured read of one table alone, estimated by its columns: what it scanned
+         *     over what its estimate said (knowledge/scan_floor.py).
+         */
+        FloorSample: {
+            /** Sql Digest */
+            sql_digest: string;
+            /** Kind */
+            kind: string;
+            /** Ratio */
+            ratio: number;
+            /** Seen */
+            seen: string;
+            /** Layout */
+            layout?: string | null;
+        };
+        /**
          * Funnel
          * @description How many subjects reach each step of an ordered sequence of rows, each step after
          *     the one before it.
@@ -4984,6 +5001,13 @@ export interface components {
             /** Scan Floor */
             scan_floor?: number | null;
             scan_floor_proposal?: components["schemas"]["ScanFloorProposal"] | null;
+            /**
+             * Scan Floor Samples
+             * @default []
+             */
+            scan_floor_samples: components["schemas"]["FloorSample"][];
+            /** File Layout */
+            file_layout?: string | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */
@@ -5066,6 +5090,8 @@ export interface components {
              * @default
              */
             column_bytes_unmeasured: string;
+            /** File Layout */
+            file_layout?: string | null;
             /**
              * Sample Percent
              * @default 100
