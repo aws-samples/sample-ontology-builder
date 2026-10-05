@@ -88,15 +88,16 @@ def measured(session, table):
 def test_one_partition_is_a_day_of_the_newest_as_the_catalog_sizes_them(aws):
     table = catalogued("events", ["part_day", "part_group"])
     for i, day in enumerate(DAYS):
-        # The older days are far larger: they are not the newest, and not averaged.
+        # The older days are far larger: they are not the newest, and not read.
         old = i < len(DAYS) - RECENT_PARTITIONS
         for group, size in (("a", 100), ("b", 300)):
             size = size * 1000 if old else size + i
             partition(table, (day, group), parameters={"totalSize": str(size), "numFiles": "1"})
 
-    # Each day is both its groups; the newest days hold 400 + 2i bytes.
-    newest = range(len(DAYS) - RECENT_PARTITIONS, len(DAYS))
-    assert measured(aws, table) == round(sum(400 + 2 * i for i in newest) / RECENT_PARTITIONS)
+    # Each day is both its groups; the newest days hold 400 + 2i bytes, the table growing:
+    # its bound is the largest of them, the newest's, which no newest day passes (a mean
+    # of them is passed by every day after the middle).
+    assert measured(aws, table) == 400 + 2 * (len(DAYS) - 1)
 
 
 def test_a_partition_the_catalog_does_not_size_is_listed_under_its_location(aws):
@@ -112,7 +113,7 @@ def test_a_partition_the_catalog_does_not_size_is_listed_under_its_location(aws)
     # A key that only begins like a partition's location is not in it.
     stored("events/part_day=2026-09-020/0.parquet", 100_000)
 
-    assert measured(aws, table) == 2000
+    assert measured(aws, table) == 3000  # the larger day, listed, its leftovers not counted
 
 
 def test_a_table_with_no_dated_partition_is_sized_whole(aws):
@@ -159,5 +160,5 @@ def test_the_profile_holds_the_bytes_of_one_partition(aws):
 
     profile = profile_table(aws, TARGET, table, meter, query=FakeAthena())
 
-    assert profile.partition_bytes == 200
+    assert profile.partition_bytes == 300  # the larger of the newest
     assert profile.partition.values == {"part_day": "2026-09-02"}

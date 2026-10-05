@@ -32,6 +32,7 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.stats import wilson
 
 HELD = 0.9
@@ -154,6 +155,8 @@ class RowIdentityRead(BaseModel):
 
     table: str
     scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
     outcome: Literal["measured", "row_identity.over_budget", "row_identity.failed"]
     reason: str = ""
 
@@ -174,8 +177,13 @@ def measure_row_identities(
         if sql is None:
             tables.append(table)
             continue
+        estimated = read_estimate(snapshot, sql)
         if left <= 0:
-            reads.append(RowIdentityRead(table=table.id, outcome="row_identity.over_budget"))
+            reads.append(
+                RowIdentityRead(
+                    table=table.id, estimate=estimated, outcome="row_identity.over_budget"
+                )
+            )
             tables.append(table)
             continue
         try:
@@ -185,7 +193,8 @@ def measure_row_identities(
             left -= spent or 0
             reads.append(
                 RowIdentityRead(
-                    table=table.id, scanned_bytes=spent, outcome="row_identity.failed",
+                    table=table.id, scanned_bytes=spent, estimate=estimated,
+                    outcome="row_identity.failed",
                     reason=str(error)[:300],
                 )
             )  # fmt: skip
@@ -193,7 +202,12 @@ def measure_row_identities(
             continue
         left -= result.scanned_bytes
         reads.append(
-            RowIdentityRead(table=table.id, scanned_bytes=result.scanned_bytes, outcome="measured")
+            RowIdentityRead(
+                table=table.id,
+                scanned_bytes=result.scanned_bytes,
+                estimate=estimated,
+                outcome="measured",
+            )
         )
         groups, found = read_row_identities(result)
         markers = marked(table)

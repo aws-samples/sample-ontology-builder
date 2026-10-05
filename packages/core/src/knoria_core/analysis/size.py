@@ -5,8 +5,11 @@ by it, when the columns read were not measured (column_bytes). A partition is on
 of the first dated key (a day, with every hour or group under it); a table with no dated
 partition is read whole, so its one partition is the whole table. Each part's size is what
 the catalog already holds (its totalSize), else the objects under its location listed from
-S3, less those the engine does not read. A dated table's is the average over its newest
-RECENT_PARTITIONS partitions, the window its partition lags are measured over.
+S3, less those the engine does not read. A dated table's is the largest of its newest
+RECENT_PARTITIONS partitions, the window its partition lags are measured over: an upper
+bound a growing table's newest day does not pass, as the mean did (a read scanned 1.044
+times its bound on a warehouse, 2026-10-04), and the semantics budget and the in-flight
+cap lean on.
 
 Any failure (a location the role may not list, a part with no location, no partitions)
 leaves the table unsized: the estimate reads it without a size and refuses nothing on it.
@@ -113,7 +116,7 @@ def partition_bytes(
             return _whole(session, s3, table, partitions)
         at = [k.name for k in table.partition_keys].index(pin.temporal_keys[0])
         days = [[p for p in partitions if p["Values"][at] == day] for day in pin.recent]
-        return round(sum(_sized(s3, parts) for parts in days) / len(days))
+        return max(_sized(s3, parts) for parts in days)
     except Exception as error:
         # The table id alone: an error names the bucket and the role.
         log.warning("partition bytes of %s not measured (%s)", table.qualified_name, _kind(error))
@@ -274,9 +277,9 @@ def column_bytes(
     footer, the pages' headers) is spread over the columns by their shares, overstating
     each a little, the conservative way, where every file was read; where the largest
     FILES were, the others may mix their columns otherwise, and a column's figure is off
-    its own chunks' by no more than those files' bytes, either way. partition_bytes,
-    averaged over the newest partitions with a newest one possibly partial, is biased low
-    (fewer refusals, the scan cap behind them), measured by that floor.
+    its own chunks' by no more than those files' bytes, either way. partition_bytes, the
+    largest of the newest partitions, is an upper bound of any of them (more refusals
+    than a mean would make, the floor validated over reads scaling them down).
 
     Not measured, why, coded: another format, no partition_bytes, no files, a footer over
     the cap, an ORC codec not read (orc_codec_lz4, orc_codec_lzo), the customer's role
