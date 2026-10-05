@@ -358,3 +358,47 @@ def test_either_compiler_s_answer_says_the_part_held_once(planned):
     )
     assert found.status == "answered"
     assert [n.code for n in found.notes].count("period.covered_until") == 1
+
+
+def test_a_stale_hint_of_the_newest_data_never_moves_the_days_code_finds():
+    """2026-10-05: the newest data is measured beside the model's reading (answer's
+    `fresh`), so the model may be shown an older newest day. The days of a relative
+    period are found on the measured one: what the model read only hinted."""
+    import json as _json
+
+    def held_until(day: str):
+        tables = [
+            t.model_copy(update={"latest_partition": {k: day for k in t.latest_partition}})
+            if t.latest_partition
+            else t
+            for t in SNAPSHOT.tables
+        ]
+        return SNAPSHOT.model_copy(update={"tables": tables})
+
+    hinted, measured = held_until("2026-07-20"), held_until("2026-07-29")
+    yesterday = by_country(period_relative=RelativePeriod(relative="yesterday"))
+    model = FakeModel(yesterday.model_dump(mode="json"))
+    found = answer(
+        "어제 국가별 매출",
+        hinted,
+        client=model,
+        model_id="m",
+        run_sql=lambda *a: result_rows(),
+        today=D(2026, 10, 5),
+        fresh=lambda over: measured,
+    )
+    assert found.status == "answered"
+    assert found.spec.period == Period(start=D(2026, 7, 28), end=D(2026, 7, 28))
+    # The model was asked with the hint, the data's last day as kept.
+    payload = _json.loads(model.calls[0]["messages"][-1]["content"][0]["text"])
+    assert payload["data_until"] == "2026-07-20"
+    # Without the measured knowledge, the same reading falls on the hint's yesterday.
+    alone = answer(
+        "어제 국가별 매출",
+        hinted,
+        client=FakeModel(yesterday.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *a: result_rows(),
+        today=D(2026, 10, 5),
+    )
+    assert alone.spec.period == Period(start=D(2026, 7, 19), end=D(2026, 7, 19))
