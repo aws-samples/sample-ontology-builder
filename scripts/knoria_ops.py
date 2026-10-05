@@ -569,6 +569,12 @@ def main() -> None:
                 action="store_true",
                 help="the compared runs ran on different builds (kept with the decision)",
             )
+    counting = commands.add_parser(
+        "inventory", help="a source's objects and bytes in S3, per table (read only)"
+    )
+    counting.add_argument("project_id")
+    counting.add_argument("source_id")
+    counting.add_argument("--out", required=True, help="a JSON file (local: it names tables)")
     comparing = commands.add_parser("compare-versions")
     comparing.add_argument(
         "--other-days", action="store_true", help="compare runs asked on different days"
@@ -1046,6 +1052,31 @@ def main() -> None:
         if not all(compared.condition["builds"]):
             print("warning: a report does not say the build it ran on (kept before it was)")
         print("\n".join(render(compared)))
+        return
+
+    if args.command == "inventory":
+        # Read only, in the source's session: counts, bytes and encryption kinds, written to a
+        # local file (table names), summed on the screen.
+        counted = invoke(
+            deployed_function("AnalysisWorker"),
+            {
+                "action": "source_inventory",
+                "project_id": args.project_id,
+                "source_id": args.source_id,
+            },
+        )
+        if "failed" in counted:
+            sys.exit(f"failed: {counted['failed']}")
+        with open(args.out, "w", encoding="utf-8") as kept:
+            json.dump(counted, kept, ensure_ascii=False, indent=1)
+        tables = counted["tables"]
+        print(
+            f"tables {len(tables)}, objects {sum(t['objects'] for t in tables)}, "
+            f"bytes {sum(t['bytes'] for t in tables)}, "
+            f"encryption {sorted({t['encryption'] or '-' for t in tables})}, "
+            f"regions {sorted({t['region'] or '-' for t in tables})}, "
+            f"unread {sorted({u for t in tables for u in t['unread']})}"
+        )
         return
 
     if args.command in ("versions", "diff-versions"):

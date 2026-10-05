@@ -582,6 +582,28 @@ def _scope_probe(event: dict[str, Any]) -> dict[str, Any]:
     return said
 
 
+def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py inventory): what a source's tables hold in S3,
+    counted with the session its analysis reads with (analysis/inventory.py): objects and
+    bytes per table and partition, the encryption, the region. No object is read."""
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.inventory import inventory
+    from knoria_core.analysis.profile import glue_partitions
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    tables = [
+        inventory(session, t, glue_partitions(session, t) if t.partition_keys else [])
+        for t in catalog.tables
+    ]
+    return {"tables": [t.model_dump(mode="json") for t in tables]}
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied). The API
     guarded it over its person's scope; here it must still read only that source's
@@ -646,6 +668,7 @@ ACTIONS = {
     "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
+    "source_inventory": lambda: _source_inventory,
     "scope_probe": lambda: _scope_probe,
 }
 
