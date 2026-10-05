@@ -9,16 +9,27 @@ is of the table alone and its estimate is by its columns' bytes (column_bytes), 
 whole partition's.
 
 A sample counts once per distinct SQL text, not per day the same SQL ran again: the same
-query on another day says little more. A floor is proposed where MIN_SQL distinct texts
-of MIN_SHAPES kinds of read say it (d5's ruling, 2026-10-05); with fewer, the table stays
-unvalidated, its samples said (n, spread), and logged answers add to them over time.
+query on another day says little more. One analysis reads a table once a kind, so the
+samples are pooled over the versions (TableKnowledge.scan_floor_samples, carried from the
+version before at each publish): the days differ between runs, so their texts are other
+reads. Pooling only lowers a least ratio, so it never makes a floor less safe. A sample
+holds for the file layout it was read under (format and stripe or row group size: the
+engine reads a small ORC stripe whole): one of another layout is dropped. A floor is
+proposed where MIN_SQL distinct texts of MIN_SHAPES kinds of read say it (d5's ruling,
+2026-10-05); with fewer, the table stays unvalidated, its samples said (n, spread).
+
+Before any proposal is promoted to scan_floor (which refuses), an answer whose scanned /
+estimated ratio falls under the table's live floor must disable that floor at answer
+time (logged; the refusal ignores it until the next publish derives it again): an error
+toward answering, never toward a wrong refusal (d5, 2026-10-05). Nothing refuses by a
+proposal, so until then the answers' samples join at publish.
 """
 
 import math
 from collections.abc import Iterable
 from typing import Protocol
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, ScanFloorProposal
+from knoria_core.knowledge.model import FloorSample, KnowledgeSnapshot, ScanFloorProposal
 from knoria_core.query.scan_estimate import ReadEstimate
 
 MIN_SQL = 5
@@ -72,28 +83,51 @@ def propose_floors(
     reads: Iterable[tuple[str, MeasuringRead]],
     run: str,
     source_id: str,
+    previous: KnowledgeSnapshot | None = None,
 ) -> KnowledgeSnapshot:
-    """The source's tables, each with the floor its reads in `run` propose (None where it
-    had no sample: re-derived each version); scan_floor itself is left as it is."""
+    """The source's tables, each with its samples pooled (those `previous` held under the
+    table's layout, and this run's) and the floor they propose; scan_floor itself is left
+    as it is."""
     by_table = samples(reads)
+    held = {t.id: t.scan_floor_samples for t in previous.tables} if previous else {}
     tables = []
     for table in snapshot.tables:
         if table.source_id != source_id:
             tables.append(table)
             continue
-        found = by_table.get(table.id)
-        proposal = None
-        if found:
-            ratios = [r for _, r in found.values()]
-            shapes = sorted({k for k, _ in found.values()})
-            enough = len(found) >= MIN_SQL and len(shapes) >= MIN_SHAPES
-            proposal = ScanFloorProposal(
-                floor=_down(min(ratios)) if enough else None,
-                samples=len(found),
-                shapes=shapes,
-                low=_down(min(ratios)),
-                high=_up(max(ratios)),
-                run=run,
+        pool: dict[str, FloorSample] = {}
+        fresh = [
+            FloorSample(sql_digest=d, kind=k, ratio=r, seen=run, layout=table.file_layout)
+            for d, (k, r) in by_table.get(table.id, {}).items()
+        ]
+        for sample in [*held.get(table.id, []), *fresh]:
+            if sample.layout != table.file_layout:
+                continue  # read under another layout: it says nothing of this one
+            kept = pool.get(sample.sql_digest)
+            if kept is None or sample.ratio < kept.ratio:
+                pool[sample.sql_digest] = sample
+        tables.append(
+            table.model_copy(
+                update={
+                    "scan_floor_samples": sorted(pool.values(), key=lambda s: s.sql_digest),
+                    "scan_floor_proposal": _proposed(list(pool.values()), run),
+                }
             )
-        tables.append(table.model_copy(update={"scan_floor_proposal": proposal}))
+        )
     return snapshot.model_copy(update={"tables": tables})
+
+
+def _proposed(pool: list[FloorSample], run: str) -> ScanFloorProposal | None:
+    if not pool:
+        return None
+    ratios = [s.ratio for s in pool]
+    shapes = sorted({s.kind for s in pool})
+    enough = len(pool) >= MIN_SQL and len(shapes) >= MIN_SHAPES
+    return ScanFloorProposal(
+        floor=_down(min(ratios)) if enough else None,
+        samples=len(pool),
+        shapes=shapes,
+        low=_down(min(ratios)),
+        high=_up(max(ratios)),
+        run=run,
+    )

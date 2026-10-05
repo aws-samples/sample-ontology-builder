@@ -172,8 +172,11 @@ def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
     ]
 
 
-def _parquet_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
-    """A Parquet file's columns' compressed bytes, from two ranged reads of its tail."""
+def _parquet_footer(
+    s3: Any, bucket: str, key: str, size: int, groups: list[int] | None = None
+) -> dict[str, int]:
+    """A Parquet file's columns' compressed bytes, from two ranged reads of its tail; its
+    row groups' bytes appended to `groups`."""
     from knoria_core.analysis.footer import TAIL, column_bytes, footer_length
 
     def tail(n: int) -> bytes:
@@ -185,13 +188,15 @@ def _parquet_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]
         raise Unsized("footer past the file")
     if length > FOOTER_MAX:
         raise Unsized("footer over the cap")
-    return column_bytes(tail(length + TAIL)[:length])
+    return column_bytes(tail(length + TAIL)[:length], groups)
 
 
-def _orc_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
+def _orc_footer(
+    s3: Any, bucket: str, key: str, size: int, groups: list[int] | None = None
+) -> dict[str, int]:
     """An ORC file's top-level fields' bytes on disk, over its STRIPES largest stripes:
     from a ranged read of its tail (two when the footer is past ORC_TAIL), then one of each
-    stripe's footer."""
+    stripe's footer; every stripe's bytes (its footer says them) appended to `groups`."""
     from knoria_core.analysis.orc_footer import (
         POSTSCRIPT_MAX,
         NotOrc,
@@ -216,6 +221,8 @@ def _orc_footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
         tail = read(end - ps.footer_length, ps.footer_length + ps.length + 1)
     held = len(tail) - ps.length - 1
     file = footer(tail[held - ps.footer_length : held], ps)
+    if groups is not None:
+        groups += [s.index_length + s.data_length + s.footer_length for s in file.stripes]
     read_ = []
     for stripe in sorted(file.stripes, key=lambda s: -(s.index_length + s.data_length))[:STRIPES]:
         if stripe.footer_at + stripe.footer_length > end - ps.footer_length:
@@ -235,18 +242,32 @@ def _named(found: dict[str, int], table: Table) -> dict[str, int]:
     return {names[i] if i < len(names) else f: n for i, (f, n) in enumerate(found.items())}
 
 
-def _partition_chunks(s3: Any, locations: list[str], table: Table) -> dict[str, int]:
-    """The compressed bytes of each column's chunks in a partition's largest files."""
+def _partition_chunks(
+    s3: Any, locations: list[str], table: Table, groups: list[int] | None = None
+) -> dict[str, int]:
+    """The compressed bytes of each column's chunks in a partition's largest files; their
+    stripes' or row groups' bytes appended to `groups`."""
     files = [f for location in locations for f in _files(s3, location)]
     found: dict[str, int] = {}
     for bucket, key, size in sorted(files, key=lambda f: -f[2])[:FILES]:
         if table.storage_format == "orc":
-            columns = _named(_orc_footer(s3, bucket, key, size), table)
+            columns = _named(_orc_footer(s3, bucket, key, size, groups), table)
         else:
-            columns = _parquet_footer(s3, bucket, key, size)
+            columns = _parquet_footer(s3, bucket, key, size, groups)
         for column, n in columns.items():
             found[column.lower()] = found.get(column.lower(), 0) + n
     return found
+
+
+def file_layout(storage_format: str | None, groups: list[int]) -> str | None:
+    """How a columnar table's files are laid out, as the engine's reads depend on it: its
+    format and the power of two its median stripe (ORC) or row group (Parquet) is under.
+    A ratio of what a read scanned to its estimate holds for one layout (Trino reads an
+    ORC stripe under 8 MiB whole); a table laid out again starts its samples anew."""
+    if not groups or storage_format not in ("parquet", "orc"):
+        return None
+    median = sorted(groups)[len(groups) // 2]
+    return f"{storage_format}:2^{max(median, 1).bit_length()}"
 
 
 def _apportioned(chunks: dict[str, int], whole: int) -> dict[str, int]:
@@ -266,6 +287,7 @@ def column_bytes(
     partitions: list[dict[str, Any]],
     pin: PartitionPin | None,
     whole: int | None,
+    groups: list[int] | None = None,
 ) -> tuple[dict[str, int], str]:
     """Each column's compressed bytes in one partition of a Parquet or ORC table: its share
     of the chunk bytes (an ORC field's streams) in the footers of its SAMPLED newest
@@ -308,7 +330,7 @@ def column_bytes(
             ]
         chunks: dict[str, int] = {}
         for ls in locations:
-            for column, n in _partition_chunks(s3, ls, table).items():
+            for column, n in _partition_chunks(s3, ls, table, groups).items():
                 chunks[column] = chunks.get(column, 0) + n
         if not sum(chunks.values()):
             return {}, "column_bytes.no_files"

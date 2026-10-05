@@ -613,6 +613,7 @@ class Pipeline:
                 ],
                 run.id,
                 run.source_id,
+                previous,
             )
             try:
                 version = publish_version(
