@@ -6,26 +6,10 @@ main's code (a2fab2cc), so each is a defect the oracle had not drawn yet, not on
 world made. A class leaves this list with its fix.
 """
 
-from oracle.causes import without_lookback
-from oracle.engine import Outcome, differ
+from oracle.engine import Outcome
 from oracle.generator import Example
 
-
-def lookback_from_rows(ex: Example, out: Outcome, compiler: str) -> bool:
-    """K-lookback-from-rows (both compilers; fix unit 79): with no period and a calendar
-    from the rows, a figure read back from the first bucket is NULL, not the bucket
-    before's value its own data covers (§2.3 rule 3). The other figures are right."""
-    if out.kind != "mismatch" or ex.spec.period is not None:
-        return False
-    plain = without_lookback(ex.spec)
-    return plain is not None and differ(ex.world.snapshot, plain, ex.world.rows, compiler).kind == (
-        "match"
-    )
-
-
-CLASSES = {
-    "K-lookback-from-rows": lookback_from_rows,
-}
+CLASSES = {}
 
 
 def known(ex: Example, out: Outcome, compiler: str) -> str:

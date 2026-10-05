@@ -172,6 +172,11 @@ class Said:
         if n not in into:
             into.append(n)
 
+    def from_rows(self, node: Part) -> None:
+        """A node whose note is said from the answer's rows, from what the query counts and
+        carries after them (snapshot_taken): said only when the rows hold it."""
+        self.noted.add(id(node))
+
 
 def _null_kept(said: Said, node: Part, p: BoundPredicate) -> None:
     if keeps_null(p):
@@ -599,7 +604,8 @@ def _spine_notes(said: Said, spine: TimeSpine, spec: BoundSpec) -> None:
     for f in spine.figures:
         named = f.table.label or f.table.name
         if f.coverage.taken is not None:
-            said.add(spine, note("empty.snapshot", table=named))
+            # The periods it was not taken in, counted and said from the rows.
+            said.from_rows(spine)
         if f.coverage.until is not None:
             said.add(spine, note("empty.after_newest", table=named, newest=str(f.coverage.until)))
         if f.coverage.since is not None:
@@ -824,7 +830,7 @@ def describe(node: Part) -> dict[str, Any]:
             ]
         )
     elif isinstance(node, Trim):
-        out.update(start=str(node.start))
+        out.update(start=str(node.start) if node.start else "the rows' first")
     elif isinstance(node, Derive):
         out.update(
             figures=[

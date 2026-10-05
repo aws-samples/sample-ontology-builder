@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from knoria_core.query.compiler import compile_spec
+from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.plan.check import project_of
 from knoria_core.query.plan.nodes import (
@@ -229,13 +231,52 @@ def test_a_day_a_snapshot_was_not_taken_is_null_and_reads_null_after():
             ("2026-03-04", "p1"),
         ]
     }
-    rows, _ = answer(asked, taken)
+    rows, said = answer(asked, taken)
     assert rows == [
         (date(2026, 3, 2), 2, 1),
         (date(2026, 3, 3), None, 2),
         (date(2026, 3, 4), 1, None),
     ]
-    assert "empty.snapshot" in [n.code for n in compiled(asked).notes]
+    # Said from the rows (the periods counted), as phase 1 says it: never up front.
+    assert "empty.snapshot" not in [n.code for n in compiled(asked).notes]
+    assert [n.code for n in said] == ["empty.snapshot_days"]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert said == phase1_said
+
+
+def test_a_snapshot_taken_in_every_period_says_nothing_of_its_days():
+    """derived step 1 (2026-10-03): the plan said a snapshot's empty periods up front, in
+    21 of 21 specs none was empty; it is said only when the rows count one."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec(
+        [members, derived("previous")],
+        [by_day],
+        period=Period(start=date(2026, 3, 2), end=date(2026, 3, 3)),
+    )
+    taken = {"x.taken": [("2026-03-01", "p1"), ("2026-03-02", "p1"), ("2026-03-03", "p2")]}
+    before = compiled(asked)
+    rows, said = answer(asked, taken)
+    assert said == [] and "empty.snapshot" not in [n.code for n in before.notes]
+    # The counts never reach the rows shown: their columns are the outputs alone.
+    assert all(len(r) == len(before.labels) for r in rows)
+
+
+def test_a_moving_average_of_a_snapshot_with_no_whole_window_says_so_from_the_rows():
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec(
+        [members, derived("moving_average", periods=2)],
+        [by_day],
+        period=Period(start=date(2026, 3, 2), end=date(2026, 3, 4)),
+    )
+    taken = {"x.taken": [("2026-03-02", "p1"), ("2026-03-04", "p1")]}
+    _, said = answer(asked, taken)
+    assert [n.code for n in said] == ["empty.snapshot_average"]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert said == phase1_said
 
 
 def test_a_moving_average_has_a_value_only_over_a_whole_covered_window():
@@ -555,6 +596,32 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     assert refused.value.code == "derive.fields"
 
 
+def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days():
+    """derived step 1 (2026-10-03, a daily figure of July on data to 07-29): the two days
+    after the newest were counted as days no snapshot was taken, beside the note that the
+    data ends there; and phase 1 said neither. Both compilers: said once, as the cover."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec([members], [by_day], period=Period(start=date(2026, 3, 2), end=date(2026, 3, 7)))
+    taken = {"x.taken": [(f"2026-03-0{d}", "p1") for d in (2, 3, 4, 5)]}
+    _, said = answer(asked, taken)
+    plan = compiled(asked)
+    assert said == [] and "empty.after_newest" in [n.code for n in plan.notes]
+    phase1 = compile_spec(KNOWN, asked)
+    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
+    assert phase1_said == [] and "empty.after_newest" in [n.code for n in phase1.notes]
+
+
+def test_a_period_wholly_after_a_snapshot_s_newest_day_is_said_once_as_no_data():
+    """2026-10-05 (live golden f762ce60…): a week asked after the data's newest day had
+    phase 1 say it twice, as no data and as blanks after the newest day."""
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec([members], [by_day], period=Period(start=date(2026, 3, 10), end=date(2026, 3, 12)))
+    phase1 = [n.code for n in compile_spec(KNOWN, asked).notes]
+    assert "period.no_data" in phase1 and "empty.after_newest" not in phase1
+
+
 def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_note():
     """The count of groups not compared (cmpu) is carried after the answer's columns; a
     plan that reads periods back and carries it is not one that carries the groups only
@@ -614,3 +681,46 @@ def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
         assert code in said and "across.dates" not in said, sorted(said)
         named = str(said[code].params["tables"])
         assert "events" in named and "visits" in named
+
+
+def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
+    """COMPILER-DESIGN §2.3 (d5, 2026-10-05; oracle 5319): the calendar's groups by buckets
+    runs over the breakdowns apart from its time column; one on the column itself (its
+    raw day beside its month) decides the bucket, and the calendar made groups no row is
+    of (a day of none in a month of rows, 0). The rows' groups, then, and no calendar."""
+    from knoria_core.query.plan.nodes import TimeSpine
+
+    raw = Dimension(table="x.events", column="day", label="날")
+    asked = spec([ROWS], [raw, month()], period=None)
+    rows = {"x.events": [event(date(2026, 2, 3), "A", 1.0), event(None, "A", 1.0)]}
+    got, _ = answer(asked, rows)
+    assert sorted(got, key=str) == sorted(
+        [(date(2026, 2, 3), date(2026, 2, 1), 1), (None, None, 1)], key=str
+    )
+    assert not nodes(compiled(asked), TimeSpine)
+    # A figure read along time asks a calendar it cannot have here: refused, coded.
+    along = asked.model_copy(update={"measures": [ROWS, derived("previous")]})
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(along)
+    assert refused.value.code == "time.own_grouped"
+    # Phase 1 alike: the rows' groups, no calendar, and the same refusal.
+    from knoria_core.query.compiler import CompileError, compile_spec
+    from knoria_core.query.compiler.result import answer_rows as phase1_rows
+
+    p1 = compile_spec(KNOWN, asked)
+    own, _ = phase1_rows(p1, [list(r) for r in _ran(loaded(KNOWN, rows), p1.sql)])
+    assert sorted((tuple(_plain(v) for v in r) for r in own), key=str) == sorted(got, key=str)
+    with pytest.raises(CompileError, match=r"^\[time\.own_grouped\]"):
+        compile_spec(KNOWN, along)
+
+
+def test_a_calendar_crossed_with_its_own_column_is_a_plan_bug(monkeypatch):
+    """The invariant behind it (check.check_spine_groups): a calendar built so anyway."""
+    from knoria_core.query.plan import derived as derived_rules
+    from knoria_core.query.plan.errors import PlanBug
+
+    monkeypatch.setattr(derived_rules, "own_time_grouped", lambda keys, axis: None)
+    raw = Dimension(table="x.events", column="day", label="날")
+    with pytest.raises(PlanBug) as bug:
+        compiled(spec([ROWS], [raw, month()], period=None))
+    assert bug.value.code == "bug.spine_own_time"

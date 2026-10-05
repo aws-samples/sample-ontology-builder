@@ -324,11 +324,11 @@
   "before": "[period.key_condition] dw.daily.base_dt은(는) 날짜로 나뉜 파티션의 기준일입니다: 하루(=) 또는 이어진 날들(between)이 아닙니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요."
  },
  "plan:period.no_such_day": {
-  "after": "<AttributeError>",
+  "after": "상대 기간의 날짜를 아직 찾지 않았습니다.",
   "before": null
  },
  "plan:period.no_such_range": {
-  "after": "<AttributeError>",
+  "after": "상대 기간의 날짜를 아직 찾지 않았습니다.",
   "before": null
  },
  "plan:period.no_time": {
@@ -348,7 +348,7 @@
   "before": null
  },
  "plan:period.relative_fields": {
-  "after": "<AttributeError>",
+  "after": "상대 기간의 날짜를 아직 찾지 않았습니다.",
   "before": null
  },
  "plan:period.relative_unresolved": {
@@ -438,6 +438,10 @@
  "plan:time.not_time": {
   "after": "amt은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요.",
   "before": "x: amt은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요."
+ },
+ "plan:time.own_grouped": {
+  "after": "ordered_on을(를) 시간 단위(month)로도, 그 값 그대로도 나누어 달력이 없습니다: 기간을 이어 읽는 값(직전·이동평균·누적)이나 모든 기간 채우기는 답하지 않습니다.",
+  "before": null
  },
  "plan:top.no_measure": {
   "after": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",

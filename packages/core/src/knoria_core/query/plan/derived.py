@@ -25,7 +25,7 @@ figure that is no sum or count of rows is refused, and a snapshot's counts are n
 across its days.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
@@ -78,6 +78,7 @@ from knoria_core.query.plan.nodes import (
 from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 from knoria_core.query.plan.single import axis_of, ordered, part
 from knoria_core.query.readding import readds_snapshot_days
+from knoria_core.query.snapshot_taken import taken_columns
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
 _INTEGERS = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
@@ -282,6 +283,24 @@ def _unplanned(spec: BoundSpec, base: _Aggregated, calendar: bool) -> None:
         raise Unsupported("plan.unplanned", field=f"{off.source}")
 
 
+def own_time_grouped(keys: Sequence[GrainKey], axis: GrainKey | None) -> GrainKey | None:
+    """A key of the breakdown on the time bucket's own column (its raw value, or another
+    bucket of it), which decides the bucket; None: every other key is apart from it."""
+    if axis is None:
+        return None
+    on = (axis.column.table.id, axis.column.name, axis.column.via)
+    return next(
+        (
+            k
+            for k in keys
+            if k is not axis
+            and k.presence is None
+            and (k.column.table.id, k.column.name, k.column.via) == on
+        ),
+        None,
+    )
+
+
 def _off_own_time(base: _Aggregated) -> BoundMeasure | None:
     """A figure the time bucket is not the own date of (none: every figure is bucketed
     by its own date, and the calendar is of their data)."""
@@ -471,6 +490,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         if conditioned is not None:
             raise Unsupported("plan.unplanned", field=f"{conditioned.measure.source}.filters")
     groups = tuple(k.name for k in base.keys if k is not axis)
+    # A calendar of the rows (no first day measured, or none asked): a figure read back
+    # from its first bucket reads the buckets before it, which no row holds and its data
+    # may cover (§2.3 rule 3), laid first and cut away.
+    before_rows = back if start is None else 0
     spine = TimeSpine(
         input=rows,
         axis=axis.name,
@@ -481,6 +504,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         figures=_spine_figures(base, days_of),
         question_start=question_start,
         unmeasured=unmeasured,
+        back_from_rows=before_rows,
         source=reading | filled,
     )
     rel: Window | TimeSpine | Trim = spine
@@ -491,7 +515,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             figures=tuple(back_figures),
             source=frozenset(d.source for d in along if d.reads_back),
         )
-    if question_start is not None:
+    if question_start is not None or before_rows:
         rel = Trim(input=rel, start=question_start)
     running = [_window_figure(d) for d in along if d.op == "running_total"]
     if running:
@@ -502,7 +526,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         )
     # Every period of the question's is a row (§2.3), not only when fill asks for it.
     shown: Relation = rel
-    carried = LOOKBACK_ONLY if question_start is not None and groups else ()
+    carried = (
+        *(LOOKBACK_ONLY if question_start is not None and groups else ()),
+        *taken_columns(len(spine.taken)),
+    )
     return shown, carried
 
 
@@ -561,13 +588,29 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     # date, or one of two, is a calendar of no figure's data, walked only when fill or a
     # figure read along time asks for it. An inner query's result has no dated columns
     # (D9, the interpreter's dated_columns): a bucket of one is not its figures' time.
-    calendar = axis is not None and (
-        any(d.fill for d in spec.dimensions)
-        or any(d.along_time for d in spec.derived)
-        or (
-            spec.inner is None
-            and not any(k.grain and k is not axis for k in keys)
-            and _off_own_time(base) is None
+    # A breakdown on the bucketed column itself (its raw value, its date, another bucket
+    # of it) decides the bucket: crossed with the calendar it makes groups no row can be
+    # of (COMPILER-DESIGN §2.3; oracle 5319, 2026-10-05). Then no calendar: the rows'.
+    own_grouped = own_time_grouped(keys, axis)
+    if own_grouped is not None:
+        asking = next(
+            (d.source for d in spec.derived if d.along_time),
+            next((f"{d.source}.fill" for d in spec.dimensions if d.fill), None),
+        )
+        if asking is not None:
+            assert axis is not None and axis.grain is not None
+            raise Unsupported("time.own_grouped", column=axis.column.name, grain=axis.grain)
+    calendar = (
+        axis is not None
+        and own_grouped is None
+        and (
+            any(d.fill for d in spec.dimensions)
+            or any(d.along_time for d in spec.derived)
+            or (
+                spec.inner is None
+                and not any(k.grain and k is not axis for k in keys)
+                and _off_own_time(base) is None
+            )
         )
     )
     _unplanned(spec, base, calendar)
