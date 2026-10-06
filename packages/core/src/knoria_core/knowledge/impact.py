@@ -6,21 +6,28 @@ inherited through joins, date-aligned joins, derived concepts):
 
 - the records that differ, and the records that depend on them (a metric on a changed
   column, a term that refers to a changed table, a concept bound to it);
-- the questions people asked, read again: each saved QuerySpec is compiled on both, and a
-  question whose SQL differs is one whose answer may change, or can no longer be given.
+- the questions people asked, read again: each saved QuerySpec is compiled on both by the
+  plan compiler, which answers questions, and a question whose SQL differs is one whose
+  answer may change, or can no longer be given.
 
 Running the differing SQL to compare results is the caller's: it reaches the data.
 """
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.plan import PlanBug, PlanRefusal, compile_plan
+from knoria_core.query.plan.periods import today
+from knoria_core.query.settle import SenseReading, by_sense
 from knoria_core.query.spec import QuerySpec
+
+log = logging.getLogger(__name__)
 
 RecordKind = Literal[
     "table", "column", "join", "code_list", "concept", "relation", "relation_type", "metric", "term"
@@ -148,11 +155,25 @@ class Asked:
     confirmed: bool = False
 
 
-def _compiled(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> tuple[str, str, str]:
-    """The SQL, its base table, and the error when it cannot be written."""
+def _compiled(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, day: date
+) -> tuple[str, str, str]:
+    """The SQL, its base table, and why it cannot be written, as the answer path compiles
+    a spec: each metric read by the question's sense of time (settle.by_sense), then the
+    plan. Its refusal, or a plan's mistake (logged), is said as "[code] words"."""
+    reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
+    if reading.refused:
+        return "", "", f"[{reading.code}] {reading.refused}"
     try:
-        compiled = compile_spec(snapshot, spec, question)
-    except (CompileError, KeyError, ValueError) as error:
+        compiled = compile_plan(
+            snapshot, reading.spec, today_is=day, question=question, sense_read=reading.read
+        )
+    except PlanRefusal as error:
+        return "", "", f"[{error.code}] {error.text}"
+    except PlanBug as error:
+        log.error("impact: the plan's mistake on a saved question: %s", error)
+        return "", "", f"[{error.code}] {error.text}"
+    except (KeyError, ValueError) as error:
         return "", "", str(error)
     return compiled.sql, compiled.base_table, ""
 
@@ -160,11 +181,13 @@ def _compiled(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> tu
 def reread(
     before: KnowledgeSnapshot, after: KnowledgeSnapshot, asked: Iterable[Asked]
 ) -> list[Reread]:
-    """Each question compiled on both snapshots; those whose SQL differs come first."""
+    """Each question compiled on both snapshots, on one day; those whose SQL differs come
+    first."""
+    day = today()
     found = []
     for question in asked:
-        old_sql, old_table, old_error = _compiled(before, question.spec, question.question)
-        new_sql, new_table, new_error = _compiled(after, question.spec, question.question)
+        old_sql, old_table, old_error = _compiled(before, question.spec, question.question, day)
+        new_sql, new_table, new_error = _compiled(after, question.spec, question.question, day)
         if old_sql and not new_sql:
             how = "breaks"
         elif new_sql and not old_sql:

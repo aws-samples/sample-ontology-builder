@@ -15,6 +15,7 @@ knowledge it starts from, and looking up, measuring and proposing over a snapsho
 """
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
@@ -24,11 +25,12 @@ from pydantic import BaseModel, Field, model_validator
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.edit import Change
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.compiler.result import answer_rows, carried
 from knoria_core.query.intent import catalog
+from knoria_core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 from knoria_core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 MAX_ROWS = 20
 
@@ -191,15 +193,18 @@ def measure(
     )
     label = " · ".join(m.label for m in request.measures)
     try:
-        compiled = compile_spec(snapshot, spec)
-    except CompileError as error:
-        return Check(label=label, error=str(error))
+        compiled = compile_plan(snapshot, spec)
+    except PlanRefusal as error:
+        return Check(label=label, error=f"[{error.code}] {error.text}")
+    except PlanBug as error:
+        log.error("steward: the plan's mistake on a measurement: %s", error)
+        return Check(label=label, error=f"[{error.code}] {error.text}")
     try:
         result = run_sql(compiled.base_table, compiled.sql)
     except QueryFailed as error:
         return Check(label=label, sql=compiled.sql, error=str(error))
     own, _ = answer_rows(compiled, result.rows)
-    side = len(carried(compiled))
+    side = len(compiled.carried)
     columns = result.columns[: len(result.columns) - side]
     # The compiler names output columns d0.., m0..; the person sees what they were called.
     named = [d.label for d in request.dimensions] + [m.label for m in request.measures]
