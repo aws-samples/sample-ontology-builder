@@ -1,4 +1,4 @@
-"""What the compiler returns, against the results recorded for each spec (golden/).
+"""What the plan compiler returns, against the results recorded for each spec (golden/).
 
 The committed corpus holds every spec the tests compile, over the tests' own knowledge.
 A local corpus of real questions (docs/local/golden/live.json, not committed: it names
@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query import plan
 from knoria_core.query.spec import QuerySpec
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE / "golden"))
+from build import TODAY  # noqa: E402
 from harness import load, run  # noqa: E402
 from live_corpus import live_corpus, require_live  # noqa: E402
 
@@ -61,18 +61,20 @@ def test_the_compiler_returns_what_it_returned(corpus, case_id, case):
     spec = QuerySpec.model_validate(case["spec"])
     expect = case["expect"]
     if "compile_error" in expect:
-        with pytest.raises(CompileError):
-            compile_spec(snapshot, spec)
+        with pytest.raises(plan.PlanRefusal) as refused:
+            plan.compile_plan(snapshot, spec, today_is=TODAY)
+        assert expect["compile_error"].startswith(f"[{refused.value.code}]")
         return
-    compiled = compile_spec(snapshot, spec)
+    compiled = plan.compile_plan(snapshot, spec, today_is=TODAY)
     got = run(_db(corpus, snapshot_key, snapshot), compiled.sql)
     assert "error" not in got, got["error"]
     # The answer's own rows: what it says beside them is not recorded.
-    own, _ = answer_rows(compiled, got["rows"])
+    own, _ = plan.answer_rows(compiled, got["rows"])
     assert _sorted(own) == _sorted(expect["rows"])
-    # Each note says in Korean what the recorded one said.
-    assert [n.text for n in compiled.notes] == expect["notes"]
+    # Each note says in Korean what the recorded one said, as the answer shows them.
+    assert [n.text for n in [*compiled.head, *compiled.notes]] == expect["notes"]
     assert compiled.code_columns == expect["code_columns"]
     assert compiled.name_columns == expect["name_columns"]
-    assert compiled.labels == expect["labels"]
+    funnel = compiled.bound is not None and bool(compiled.bound.steps)
+    assert (list(compiled.labels) if funnel else []) == expect["labels"]
     assert compiled.base_table == expect["base_table"]

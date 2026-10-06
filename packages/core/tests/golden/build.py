@@ -1,42 +1,66 @@
-"""Record the golden results: what the compiler returns for each captured spec, run on
-rows generated for its knowledge.
+"""Record the golden results: what the plan compiler returns for each captured spec, run
+on rows generated for its knowledge, as the answer path shows it (its head and notes, a
+funnel's own labels).
 
     uv run python packages/core/tests/golden/build.py <capture.jsonl> <out.json>
+    uv run python packages/core/tests/golden/build.py --again <corpus.json>
 
-Rebuild only on purpose: a compiler change that alters results must be meant.
+`--again`: the corpus's specs and rows kept, each expect recorded anew (a reviewed
+change of what the compiler returns). Rebuild only on purpose: a compiler change that
+alters results must be meant.
 """
 
 import json
 import sys
+from datetime import date
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query import plan
 from knoria_core.query.spec import QuerySpec
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from harness import key, load, rows_for, run
 
+# The calendar's today every case is compiled on: the corpus's own, the same every run.
+TODAY = date(2026, 9, 27)
+
 
 def outcome(snapshot: KnowledgeSnapshot, spec: QuerySpec, db) -> dict:
     try:
-        compiled = compile_spec(snapshot, spec)
-    except CompileError as error:
-        return {"compile_error": str(error)[:300]}
+        compiled = plan.compile_plan(snapshot, spec, today_is=TODAY)
+    except plan.PlanRefusal as error:
+        return {"compile_error": f"[{error.code}] {error.text}"[:300]}
+    funnel = compiled.bound is not None and bool(compiled.bound.steps)
     return {
         "base_table": compiled.base_table,
         # Notes as the Korean they say: what the answer told its reader.
-        "notes": [n.text for n in compiled.notes],
+        "notes": [n.text for n in [*compiled.head, *compiled.notes]],
         "code_columns": compiled.code_columns,
         "name_columns": compiled.name_columns,
-        "labels": compiled.labels,
+        "labels": list(compiled.labels) if funnel else [],
         **_own(compiled, run(db, compiled.sql)),
     }
 
 
 def _own(compiled, ran: dict) -> dict:
     """The answer's own rows: what it says beside them is not recorded."""
-    return {**ran, "rows": answer_rows(compiled, ran["rows"])[0]} if "rows" in ran else ran
+    return {**ran, "rows": plan.answer_rows(compiled, ran["rows"])[0]} if "rows" in ran else ran
+
+
+def again(path: str) -> None:
+    """Each case's expect recorded anew over the corpus's own specs and rows."""
+    with open(path, encoding="utf-8") as read:
+        corpus = json.load(read)
+    dbs: dict[str, object] = {}
+    for case_id, case in corpus["cases"].items():
+        s_key = case_id.split(":")[0]
+        snapshot = KnowledgeSnapshot.model_validate(corpus["snapshots"][s_key])
+        if s_key not in dbs:
+            dbs[s_key] = load(corpus["data"][s_key], snapshot)
+        case["expect"] = outcome(snapshot, QuerySpec.model_validate(case["spec"]), dbs[s_key])
+    with open(path, "w", encoding="utf-8") as written:
+        json.dump(corpus, written, ensure_ascii=False, default=str)
+    _said(corpus["cases"], len(corpus["snapshots"]))
 
 
 def main(capture: str, out: str) -> None:
@@ -67,12 +91,16 @@ def main(capture: str, out: str) -> None:
             ensure_ascii=False,
             default=str,
         )
+    _said(cases, len(snapshots))
+
+
+def _said(cases: dict, snapshots: int) -> None:
     ran = sum("rows" in c["expect"] for c in cases.values())
     empty = sum("rows" in c["expect"] and not c["expect"]["rows"] for c in cases.values())
     refused = sum("compile_error" in c["expect"] for c in cases.values())
     duck = [c["expect"]["error"] for c in cases.values() if "error" in c["expect"]]
     print(
-        f"{len(cases)} cases over {len(snapshots)} snapshots: ran {ran} ({empty} empty), "
+        f"{len(cases)} cases over {snapshots} snapshots: ran {ran} ({empty} empty), "
         f"refused {refused}, DuckDB could not run {len(duck)}"
     )
     for message in sorted(set(duck))[:20]:
@@ -80,4 +108,7 @@ def main(capture: str, out: str) -> None:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1] == "--again":
+        again(sys.argv[2])
+    else:
+        main(*sys.argv[1:])
