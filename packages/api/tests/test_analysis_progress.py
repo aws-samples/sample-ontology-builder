@@ -73,7 +73,8 @@ def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
     app, client, as_user, stage, monkeypatch
 ):
     """As the state machine's Map catches an item (a Lambda timed out, out of memory):
-    that table is failed with the error, the others are analysed and published."""
+    that table is failed with the error, the others are analysed and published; a first
+    version, with nothing to keep of that table, waits as a candidate, said on the run."""
     pipeline = app.state.analysis_starter._pipeline
     crashed = "profile_fn" if stage == "profile" else "interpret_fn"
     kept = getattr(pipeline, crashed)
@@ -97,7 +98,10 @@ def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
     if stage == "profile":
         failed = {t.table: t for t in run.tables if t.status == "failed"}
         assert set(failed) == {"user_mst"} and "timed out" in failed["user_mst"].error
-    assert app.state.knowledge.active(project) is not None
+    assert run.held_candidate.startswith("analysis.first_version_incomplete")
+    assert app.state.knowledge.active(project) is None
+    [version] = app.state.knowledge.list(project)
+    assert (version.version, version.status) == (run.knowledge_version, "candidate")
 
 
 @pytest.mark.parametrize("stage", ["profile", "interpret"])

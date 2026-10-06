@@ -28,6 +28,28 @@ _BUSY = re.compile(
 )
 
 
+# A refusal for who asked, not for the data: a role or a session policy without the grant.
+_DENIED = re.compile(
+    r"AccessDenied|not authorized to perform|Insufficient permissions|UnauthorizedOperation",
+    re.IGNORECASE,
+)
+
+
+def outside_the_data(error: BaseException | str) -> str:
+    """Why a read failed when the cause is not the data, coded: "access.denied" (a grant
+    missing, the read refused) or "engine.busy" (the engine's load, a throttle); "" for
+    the data's own (a malformed file, a type its column does not hold)."""
+    said = str(error)
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        said += " " + str(response.get("Error", {}).get("Code", ""))
+    if _DENIED.search(said):
+        return "access.denied"
+    if (isinstance(error, QueryFailed) and error.transient) or _BUSY.search(said):
+        return "engine.busy"
+    return ""
+
+
 class QueryFailed(Exception):
     """A query with no answer. `transient`: the engine could not take or finish it for
     now (its quota, its capacity, a fault of its own), not for the query, so that asked

@@ -262,6 +262,26 @@ PUBLISH_TRIES = 3
 ANSWERS_SAMPLED = 500
 
 
+class ProfilesRefused(Exception):
+    """Tables whose profile failed for a cause outside their data (a grant missing, the
+    engine's load): the run fails, coded, the tables listed, and nothing is published, so
+    no knowledge is built on what was not read (2026-10-06: 11 of 17 profiles refused a
+    grant, and the version was published active)."""
+
+    code = "analysis.profiles_refused"
+
+    def __init__(self, refused: dict[str, str]) -> None:
+        self.refused = refused
+        listed = ", ".join(f"{t} ({c})" for t, c in sorted(refused.items()))
+        super().__init__(f"[{self.code}] {len(refused)}개 테이블을 읽지 못했습니다: {listed}")
+
+
+def refuse_outside_failures(profiles: dict[str, TableProfile]) -> None:
+    refused = {i: p.cause for i, p in profiles.items() if p.cause}
+    if refused:
+        raise ProfilesRefused(refused)
+
+
 @dataclass
 class Pipeline:
     runs: AnalysisRepository
@@ -346,6 +366,9 @@ class Pipeline:
             )
             for t in catalog.tables
         ]
+        # Before the stages that read and ask the model more: a profile refused for a
+        # cause outside the data fails the run here.
+        refuse_outside_failures({f"{p.database}.{p.table}": p for p in profiles})
         tables = {(t.database, t.name): t for t in catalog.tables}
         filters = {
             f"{p.database}.{p.table}": partition_filter(tables[(p.database, p.table)], p.partition)
@@ -483,6 +506,7 @@ class Pipeline:
             )
             for i in ids
         }
+        refuse_outside_failures(profiles)
         linked = json.loads(self.artifacts.get_json(relationships_key(run)))
         interpretations = {
             i: InterpretationResult.model_validate_json(
@@ -646,6 +670,14 @@ class Pipeline:
                 version=number,
                 dropped=defective,
             )
+            # A first version with a table not read has nothing to keep of it: it waits as
+            # a candidate, said on the run, rather than answer as if the table were known.
+            held = (
+                f"analysis.first_version_incomplete: {len(failed)}개 테이블을 분석하지 못해 "
+                "후보로 두었습니다."
+                if active is None and failed
+                else ""
+            )
             try:
                 version = publish_version(
                     self.artifacts,
@@ -654,8 +686,9 @@ class Pipeline:
                     origin=run.id,
                     applied="automatic",
                     replaces=active.version if active else None,
-                    # The first knowledge of a project has nothing to be a candidate beside.
-                    candidate=run.candidate and active is not None,
+                    # The first knowledge of a project has nothing to be a candidate beside,
+                    # unless it is held for a table not read.
+                    candidate=(run.candidate and active is not None) or bool(held),
                 )
             except VersionConflict:
                 if attempt + 1 == PUBLISH_TRIES:
@@ -679,6 +712,14 @@ class Pipeline:
                     "skipped_edits": skipped,
                     "unverified": unverified,
                     "failed_tables": failed,
+                    # Read in part for the data's own cause (a malformed file, a type its
+                    # column does not hold): published, and listed.
+                    "partial_tables": {
+                        i: p.error[:300] or "partial"
+                        for i, p in profiles.items()
+                        if p.status == "partial"
+                    },
+                    "held_candidate": held,
                     "semantics": movements,
                     "scopes": scopes,
                     "row_identities": identities,

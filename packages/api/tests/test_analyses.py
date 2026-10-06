@@ -78,6 +78,59 @@ def test_a_failed_table_does_not_fail_the_run(client, project_id, as_user, profi
     }
 
 
+def test_a_profile_refused_for_a_cause_outside_the_data_fails_the_run_and_publishes_nothing(
+    app, client, project_id, as_user, profiler
+):
+    profiler.refuse = {"user_mst"}
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+
+    [run] = analyses(client, source, as_user).json()["analyses"]
+    assert run["status"] == "failed"
+    assert "analysis.profiles_refused" in run["error"]
+    assert "game_dw.user_mst (access.denied)" in run["error"]
+    assert run["knowledge_version"] is None
+    assert app.state.knowledge.list(project_id) == []
+
+
+def test_a_table_read_in_part_for_the_data_s_own_cause_is_published_and_listed(
+    app, client, project_id, as_user, profiler
+):
+    profiler.partial = {"user_mst"}
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+
+    [run] = analyses(client, source, as_user).json()["analyses"]
+    assert run["status"] == "succeeded"
+    assert run["partial_tables"] == {"game_dw.user_mst": "HIVE_BAD_DATA: Malformed ORC file"}
+    assert run["held_candidate"] == ""
+    assert app.state.knowledge.active(project_id).version == run["knowledge_version"]
+
+
+def test_a_first_version_with_a_table_not_read_waits_as_a_candidate_said_why(
+    app, client, project_id, as_user, profiler
+):
+    profiler.fail = {"user_mst"}
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+
+    [run] = analyses(client, source, as_user).json()["analyses"]
+    assert run["status"] == "succeeded"
+    assert run["held_candidate"].startswith("analysis.first_version_incomplete")
+    assert app.state.knowledge.active(project_id) is None
+    [version] = app.state.knowledge.list(project_id)
+    assert (version.version, version.status) == (run["knowledge_version"], "candidate")
+
+
 @pytest.mark.parametrize("settings", [Settings(auth_mode="dev", analysis_budget_bytes=1_000)])
 def test_the_scan_budget_is_a_line_reported_not_a_stop(client, source, as_user):
     [run] = analyses(client, source, as_user).json()["analyses"]
