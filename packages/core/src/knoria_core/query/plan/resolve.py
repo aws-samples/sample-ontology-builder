@@ -171,18 +171,34 @@ _NOT_DERIVED = (
 )
 
 
-def _unplanned(spec: QuerySpec) -> None:
+def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object:
+    """A base measure's field as it is counted: a metric's own table, aggregation and
+    column where the measure names the metric and not them."""
+    value = getattr(base, name)
+    if value or base.metric is None:
+        return value
+    metric = next((x for x in snapshot.metrics if x.id == base.metric), None)
+    if metric is None:
+        return value
+    own = {"table": metric.table, "aggregation": metric.aggregation, "column": metric.target_column}
+    return own.get(name, value)
+
+
+def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     if spec.during:
         raise Unsupported("plan.unplanned", field="during")
     for m in spec.measures:
         if m.derive is not None:
             # The base's own fields written again on its derivation are the same words
-            # twice (2 pins, phase 1 = gold): read once; any other is a contradiction.
+            # twice (2 pins, phase 1 = gold): read once; any other is a contradiction. Its
+            # fields as counted: a metric's own table written on its ratio is its table
+            # (2026-10-06, avg_sessions_per_player_by_game, phase 1's reading).
             base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
             extra = [
                 name
                 for name in _NOT_DERIVED
-                if getattr(m, name) and (base is None or getattr(base, name) != getattr(m, name))
+                if getattr(m, name)
+                and (base is None or _as_counted(snapshot, base, name) != getattr(m, name))
             ]
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
@@ -1021,7 +1037,7 @@ def resolve(
         # Parts are a question split, never a figure's (answer._split): both at once is two
         # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
-    _unplanned(spec)
+    _unplanned(snapshot, spec)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
     _entries_placed(spec)
