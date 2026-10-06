@@ -2,69 +2,69 @@
   "modules": {
     "__init__": {
       "equivalent": 3,
-      "killed": 281,
+      "killed": 362,
       "lived": 15,
-      "score": 94.93
+      "score": 96.02
     },
     "bound": {
       "equivalent": 0,
-      "killed": 4,
-      "lived": 2,
-      "score": 66.67
+      "killed": 6,
+      "lived": 0,
+      "score": 100.0
     },
     "check": {
-      "equivalent": 0,
-      "killed": 513,
-      "lived": 208,
-      "score": 71.15
+      "equivalent": 12,
+      "killed": 718,
+      "lived": 74,
+      "score": 90.66
     },
     "derived": {
       "equivalent": 0,
-      "killed": 650,
-      "lived": 160,
-      "score": 80.25
+      "killed": 825,
+      "lived": 164,
+      "score": 83.42
     },
     "errors": {
       "equivalent": 0,
-      "killed": 3,
-      "lived": 2,
-      "score": 60.0
+      "killed": 4,
+      "lived": 1,
+      "score": 80.0
     },
     "funnel": {
       "equivalent": 0,
-      "killed": 177,
-      "lived": 64,
-      "score": 73.44
+      "killed": 179,
+      "lived": 55,
+      "score": 76.5
     },
     "lower": {
-      "equivalent": 159,
-      "killed": 3169,
-      "lived": 640,
-      "score": 83.2
+      "equivalent": 157,
+      "killed": 3777,
+      "lived": 576,
+      "score": 86.77
     },
     "nodes": {
       "equivalent": 0,
-      "killed": 224,
-      "lived": 6,
-      "score": 97.39
+      "killed": 251,
+      "lived": 5,
+      "score": 98.05
     },
     "periods": {
-      "equivalent": 0,
-      "killed": 306,
-      "lived": 61,
-      "score": 83.38
+      "equivalent": 2,
+      "killed": 438,
+      "lived": 5,
+      "score": 98.87
     },
     "render": {
       "equivalent": 0,
-      "killed": 1075,
-      "lived": 652,
-      "score": 62.25
+      "killed": 1248,
+      "lived": 642,
+      "score": 66.03
     },
     "resolve": {
       "equivalent": 0,
-      "killed": 2832,
-      "lived": 901,
-      "score": 75.86
+      "killed": 3401,
+      "lived": 913,
+      "score": 78.84
     },
     "rewrite": {
       "equivalent": 0,
@@ -72,11 +72,17 @@
       "lived": 26,
       "score": 81.43
     },
+    "shadow": {
+      "equivalent": 1,
+      "killed": 155,
+      "lived": 0,
+      "score": 100.0
+    },
     "single": {
       "equivalent": 2,
-      "killed": 1241,
-      "lived": 319,
-      "score": 79.55
+      "killed": 1347,
+      "lived": 326,
+      "score": 80.51
     }
   },
   "target": 90.0
