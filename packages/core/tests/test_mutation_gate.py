@@ -336,7 +336,6 @@ def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_
         "EQUIVALENTS": tmp_path / "equivalents.tsv",
         "CORE": core,
         "ROOT": tmp_path,
-        "DIGESTS": mutants / "gate-test-digests.json",
     }.items():
         monkeypatch.setattr(gate, name, value)
     # The weakened test kills nothing: mutmut, asked again, finds the mutants alive.
