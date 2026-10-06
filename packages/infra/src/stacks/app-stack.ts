@@ -524,6 +524,9 @@ export class AppStack extends Stack {
             'glue:DeleteTable',
             'glue:GetTable',
             'glue:GetTables',
+            // A query naming a partition's values reads it by GetPartition, not
+            // GetPartitions (2026-10-06: the copy's first analysis, refused).
+            'glue:GetPartition',
             'glue:GetPartitions',
             'glue:BatchCreatePartition',
           ],
@@ -558,7 +561,13 @@ export class AppStack extends Stack {
     );
     csvScopedReader.addToPolicy(
       new PolicyStatement({
-        actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetTables', 'glue:GetPartitions'],
+        actions: [
+          'glue:GetDatabase',
+          'glue:GetTable',
+          'glue:GetTables',
+          'glue:GetPartition',
+          'glue:GetPartitions',
+        ],
         resources: [
           `arn:aws:glue:${this.region}:${this.account}:catalog`,
           `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
@@ -620,6 +629,9 @@ export class AppStack extends Stack {
             'glue:DeleteTable',
             'glue:GetTable',
             'glue:GetTables',
+            // A query naming a partition's values reads it by GetPartition, not
+            // GetPartitions (2026-10-06: the copy's first analysis, refused).
+            'glue:GetPartition',
             'glue:GetPartitions',
             'glue:BatchCreatePartition',
           ],
@@ -639,7 +651,13 @@ export class AppStack extends Stack {
     );
     copyScopedReader.addToPolicy(
       new PolicyStatement({
-        actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetTables', 'glue:GetPartitions'],
+        actions: [
+          'glue:GetDatabase',
+          'glue:GetTable',
+          'glue:GetTables',
+          'glue:GetPartition',
+          'glue:GetPartitions',
+        ],
         resources: copyGlue,
       }),
     );
