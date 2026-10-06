@@ -363,3 +363,22 @@ def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the
     _, [read] = measure_semantics(known, within, 2 * GiB)
     # The probe's cap was 2 GiB / 8; it was seen at 3 GiB, and billed 9 GiB once it ended.
     assert (read.outcome, read.probe_bytes) == ("semantics.over_budget", 9 * GiB)
+
+
+def test_a_probe_that_failed_after_reading_is_charged_what_it_scanned():
+    from knoria_core.analysis.athena import QueryFailed
+
+    GiB = 1024**3
+    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
+    known = snapshot(
+        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+    )
+
+    def within(cap):
+        def run(_sql):
+            raise QueryFailed("HIVE_BAD_DATA: Malformed ORC file", scanned_bytes=GiB)
+
+        return run
+
+    _, [read] = measure_semantics(known, within, 2 * GiB)
+    assert (read.outcome, read.probe_bytes) == ("semantics.failed", GiB)

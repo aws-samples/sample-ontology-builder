@@ -29,7 +29,7 @@ from typing import Literal
 from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
+from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
 from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
@@ -219,7 +219,7 @@ def _read(
     try:
         result = query_within(left)(sql)
     except QueryFailed as error:
-        spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
+        spent = error.scanned_bytes or None
         return RowIdentityRead(
             table=table, scanned_bytes=spent, estimate=estimated,
             outcome="row_identity.failed", reason=str(error)[:300],

@@ -197,3 +197,38 @@ def test_a_result_says_each_columns_type_a_decimal_with_its_scale():
     assert plain.types == ("bigint",)
     # A result not told its types says none.
     assert run_query(Session(Finished(1)), target, "SELECT 1").types == ("",)
+
+
+def test_a_query_stopped_at_its_time_says_what_was_billed(monkeypatch):
+    """Every byte a query we started scanned is charged: one stopped at its timeout too."""
+    from knoria_core.analysis import athena as module
+
+    clock = [0.0]
+    monkeypatch.setattr(module, "_now", lambda: clock[0])
+    monkeypatch.setattr(module, "_sleep", lambda s: clock.__setitem__(0, clock[0] + 1))
+    athena = GoesOn()
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    with pytest.raises(module.QueryFailed, match="timed out") as stopped:
+        run_query(Session(athena), target, "SELECT 1", poll_s=0, timeout_s=2.5)
+    assert athena.stopped == ["q1"]
+    # Seen at 16 GiB when its time ran out (the 4th look); billed once cancelled, a look on.
+    assert stopped.value.scanned_bytes == 5 * 4 * 1024**3
+
+
+class FailedAfterReading(Athena):
+    def get_query_execution(self, QueryExecutionId):
+        return {
+            "QueryExecution": {
+                "Status": {"State": "FAILED", "StateChangeReason": "HIVE_BAD_DATA: x"},
+                "Statistics": {"DataScannedInBytes": 7 * 1024**3},
+            }
+        }
+
+
+def test_a_query_that_failed_after_reading_says_what_it_scanned():
+    from knoria_core.analysis.athena import QueryFailed
+
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    with pytest.raises(QueryFailed, match="HIVE_BAD_DATA") as failed:
+        run_query(Session(FailedAfterReading()), target, "SELECT 1", poll_s=0)
+    assert failed.value.scanned_bytes == 7 * 1024**3
