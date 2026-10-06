@@ -17,6 +17,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
+from knoria_core.knowledge.labels import table_label
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
@@ -464,7 +465,15 @@ def _read_as(
     if not found:
         return None
     axis, other = max(found, key=lambda f: (f[1][1] == column, f[0].overlap, f[0].shared))
-    return other[0], other[1], (f"{table}.{column}", f"{other[0]}.{other[1]}", axis.shared)
+    named = (_axis_named(snapshot, table, column), _axis_named(snapshot, *other))
+    return other[0], other[1], (*named, axis.shared)
+
+
+def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
+    """`table.column` as a note names them: each by its label, a table's long label by its
+    name (labels.table_label), never their ids."""
+    found = next((c for c in snapshot.table(table).columns if c.name == column), None)
+    return f"{table_label(snapshot, table)}.{found.label if found and found.label else column}"
 
 
 def _part_spec(

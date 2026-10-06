@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from knoria_core.knowledge.days import earliest_day, newest_day
+from knoria_core.knowledge.labels import a_name
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -67,12 +68,15 @@ _EMPTY_LIST = frozenset({"=", "!=", "in", "not in"})
 
 
 def bound_table(table: TableKnowledge) -> BoundTable:
+    """The table as the plan names it: a label that is no name (a description written as
+    its label, a sentence) is none, so a note names the table by its name (labels.a_name;
+    2026-10-07: notes read "<a table's whole description>에 행이 없는 플레이어만 셌습니다")."""
     return BoundTable(
         id=table.id,
         database=table.database,
         name=table.name,
         role=table.role,
-        label=table.label,
+        label=table.label if a_name(table.label) else "",
         partition_keys=tuple(table.temporal_partition_keys),
         latest=tuple(table.latest_partition.items()),
         newest=newest_day(table),
