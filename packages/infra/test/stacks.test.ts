@@ -1017,6 +1017,17 @@ test('a copied warehouse is kept private, encrypted, owned by us, and unversione
   expect(JSON.stringify(own)).toContain('aws:SecureTransport');
 });
 
+test("a copy's query results go to its project's folder, which the workgroup does not override", () => {
+  // Enforced, Athena writes to the workgroup root, outside the scoped session's grant.
+  app.hasResourceProperties('AWS::Athena::WorkGroup', {
+    Name: 'knoria-copy',
+    WorkGroupConfiguration: Match.objectLike({
+      EnforceWorkGroupConfiguration: false,
+      BytesScannedCutoffPerQuery: 100 * 1024 ** 3,
+    }),
+  });
+});
+
 test('the copy reader reads the copies alone, and only the worker may assume it', () => {
   const roles = app.findResources('AWS::IAM::Role');
   const [reader] = Object.entries(roles).filter(([id]) => id.startsWith('CopyScopedReader'));
