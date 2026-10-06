@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from knoria_core.query.compiler.order import groups_said, rank_window, ranks_said
+from knoria_core.query.ranks import groups_said, rank_window, ranks_said
 from knoria_core.query.read import Read
 from knoria_core.query.spec import Measure, QuerySpec
 from knoria_core.query.tooluse import decoded
@@ -122,7 +122,7 @@ def _named(measure: Measure, metrics: dict[str, MetricKnowledge]) -> str:
 
 def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     """The ranked rows the answer keeps, in words, from the rules that cut them: the
-    ranks of the whole answer (order.rank_window) and the first n of each group."""
+    ranks of the whole answer (ranks.rank_window) and the first n of each group."""
     said = []
     window = rank_window(spec)
     if window and spec.measures:

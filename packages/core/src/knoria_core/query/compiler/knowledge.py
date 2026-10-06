@@ -5,7 +5,7 @@ the counted rows' subject."""
 from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.knowledge.labels import table_label
+from knoria_core.knowledge.labels import labelled, table_label
 from knoria_core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -352,12 +352,6 @@ def own_trend_date(
     if len(along) == 1 and own in dates and own not in along and along <= dates:
         return own
     return None
-
-
-def labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
-    """A column's label, else its name."""
-    found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
-    return found.label if found and found.label else column
 
 
 def column_label(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:

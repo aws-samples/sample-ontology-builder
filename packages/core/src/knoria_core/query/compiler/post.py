@@ -17,6 +17,7 @@ from datetime import timedelta
 
 from sqlglot import exp
 
+from knoria_core.knowledge.labels import labelled
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.knowledge.sql import SpineRange, column_type, is_number, spine_range
@@ -32,7 +33,6 @@ from knoria_core.query.compiler.empty import (
 )
 from knoria_core.query.compiler.knowledge import (
     denominator,
-    labelled,
     metric_by_id,
     metric_of,
     period_column,

@@ -8,8 +8,6 @@ the first measure; every answer stops at ROWS_SHOWN, a time series at its newest
 it, and says so, only when there were more.
 """
 
-from dataclasses import dataclass
-
 from sqlglot import exp
 
 from knoria_core.query.compiler.result import CompileError
@@ -25,41 +23,6 @@ READ = ROWS_SHOWN + 1
 def newest_kept(query: exp.Expression) -> bool:
     """Whether `finished` kept a time series' newest rows when it is longer than an answer."""
     return bool(query.meta.get(_NEWEST))
-
-
-@dataclass(frozen=True)
-class RankWindow:
-    """The ranked rows `finished` keeps: ranks `first` to `last` (None: to the rows an
-    answer shows) by the first measure, the lowest first or the highest."""
-
-    first: int
-    last: int | None
-    lowest: bool
-
-
-def rank_window(spec: QuerySpec) -> RankWindow | None:
-    """The ranks `finished` cuts the rows to (`top`, `offset`); None: no rank cut."""
-    if not (spec.top or spec.offset):
-        return None
-    last = spec.offset + spec.top.n if spec.top else None
-    return RankWindow(first=spec.offset + 1, last=last, lowest=spec.order == "asc")
-
-
-def ranks_said(window: RankWindow, label: str) -> str:
-    """A rank window in words ("매출 높은 순 3~5위"): what a reader judges against the
-    question, never the LIMIT and OFFSET it is written in."""
-    by = f"{label} {'낮은' if window.lowest else '높은'} 순"
-    if window.last is None:
-        return f"{by} {window.first}위부터"
-    if window.first == window.last:
-        return f"{by} {window.first}위"
-    return f"{by} {window.first}~{window.last}위"
-
-
-def groups_said(dimension: str, measure: str, n: int) -> str:
-    """The first n of each group (`top_per_group`, post.py: ranked by the measure, highest
-    first) in words ("게임마다 매출 높은 순 1~3위")."""
-    return f"{dimension}마다 {measure} 높은 순 {'1위' if n == 1 else f'1~{n}위'}"
 
 
 def finished(
