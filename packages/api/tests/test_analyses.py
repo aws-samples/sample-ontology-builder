@@ -524,3 +524,52 @@ def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_
     # Read from what was published (every table of the knowledge), named as the run's.
     assert seen == [["game_dw.sales_txn", "game_dw.user_mst"]]
     assert latest["label_collisions"] == [["game_dw.sales_txn", "game_dw.user_mst"]]
+
+
+def test_whether_a_column_holds_time_is_read_on_the_run_s_own_profile():
+    from datetime import UTC, datetime
+
+    from knoria_api.analysis import holds_time_on
+    from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from knoria_core.sources.catalog import Catalog, Column, Table
+
+    table = Table(
+        database="dw",
+        name="sales",
+        columns=[
+            Column(name="paid_at", type="string"),
+            Column(name="guid", type="string"),
+            Column(name="ts", type="timestamp"),
+        ],
+        partition_keys=[Column(name="base_dt", type="string")],
+    )
+    catalog = Catalog(captured_at=datetime.now(UTC), databases=["dw"], tables=[table])
+
+    def seen(name, *values):
+        return ColumnProfile(
+            name=name,
+            type="string",
+            non_null=1,
+            distinct=len(values),
+            values_complete=True,
+            values=[ValueCount(value=v, count=1) for v in values],
+        )
+
+    profile = TableProfile(
+        database="dw",
+        table="sales",
+        status="profiled",
+        columns=[
+            seen("paid_at", "2026-07-29 17:01:13"),
+            seen("guid", "u1"),
+            seen("base_dt", "2026-07-29"),
+        ],
+    )
+    holds = holds_time_on(catalog, {"dw.sales": profile})
+    assert [holds("dw.sales", c) for c in ("paid_at", "base_dt", "ts", "guid")] == [
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert holds("dw.other", "base_dt") is False  # no profile, a string: no time shown
