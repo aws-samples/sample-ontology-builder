@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from knoria_api.questions import _as_of, _on
+from knoria_api.newest_data import _as_of, _on
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
 DAILY = TableKnowledge(

@@ -1092,7 +1092,7 @@ def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analy
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
     from knoria_core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
@@ -1113,7 +1113,7 @@ def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analy
     )
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [dated]})
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
     source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 0)
     source_queries.sql.clear()
 
@@ -1193,7 +1193,7 @@ def test_a_partition_value_that_is_no_date_or_after_today_is_not_the_newest(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1209,7 +1209,7 @@ def test_a_partition_value_that_is_no_date_or_after_today_is_not_the_newest(
         ],
     )
     # 16:00 UTC is already the 27th where the users are.
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 26, 16, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 26, 16, tzinfo=UTC))
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].latest_partition == {"base_dt": "2026-09-27"}
 
@@ -1219,7 +1219,7 @@ def test_a_table_with_several_dated_keys_is_read_on_a_partition_that_exists(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"load_dt": "2026-07-29", "event_dt": "2026-07-29"})
@@ -1228,7 +1228,7 @@ def test_a_table_with_several_dated_keys_is_read_on_a_partition_that_exists(
         ["load_dt", "event_dt"],
         [["2026-09-25", "2026-09-25"], ["2026-09-26", "2026-09-20"]],
     )
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].latest_partition == {"load_dt": "2026-09-26", "event_dt": "2026-09-20"}
 
@@ -1238,7 +1238,7 @@ def test_a_dated_table_s_oldest_partition_is_read_in_the_same_query_as_its_newes
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"part_day": "2026-07-29"})
@@ -1254,7 +1254,7 @@ def test_a_dated_table_s_oldest_partition_is_read_in_the_same_query_as_its_newes
             ["2026-03-05"],
         ],
     )
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     [read] = runner.with_newest(project_id, runner.snapshot(project_id)).tables
     assert read.latest_partition == {"part_day": "2026-09-26"}
     # A value that names no time, or one after today, is neither end of the range.
@@ -1268,7 +1268,7 @@ def test_a_table_with_several_dated_keys_has_an_oldest_partition_that_exists(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"load_day": "2026-07-29", "event_day": "2026-07-29"})
@@ -1281,7 +1281,7 @@ def test_a_table_with_several_dated_keys_has_an_oldest_partition_that_exists(
             ["2026-09-26", "2026-09-20"],
         ],
     )
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     [read] = runner.with_newest(project_id, runner.snapshot(project_id)).tables
     assert read.earliest_partition == {"load_day": "2026-01-02", "event_day": "2026-01-05"}
     assert read.latest_partition == {"load_day": "2026-09-26", "event_day": "2026-09-20"}
@@ -1293,14 +1293,14 @@ def test_the_oldest_partition_is_kept_with_the_newest_and_follows_the_table(
     import json
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"part_day": "2026-07-29"})
     table = PartitionsTable(["part_day"], [["2026-03-01"], ["2026-09-26"]])
     runner.query_factory = table
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
 
     def read():
         return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0]
@@ -1329,7 +1329,7 @@ def test_a_table_never_measured_keeps_the_oldest_partition_it_was_analysed_with(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"part_day": "2026-07-29"})
@@ -1346,7 +1346,7 @@ def test_a_table_never_measured_keeps_the_oldest_partition_it_was_analysed_with(
     runner.snapshot = lambda *_a, **_k: analysed
     # No partition the metadata holds names a time: nothing measured replaces it.
     runner.query_factory = PartitionsTable(["part_day"], [["backfill"]])
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     [read] = runner.with_newest(project_id, runner.snapshot(project_id)).tables
     assert read.earliest_partition == {"part_day": "2026-02-01"}
 
@@ -1356,14 +1356,14 @@ def test_the_newest_partition_kept_is_never_moved_back_from(
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
     table = PartitionsTable(["base_dt"], [["2026-09-26"]])
     runner.query_factory = table
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
 
     def newest():
         return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0]
@@ -1385,7 +1385,7 @@ def test_a_failed_newest_measurement_is_logged_and_tried_again_soon(
     import logging
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1393,12 +1393,12 @@ def test_a_failed_newest_measurement_is_logged_and_tried_again_soon(
     table.failure = RuntimeError("COLUMN_NOT_FOUND: Column 'base_dt' cannot be resolved")
     runner.query_factory = table
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
 
     def newest():
         return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0]
 
-    with caplog.at_level(logging.WARNING, logger="knoria_api.questions"):
+    with caplog.at_level(logging.WARNING, logger="knoria_api.newest_data"):
         assert newest().latest_partition == {"base_dt": "2026-07-29"}
     [logged] = [r for r in caplog.records if "game_dw.sales_txn" in r.getMessage()]
     assert "$partitions" in logged.getMessage() and "COLUMN_NOT_FOUND" in logged.getMessage()
@@ -1421,13 +1421,13 @@ def test_questions_asked_together_measure_a_table_s_newest_once(
     import time
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
     table = PartitionsTable(["base_dt"], [["2026-09-26"]])
     runner.query_factory = table
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     released = threading.Event()
     table.wait = lambda: released.wait(5)
     read = []
@@ -1457,7 +1457,7 @@ def test_a_newest_day_after_today_is_not_the_newest(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
     from knoria_core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
@@ -1474,7 +1474,7 @@ def test_a_newest_day_after_today_is_not_the_newest(
         }
     )
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [undated]})
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     source_queries.result = QueryResult(["newest"], [["9999-12-31"]], 0)
     source_queries.sql.clear()
     read = runner.with_newest(project_id, runner.snapshot(project_id))
@@ -1533,7 +1533,7 @@ def test_a_table_the_question_cannot_read_is_not_measured_for_it(
     source_queries.sql.clear()
     # The question is answered over what its person sees: only sales_txn.
     asked = snapshot.model_copy(update={"tables": [read]})
-    with caplog.at_level(logging.INFO, logger="knoria_api.questions"):
+    with caplog.at_level(logging.INFO, logger="knoria_api.newest_data"):
         assert runner.with_newest(project_id, asked).tables[0].newest_date == "2026-09-26"
     assert [sql for sql in source_queries.sql if "audit_log" in sql] == []
     assert any("sales_txn" in sql for sql in source_queries.sql)
@@ -1546,7 +1546,7 @@ def test_only_the_table_whose_measurement_failed_is_measured_again_soon(
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1558,7 +1558,7 @@ def test_only_the_table_whose_measurement_failed_is_measured_again_soon(
     table.failure, table.failing = RuntimeError("TABLE_NOT_FOUND"), "refund_txn"
     runner.query_factory = table
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
 
     def newest():
         return {
@@ -1585,14 +1585,14 @@ def test_partition_values_written_two_ways_are_ordered_by_the_time_they_name(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
     # As text, 20260927 is after 2026-09-30.
     table = PartitionsTable(["base_dt"], [["20260927"], ["2026-09-30"]])
     runner.query_factory = table
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 10, 1, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 10, 1, 9, tzinfo=UTC))
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].latest_partition == {"base_dt": "2026-09-30"}
     [sql] = table.sql
@@ -1625,7 +1625,7 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time
     from knoria_core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
@@ -1648,7 +1648,7 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
     runner.artifacts = Counted()
     source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 0)
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
 
     def newest():
         return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
@@ -2007,7 +2007,7 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
     import threading
     from datetime import UTC, datetime
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time, question_runner
     from knoria_core.analysis.athena import QueryResult
     from knoria_core.query.answer import Answer
 
@@ -2028,7 +2028,7 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
         }
     )
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [dated]})
-    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    monkeypatch.setattr(local_time, "now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
     source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 0)
 
     # The measurement starts only once the model has been asked: were it waited for
@@ -2054,7 +2054,7 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
         )
         return Answer(question=text, status="answered", sql="SELECT 1", knowledge_version=1)
 
-    monkeypatch.setattr(asked, "answer", answering)
+    monkeypatch.setattr(question_runner, "answer", answering)
     runner.ask(project_id, "질문", runner.snapshot(project_id))
     assert seen[-1] == {"read": {"base_dt": "2026-07-29"}, "after": {"base_dt": "2026-09-26"}}
     # Measured within the hour: the kept is the newest, read by the model, nothing beside.
@@ -2069,13 +2069,13 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
     returned while the newest data is still being measured."""
     import threading
 
-    from knoria_api import questions as asked
+    from knoria_api import newest_data, question_runner
     from knoria_core.query.answer import Answer
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     released = threading.Event()
-    monkeypatch.setattr(asked, "_due", lambda *_a: True)  # always measured beside
+    monkeypatch.setattr(newest_data, "_due", lambda *_a: True)  # always measured beside
     measure = runner._newest
 
     def held(*args):
@@ -2084,7 +2084,7 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
 
     monkeypatch.setattr(runner, "_newest", held)
     monkeypatch.setattr(
-        asked,
+        question_runner,
         "answer",
         lambda text, over, **_: Answer(
             question=text, status="chat", message="네.", knowledge_version=1

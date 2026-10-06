@@ -241,7 +241,7 @@ def _retarget(snapshot: KnowledgeSnapshot, spec: QuerySpec, old: str, new: str) 
 
 
 # A pick of every member at once (the option "범위마다 따로 보기"), as the conversation
-# carries it (questions.chosen_of): EACH and the members, comma-joined.
+# carries it (conversation_state.chosen_of): EACH and the members, comma-joined.
 EACH = "each:"
 
 

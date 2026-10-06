@@ -1,10 +1,11 @@
 """A member of a family the person picked answering a choice asked back earlier in the
-conversation (questions.chosen_of): conversation state the next game-less question reads."""
+conversation (conversation_state.chosen_of): conversation state the next game-less question
+reads."""
 
 from datetime import UTC, datetime, timedelta
 
+from knoria_api.conversation_state import chosen_of
 from knoria_api.question_store import Question, TermAnswer
-from knoria_api.questions import chosen_of
 from knoria_core.knowledge.model import TermRef
 from knoria_core.query.answer import Answer
 from knoria_core.query.spec import Clarification, Option

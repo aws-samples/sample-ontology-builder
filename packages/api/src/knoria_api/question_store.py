@@ -6,8 +6,9 @@ import json
 import logging
 import random
 import time
+import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, Self
 
 import boto3
@@ -617,3 +618,8 @@ def hold_in_conversations(table: Any, project_id: str, *, apply: bool) -> dict[s
                 raise
     count = held if apply else len(by_conversation)
     return {"conversations": count, "questions": sum(len(i) for i in by_conversation.values())}
+
+
+def new_id(kind: str) -> str:
+    # Microseconds: two questions of one second still sort in the order they were asked.
+    return f"{kind}-{datetime.now(UTC):%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}"
