@@ -13,7 +13,10 @@ REFUSED = Path(__file__).parent / "typecheck" / "refused_plans.py"
 
 
 def _mypy(*args: str) -> list[str]:
-    out, err, _ = api.run(["--config-file", str(ROOT / "pyproject.toml"), *args])
+    # Plain text whatever the shell forces (FORCE_COLOR): the lines are read below.
+    out, err, _ = api.run(
+        ["--config-file", str(ROOT / "pyproject.toml"), "--no-color-output", *args]
+    )
     assert not err, err
     return out.splitlines()
 
