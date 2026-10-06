@@ -1,11 +1,13 @@
 """Run one Athena query in the customer's workgroup and account."""
 
+import json
 import logging
 import random
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -72,8 +74,9 @@ class QueryTruncated(QueryFailed):
 
 
 class ScanStopped(QueryFailed):
-    """A query stopped while it ran for scanning past its cap: no answer, and what it had
-    scanned by then (`scanned_bytes`, as last seen; the bill is at least that)."""
+    """A query stopped while it ran for scanning past its cap: no answer, and what it
+    scanned (`scanned_bytes`: what Athena said once the stopped query ended, what is
+    billed; it counts on past the stop, and a wide scan's count jumps past its cap)."""
 
     def __init__(self, message: str, scanned_bytes: int) -> None:
         super().__init__(message, transient=False)
@@ -147,6 +150,34 @@ def _queued_mostly(execution: dict) -> bool:
     statistics = execution.get("Statistics", {})
     queued = int(statistics.get("QueryQueueTimeInMillis", 0))
     return queued > int(statistics.get("EngineExecutionTimeInMillis", 0))
+
+
+# How long a stopped query is looked at for what it scanned once it ends: Athena goes on
+# counting past StopQueryExecution, and what it counts is billed (2026-10-06, a wide ORC
+# table: 15.5 GB seen at a 5 GB cap's stop, 66.0 GB once cancelled).
+STOPPED_WAIT_S = 30.0
+
+
+def _billed_once_stopped(athena: Any, execution_id: str, seen: int, poll_s: float) -> int:
+    """What a stopped query scanned once it ended (at least what was seen at the stop; if
+    it does not end within STOPPED_WAIT_S, the most seen by then)."""
+    deadline = _now() + STOPPED_WAIT_S
+    wait = min(POLL_FIRST_S, poll_s)
+    while True:
+        try:
+            execution = athena.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
+        except ClientError:
+            execution = None  # throttled or refused: looked at again until the deadline
+        if execution is not None:
+            scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
+            seen = max(seen, scanned)
+            if execution["Status"]["State"] in {"SUCCEEDED", "FAILED", "CANCELLED"}:
+                return seen
+        if _now() > deadline:
+            log.warning("athena.stop_unconfirmed %s", json.dumps({"query": execution_id}))
+            return seen
+        _sleep(wait)
+        wait = min(wait * POLL_GROWTH, max(poll_s, POLL_FIRST_S))
 
 
 def _sleep(seconds: float) -> None:
@@ -230,7 +261,7 @@ def run_query(
             raise ScanStopped(
                 f"쿼리가 스캔 상한({max_scanned_bytes / 1024**3:.0f}GB)을 넘어 멈췄습니다. "
                 "기간이나 조건을 좁혀 주세요.",
-                so_far,
+                _billed_once_stopped(athena, execution_id, so_far, poll_s),
             )
         _sleep(wait)
         wait = min(wait * POLL_GROWTH, poll_s)

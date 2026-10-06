@@ -317,3 +317,49 @@ def test_a_read_past_what_is_left_never_spends_past_the_budget():
     _, [read] = measure_semantics(known, within, 2 * GiB)
     assert read.outcome == "semantics.over_budget" and read.probe_bytes == 2 * GiB // 8
     assert sum(spent) <= 2 * GiB
+
+
+def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the_stop_saw():
+    """2026-10-06: a wide scan's count jumps past its cap and goes on past the stop (15.5 GB
+    seen at a 5 GB cap's stop, 66.0 GB billed). The read is run through run_query's own
+    stop, on an engine that reads on after it: its record and the budget say the bill."""
+    from knoria_core.analysis.athena import AthenaTarget, run_query
+
+    GiB = 1024**3
+
+    class Wide:
+        """Reads 3 GiB a look; once stopped, two looks more, then says it was cancelled."""
+
+        def __init__(self):
+            self.looks, self.stopped_at = 0, None
+
+        def start_query_execution(self, **_):
+            return {"QueryExecutionId": "q"}
+
+        def stop_query_execution(self, QueryExecutionId):
+            self.stopped_at = self.looks
+
+        def get_query_execution(self, QueryExecutionId):
+            self.looks += 1
+            ended = self.stopped_at is not None and self.looks >= self.stopped_at + 2
+            return {
+                "QueryExecution": {
+                    "Status": {"State": "CANCELLED" if ended else "RUNNING"},
+                    "Statistics": {"DataScannedInBytes": self.looks * 3 * GiB},
+                }
+            }
+
+    engine = Wide()
+    session = type("S", (), {"client": lambda self, name: engine})()
+    target = AthenaTarget(workgroup="w", output_location="s3://r/")
+    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
+    known = snapshot(
+        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+    )
+
+    def within(cap):
+        return lambda sql: run_query(session, target, sql, poll_s=0, max_scanned_bytes=cap)
+
+    _, [read] = measure_semantics(known, within, 2 * GiB)
+    # The probe's cap was 2 GiB / 8; it was seen at 3 GiB, and billed 9 GiB once it ended.
+    assert (read.outcome, read.probe_bytes) == ("semantics.over_budget", 9 * GiB)
