@@ -248,6 +248,16 @@ class BoundSpan:
 
 
 @dataclass(frozen=True)
+class BoundInside:
+    """정의 표 during: the counted row's date (`own`, its column or one it reaches N:1) from
+    a period row's `start` to its `end`, both in, each read as a day."""
+
+    own: BoundColumn
+    start: BoundColumn
+    end: BoundColumn
+
+
+@dataclass(frozen=True)
 class BoundRowsIn:
     """Whether a counted row's subject has rows in another table (§2.3, D8): tied by the
     row's own columns (`mine`) to the other rows' (`theirs`), both pointing at `subject`;
@@ -278,6 +288,23 @@ class BoundRowsIn:
         if self.day_before:
             return False
         return self.within == "ever" or self.later is not None or self.span is not None
+
+
+@dataclass(frozen=True)
+class BoundDuring:
+    """정의 표 during: the counted rows inside another table's periods, of the same subject.
+    `rows`: the period rows, tied and read as a rows_in's other rows are (its rules, its
+    conditions, every row); `join`: how a period's columns are reached, beside the row it
+    holds (`each`: the answer reads them, a row counted once for each period it is in;
+    else once, kept when any period holds it)."""
+
+    source: SpecPath
+    rows: BoundRowsIn
+    inside: BoundInside
+    join: BoundJoin
+    each: bool
+    # The question's conditions on the periods' table, read here (they choose periods).
+    conditions: frozenset[SpecPath] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -464,6 +491,8 @@ class BoundSpec:
     axes: tuple[tuple[str, str, int], ...] = ()
     # The question's windows: every figure's rows within days of another date.
     windows: tuple[BoundWindow, ...] = ()
+    # The counted rows inside another table's periods (정의 표 during).
+    during: BoundDuring | None = None
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"

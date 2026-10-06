@@ -25,6 +25,7 @@ from oracle.generator import (
     Chooser,
     Example,
     RandomChooser,
+    during_example,
     example,
     first_value_over_example,
     over_example,
@@ -442,6 +443,8 @@ DRAWS: list[tuple[str, Callable[[Chooser], Example]]] = [
     ("two_subjects", two_subjects_example),
     ("two_subjects", two_subjects_example),
     ("snapshot_day", snapshot_day_example),
+    ("during", during_example),
+    ("during", during_example),
     ("own_retention", own_retention_example),
 ]
 
