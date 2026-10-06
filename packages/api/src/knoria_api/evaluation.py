@@ -5,6 +5,7 @@ compiler, Athena); its gold query runs where the gold query's tables live.
 """
 
 import hashlib
+import json
 import logging
 import threading
 from collections.abc import Callable, Sequence
@@ -16,7 +17,7 @@ from pydantic import BaseModel, computed_field
 from knoria_api.questions import Pins, QuestionRunner, tables_read, today_here
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.answer import Refusal, goes_on
+from knoria_core.query.answer import Refusal, failure_of, goes_on
 from knoria_core.query.evaluate import (
     NotReadOnly,
     Verdict,
@@ -559,6 +560,8 @@ def _case(
         pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(project_id, case.question, snapshot, pins=pins)
     except Exception as error:  # a throttled model call fails this case, not the run
+        # Where it failed, kept to read again (its type and frames, never its message).
+        log.warning("evaluation.case_failed %s", json.dumps({"case": case.id, **failure_of(error)}))
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
     result.pins = pins.only(tables_read(answer.sql))
     rows = answer.rows if answer.status == "answered" else []

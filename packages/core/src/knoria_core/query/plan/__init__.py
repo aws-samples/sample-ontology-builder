@@ -196,7 +196,7 @@ def compile_plan(
         notes=tuple(said.notes),
         basis=tuple(said.basis),
         reads=lowered.reads,
-        base_table=bound.tables[0].id,
+        base_table=_base_table(snapshot, bound),
         labels=tuple(o.label for o in shown.outputs),
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
         name_columns={f"d{i}": d.name.name for i, d in dims.items() if d.name},
@@ -256,6 +256,19 @@ def _taken(
 
 def _filters(plan: Part) -> list[Filter]:
     return [n for n in walk(plan) if isinstance(n, Filter)]
+
+
+def _base_table(snapshot: KnowledgeSnapshot, bound: BoundSpec) -> str:
+    """The table whose source the SQL runs in (the answer path's run_sql reads it from
+    the knowledge): the counted table, and of a question over an inner one the inner
+    query's, as phase 1's (compiler/over.py). "over" is no table of the knowledge: the
+    flip of 2026-10-06 failed every over question on it (StopIteration)."""
+    while bound.inner is not None:
+        bound = bound.inner
+    table = bound.tables[0].id
+    if not any(t.id == table for t in snapshot.tables):
+        raise PlanBug("bug.base_table", table=table)
+    return table
 
 
 def answer_rows(
