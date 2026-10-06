@@ -73,6 +73,8 @@ def _asked(spec: QuerySpec, plan: PlanUse, snapshot=SHOP):
     ran: list[str] = []
 
     def run_sql(base_table: str, sql: str, *checked: str, **_) -> QueryResult:
+        # As the runner does (questions.sql_runner): its source is the base table's.
+        snapshot.table(base_table)
         ran.append(sql)
         rows = [[None if v is None else str(_plain(v)) for v in r] for r in _ran(db, sql)]
         return QueryResult(columns=[], rows=rows, scanned_bytes=1234)
@@ -408,3 +410,75 @@ def test_the_shadow_line_carries_the_run_s_code_and_is_logged_with_its_keys_sort
     [record] = [r.getMessage() for r in caplog.records]
     written = record.removeprefix("plan.shadow ")
     assert list(json.loads(written)) == sorted(Shadow("h").line())
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPED))
+def test_a_switched_shape_is_answered_end_to_end_by_the_plan(shape):
+    """With its shapes switched, a spec of each shape runs the plan's SQL through the
+    whole answer path: the run in its base table's source, its rows read and laid out
+    (the flip of 2026-10-06: an over question's base table was "over", no table, and
+    every one failed with StopIteration once switched; the shadow had compiled them)."""
+    spec = SHAPED[shape]
+    planned = compile_plan(SHOP, spec, today_is=T, question="질문")
+    assert any(t.id == planned.base_table for t in SHOP.tables), planned.base_table
+    switched = PlanUse(shadow=True, shapes=frozenset(shapes_of(planned)) & SHAPES)
+    found, ran = _asked(spec, switched)
+    assert ran and ran[0] == planned.sql, shape
+    assert found.status == "answered" and found.columns, (shape, found.status, found.message)
+    assert not [f for f in found.fallthrough if f.kind == "crash"], found.fallthrough
+
+
+def test_a_plan_result_the_answer_cannot_lay_out_is_coded_and_phase_1_answers(caplog, monkeypatch):
+    """A switched plan whose outputs are not the columns the answer lays out (a name
+    column it says it joins, not returned) is not run: plan.render_mismatch, phase 1's."""
+    real = plan_compiler.compile_plan
+
+    def naming(*args, **kwargs):
+        return replace(real(*args, **kwargs), name_columns={"d0": "status_name"})
+
+    monkeypatch.setattr(plan_compiler, "compile_plan", naming)
+    alone, first = _asked(BY_STATUS, PlanUse())
+    with caplog.at_level(logging.INFO, logger="knoria_core.query.plan.shadow"):
+        found, ran = _asked(BY_STATUS, PlanUse(shapes=frozenset({"single"})))
+    assert ran == first and _same(found, alone)
+    [line] = _lines(caplog)
+    assert line["plan_code"] == "plan.render_mismatch" and line["ran"] != "plan"
+
+
+def test_the_spec_path_failing_on_its_own_mistake_is_coded_and_keeps_its_spec(caplog):
+    """An exception the path does not expect fails the path, never the question: coded
+    (crash), the spec kept, its type and frames logged, never its message."""
+
+    def broken(base_table: str, sql: str, *checked: str, **_) -> QueryResult:
+        raise StopIteration  # what the over questions met (2026-10-06)
+
+    with caplog.at_level(logging.WARNING, logger="knoria_core.query.answer"):
+        found = answer(
+            "질문",
+            SHOP,
+            client=None,
+            model_id="m",
+            run_sql=broken,
+            today=T,
+            engine=ReplayEngine(BY_STATUS),
+        )
+    assert found.status == "failed" and found.spec is not None
+    assert [f.kind for f in found.fallthrough] == ["crash"]
+    [logged] = [r.getMessage() for r in caplog.records if "spec_path_failed" in r.getMessage()]
+    said = json.loads(logged.removeprefix("answer.spec_path_failed "))
+    assert said["error"] == "StopIteration" and said["frames"], said
+
+
+def test_a_base_table_the_knowledge_does_not_hold_is_a_plan_bug():
+    """The table the answer path runs the SQL in is one of the knowledge, an inner
+    query's for a question over it (as phase 1's); one it does not hold is the plan's
+    bug, caught where it compiles (and so phase 1's answer), never at the run."""
+    from knoria_core.query.plan import PlanBug, _base_table
+    from knoria_core.query.plan.resolve import resolve
+
+    bound = resolve(SHOP, SHAPED["over"], today=T)
+    assert _base_table(SHOP, bound) == "dw.orders"
+    held = SHOP.model_copy(update={"tables": [t for t in SHOP.tables if t.id != "dw.orders"]})
+    with pytest.raises(PlanBug) as bug:
+        _base_table(held, bound)
+    assert bug.value.code == "bug.base_table"
