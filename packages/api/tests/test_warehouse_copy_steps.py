@@ -89,7 +89,7 @@ def test_a_copy_runs_from_its_manifest_to_its_delete(worker, monkeypatch):
 
     # The operator's run: each batch the worker's copy_objects, as invoke_async calls it.
     monkeypatch.setattr(knoria_ops, "invoke_async", lambda function, payload: worker(**payload))
-    args = SimpleNamespace(workers=2, batch_seconds=240.0, log=None)
+    args = SimpleNamespace(workers=2, batch_seconds=240.0, batch_objects=1000, log=None)
     ids = {"project_id": "p", "source_id": "s", "import_id": IMPORT}
     assert knoria_ops._copy_run("worker", ids, manifest, args) == 0
     copied = {k: v for k, v in everything(COPIES).items() if not k.endswith("manifest.jsonl")}
