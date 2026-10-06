@@ -427,7 +427,7 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
 DIGESTS = "gate-test-digests.json"  # in CORE/mutants/, beside mutmut's own
 # How a digest is made: digests made otherwise are none to compare (the next run records
 # them), never a reason to judge every function again.
-DIGEST_FORM = 2
+DIGEST_FORM = 3
 _IMPORTED = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.M)
 
 
@@ -448,8 +448,8 @@ def tests_of(stats: dict[str, Any]) -> dict[str, set[str]]:
 @dataclass(frozen=True)
 class TestFile:
     """A test file as its tests are judged: each test's own source, and what they share
-    (the file's other code, the conftest.py files above it, the test package's modules it
-    imports: tests/x.py, tests/x/y.py)."""
+    (the file's other code, every conftest.py pytest loads for it up to the repository's
+    root, the test package's modules it imports: tests/x.py, tests/x/y.py)."""
 
     shared: str
     own: dict[str, str]
@@ -475,11 +475,16 @@ class TestFile:
                 taken.update(span)
         rest = "".join(line for i, line in enumerate(lines) if i not in taken)
         h = hashlib.sha256(rest.encode())
-        for parent in [found.parent, *found.parent.parents]:
+        # Every conftest.py pytest loads for this file: each folder from its own up to the
+        # repository's root (the root's conftest.py is the whole suite's). A core outside
+        # the repository (a test's own layout) is its own top.
+        root, here = ROOT.resolve(), found.resolve().parent
+        top = root if core.resolve().is_relative_to(root) else core.resolve()
+        for parent in [here, *here.parents]:
             conftest = parent / "conftest.py"
             if conftest.exists():
                 h.update(conftest.read_bytes())
-            if parent == tests:
+            if parent == top:
                 break
         # A test module imported is read as its tests share it: its tests are its own.
         for name in sorted(set(_IMPORTED.findall(text))):
