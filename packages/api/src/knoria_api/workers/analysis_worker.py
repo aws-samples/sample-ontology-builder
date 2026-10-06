@@ -87,7 +87,7 @@ from knoria_core.query.evaluate import same_result
 from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
 from knoria_core.query.notes import TRUNCATED
 from knoria_core.query.spec import ROWS_SHOWN
-from knoria_core.sources import athena_glue, scope_policy
+from knoria_core.sources import athena_glue
 from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
@@ -539,48 +539,72 @@ def _athena_glue(event: dict[str, Any]) -> dict[str, Any]:
 
 def _scope_probe(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only: whether the engine holds a scope on this source. A session held to
-    `inside` alone (scope_policy) reads one row of it, and is asked one of `outside`:
-    what AWS took of the policy, and whether each read ran or was refused, by its code.
-    Read only; nothing is kept."""
+    `inside` alone, by the policy a scoped person's questions are held to (its kind's:
+    the customer's role, or our copy reader), reads one row of it; with `partition`
+    ({key: value}), one row of that partition too, named by its values (Athena reads it
+    by glue:GetPartition, not GetPartitions); and is asked one of `outside`: what AWS
+    took of the policy, and whether each read ran or was refused, by its code. Read only;
+    nothing is kept."""
+    from knoria_api.source_store import WarehouseCopyConfig, load_catalog
+    from knoria_core.analysis.profile import PartitionPin, partition_filter
+
     runner = _questions()
     source = runner.sources.get(event["project_id"], event["source_id"])
-    if source is None or not isinstance(source.config, AthenaGlueConfig):
-        return {"failed": "a warehouse source is needed"}
-    policy = scope_policy.session_policy(
-        account=scope_policy.account_of(source.config.role_arn),
-        region=source.config.region,
-        workgroup=source.config.workgroup,
-        output_location=source.config.output_location,
-        readable={event["inside"]},
-        known=runner._located(source),
-    )
+    if source is None or source.capture is None:
+        return {"failed": "a captured source is needed"}
+    if isinstance(source.config, AthenaGlueConfig):
+        region = source.config.region
+        request = {
+            "RoleArn": source.config.role_arn,
+            "ExternalId": athena_glue.external_id(source.project_id),
+        }
+    elif isinstance(source.config, WarehouseCopyConfig):
+        region = os.environ.get("AWS_REGION", "ap-northeast-2")
+        request = {"RoleArn": get_settings().copy_scoped_reader_role_arn}
+    else:
+        return {"failed": "a warehouse source or a copied one is needed"}
+    policy = runner.policy_for(source, {event["inside"]})
+    if policy is None:
+        return {"failed": "the engine holds no scope on this source"}
     said: dict[str, Any] = {"policy_chars": len(policy)}
-    request = {
-        "RoleArn": source.config.role_arn,
+    request |= {
         "RoleSessionName": (athena_glue.SESSION_PREFIX + source.project_id)[:64],
         "DurationSeconds": 900,
-        "ExternalId": athena_glue.external_id(source.project_id),
         "Policy": policy,
     }
-    assumed = boto3.client("sts", region_name=source.config.region).assume_role(**request)
+    assumed = boto3.client("sts", region_name=region).assume_role(**request)
     said["packed_percent"] = assumed.get("PackedPolicySize")
     credentials = assumed["Credentials"]
     session = boto3.Session(
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],
         aws_session_token=credentials["SessionToken"],
-        region_name=source.config.region,
+        region_name=region,
     )
     target = target_for(source, get_settings())
-    for side in ("inside", "outside"):
-        database, table = event[side].split(".", 1)
+    sqls = {side: f"SELECT 1 FROM {_quoted(event[side])} LIMIT 1" for side in ("inside", "outside")}
+    if event.get("partition"):
+        table = next(
+            t
+            for t in load_catalog(runner.artifacts, source.capture.catalog_key).tables
+            if f"{t.database}.{t.name}" == event["inside"]
+        )
+        pin = PartitionPin(values=event["partition"], partition_count=1, first={}, last={})
+        where = partition_filter(table, pin)
+        sqls["inside_partition"] = f"SELECT 1 FROM {_quoted(event['inside'])}{where} LIMIT 1"
+    for side, sql in sqls.items():
         try:
-            run_query(session, target, f'SELECT 1 FROM "{database}"."{table}" LIMIT 1', max_rows=1)
+            run_query(session, target, sql, max_rows=1)
             said[side] = "read"
         except QueryFailed as error:
             said[side] = f"refused: {str(error)[:200]}"
     log.info("scope.probe %s", json.dumps(said))
     return said
+
+
+def _quoted(name: str) -> str:
+    database, table = name.split(".", 1)
+    return f'"{database}"."{table}"'
 
 
 def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
