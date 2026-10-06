@@ -18,7 +18,8 @@ from knoria_core.sources import athena_glue
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "_as_reader": ("worker",),
+    "_as_csv_reader": ("worker",),
+    "_as_copy_reader": ("worker",),
 }
 
 
@@ -33,28 +34,40 @@ def session_for(source: Source, policy: str | None = None) -> boto3.Session:
         # Our own account: our role, no customer role; a scoped member as the copy reader.
         if policy is None:
             return boto3.Session()
-        return _as_reader(get_settings().copy_scoped_reader_role_arn, source.project_id, policy)
+        return _as_copy_reader(source.project_id, policy)
     return athena_glue.assume(source.config, source.project_id, policy)
 
 
-def _as_reader(role: str, project_id: str, policy: str) -> boto3.Session:
-    """A reader role of ours, held to a scoped member's session policy."""
+def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
+    role = get_settings().csv_scoped_reader_role_arn
     assumed = boto3.client("sts").assume_role(
         RoleArn=role,
         RoleSessionName=(athena_glue.SESSION_PREFIX + project_id)[:64],
         DurationSeconds=900,
         Policy=policy,
     )
-    credentials = assumed["Credentials"]
+    return _held(assumed["Credentials"])
+
+
+def _as_copy_reader(project_id: str, policy: str) -> boto3.Session:
+    # Its own function, not the CSV reader's: what each role reaches is decided apart
+    # (docs/narrow-roles.json), and one reader's call is not the other's.
+    role = get_settings().copy_scoped_reader_role_arn
+    assumed = boto3.client("sts").assume_role(
+        RoleArn=role,
+        RoleSessionName=(athena_glue.SESSION_PREFIX + project_id)[:64],
+        DurationSeconds=900,
+        Policy=policy,
+    )
+    return _held(assumed["Credentials"])
+
+
+def _held(credentials: dict[str, str]) -> boto3.Session:
     return boto3.Session(
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],
         aws_session_token=credentials["SessionToken"],
     )
-
-
-def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
-    return _as_reader(get_settings().csv_scoped_reader_role_arn, project_id, policy)
 
 
 def target_for(source: Source, settings: Settings) -> AthenaTarget:
