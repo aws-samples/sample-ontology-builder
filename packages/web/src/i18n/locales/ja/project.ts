@@ -284,6 +284,7 @@ export default {
     loadingProject: 'プロジェクトを読み込み中',
     conversation: '会話',
     arrived: '回答が届きました: {{question}}',
+    answererUnreachable: '質問を送信できませんでした。もう一度送信してください。',
     exampleLastMonth: '先月の{{metric}}',
     exampleDaily: '直近7日間の日別{{metric}}',
     welcome: '接続したナレッジから答えを見つけましょう。',

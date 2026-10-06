@@ -71,9 +71,9 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 1. **베이스 이미지:**
    - `docker buildx imagetools inspect <image:tag>`를 실행하고 `Digest:` 값을 각 Dockerfile의 `@sha256:`에 넣는다.
-   - 대상은 `packages/ocr`, `packages/ontop`, `packages/steward`의 Dockerfile이다. steward는 `COPY --from=ghcr.io/astral-sh/uv:<v>@...`도 바꾼다.
+   - 대상은 `packages/ocr`, `packages/ontop`, `packages/steward`, `packages/answerer`의 Dockerfile이다. steward와 answerer는 `COPY --from=ghcr.io/astral-sh/uv:<v>@...`도 바꾼다.
 2. **uv:**
-   - `mise.toml`의 `uv = "<v>"`와 steward Dockerfile의 `uv:<v>`를 함께 바꾼다. 테스트가 둘이 같은지 본다.
+   - `mise.toml`의 `uv = "<v>"`와 steward, answerer Dockerfile의 `uv:<v>`를 함께 바꾼다. 테스트가 셋이 같은지 본다.
    - 그 뒤 `uv lock`을 실행한다.
 3. **Ontop과 Trino 드라이버:**
    - `ONTOP_VERSION` / `TRINO_JDBC_VERSION`을 올린다.
@@ -113,10 +113,10 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 서비스가 리소스에 요구하는 권한은 정적 검사로 보이지 않는다. 실제 호출만 그것을 드러낸다. 예를 들어 Glue `DeleteDatabase`는 카탈로그·DB·테이블에 더해 그 DB의 함수(`userDefinedFunction`)에도 권한을 묻는다. 이 경우는 릴리스 4 배포 뒤에 처음 드러났다(erase-udf). 그래서 IAM을 더하거나 좁히는 릴리스는 모두 배포 뒤 아래 흐름을 한 번 돈다.
 
-1. 화면에서 로그인한 사람이 한다. 앱의 역할(API, worker, steward, 그래프 로더)을 거쳐야 하기 때문이다. 운영 스크립트는 운영자 자격 증명으로 돌아 그 역할을 지나지 않는다.
+1. 화면에서 로그인한 사람이 한다. 앱의 역할(API, worker, steward, answerer, 그래프 로더)을 거쳐야 하기 때문이다. 운영 스크립트는 운영자 자격 증명으로 돌아 그 역할을 지나지 않는다.
 2. 새 임시 프로젝트를 만들고 합성 CSV를 가져와 분석한다. 그 프로젝트와 기존 프로젝트에 질문을 하나씩 한다. 문서를 올려 분석한 뒤 지운다. steward 대화를 한 번 하고 그래프를 한 번 불러온다. 마지막으로 그 임시 프로젝트만 지운다.
 3. 시작 시각부터 확인한다:
-   - 모든 Knoria Lambda와 steward 로그에 AccessDenied가 0이다.
+   - 모든 Knoria Lambda와 steward, answerer 로그에 AccessDenied가 0이다.
    - Step Functions에 실패한 실행이 0이다.
    - 삭제가 끝난 뒤 `knoria_ops.py leftovers`가 그 프로젝트를 나열하지 않는다.
 4. AccessDenied가 있으면 그 메시지가 빠진 동작과 리소스를 말한다. CDK에 더하고, PROGRESS에 보안 diff를 쓰고, 배포한다.

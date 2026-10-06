@@ -23,7 +23,7 @@ from knoria_core.untrusted import BLOCK
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "review": ("api", "worker"),
+    "review": ("answerer", "api", "worker"),
 }
 
 

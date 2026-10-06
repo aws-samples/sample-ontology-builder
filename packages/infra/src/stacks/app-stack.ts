@@ -116,6 +116,11 @@ export interface AppStackProps extends StackProps {
   eraseRedrive?: 'off' | 'dry_run' | 'on';
   /** Whether a question of independent computations is answered in parts (RUNBOOK: two steps); off by default. */
   splitQuestions?: boolean;
+  /**
+   * Whether the web asks questions of the answerer, streamed (config.json answerStream);
+   * off by default: the API's POST, the worker, and the web polling.
+   */
+  answerStream?: boolean;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /**
@@ -149,10 +154,11 @@ export interface AppStackProps extends StackProps {
 }
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
-// /steward/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations.
-const STEWARD_REWRITE = `function handler(event) {
+// /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
+// the steward's runtime at /steward/*, the answerer's at /answerer/*.
+const runtimeRewrite = (prefix: string) => `function handler(event) {
   var request = event.request;
-  request.uri = request.uri.replace(/^\\/steward/, '');
+  request.uri = request.uri.replace(/^\\/${prefix}/, '');
   return request;
 }`;
 
@@ -202,7 +208,10 @@ export class AppStack extends Stack {
       code: FunctionCode.fromInline(SPA_REWRITE),
     });
     const stewardRewrite = new CloudFrontFunction(this, 'StewardRewrite', {
-      code: FunctionCode.fromInline(STEWARD_REWRITE),
+      code: FunctionCode.fromInline(runtimeRewrite('steward')),
+    });
+    const answererRewrite = new CloudFrontFunction(this, 'AnswererRewrite', {
+      code: FunctionCode.fromInline(runtimeRewrite('answerer')),
     });
 
     // The worker's role: the one customer accounts trust. Only the worker runs as it; the
@@ -908,7 +917,7 @@ export class AppStack extends Stack {
     const defaultStage = httpApi.defaultStage?.node.defaultChild as CfnStage;
     defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 50 };
 
-    // The same headers on the app, the API and the steward.
+    // The same headers on the app, the API, the steward and the answerer.
     const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
       region: this.region,
       cognitoDomain: domain.baseUrl(),
@@ -950,6 +959,21 @@ export class AppStack extends Stack {
           responseHeadersPolicy,
           functionAssociations: [
             { function: stewardRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
+          ],
+        },
+        // Data questions, answered and streamed from AgentCore Runtime. An Athena query may
+        // be quiet for minutes; the answerer sends a heartbeat well inside the read timeout.
+        '/answerer/*': {
+          origin: new HttpOrigin(`bedrock-agentcore.${this.region}.amazonaws.com`, {
+            readTimeout: Duration.seconds(60),
+          }),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
+          functionAssociations: [
+            { function: answererRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
           ],
         },
       },
@@ -1123,6 +1147,86 @@ export class AppStack extends Stack {
       }),
     );
 
+    // Data questions on AgentCore Runtime, streamed as they are answered: the worker's own
+    // answer loop, run here. AgentCore admits only this pool's access tokens for the web
+    // client. It runs as a role of its own, never the one customer accounts trust: every
+    // query of a customer's data runs in the worker, which it invokes, as the steward's
+    // measurements do; it assumes no role.
+    const answererEnvironment: Record<string, string> = {
+      ...environment,
+      KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
+      KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
+    };
+    if (props.ontopTranslator) {
+      answererEnvironment.KNORIA_ONTOP_FUNCTION_NAME = props.ontopTranslator.functionName;
+    }
+    const answerer = new Runtime(this, 'Answerer', {
+      runtimeName: 'knoria_answerer',
+      description: 'Knoria data questions, answered and streamed',
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
+        file: 'packages/answerer/Dockerfile',
+        platform: Platform.LINUX_ARM64,
+        exclude: answererContext(props.repoRoot),
+      }),
+      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
+      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
+      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
+      environmentVariables: answererEnvironment,
+    });
+    // Exactly what it does (docs/narrow-roles.json): questions and conversations recorded
+    // and read through the API's code (DeleteItem and ConditionCheckItem: the question
+    // store's transaction), the knowledge and its stores read, a word taught kept waiting.
+    grantItems(props.table, answerer.role, [
+      'dynamodb:GetItem',
+      'dynamodb:BatchGetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+      'dynamodb:DeleteItem',
+      'dynamodb:ConditionCheckItem',
+    ]);
+    // The artifacts read; written only where an answer keeps something: a large question's
+    // body, and the newest data it measured.
+    grantReads([props.artifacts], answerer.role);
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [
+          props.artifacts.arnForObjects('projects/*/questions/*'),
+          props.artifacts.arnForObjects('projects/*/knowledge/newest.json'),
+        ],
+      }),
+    );
+    // A question body another write replaced.
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:DeleteObject'],
+        resources: [props.artifacts.arnForObjects('projects/*/questions/*')],
+      }),
+    );
+    // The worker (its SQL, a split question's parts), the graph reader (what the
+    // documents say about an answer) and the Ontop translator, as the worker invokes them.
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['lambda:InvokeFunction'],
+        resources: [
+          worker.functionArn,
+          graphReader.functionArn,
+          ...(props.ontopTranslator ? [props.ontopTranslator.functionArn] : []),
+        ],
+      }),
+    );
+    // Converse alone: the answer path does not stream from the model.
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['bedrock:InvokeModel'],
+        resources: [
+          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
+          `arn:aws:bedrock:*::foundation-model/${props.llmModelId.replace(/^global\./, '')}`,
+        ],
+      }),
+    );
+
     const runtimeConfig = {
       auth: 'cognito',
       region: this.region,
@@ -1130,6 +1234,10 @@ export class AppStack extends Stack {
       clientId: client.userPoolClientId,
       cognitoDomain: domain.baseUrl(),
       stewardRuntimeArn: steward.agentRuntimeArn,
+      // The web streams questions from it only once answerStream is turned on (local.env
+      // KNORIA_ANSWER_STREAM=1), the API's POST and poll until then.
+      answererRuntimeArn: answerer.agentRuntimeArn,
+      answerStream: props.answerStream ?? false,
     };
     new BucketDeployment(this, 'DeploySite', {
       destinationBucket: site,
@@ -1158,6 +1266,7 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });
     new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
+    new CfnOutput(this, 'AnswererRuntimeArn', { value: answerer.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
   }
 }
@@ -1220,15 +1329,14 @@ function grantObjects(bucket: IBucket, role: IRole) {
   );
 }
 
-/** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
-// The steward image's build context: exactly what packages/steward/Dockerfile copies, by
+// A runtime image's build context: exactly what its Dockerfile copies (the steward's,
+// packages/steward/Dockerfile; the answerer's, packages/answerer/Dockerfile), by
 // construction. Every other entry of the repository root and of packages/ is named as an
 // exclusion, read from the tree at synth time, with no negated pattern: an excluded folder
 // is then not walked (a `**` with re-inclusions walked cdk.out and docs/local, minutes). A
 // denylist written by hand drifted: a web-only change rebuilt the image via pnpm-lock.yaml.
-const STEWARD_COPIES = ['pyproject.toml', 'uv.lock', 'packages'];
-const STEWARD_PACKAGES = ['core', 'api', 'steward'];
-const STEWARD_NEVER = [
+const IMAGE_COPIES = ['pyproject.toml', 'uv.lock', 'packages'];
+const IMAGE_NEVER = [
   // Tests and their fixtures are not shipped: a test-only change does not rebuild it.
   '**/tests',
   '**/node_modules',
@@ -1239,14 +1347,23 @@ const STEWARD_NEVER = [
   '**/.*',
 ];
 
-export function stewardContext(root: string): string[] {
-  const outside = readdirSync(root).filter((name) => !STEWARD_COPIES.includes(name));
+function imageContext(root: string, packages: string[]): string[] {
+  const outside = readdirSync(root).filter((name) => !IMAGE_COPIES.includes(name));
   const others = existsSync(path.join(root, 'packages'))
-    ? readdirSync(path.join(root, 'packages')).filter((name) => !STEWARD_PACKAGES.includes(name))
+    ? readdirSync(path.join(root, 'packages')).filter((name) => !packages.includes(name))
     : [];
-  return [...outside, ...others.map((name) => `packages/${name}`), ...STEWARD_NEVER];
+  return [...outside, ...others.map((name) => `packages/${name}`), ...IMAGE_NEVER];
 }
 
+export function stewardContext(root: string): string[] {
+  return imageContext(root, ['core', 'api', 'steward']);
+}
+
+export function answererContext(root: string): string[] {
+  return imageContext(root, ['core', 'api', 'answerer']);
+}
+
+/** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
 export function ocrReader(repoRoot: string): string {
   const digest = createHash('sha256');
   for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {

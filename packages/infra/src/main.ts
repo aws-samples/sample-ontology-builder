@@ -62,6 +62,7 @@ new AppStack(app, 'Knoria-App', {
   planShapes: process.env.KNORIA_PLAN_SHAPES || undefined,
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   splitQuestions: splitQuestions(process.env.KNORIA_SPLIT_QUESTIONS),
+  answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
   originSecretVersion: process.env.KNORIA_ORIGIN_SECRET_VERSION || undefined,
@@ -111,6 +112,13 @@ function splitQuestions(value: string | undefined): boolean {
   if (value === '1') return true;
   // A misspelt value would deploy split questions off, not as it was meant.
   throw new Error(`KNORIA_SPLIT_QUESTIONS is 0 or 1, not ${value}`);
+}
+
+function answerStream(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  // A misspelt value would deploy the web on the path it was meant to leave.
+  throw new Error(`KNORIA_ANSWER_STREAM is 0 or 1, not ${value}`);
 }
 
 function eraseRedrive(value: string | undefined): 'off' | 'dry_run' | 'on' | undefined {

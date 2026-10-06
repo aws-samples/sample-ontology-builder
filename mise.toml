@@ -7,7 +7,7 @@ AWS_REGION = "ap-northeast-2"
 [tools]
 node = "24"
 python = "3.14"
-uv = "0.12.0"  # the version the steward image copies too (packages/steward/Dockerfile)
+uv = "0.12.0"  # the version the steward and answerer images copy too (their Dockerfiles)
 pnpm = "10"
 
 [tasks.install]
@@ -34,6 +34,10 @@ run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEAR
 [tasks.steward-live]
 description = "Run the steward agent locally over the deployed data (http://localhost:8080)"
 run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK uv run python -m knoria_steward.main'
+
+[tasks.answerer-live]
+description = "Run the answerer locally over the deployed data (http://localhost:8081); the web streams from it when config.json names a runtime and sets answerStream"
+run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK PORT=8081 uv run python -m knoria_answerer.main'
 
 [tasks.dev-live]
 description = "Run the web app with a local API and steward over the deployed data"

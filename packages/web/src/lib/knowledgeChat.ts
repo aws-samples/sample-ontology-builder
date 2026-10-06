@@ -1,5 +1,6 @@
 import i18n from '../i18n';
-import { ApiError, authorization, request, signInAgain } from './api';
+import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
+import { request } from './api';
 import type { Change } from './knowledge';
 
 // A conversation with the knowledge steward. Mirrors knoria_api/chat_store.py; turns are
@@ -74,72 +75,30 @@ export type TurnInput = {
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/knowledge/chats`;
 const one = (projectId: string, id: string) => `${base(projectId)}/${encodeURIComponent(id)}`;
 
-let invocations = '/steward/invocations';
+let invocations = invocationsOf('steward', undefined);
 
 /**
  * Where turns are sent: the deployed runtime by its ARN, through CloudFront; locally the
  * agent itself (`mise run steward-live`), which serves `/invocations`.
  */
 export function setStewardRuntime(arn: string | undefined) {
-  invocations = arn
-    ? `/steward/runtimes/${encodeURIComponent(arn)}/invocations?qualifier=DEFAULT`
-    : '/steward/invocations';
+  invocations = invocationsOf('steward', arn);
 }
 
-/**
- * The AgentCore session a turn runs in. A new session starts a new runtime, which takes a
- * while to wake; one session per browser and project keeps it warm across conversations
- * (the conversation itself is named in the payload). It must be 33 characters or more.
- */
-function session(projectId: string): string {
-  let browser = localStorage.getItem('knoria-steward-browser');
-  if (!browser) {
-    browser = crypto.randomUUID();
-    localStorage.setItem('knoria-steward-browser', browser);
-  }
-  return `knoria-steward-${projectId}-${browser}`;
-}
-
-/**
- * The events of a streamed turn. AgentCore sends each as an SSE `data:` line; a line may
- * arrive split across chunks, so only whole lines are read.
- */
+/** The events of a streamed turn (agentcore.ts reads them). */
 export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void) {
-  const response = await fetch(invocations, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'text/event-stream',
-      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': session(input.projectId),
-      ...authorization(),
-    },
-    body: JSON.stringify({
+  await invokeRuntime<TurnEvent>(
+    invocations,
+    runtimeSession('steward', input.projectId),
+    {
       project_id: input.projectId,
       message: input.message,
       chat_id: input.chatId ?? null,
       about: input.about ? { kind: input.about.kind, id: input.about.id } : null,
-    }),
-  });
-  if (response.status === 401) signInAgain();
-  if (!response.ok || !response.body) {
-    throw new ApiError(response.status, i18n.t('project:steward.unreachable'));
-  }
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    rest += value ?? '';
-    const lines = rest.split('\n');
-    rest = done ? '' : (lines.pop() ?? '');
-    for (const raw of lines) {
-      const line = raw.startsWith('data:') ? raw.slice(5).trim() : raw.trim();
-      if (!line) continue;
-      const event = JSON.parse(line) as TurnEvent;
-      if (event.type === 'error') throw new ApiError(event.status ?? 500, event.message);
-      onEvent(event);
-    }
-    if (done) return;
-  }
+    },
+    onEvent,
+    i18n.t('project:steward.unreachable'),
+  );
 }
 
 export const chatApi = {

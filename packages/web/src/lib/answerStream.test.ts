@@ -1,0 +1,190 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { ApiError } from './api';
+import {
+  answersStream,
+  askStreamed,
+  setAnswerer,
+  streamed,
+  type AnswerEvent,
+  type Following,
+} from './answerStream';
+import type { Question } from './questions';
+
+const ARN = 'arn:aws:bedrock-agentcore:ap-northeast-2:123456789012:runtime/knoria_answerer-x';
+
+const running = {
+  id: 'q1',
+  conversation_id: 'c1',
+  question: '7월 매출',
+  asked_at: '2026-10-07T00:00:00Z',
+  finished_at: null,
+  status: 'running',
+  stage: '',
+  step: '',
+  tried: [],
+  answer: null,
+  error: '',
+  term_answer: null,
+  knowledge_added: null,
+} as Question;
+const answered = { ...running, status: 'not_answerable', error: '모르는 표입니다.' } as Question;
+
+/** The events as AgentCore streams them, a line split across chunks. */
+function sse(events: unknown[]) {
+  const bytes = new TextEncoder().encode(
+    events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''),
+  );
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 33));
+        controller.enqueue(bytes.slice(33));
+        controller.close();
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
+}
+
+function served(response: Response | (() => Promise<Response>)) {
+  const fetched = vi.fn(async () => (typeof response === 'function' ? response() : response));
+  vi.stubGlobal('fetch', fetched);
+  return fetched;
+}
+
+function following() {
+  const seen: { accepted: string[]; changed: AnswerEvent[]; ended: string[] } = {
+    accepted: [],
+    changed: [],
+    ended: [],
+  };
+  const follow: Following = {
+    accepted: (q) => seen.accepted.push(q.id),
+    changed: (_, event) => seen.changed.push(event),
+    ended: (q) => seen.ended.push(q.id),
+  };
+  return { seen, follow };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setAnswerer(undefined, undefined);
+});
+
+test('questions stream only when config names the answerer and turns answerStream on', () => {
+  setAnswerer(undefined, true);
+  expect(answersStream()).toBe(false);
+  setAnswerer(ARN, false);
+  expect(answersStream()).toBe(false);
+  setAnswerer(ARN, undefined);
+  expect(answersStream()).toBe(false);
+  setAnswerer(ARN, true);
+  expect(answersStream()).toBe(true);
+});
+
+test('a question is taken as recorded, then its steps and its answer follow, then it ends', async () => {
+  setAnswerer(ARN, true);
+  const stage = { type: 'stage', stage: 'queryspec', step: 'query', tried: [] };
+  const answer = { type: 'answer', question_id: 'q1', answer: null, question: answered };
+  const fetched = served(
+    sse([
+      { type: 'accepted', question_id: 'q1', question: running },
+      stage,
+      { type: 'working' },
+      { type: 'text', text: '모르는 표입니다.' },
+      answer,
+      { type: 'done', question_id: 'q1' },
+    ]),
+  );
+  const { seen, follow } = following();
+  const taken = await askStreamed({ projectId: 'p1', question: '7월 매출' }, follow);
+  expect(taken).toEqual(running);
+  await vi.waitUntil(() => seen.ended.length > 0);
+  expect(seen).toEqual({ accepted: ['q1'], changed: [stage, answer], ended: ['q1'] });
+
+  const [url, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe(`/answerer/runtimes/${encodeURIComponent(ARN)}/invocations?qualifier=DEFAULT`);
+  expect(JSON.parse(String(init.body))).toEqual({
+    project_id: 'p1',
+    question: '7월 매출',
+    conversation_id: null,
+  });
+  const headers = init.headers as Record<string, string>;
+  expect(headers.accept).toBe('text/event-stream');
+  // A session of its own per project, beside the steward's, held by the same browser.
+  expect(headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']).toMatch(
+    /^knoria-answerer-p1-[\w-]{36}$/,
+  );
+});
+
+test('a reply to a question asked back is sent as one', async () => {
+  setAnswerer(ARN, true);
+  const fetched = served(sse([{ type: 'accepted', question_id: 'q2', question: running }]));
+  const { follow } = following();
+  await askStreamed(
+    { projectId: 'p1', replyTo: 'q1', reply: { option: 0, remember: true } },
+    follow,
+  );
+  const [, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({
+    project_id: 'p1',
+    reply_to: 'q1',
+    reply: { option: 0, remember: true },
+  });
+});
+
+test('refused before it is taken, the ask fails as a POST refused does', async () => {
+  setAnswerer(ARN, true);
+  served(
+    sse([
+      {
+        type: 'error',
+        code: 'answerer.refused',
+        message: '아직 적용된 지식이 없습니다.',
+        status: 409,
+      },
+    ]),
+  );
+  const { seen, follow } = following();
+  const refused = askStreamed({ projectId: 'p1', question: '7월 매출' }, follow);
+  await expect(refused).rejects.toEqual(new ApiError(409, '아직 적용된 지식이 없습니다.'));
+  expect(seen).toEqual({ accepted: [], changed: [], ended: [] });
+});
+
+test('a stream that ends or breaks after the question is taken ends it, to be read from the API', async () => {
+  setAnswerer(ARN, true);
+  served(
+    sse([
+      { type: 'accepted', question_id: 'q1', question: running },
+      { type: 'error', code: 'answerer.failed', message: 'lost', status: 500, question_id: 'q1' },
+    ]),
+  );
+  const { seen, follow } = following();
+  await expect(askStreamed({ projectId: 'p1', question: '7월 매출' }, follow)).resolves.toEqual(
+    running,
+  );
+  await vi.waitUntil(() => seen.ended.length > 0);
+  expect(seen.ended).toEqual(['q1']);
+
+  // No stream at all (the runtime unreachable), or one that says nothing: refused.
+  served(new Response('', { status: 502 }));
+  await expect(askStreamed({ projectId: 'p1', question: 'x' }, follow)).rejects.toBeInstanceOf(
+    ApiError,
+  );
+  served(sse([]));
+  await expect(askStreamed({ projectId: 'p1', question: 'x' }, follow)).rejects.toThrow();
+});
+
+test('a step is put on the question held, and the answer is the question as stored', () => {
+  const stepped = streamed(running, {
+    type: 'stage',
+    stage: 'ontop',
+    step: '',
+    tried: ['queryspec'],
+  });
+  expect(stepped).toEqual({ ...running, stage: 'ontop', step: '', tried: ['queryspec'] });
+  expect(
+    streamed(stepped, { type: 'answer', question_id: 'q1', answer: null, question: answered }),
+  ).toBe(answered);
+  expect(streamed(running, { type: 'working' })).toBe(running);
+});

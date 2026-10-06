@@ -217,7 +217,7 @@ def test_only_members_talk_and_a_conversation_is_its_starters(services):
 
 
 def test_a_silent_stretch_of_a_turn_is_filled_with_heartbeats():
-    from knoria_steward.conversation import _beating
+    from knoria_api.streaming import beating
 
     async def slow():
         yield {"data": "a"}
@@ -225,7 +225,7 @@ def test_a_silent_stretch_of_a_turn_is_filled_with_heartbeats():
         yield {"data": "b"}
 
     async def run():
-        return [e async for e in _beating(slow(), 0.01)]
+        return [e async for e in beating(slow(), 0.01)]
 
     events = asyncio.run(run())
     assert events[0] == {"data": "a"} and events[-1] == {"data": "b"}
