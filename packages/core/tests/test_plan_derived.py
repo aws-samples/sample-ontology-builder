@@ -724,3 +724,27 @@ def test_a_calendar_crossed_with_its_own_column_is_a_plan_bug(monkeypatch):
     with pytest.raises(PlanBug) as bug:
         compiled(spec([ROWS], [raw, month()], period=None))
     assert bug.value.code == "bug.spine_own_time"
+
+
+def test_own_time_key_is_a_figure_s_bucket_beside_a_key_on_its_column_in_any_aggregate():
+    """nodes.own_time_key (§2.3; oracle 4302, 6817): in each aggregate, the time bucket and
+    a key of the same column beside it (not itself, not a presence of rows elsewhere);
+    an aggregate without the bucket is passed over, the ones after it still read."""
+    from dataclasses import replace
+
+    from knoria_core.query.plan.nodes import Aggregate, own_time_key
+
+    raw = Dimension(table="x.events", column="day", label="날")
+    [own] = nodes(compiled(spec([ROWS], [raw, month()], period=None)), Aggregate)
+    by, bucket = own.grain
+    assert own_time_key(own, bucket.name) == (bucket, by)
+    # Beside a key of another column, or alone: none.
+    [apart] = nodes(compiled(spec([ROWS], [KIND, month()], period=None)), Aggregate)
+    assert own_time_key(apart, apart.grain[1].name) is None
+    # An aggregate without the bucket: none, and passed over for the one inside it.
+    without = replace(own, grain=(by,))
+    assert own_time_key(without, bucket.name) is None
+    assert own_time_key(replace(without, input=own), bucket.name) == (bucket, by)
+    # A breakdown by presence of rows elsewhere is no value of the column.
+    present = replace(by, presence=object())
+    assert own_time_key(replace(own, grain=(present, bucket)), bucket.name) is None
