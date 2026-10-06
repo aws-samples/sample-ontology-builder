@@ -214,7 +214,7 @@ def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_afte
     """Each part is its own worker run (start_part), and one question asks the model no
     more at a time than PARTS_AT_ONCE questions would: the question starts the first
     two, and each part, done, starts the part two after it."""
-    from knoria_api.questions import PARTS_AT_ONCE
+    from knoria_api.deadlines import PARTS_AT_ONCE
 
     three = "7월 결제 건수, 유저 수, 그리고 환불 건수"
 

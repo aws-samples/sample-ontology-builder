@@ -1,0 +1,549 @@
+"""A question answered: the knowledge its asker sees, the paths in turn (QuerySpec, Ontop,
+SQL the model writes), each step shown as it runs, the answer and its parts kept.
+"""
+
+import json
+import logging
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
+from typing import Any
+
+from knoria_api import cost_metrics
+from knoria_api.analysis import QueryFactory, ScopedQuery, source_query
+from knoria_api.artifacts import ArtifactStore
+from knoria_api.change_store import ChangeRepository, InMemoryChangeRepository
+from knoria_api.conversation_state import chosen_of, history_of
+from knoria_api.deadlines import PARTS_AT_ONCE, START_FAILED
+from knoria_api.evidence import Evidence
+from knoria_api.knowledge_store import KnowledgeRepository, find_version, load_snapshot
+from knoria_api.local_time import LOCAL_ZONE
+from knoria_api.newest_data import NewestData, _with_newest, _with_unmeasured
+from knoria_api.paths import Translate, sparql_path
+from knoria_api.pins import Pins, pinned
+from knoria_api.question_store import (
+    KnowledgeAdded,
+    Question,
+    QuestionChanged,
+    QuestionRepository,
+    new_id,
+    update,
+)
+from knoria_api.question_terms import TermLearning
+from knoria_api.scoped_sql import later_sql
+from knoria_api.source_store import SourceRepository
+from knoria_api.verified_store import InMemoryVerifiedRepository, VerifiedRepository, similar
+from knoria_core.bedrock import question_client
+from knoria_core.knowledge.edit import TermAdd, apply_changes
+from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from knoria_core.knowledge.sql import row_rules
+from knoria_core.knowledge.steward import Check, MeasureInput, measure
+from knoria_core.query import linking
+from knoria_core.query.answer import Answer, answer
+from knoria_core.query.direct import answer_directly
+from knoria_core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
+from knoria_core.query.firewall import EVERYTHING, DataScope, visible
+from knoria_core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from knoria_core.query.plan.shadow import OFF, PlanUse
+from knoria_core.sources import scope_policy
+
+log = logging.getLogger(__name__)
+# An answer's write, read again as often as others write between: the paths it took
+# cost more than waiting (a person's edit reads again the store's three times).
+FINISH_TRIES = 6
+
+# A later path starts only this long after the question began to be answered: one more
+# model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
+LATER_PATHS_BY = 480
+
+# A linked question's statuses that may be its tables' fault: linked once more, wider.
+_LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
+
+
+@dataclass
+class QuestionRunner(TermLearning, NewestData):
+    questions: QuestionRepository
+    knowledge: KnowledgeRepository
+    artifacts: ArtifactStore
+    sources: SourceRepository
+    model_id: str
+    model_client: Callable[[], Any] = question_client
+    query_factory: QueryFactory = source_query
+    # A scoped person's SQL is run in a session held to their tables by the engine
+    # (knoria_core.sources.scope_policy): our firewall's check, and AWS's beside it.
+    # None: the firewall's alone (locally, in tests).
+    scoped_query: ScopedQuery | None = None
+    # Each capture's tables and where their data lies, read once (a catalog is immutable).
+    _places: dict[str, list[scope_policy.Located]] = field(default_factory=dict)
+    # Where a word someone taught waits for review.
+    changes: ChangeRepository = field(default_factory=InMemoryChangeRepository)
+    # What of the data each member may read: (project, user) -> scope.
+    scopes: Callable[[str, str], DataScope] = lambda _project, _user: EVERYTHING
+    # SPARQL -> SQL through Ontop, where it is deployed: the path after the QuerySpec.
+    translate: Translate | None = None
+    # Questions answered and confirmed, with their SQL: examples for SQL the model writes.
+    verified: VerifiedRepository = field(default_factory=InMemoryVerifiedRepository)
+    # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
+    direct: bool = True
+    # Whether an answer the QuerySpec gave is read once more against its question.
+    review: bool = True
+    # Who writes the QuerySpec (knoria_core.query.engines).
+    spec_engine: str = DEFAULT_ENGINE
+    # Whether a question asking independent computations is answered as its parts
+    # (Settings.split_questions); off: it is not answered, its parts named.
+    split_questions: bool = False
+    # How a part is started as a question of its own (the worker invokes itself); None:
+    # answered here (local development and tests).
+    start_part: Callable[[Question], None] | None = None
+    # The plan compiler beside phase 1: compiled and logged, answering the shapes it
+    # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
+    plan: PlanUse = OFF
+    # What the documents say about an answer, from the graph; None: no graph here.
+    evidence: Evidence | None = None
+    # Whether the question's project is not deleted: its answer is not written after it.
+    project_open: Callable[[str], bool] = lambda _project: True
+    # The knowledge version questions are read with; None: the active one. Another is
+    # an operator's (a candidate evaluated before it is promoted): see `at`.
+    version: int | None = None
+
+    def at(self, version: int | None) -> QuestionRunner:
+        """This runner over knowledge version `version` (None: the active one)."""
+        return replace(self, version=version)
+
+    def run(self, event: dict[str, Any]) -> dict[str, Any]:
+        question = self.questions.get(event["project_id"], event["question_id"])
+        if question is None:
+            raise LookupError(f"question {event['question_id']} not found")
+        try:
+            return self._run(question)
+        finally:
+            # A part, however its run ended, starts the one PARTS_AT_ONCE after it: the
+            # line goes on (not in a deleted project).
+            if question.parent_id and self.project_open(question.project_id):
+                self._next_part(question)
+
+    def _run(self, question: Question) -> dict[str, Any]:
+        if question.status != "running":
+            # Delivered again (an async invoke is at least once), or read past its deadline
+            # after waiting in Lambda's queue: answered once, or not at all.
+            return {"status": question.status}
+        # Its deadline counts from now (deadlines.py): read within it, it is not past.
+        begun = datetime.now(UTC)
+        started = update(
+            self.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"started_at": begun}) if q.status == "running" else None,
+        )
+        if started is None:
+            return {"status": "skipped"}  # no longer running: another write settled it
+        question = started
+        try:
+            finished = self._answer(question)
+        except Exception as error:
+            log.exception("run failed")
+            # Recorded, not raised: a retried question would run its query twice.
+            finished = {"status": "failed", "error": str(error)[:1000]}
+        # What the answer's step owns, and nothing else: what the person did meanwhile
+        # (remembered, confirmed, compared) is theirs, read again as it is.
+        finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
+        said = finished.get("answer")
+        if isinstance(said, Answer):
+            # Spent whether or not it is kept: said once, by the path that answered.
+            cost_metrics.question(said.tokens, said.engine if said.status == "answered" else "")
+        if not self.project_open(question.project_id):
+            log.info("question.project_deleted")  # deleted while it was answered
+            return {"status": "skipped"}
+        parts = self._parts(question, said) if finished["status"] == "split" and said else []
+        if parts:
+            finished["parts"] = [p.id for p in parts]
+        try:
+            self._finish(question, finished)
+        except QuestionChanged:
+            self._drop_parts(parts, "question.finish_lost")
+            return {"status": "lost"}  # said by _finish: question.finish_lost
+        except Exception as error:
+            # An answer that cannot be kept leaves the question failed, not running.
+            log.exception("answer not stored")
+            finished = {
+                "status": "failed",
+                "error": f"답을 저장하지 못했습니다: {error}"[:1000],
+                "finished_at": finished["finished_at"],
+                "stage": "",
+                "step": "",
+                "tried": [],
+            }
+            self._finish(question, finished)
+            self._drop_parts(parts, finished["error"])
+            parts = []
+        # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
+        for part in parts[:PARTS_AT_ONCE]:
+            self._start_part(part)
+        return {"status": finished["status"]}
+
+    def _parts(self, question: Question, answer: Answer) -> list[Question]:
+        """The questions a split question asks, written before it (each held by the
+        conversation in the same write): asked at its time, in its conversation, by its
+        person. Each is new: its first write names no rev (none is stored)."""
+        found = []
+        for text in answer.parts:
+            part = Question(
+                id=new_id("question"),
+                project_id=question.project_id,
+                conversation_id=question.conversation_id,
+                question=text,
+                asked_by=question.asked_by,
+                asked_at=question.asked_at,
+                status="running",
+                parent_id=question.id,
+            )
+            self.questions.put(part)
+            found.append(part)
+        return found
+
+    def _drop_parts(self, parts: list[Question], error: str) -> None:
+        """Parts written for a question whose split could not be kept: failed with why,
+        never left waiting for a start that does not come."""
+        for part in parts:
+            update(
+                self.questions,
+                part.project_id,
+                part.id,
+                lambda q: (
+                    q.model_copy(update={"status": "failed", "error": error[:1000]})
+                    if q.status == "running"
+                    else None
+                ),
+            )
+
+    def _next_part(self, part: Question) -> None:
+        """The part PARTS_AT_ONCE after this one, started: each waiting part has one part
+        before it in the line to start it, and a part started twice is not (_start_part)."""
+        try:
+            parent = self.questions.get(part.project_id, part.parent_id)
+            if parent is None or part.id not in parent.parts:
+                return
+            at = parent.parts.index(part.id) + PARTS_AT_ONCE
+            if at < len(parent.parts):
+                waiting = self.questions.get(part.project_id, parent.parts[at])
+                if waiting is not None:
+                    self._start_part(waiting)
+        except Exception:
+            # Its own answer is kept; the part after it is read failed past its deadline.
+            log.exception("question.next_part_failed question=%s", part.id)
+
+    def _start_part(self, part: Question) -> None:
+        """A part answered as a question of its own: in its own worker run where there is
+        one (start_part), each with a question's time; here, before this returns. Handed
+        on once: the part is claimed with the time it was handed (its deadline counts from
+        it) while it waits, so a second hand (a run delivered again) finds it claimed."""
+        handed = datetime.now(UTC)
+        claimed = update(
+            self.questions,
+            part.project_id,
+            part.id,
+            lambda q: (
+                q.model_copy(update={"started_at": handed})
+                if q.status == "running" and q.started_at is None
+                else None
+            ),
+        )
+        if claimed is None:
+            return
+        try:
+            if self.start_part is not None:
+                self.start_part(claimed)
+            else:
+                self.run({"project_id": part.project_id, "question_id": part.id})
+        except Exception:
+            log.exception("question.part_start_failed question=%s", part.id)
+            self._drop_parts([claimed], START_FAILED)
+            self._next_part(claimed)  # the line goes on past it
+
+    def _finish(self, question: Question, finished: dict[str, Any]) -> None:
+        """The answer's own fields written over the question as it is now: read again as
+        often as others write between (FINISH_TRIES), for an answer costs its paths to
+        compute again. Not written in the end: said, never dropped in silence."""
+        try:
+            update(
+                self.questions,
+                question.project_id,
+                question.id,
+                lambda q: q.model_copy(update=finished),
+                tries=FINISH_TRIES,
+            )
+        except QuestionChanged:
+            log.error("question.finish_lost question=%s", question.id)
+            raise
+
+    def _answer(self, question: Question) -> dict[str, Any]:
+        """The fields the answer sets, computed for `question`."""
+        snapshot = self.snapshot(question.project_id, question.asked_by)
+        added = applied = None
+        answered: list[TermKnowledge] = []
+        if question.term_answer:
+            snapshot, found, answered = self._learn(question, snapshot)
+            if question.term_answer.remember:
+                added = self.learn(snapshot, found)
+            else:
+                applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
+        turns = self.questions.in_conversation(question.project_id, question.conversation_id)
+        earlier = history_of(turns, question)
+        # A member of a family the person picked earlier in the conversation (a choice
+        # asked back): kept for the questions after it that name none.
+        chosen = chosen_of(turns, question)
+        scope = self.scopes(question.project_id, question.asked_by)
+
+        # The path now trying and its step, for the person watching the question run, and
+        # the paths tried before it that did not answer.
+        live: dict[str, Any] = {"stage": "", "step": "", "tried": []}
+
+        def shown() -> None:
+            # The path and step alone, read again once: a step seen late is no loss.
+            try:
+                update(
+                    self.questions,
+                    question.project_id,
+                    question.id,
+                    lambda q: q.model_copy(update=live),
+                    tries=2,
+                )
+            except QuestionChanged:
+                log.info("question.step_unshown")
+
+        def on_path(engine: str) -> None:
+            # The QuerySpec begins every cascade: one begun again (a wider table pick) has
+            # tried nothing yet.
+            tried: list[str]
+            if engine == "queryspec":
+                tried = []
+            else:
+                tried = [*live["tried"], live["stage"]] if live["stage"] else live["tried"]
+            live.update(stage=engine, step="", tried=tried)
+            shown()
+
+        def on_step(step: str) -> None:
+            live["step"] = step
+            shown()
+
+        result = self.ask(
+            question.project_id,
+            question.question,
+            snapshot,
+            earlier,
+            scope,
+            answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
+            later=self.later(question.project_id, scope, earlier),
+            on_path=on_path,
+            on_step=on_step,
+            # A part reads the day its question was asked on, and is not split again.
+            today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
+            split=self.split_questions and not question.parent_id,
+            part=bool(question.parent_id),
+            chosen=chosen,
+        )
+        # The question as the spec read it (its words, the instances it picked), whichever
+        # path wrote the SQL: what the documents say is most wanted where the paths differ.
+        # Documents describe every table: a member kept to part of the data is not shown them.
+        whole = scope == EVERYTHING
+        if self.evidence and whole and result.status == "answered" and result.spec is not None:
+            result.evidence = self.evidence(question.project_id, snapshot, result.spec)
+        return {
+            "status": result.status,
+            "answer": result,
+            "error": result.message,
+            "knowledge_added": added,
+            "applied_answer": applied,
+        }
+
+    def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:
+        """The active knowledge; for `user`, as their scope lets them see it, with the
+        words they taught that wait for review."""
+        version = (
+            self.knowledge.active(project_id)
+            if self.version is None
+            else find_version(self.knowledge, project_id, self.version)
+        )
+        if version is None:
+            raise LookupError(
+                "아직 적용된 지식이 없습니다."
+                if self.version is None
+                else f"지식 v{self.version}이(가) 없습니다."
+            )
+        snapshot = load_snapshot(self.artifacts, version)
+        if user is None:
+            return snapshot
+        snapshot = visible(snapshot, self.scopes(project_id, user))
+        taught = [
+            change
+            for pending in reversed(self.changes.pending_by(project_id, user))
+            for change in pending.changes
+            if isinstance(change, TermAdd)
+        ]
+        return apply_changes(snapshot, taught) if taught else snapshot
+
+    def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
+        """A steward's measurement over the knowledge its person sees."""
+        snapshot = self.snapshot(project_id, user)
+        scope = self.scopes(project_id, user)
+        return measure(snapshot, request, self.sql_runner(project_id, snapshot, scope))
+
+    def ask(
+        self,
+        project_id: str,
+        text: str,
+        snapshot: KnowledgeSnapshot,
+        history: list[dict[str, str]] | None = None,
+        scope: DataScope = EVERYTHING,
+        answered: list[dict[str, str]] | None = None,
+        later: Sequence[Path] = (),
+        on_path: Callable[[str], None] | None = None,
+        on_step: Callable[[str], None] | None = None,
+        today: date | None = None,
+        engine: SpecEngine | None = None,
+        pins: Pins | None = None,
+        split: bool = True,
+        part: bool = False,
+        chosen: Sequence[str] = (),
+    ) -> Answer:
+        """`today`: the day relative dates count from; None: today where the users are.
+        `engine`: who writes the spec; None: the deployment's (a replay gives one).
+        `pins`: the day and each table's newest data to read with, as they were (`pin`):
+        nothing is measured, so a spec compiles as it did then."""
+        fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
+        if pins is None:
+            # The model reads the newest data as kept; what is due is measured beside it,
+            # and the spec's days, its compile and its answer read that (answer's `fresh`):
+            # the days are code's, measured, whatever the model was shown.
+            kept = self._kept_newest(project_id)
+            measured = self._measured_beside(project_id, snapshot, kept)
+            if measured is not None:
+                fresh = lambda over: _with_newest(over, measured())  # noqa: E731
+            snapshot = _with_newest(snapshot, kept)
+        else:
+            snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
+        client = self.model_client()
+        start_by = time.monotonic() + LATER_PATHS_BY
+
+        def asked(over: KnowledgeSnapshot) -> Answer:
+            return answer(
+                text,
+                over,
+                client=client,
+                model_id=self.model_id,
+                engine=engine
+                or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+                run_sql=self.sql_runner(project_id, snapshot, scope),
+                today=today or datetime.now(LOCAL_ZONE).date(),
+                history=history,
+                answered=answered,
+                later=later,
+                on_path=on_path,
+                on_step=on_step,
+                check=self.review,
+                plan=self.plan,
+                start_by=start_by,
+                split=split,
+                part=part,
+                chosen=chosen,
+                fresh=fresh,
+            )
+
+        def unmeasured(found: Answer) -> Answer:
+            # An answer that read no data (a reply in words, one asked back, a refusal)
+            # says nothing of the newest data: it never waits for it to be measured.
+            if not found.sql:
+                return found
+            if pins is not None:
+                return _with_unmeasured(found, snapshot, newest)
+            return _with_unmeasured(found, snapshot, measured() if measured else kept)
+
+        if not linking.needed(snapshot):
+            return unmeasured(asked(snapshot))
+        # Past the target the prompt is the question's tables in full (linking.py): the
+        # person's view is what is linked, so no table they may not see is named. A
+        # question those tables do not answer is linked once more with twice as many,
+        # then said a miss; its answer is compiled and checked on the whole view.
+        chosen = linking.link(text, snapshot, client, self.model_id)
+        found = asked(linking.linked(snapshot, chosen))
+        # What the question cost is every call it made: the tables picked, each answer.
+        spent = [chosen.tokens, found.tokens]
+        if found.status in _LINKING_MISSES:
+            wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
+            found = asked(linking.linked(snapshot, wider))
+            spent += [wider.tokens, found.tokens]
+            if found.status in _LINKING_MISSES:
+                said = {"most": wider.most, "status": found.status}
+                log.warning("linking.miss %s", json.dumps(said))
+                missed = Fallthrough(
+                    engine="linking",
+                    kind="linking.miss",
+                    reason=f"{len(wider.tables)}개 테이블로도 답하지 못했습니다.",
+                )
+                found = found.model_copy(update={"fallthrough": [*found.fallthrough, missed]})
+        tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
+        found = found.model_copy(update={"tokens": tokens})
+        return unmeasured(found)
+
+    def later(
+        self,
+        project_id: str,
+        scope: DataScope,
+        history: list[dict[str, str]] | None = None,
+        today: date | None = None,
+    ) -> list[Path]:
+        """The paths after the QuerySpec, each over the person's scope: Ontop where it is
+        deployed, then SQL the model writes. `today`: the day relative dates count from
+        (an evaluation's run day); None: today where the users are."""
+        today = today or datetime.now(LOCAL_ZONE).date()
+        run_sql = self.later_runner(project_id, scope)
+
+        def shown(run: PathRun) -> PathRun:
+            """The path, its answer showing the SQL as it ran: capped."""
+
+            def answered(
+                text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
+            ) -> PathAnswer:
+                got = run(text, snapshot, periods)
+                return got.model_copy(update={"sql": later_sql(got.sql)}) if got.sql else got
+
+            return answered
+
+        paths = []
+        if self.translate is not None:
+            ontop = sparql_path(
+                project_id=project_id,
+                client=self.model_client(),
+                model_id=self.model_id,
+                today=today,
+                translate=self.translate,
+                run_sql=run_sql,
+            )
+            paths.append(Path("ontop", shown(ontop)))
+        if self.direct:
+
+            def direct(
+                text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
+            ) -> PathAnswer:
+                # Examples read only tables SQL written for this person may read.
+                seen = {
+                    f"{t.database}.{t.name}"
+                    for t in snapshot.tables
+                    if not row_rules(snapshot, t).hidden
+                }
+                examples = similar(self.verified.list(project_id), text, seen)
+                return answer_directly(
+                    text,
+                    snapshot,
+                    client=self.model_client(),
+                    model_id=self.model_id,
+                    run_sql=run_sql(snapshot),
+                    today=today,
+                    history=history,
+                    examples=examples,
+                    periods=periods,
+                )
+
+            paths.append(Path("direct", shown(direct)))
+        return paths

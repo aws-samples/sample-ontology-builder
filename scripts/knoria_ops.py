@@ -1468,7 +1468,7 @@ def main() -> None:
         from knoria_api.edit_verification import proposals_verified
         from knoria_api.knowledge_changes import apply_sets
         from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from knoria_api.questions import graph_loader
+        from knoria_api.question_starters import graph_loader
         from knoria_core.knowledge.edit import ProposalAccept
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
@@ -1516,7 +1516,7 @@ def main() -> None:
         from knoria_api.change_store import DynamoChangeRepository, new_change_set
         from knoria_api.knowledge_changes import apply_sets
         from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from knoria_api.questions import graph_loader
+        from knoria_api.question_starters import graph_loader
         from knoria_core.knowledge.edit import Change, apply_changes
         from knoria_core.knowledge.verify import edited_metrics
 
