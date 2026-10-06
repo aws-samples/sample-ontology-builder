@@ -194,3 +194,25 @@ def test_evaluate_invokes_in_a_clean_environment(monkeypatch, lambdas, tmp_path)
     knoria_ops.main()
     (call,) = lambdas
     assert call["InvocationType"] == "Event" and out.exists()
+
+
+def test_a_differing_table_is_said_by_index_with_each_side_s_state():
+    source = {
+        "a": {"d=1": 5, "d=2": 3},
+        "b": {"failed": "ScanStopped: scan cap 5 GB"},
+        "c": {"": 1},
+    }
+    copy = {"a": {"d=1": 5, "d=2": 4, "d=3": 1}, "b": {"": 9}, "c": {"": 1}}
+    names = ["a", "b", "c"]
+    assert knoria_ops.count_differences(source, copy, names, ["a", "b"]) == [
+        "t01: source 2 partitions, copy 3 partitions; partitions on one side 1, "
+        "counted apart 1, rows +2",
+        "t02: source failed (its reason in --out), copy 1 partitions",
+    ]
+
+
+def test_a_table_failed_on_both_sides_alike_is_unverified_not_equal():
+    stopped = {"failed": "stopped at the scan cap"}
+    source = {"a": {"": 1}, "b": stopped, "c": {"d=1": 2}}
+    copy = {"a": {"": 1}, "b": dict(stopped), "c": {"d=1": 3}}
+    assert knoria_ops.differing(source, copy) == ["b", "c"]
