@@ -28,7 +28,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
+from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.days import newest_day
 from knoria_core.knowledge.model import (
     DefinitionDay,
@@ -220,7 +220,7 @@ def measure_definition_pairs(
         try:
             result = query_within(left)(sql)
         except QueryFailed as error:
-            spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
+            spent = error.scanned_bytes or None
             left -= spent or 0
             failed = PairRead(
                 metrics=ids,

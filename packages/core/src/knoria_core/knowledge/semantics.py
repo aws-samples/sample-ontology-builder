@@ -415,7 +415,11 @@ class _Budget:
                 self.left -= error.scanned_bytes
                 return over.model_copy(update={"probe_bytes": error.scanned_bytes}), None
             except QueryFailed as error:
-                return failed(read, error), None
+                self.left -= error.scanned_bytes
+                failed_probe = failed(read, error)
+                return failed_probe.model_copy(
+                    update={"probe_bytes": error.scanned_bytes or None}
+                ), None
             self.left -= probed
             read = read.model_copy(update={"probe_bytes": probed})
             # Run on a probe only with half of what is left to spare: one partition's scan
@@ -426,7 +430,7 @@ class _Budget:
         try:
             result = self.query_within(self.left)(sql)
         except QueryFailed as error:
-            stopped = error.scanned_bytes if isinstance(error, ScanStopped) else None
+            stopped = error.scanned_bytes or None
             self.left -= stopped or 0
             return failed(read, error).model_copy(update={"scanned_bytes": stopped}), None
         self.left -= result.scanned_bytes

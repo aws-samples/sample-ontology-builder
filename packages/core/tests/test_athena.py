@@ -1,6 +1,6 @@
 import pytest
 
-from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
+from knoria_core.analysis.athena import AthenaTarget, run_query
 
 
 class Athena:
@@ -34,13 +34,48 @@ class Session:
         return self.athena
 
 
-def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs():
-    athena = Athena()
+class GoesOn(Athena):
+    """Once stopped, it reads on for two looks, then says it was cancelled."""
+
+    def get_query_execution(self, QueryExecutionId):
+        looked = super().get_query_execution(QueryExecutionId)
+        if self.stopped and self.looks >= 5:
+            looked["QueryExecution"]["Status"]["State"] = "CANCELLED"
+        return looked
+
+
+def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs_and_says_what_was_billed():
+    from knoria_core.analysis.athena import ScanStopped
+
+    athena = GoesOn()
     target = AthenaTarget(workgroup="primary", output_location="s3://r/")
-    with pytest.raises(QueryFailed, match="스캔 상한"):
+    with pytest.raises(ScanStopped, match="스캔 상한") as stopped:
         run_query(Session(athena), target, "SELECT 1", poll_s=0, max_scanned_bytes=10 * 1024**3)
-    # Stopped on the look that saw 12 GB, not left to finish.
-    assert athena.stopped == ["q1"] and athena.looks == 3
+    # Stopped on the look that saw 12 GB, not left to finish; what it said it scanned once
+    # it ended is what is billed (2026-10-06: 15.5 GB seen at the stop, 66.0 GB billed).
+    assert athena.stopped == ["q1"]
+    assert stopped.value.scanned_bytes == 5 * 4 * 1024**3
+
+
+def test_a_stopped_query_that_does_not_end_says_the_most_seen_by_the_deadline(monkeypatch):
+    from knoria_core.analysis import athena as module
+    from knoria_core.analysis.athena import ScanStopped
+
+    clock = [0.0]
+    monkeypatch.setattr(module, "_now", lambda: clock[0])
+    monkeypatch.setattr(module, "_sleep", lambda s: clock.__setitem__(0, clock[0] + 10))
+    athena = Athena()  # never says it ended
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    with pytest.raises(ScanStopped) as stopped:
+        run_query(
+            Session(athena),
+            target,
+            "SELECT 1",
+            poll_s=0,
+            max_scanned_bytes=10 * 1024**3,
+            timeout_s=10_000,
+        )
+    assert stopped.value.scanned_bytes == athena.looks * 4 * 1024**3 > 12 * 1024**3
 
 
 class Finished(Athena):
@@ -162,3 +197,38 @@ def test_a_result_says_each_columns_type_a_decimal_with_its_scale():
     assert plain.types == ("bigint",)
     # A result not told its types says none.
     assert run_query(Session(Finished(1)), target, "SELECT 1").types == ("",)
+
+
+def test_a_query_stopped_at_its_time_says_what_was_billed(monkeypatch):
+    """Every byte a query we started scanned is charged: one stopped at its timeout too."""
+    from knoria_core.analysis import athena as module
+
+    clock = [0.0]
+    monkeypatch.setattr(module, "_now", lambda: clock[0])
+    monkeypatch.setattr(module, "_sleep", lambda s: clock.__setitem__(0, clock[0] + 1))
+    athena = GoesOn()
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    with pytest.raises(module.QueryFailed, match="timed out") as stopped:
+        run_query(Session(athena), target, "SELECT 1", poll_s=0, timeout_s=2.5)
+    assert athena.stopped == ["q1"]
+    # Seen at 16 GiB when its time ran out (the 4th look); billed once cancelled, a look on.
+    assert stopped.value.scanned_bytes == 5 * 4 * 1024**3
+
+
+class FailedAfterReading(Athena):
+    def get_query_execution(self, QueryExecutionId):
+        return {
+            "QueryExecution": {
+                "Status": {"State": "FAILED", "StateChangeReason": "HIVE_BAD_DATA: x"},
+                "Statistics": {"DataScannedInBytes": 7 * 1024**3},
+            }
+        }
+
+
+def test_a_query_that_failed_after_reading_says_what_it_scanned():
+    from knoria_core.analysis.athena import QueryFailed
+
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    with pytest.raises(QueryFailed, match="HIVE_BAD_DATA") as failed:
+        run_query(Session(FailedAfterReading()), target, "SELECT 1", poll_s=0)
+    assert failed.value.scanned_bytes == 7 * 1024**3

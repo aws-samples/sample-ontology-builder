@@ -38,7 +38,7 @@ from typing import Literal
 from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
+from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.labels import table_families
 from knoria_core.knowledge.model import KnowledgeSnapshot, ScopeValue, TableKnowledge
 from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
@@ -259,7 +259,7 @@ def measure_scope_values(
             try:
                 result = query_within(left)(sql)
             except QueryFailed as error:
-                spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
+                spent = error.scanned_bytes or None
                 left -= spent or 0
                 reads.append(
                     ScopeRead(

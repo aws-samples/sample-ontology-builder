@@ -314,3 +314,20 @@ def test_what_is_outside_the_data_is_told_from_the_data_s_own():
     assert outside_the_data(QueryFailed("x", transient=True)) == "engine.busy"
     assert outside_the_data(QueryFailed("HIVE_BAD_DATA: Malformed ORC file")) == ""
     assert outside_the_data(QueryFailed("TYPE_MISMATCH: bigint")) == ""
+
+
+class ReadThenFailed(FakeAthena):
+    """`broken` is read 3 GB into before the engine gives up on it: billed all the same."""
+
+    def __call__(self, session, target, sql):
+        if not sql.startswith("SELECT count(*)") and "broken" in columns_in(sql):
+            raise QueryFailed("HIVE_BAD_DATA: Error opening file", scanned_bytes=3_000)
+        return super().__call__(session, target, sql)
+
+
+def test_a_profile_query_that_failed_after_reading_is_charged_what_it_scanned(session):
+    meter, left = budget_of(10**9)
+    profile = profile_table(session, TARGET, SALES, meter, query=ReadThenFailed())
+    failed_reads = 3_000 * 3  # the batch holding broken, its half, then broken alone
+    assert profile.scanned_bytes == 10 + failed_reads + 1_000 * 2
+    assert left[0] == 10**9 - profile.scanned_bytes
