@@ -727,6 +727,13 @@ def main() -> None:
     probe.add_argument("source_id")
     probe.add_argument("inside", help="database.table the session may read")
     probe.add_argument("outside", help="database.table it may not")
+    probe.add_argument(
+        "--partition",
+        metavar="KEY=VALUE",
+        action="append",
+        default=[],
+        help="read INSIDE's partition named by its values too (glue:GetPartition)",
+    )
     republish = commands.add_parser("republish")
     republish.add_argument("project_id")
     republish.add_argument("run_id")
@@ -1086,11 +1093,16 @@ def main() -> None:
                 "source_id": args.source_id,
                 "inside": args.inside,
                 "outside": args.outside,
+                "partition": dict(p.split("=", 1) for p in args.partition),
             },
         )
         print(json.dumps(probed, ensure_ascii=False, indent=1))
         outside = str(probed.get("outside", ""))
-        held = probed.get("inside") == "read" and outside.startswith("refused")
+        held = (
+            probed.get("inside") == "read"
+            and probed.get("inside_partition", "read") == "read"
+            and outside.startswith("refused")
+        )
         print(
             "engine holds the scope"
             if held

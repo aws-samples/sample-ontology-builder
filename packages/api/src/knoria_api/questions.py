@@ -1242,7 +1242,12 @@ class QuestionRunner:
         PolicyRefused, coded, when the scope cannot be held within what AWS takes."""
         if scope.tables is None:
             return None
-        readable = readable_under(snapshot, scope)
+        return self.policy_for(source, readable_under(snapshot, scope))
+
+    def policy_for(self, source: Source, readable: set[str]) -> str | None:
+        """The session policy a session reading `readable` alone of `source` is held to,
+        by its kind (as a scoped person's questions are, and the operator's scope probe);
+        None where the engine cannot hold one."""
         if isinstance(source.config, CsvConfig):
             return self._csv_policy(source, readable)
         if isinstance(source.config, WarehouseCopyConfig):
