@@ -862,6 +862,12 @@ Unit A 후속(검토 요청 3건):
 
 ## 2026-10-01
 
+### 질문을 AgentCore 런타임에서 답하고 흘려 보낸다 (answerer, 2026-10-07)
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 데이터 질문을 두 번째 AgentCore Runtime `knoria_answerer`가 답하고, 단계와 답을 SSE로 흘려 보낸다(accepted → stage → text → answer → done). 답 루프는 worker와 하나다(`QuestionRunner.run`, `deployed_runner`). 웹은 `answerStream`이 켜졌을 때만 흘려 받고, 꺼져 있으면 지금의 POST와 조회 그대로다. 첫 배포는 꺼 둔다(`KNORIA_ANSWER_STREAM` 없음). | Lambda 콜드 스타트와 조회 간격이 인사 한 마디에도 17.6 s를 만들었다(2026-10-05 측정). steward가 이미 같은 방식으로 돈다. | `KNORIA_ANSWER_STREAM`을 지우고 deploy-app: config.json만 바뀐다. |
+| 보안 diff (Knoria-App, `cdk diff --security-only`). 추가만 있다: 새 역할 `AnswererExecutionRole`(CDK가 만든다, text2sql-api-role 아님). DynamoDB 테이블과 인덱스에 GetItem, BatchGetItem, Query, PutItem, UpdateItem, DeleteItem, ConditionCheckItem(뒤의 둘은 question store의 TransactWriteItems가 요구한다). artifacts S3 GetObject `*`, ListBucket, PutObject는 `projects/*/questions/*`와 `projects/*/knowledge/newest.json`만, DeleteObject는 `projects/*/questions/*`만. Bedrock InvokeModel은 설정한 inference profile과 그 foundation model만. Lambda InvokeFunction은 AnalysisWorker, GraphReader, (있으면) Ontop translator. CDK Runtime 자체 권한(ECR pull, 로그, X-Ray, PutMetricData, GetWorkloadAccessToken*). sts:AssumeRole, Athena, Glue 없음. 고객이 믿는 역할(DbAccessRole)과 그 신뢰는 그대로다. CloudFront `/answerer/*` 동작(origin bedrock-agentcore, 60 s, HTTPS, 캐시 없음, `AnswererRewrite`가 `/answerer`를 뗀다). 인증은 steward와 같은 Cognito 풀과 클라이언트, 코드에서 토큰을 다시 확인한다. | 고객 데이터를 읽는 것은 여전히 worker뿐이다: 런타임의 SQL, scoped SQL, 질문 나누기는 worker를 부른다(테스트가 런타임 안에서 SQL을 돌리면 실패한다). | 위와 같다. 런타임을 지우려면 그 Runtime과 경로를 되돌린 커밋을 배포한다. |
+
 ### 지식을 고객의 컬럼 문서와 대조한다 (knowledge-vs-reference)
 - 정답지: 고객이 준 웨어하우스 컬럼 문서다(테이블 16, 그중 게임별 템플릿 2, 컬럼 416). 로컬 참조 폴더(git이 무시하는 곳)에 두고
   커밋하지 않는다. 분석, 프롬프트, 지식, 코드, 테스트 어디에도 입력으로 쓰지 않는다. 분석기가 보면 측정이 무효다.
