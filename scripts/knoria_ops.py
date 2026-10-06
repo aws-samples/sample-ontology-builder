@@ -237,15 +237,59 @@ def _copy_verify(
                              "source_id": args.source, "max_scanned_bytes": cap})  # fmt: skip
     copy = invoke(worker, {"action": "copy_counts", "project_id": args.copy_project,
                            "source_id": args.copy_source, "max_scanned_bytes": cap})  # fmt: skip
-    differ = sorted(
-        t
-        for t in set(source["counts"]) | set(copy["counts"])
-        if source["counts"].get(t) != copy["counts"].get(t)
-    )
+    differ = differing(source["counts"], copy["counts"])
     rows = sum(n for c in source["counts"].values() if "failed" not in c for n in c.values())
-    print(f"tables {len(source['counts'])}, rows {rows}, differ {len(differ)}; scanned "
-          f"{source['scanned_bytes']} + {copy['scanned_bytes']}")  # fmt: skip
+    print(f"tables {len(source['counts'])}, rows {rows}, differ or unverified {len(differ)}; "
+          f"scanned {source['scanned_bytes']} + {copy['scanned_bytes']}")  # fmt: skip
+    if args.out:  # local: it names tables and partitions
+        with open(args.out, "w", encoding="utf-8") as kept:
+            json.dump({"source": source, "copy": copy, "differ": differ}, kept, indent=1)
+    names = sorted(set(source["counts"]) | set(copy["counts"]))
+    for line in count_differences(source["counts"], copy["counts"], names, differ):
+        print(line)
     return 1 if differ else 0
+
+
+def differing(source: dict[str, dict[str, Any]], copy: dict[str, dict[str, Any]]) -> list[str]:
+    """The tables whose counts differ, or are not counted on a side: one failed on both
+    sides, the same way, is no match (2026-10-06: both stopped at the scan cap, equal)."""
+    return sorted(
+        t
+        for t in set(source) | set(copy)
+        if source.get(t) != copy.get(t)
+        or "failed" in source.get(t, {})
+        or "failed" in copy.get(t, {})
+    )
+
+
+def count_differences(
+    source: dict[str, dict[str, Any]],
+    copy: dict[str, dict[str, Any]],
+    names: list[str],
+    differ: list[str],
+) -> list[str]:
+    """Each differing or unverified table said by its index in `names` (no name on the
+    screen): a side that failed, or its partitions missing on a side, differing, and the
+    rows apart."""
+
+    def side(counts: dict[str, Any] | None) -> str:
+        if counts is None:
+            return "absent"
+        if "failed" in counts:
+            return "failed (its reason in --out)"
+        return f"{len(counts)} partitions"
+
+    lines = []
+    for name in differ:
+        theirs, ours = source.get(name), copy.get(name)
+        said = f"t{names.index(name) + 1:02d}: source {side(theirs)}, copy {side(ours)}"
+        if theirs and ours and "failed" not in theirs and "failed" not in ours:
+            only = len(set(theirs) ^ set(ours))
+            apart = sum(1 for k in set(theirs) & set(ours) if theirs[k] != ours[k])
+            rows = sum(ours.values()) - sum(theirs.values())
+            said += f"; partitions on one side {only}, counted apart {apart}, rows {rows:+d}"
+        lines.append(said)
+    return lines
 
 
 # What an asynchronous invocation may carry (Lambda's limit is 256 KB), and how long it is
@@ -805,6 +849,7 @@ def main() -> None:
     )
     copying.add_argument("--max-gb", type=float, default=50.0, help="a count query's scan cap")
     copying.add_argument("--log", help="a local JSON lines file of what each batch did")
+    copying.add_argument("--out", help="verify: a local JSON file of both sides' counts")
 
     carried = commands.add_parser(
         "carried", help="the person edits of the active version a candidate lost (exit 1)"
