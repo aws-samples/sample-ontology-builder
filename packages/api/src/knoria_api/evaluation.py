@@ -14,7 +14,9 @@ from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, computed_field
 
-from knoria_api.questions import Pins, QuestionRunner, tables_read, today_here
+from knoria_api.local_time import today_here
+from knoria_api.pins import Pins, tables_read
+from knoria_api.question_runner import QuestionRunner
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import Refusal, failure_of, goes_on
@@ -216,7 +218,7 @@ class CaseResult(BaseModel):
     # answer; counted apart.
     clarify_correct: bool = False
     # Asked back offering the case's clarify_answer, then asked with it picked (as the
-    # person does: questions.chosen_of): that answer's status and whether it matched.
+    # person does: conversation_state.chosen_of): that answer's status and whether it matched.
     after_pick_status: str = ""
     after_pick_match: bool = False
     # The reviewer's other answer the answer matched, by its note ("" the gold itself).

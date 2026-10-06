@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from knoria_api import analysis
-from knoria_api.questions import QuestionRunner
+from knoria_api.question_runner import QuestionRunner
 from knoria_api.source_store import CaptureSummary, Source
 from knoria_core.query.firewall import DataScope, Refused
 from knoria_core.sources import athena_glue, scope_policy
@@ -146,7 +146,7 @@ def test_a_scope_the_engine_cannot_hold_is_refused_by_its_code_before_any_query(
 def test_a_source_glue_does_not_guard_is_the_firewall_s_alone(caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="knoria_api.questions")
+    caplog.set_level(logging.INFO, logger="knoria_api.scoped_sql")
     held, ran = runner(source(connection="jdbc"))
 
     QuestionRunner.sql_runner(held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"})))(

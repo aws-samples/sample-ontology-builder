@@ -149,7 +149,7 @@ def test_a_replay_reads_the_data_clock_the_evaluation_kept_and_an_old_report_say
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import questions as asked
+    from knoria_api import local_time, question_runner
 
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
@@ -168,12 +168,12 @@ def test_a_replay_reads_the_data_clock_the_evaluation_kept_and_an_old_report_say
     )
     # On the class: a replay reads with a copy of the runner.
     monkeypatch.setattr(
-        asked.QuestionRunner,
+        question_runner.QuestionRunner,
         "snapshot",
         lambda *_a, **_k: snapshot.model_copy(update={"tables": [dated]}),
     )
     now = datetime(2026, 9, 27, 9, tzinfo=UTC)
-    monkeypatch.setattr(asked, "_now", lambda: now)
+    monkeypatch.setattr(local_time, "now", lambda: now)
     newest = {"day": "2026-09-26"}
     ran: list[str] = []
 

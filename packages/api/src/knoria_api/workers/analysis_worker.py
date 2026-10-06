@@ -32,6 +32,7 @@ from knoria_api.knowledge_store import (
     discard_version,
     promote_version,
 )
+from knoria_api.local_time import LOCAL_ZONE, today_here
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.paths import lambda_translator, sparql_path
 from knoria_api.probe import probe
@@ -50,6 +51,8 @@ from knoria_api.project_deletion import (
     redrive,
     split_s3,
 )
+from knoria_api.question_runner import FINISH_TRIES, QuestionRunner
+from knoria_api.question_starters import LambdaQuestionStarter, comparing, graph_loader
 from knoria_api.question_store import (
     DynamoQuestionRepository,
     OntopRun,
@@ -57,18 +60,9 @@ from knoria_api.question_store import (
     QuestionChanged,
     update,
 )
-from knoria_api.questions import (
-    FINISH_TRIES,
-    LOCAL_ZONE,
-    LambdaQuestionStarter,
-    QuestionRunner,
-    comparing,
-    graph_loader,
-    later_sql,
-    today_here,
-)
 from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
+from knoria_api.scoped_sql import later_sql
 from knoria_api.settings import get_settings
 from knoria_api.source_access import target_for
 from knoria_api.source_store import DynamoSourceRepository

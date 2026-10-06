@@ -24,8 +24,8 @@ from knoria_api.chat_store import DynamoChatRepository
 from knoria_api.deadlines import Overdue
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
+from knoria_api.question_runner import QuestionRunner
 from knoria_api.question_store import DynamoQuestionRepository
-from knoria_api.questions import QuestionRunner
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository

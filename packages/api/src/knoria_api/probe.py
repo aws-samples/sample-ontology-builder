@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
-from knoria_api.questions import Pins, QuestionRunner, tables_read
+from knoria_api.pins import Pins, tables_read
+from knoria_api.question_runner import QuestionRunner
 from knoria_core.query.intent import catalog
 from knoria_core.query.shapes import SHAPES, write_probes
 from knoria_core.query.spec import QuerySpec, spec_hash
@@ -26,7 +27,7 @@ class ShapeResult(BaseModel):
     # The QuerySpec it was read as: what a reading that changes between runs changed.
     spec: QuerySpec | None = None
     spec_hash: str = ""
-    # The data clock it was read on (knoria_api.questions.Pins), for a replay.
+    # The data clock it was read on (knoria_api.pins.Pins), for a replay.
     pins: Pins | None = None
 
 

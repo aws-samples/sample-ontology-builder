@@ -22,8 +22,8 @@ from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_changes import impact_token, pending_set
 from knoria_api.knowledge_store import load_snapshot
 from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.question_runner import QuestionRunner
 from knoria_api.question_store import QuestionRepository
-from knoria_api.questions import QuestionRunner
 from knoria_api.sources import Artifacts
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.edit import Change, EditError, apply_changes
