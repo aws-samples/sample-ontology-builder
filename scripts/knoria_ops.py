@@ -233,9 +233,9 @@ def _copy_verify(
     if missing:
         return 1
     cap = int(args.max_gb * 1024**3)
-    source = invoke(worker, {"action": "copy_counts", "project_id": args.project,
+    source = invoke_async(worker, {"action": "copy_counts", "project_id": args.project,
                              "source_id": args.source, "max_scanned_bytes": cap})  # fmt: skip
-    copy = invoke(worker, {"action": "copy_counts", "project_id": args.copy_project,
+    copy = invoke_async(worker, {"action": "copy_counts", "project_id": args.copy_project,
                            "source_id": args.copy_source, "max_scanned_bytes": cap})  # fmt: skip
     differ = differing(source["counts"], copy["counts"])
     rows = sum(n for c in source["counts"].values() if "failed" not in c for n in c.values())
