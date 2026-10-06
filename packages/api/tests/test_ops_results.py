@@ -136,8 +136,24 @@ def test_copy_batches_are_sized_by_the_throughput_measured(monkeypatch):
 
     monkeypatch.setattr(knoria_ops, "invoke_async", copied)
     monkeypatch.setattr(knoria_ops.time, "monotonic", lambda: clock["now"])
-    args = SimpleNamespace(workers=1, batch_seconds=60.0, log=None)
+    args = SimpleNamespace(workers=1, batch_seconds=60.0, batch_objects=1000, log=None)
     assert knoria_ops._copy_run("worker", {}, manifest, args) == 0
     # The first a gigabyte; then 10 MiB/s for 60 s: two quarter-gigabyte objects a batch.
     assert sizes[0] == gib and set(sizes[1:]) == {gib // 2}
     assert sum(sizes) == 10 * gib
+
+
+def test_a_copy_batch_holds_batch_objects_at_most(monkeypatch):
+    """Small objects: the throughput in bytes would put thousands in a batch, each one
+    requests of its own, past the async payload (2026-10-06: a median of 3 MB)."""
+    manifest = [{"bucket": "s", "key": f"k{i}", "size": 1000, "etag": "e"} for i in range(25)]
+    counts = []
+
+    def copied(worker, payload):
+        counts.append(len(payload["objects"]))
+        return {"objects": [{**o, "outcome": "copied"} for o in payload["objects"]]}
+
+    monkeypatch.setattr(knoria_ops, "invoke_async", copied)
+    args = SimpleNamespace(workers=1, batch_seconds=240.0, batch_objects=10, log=None)
+    assert knoria_ops._copy_run("worker", {}, manifest, args) == 0
+    assert counts == [10, 10, 5]
