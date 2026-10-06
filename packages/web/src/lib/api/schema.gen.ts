@@ -1283,6 +1283,11 @@ export interface components {
              * @default 0
              */
             scanned_bytes: number;
+            /**
+             * Billed Bytes
+             * @default 0
+             */
+            billed_bytes: number;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Source
@@ -3661,8 +3666,6 @@ export interface components {
             columns: number;
             /** Bound Bytes */
             bound_bytes: number | null;
-            /** Probe Bytes */
-            probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
@@ -3670,7 +3673,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "semantics.over_budget" | "semantics.failed";
+            outcome: "measured" | "semantics.over_budget" | "semantics.unbounded" | "semantics.failed";
             /**
              * Reason
              * @default
@@ -3883,6 +3886,8 @@ export interface components {
                 string,
                 string
             ];
+            /** Bound Bytes */
+            bound_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
@@ -3890,7 +3895,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.failed";
+            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.unbounded" | "pair.failed";
             /**
              * Reason
              * @default
@@ -4630,6 +4635,8 @@ export interface components {
         RowIdentityRead: {
             /** Table */
             table: string;
+            /** Bound Bytes */
+            bound_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
@@ -4637,7 +4644,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "row_identity.over_budget" | "row_identity.failed";
+            outcome: "measured" | "row_identity.over_budget" | "row_identity.unbounded" | "row_identity.failed";
             /**
              * Reason
              * @default
@@ -4761,6 +4768,8 @@ export interface components {
             members: string[];
             /** Coded */
             coded: string;
+            /** Bound Bytes */
+            bound_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
@@ -4768,7 +4777,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "scope.over_budget" | "scope.failed";
+            outcome: "measured" | "scope.over_budget" | "scope.unbounded" | "scope.failed";
             /**
              * Reason
              * @default

@@ -36,11 +36,12 @@ from knoria_core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
 )
+from knoria_core.knowledge.read_budget import ReadBudget
 from knoria_core.knowledge.semantics import namesakes
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.compiler.knowledge import date_of
 from knoria_core.query.compiler.result import answer_rows
-from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
 from knoria_core.query.subjects import same_subject
 
@@ -157,10 +158,15 @@ class PairRead(BaseModel):
     """One pair's query of an analysis: the two metrics, what it scanned, how it ended."""
 
     metrics: tuple[str, str]
+    # What it reads at most (scan_estimate.upper_bound): the partitions it keeps of both
+    # tables, whole. None: a partition size or count not known.
+    bound_bytes: int | None = None
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
-    outcome: Literal["measured", "pair.unmeasurable", "pair.over_budget", "pair.failed"]
+    outcome: Literal[
+        "measured", "pair.unmeasurable", "pair.over_budget", "pair.unbounded", "pair.failed"
+    ]
     reason: str = ""
 
 
@@ -173,8 +179,9 @@ def measure_definition_pairs(
     done: dict[tuple[str, str], tuple[DefinitionPair, PairRead]] | None = None,
 ) -> tuple[KnowledgeSnapshot, list[PairRead]]:
     """Every candidate pair of `source_id`'s tables on the knowledge as published (merged,
-    corrections replayed), each measured in one query stopped past what `budget_bytes`
-    has left (`query_within(left)`). A pair not measured keeps what the version before
+    corrections replayed), each measured in one query started only when its bound fits
+    what `budget_bytes` has left (read_budget.py), stopped past what is left as a backstop
+    (`query_within(left)`). A pair not measured keeps what the version before
     measured of the same two metrics, said; a person's decision stays with its pair;
     another source's pairs stay as they were. `done`: pairs already measured by this
     analysis (a publish tried again over a newer version), not asked again."""
@@ -188,7 +195,9 @@ def measure_definition_pairs(
     ]
     reads: list[PairRead] = []
     pairs: list[DefinitionPair] = []
-    left = budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values())
+    budget = ReadBudget(
+        budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
+    )
 
     def keep(pair: DefinitionPair, read: PairRead) -> None:
         old = before.get(pair.metrics)
@@ -213,29 +222,35 @@ def measure_definition_pairs(
             keep(unmeasured, PairRead(metrics=ids, outcome="pair.unmeasurable"))
             continue
         sql, read = query
-        estimated = read_estimate(snapshot, sql)
-        if left <= 0:
-            keep(unmeasured, PairRead(metrics=ids, estimate=estimated, outcome="pair.over_budget"))
+        bound = upper_bound(snapshot, sql)
+        asked = PairRead(
+            metrics=ids,
+            bound_bytes=bound,
+            estimate=read_estimate(snapshot, sql),
+            outcome="measured",
+        )
+        held = budget.held(bound)
+        if held is not None:
+            outcome = "pair.unbounded" if held == "unbounded" else "pair.over_budget"
+            keep(
+                unmeasured,
+                asked.model_copy(update={"outcome": outcome, "reason": budget.why(bound)}),
+            )
             continue
         try:
-            result = query_within(left)(sql)
+            result = budget.run(sql)
         except QueryFailed as error:
-            spent = error.scanned_bytes or None
-            left -= spent or 0
-            failed = PairRead(
-                metrics=ids,
-                scanned_bytes=spent,
-                estimate=estimated,
-                outcome="pair.failed",
-                reason=str(error)[:300],
+            failed = asked.model_copy(
+                update={
+                    "scanned_bytes": error.scanned_bytes or None,
+                    "outcome": "pair.failed",
+                    "reason": str(error)[:300],
+                }
             )
             done[ids] = (unmeasured, failed)
             keep(unmeasured, failed)
             continue
-        left -= result.scanned_bytes
-        measured = PairRead(
-            metrics=ids, scanned_bytes=result.scanned_bytes, estimate=estimated, outcome="measured"
-        )
+        measured = asked.model_copy(update={"scanned_bytes": result.scanned_bytes})
         done[ids] = (measured_pair(pair, read(result.rows)), measured)
         keep(*done[ids])
     return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads

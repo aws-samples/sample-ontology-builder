@@ -180,34 +180,51 @@ def _correlated(select: exp.Select, alias: str, key: str) -> bool:
     return any(_correlation(c, alias, key) for c in conditions)
 
 
+@dataclass(frozen=True)
+class _Kept:
+    """The partitions a select keeps of a table: how many (None: not known), from which
+    day to which, whether its key's conditions were read, and whether by the days."""
+
+    partitions: int | None
+    start: date | None
+    end: date | None
+    readable: bool
+    by_days: bool
+
+
+def _kept(
+    select: exp.Select, t: exp.Table, table: TableKnowledge, asked: tuple[date, date] | None
+) -> _Kept:
+    key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    if key is None:
+        return _Kept(1, None, None, True, False)
+    start, end, readable = _key_bounds(select, t.alias_or_name, key)
+    if not readable:
+        start = end = None  # every partition: a bound not read keeps none
+    elif start is None and end is None and asked and _correlated(select, t.alias_or_name, key):
+        # Read on each counted row's day: the days the question's own reads keep.
+        start, end = asked
+    by_days = start is not None and end is not None
+    start, end = start or earliest_day(table), end or newest_day(table)
+    partitions = (end - start).days + 1 if start and end and end >= start else None
+    return _Kept(partitions, start, end, readable, by_days)
+
+
 def _read(
     select: exp.Select, t: exp.Table, table: TableKnowledge, asked: tuple[date, date] | None
 ) -> TableRead:
-    alias = t.alias_or_name
-    key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
-    partitions: int | None = 1
-    start = end = None
-    readable = True
-    by_days = False
-    if key is not None:
-        start, end, readable = _key_bounds(select, alias, key)
-        if not readable:
-            start = end = None  # every partition: a bound not read keeps none
-        elif start is None and end is None and asked and _correlated(select, alias, key):
-            # Read on each counted row's day: the days the question's own reads keep.
-            start, end = asked
-        by_days = start is not None and end is not None
-        start, end = start or earliest_day(table), end or newest_day(table)
-        partitions = (end - start).days + 1 if start and end and end >= start else None
-    if table.column_bytes and readable:
-        read = _columns_read(select, alias, table)
+    k = _kept(select, t, table, asked)
+    if table.column_bytes and k.readable:
+        read = _columns_read(select, t.alias_or_name, table)
         per = sum(table.column_bytes.get(c, 0) for c in read)
-        size = per * partitions if partitions is not None else None
-        return TableRead(table.id, partitions, size, True, start, end, table.scan_floor, by_days)
-    if table.partition_bytes is None or partitions is None:
-        return TableRead(table.id, partitions, None, False, start, end, by_days=by_days)
-    size = table.partition_bytes * partitions
-    return TableRead(table.id, partitions, size, False, start, end, by_days=by_days)
+        size = per * k.partitions if k.partitions is not None else None
+        return TableRead(
+            table.id, k.partitions, size, True, k.start, k.end, table.scan_floor, k.by_days
+        )
+    if table.partition_bytes is None or k.partitions is None:
+        return TableRead(table.id, k.partitions, None, False, k.start, k.end, by_days=k.by_days)
+    size = table.partition_bytes * k.partitions
+    return TableRead(table.id, k.partitions, size, False, k.start, k.end, by_days=k.by_days)
 
 
 class ReadEstimate(BaseModel):
@@ -284,3 +301,50 @@ def fits(found: Estimate, budget: int) -> int | None:
         return None
     n = int((budget - fixed) // per_day)
     return n if 1 <= n < days else None
+
+
+def upper_bound(snapshot: KnowledgeSnapshot, sql: str) -> int | None:
+    """What a query reads at most, before it runs: each table it reads, the partitions its
+    select keeps of it (as estimate counts them; a key bounded only by another row's,
+    every partition) whole (partition_bytes), as many times as the query reads it (a CTE
+    named twice is read twice: Athena inlines it). Never its columns' bytes: the engine
+    reads a columnar file by more than its columns (Trino reads an ORC stripe under 8 MiB
+    whole and merges reads less than 1 MiB apart), and a read scanned 10.2 times its
+    columns' bound on a warehouse (2026-10-05). None: a table it reads has no size or no
+    count of partitions known, or is not in the knowledge, or the SQL does not parse.
+
+    A measuring read of an analysis starts only when this fits what its budget has left
+    (knowledge/read_budget.py): Athena's stop is polled, and a wide scan's count jumps, so
+    a stopped query had read 6 to 30 times its cap by then (2026-10-06)."""
+    by_name = {(t.database.lower(), t.name.lower()): t for t in snapshot.tables}
+    try:
+        tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    except sqlglot.errors.ParseError:
+        return None
+    named = {c.alias_or_name for c in tree.find_all(exp.CTE)}
+    total = 0
+    for t in tree.find_all(exp.Table):
+        if not t.db and t.name in named:
+            continue  # a CTE's name: its own tables are counted where it is written
+        table = by_name.get((t.db.lower(), t.name.lower()))
+        select = t.find_ancestor(exp.Select)
+        if table is None or select is None or table.partition_bytes is None:
+            return None
+        partitions = _kept(select, t, table, None).partitions
+        if partitions is None:
+            return None
+        total += partitions * table.partition_bytes * _times_read(t, tree, named)
+    return total
+
+
+def _times_read(node: exp.Expression, tree: exp.Expression, named: set[str]) -> int:
+    """How many times the query reads what `node` is in: once outside a CTE, else as
+    often as the CTE is named, each time as often as where it is named is read."""
+    cte = node.find_ancestor(exp.CTE)
+    if cte is None:
+        return 1
+    return sum(
+        _times_read(ref, tree, named)
+        for ref in tree.find_all(exp.Table)
+        if not ref.db and ref.name == cte.alias_or_name
+    )

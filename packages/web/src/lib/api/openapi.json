@@ -3674,6 +3674,11 @@
       "title": "Scanned Bytes",
       "default": 0
      },
+     "billed_bytes": {
+      "type": "integer",
+      "title": "Billed Bytes",
+      "default": 0
+     },
      "estimate": {
       "anyOf": [
        {
@@ -9519,17 +9524,6 @@
       ],
       "title": "Bound Bytes"
      },
-     "probe_bytes": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Probe Bytes"
-     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -9556,6 +9550,7 @@
       "enum": [
        "measured",
        "semantics.over_budget",
+       "semantics.unbounded",
        "semantics.failed"
       ],
       "title": "Outcome"
@@ -9954,6 +9949,17 @@
       "minItems": 2,
       "title": "Metrics"
      },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -9981,6 +9987,7 @@
        "measured",
        "pair.unmeasurable",
        "pair.over_budget",
+       "pair.unbounded",
        "pair.failed"
       ],
       "title": "Outcome"
@@ -11461,6 +11468,17 @@
       "type": "string",
       "title": "Table"
      },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -11487,6 +11505,7 @@
       "enum": [
        "measured",
        "row_identity.over_budget",
+       "row_identity.unbounded",
        "row_identity.failed"
       ],
       "title": "Outcome"
@@ -11715,6 +11734,17 @@
       "type": "string",
       "title": "Coded"
      },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -11741,6 +11771,7 @@
       "enum": [
        "measured",
        "scope.over_budget",
+       "scope.unbounded",
        "scope.failed"
       ],
       "title": "Outcome"

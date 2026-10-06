@@ -294,8 +294,7 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
 
     def moved(snapshot, query_within, budget):
         read = MovementRead(
-            table="dw.t", columns=1, bound_bytes=8, scanned_bytes=30, probe_bytes=10,
-            outcome="measured",
+            table="dw.t", columns=1, bound_bytes=80, scanned_bytes=40, outcome="measured"
         )  # fmt: skip
         return snapshot, [read]
 
@@ -324,6 +323,7 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
         {
             "members": ["dw.a"],
             "coded": "dw.c",
+            "bound_bytes": None,
             "scanned_bytes": 5,
             "estimate": None,
             "outcome": "measured",
@@ -368,13 +368,13 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
     scanned = sum(s["scanned_bytes"] or 0 for s in [*latest["semantics"], *latest["scopes"]])
-    probed = sum(s.get("probe_bytes") or 0 for s in latest["semantics"])
-    left = latest["semantics_budget_bytes"] - scanned - probed - 30
+    left = latest["semantics_budget_bytes"] - scanned - 30
     assert caps == [left]
     assert source_queries.limits[source_queries.sql.index("SELECT 3")] == left
     assert latest["definition_pairs"] == [
         {
             "metrics": ["dw.a.n", "dw.b.n"],
+            "bound_bytes": None,
             "scanned_bytes": 7,
             "estimate": None,
             "outcome": "measured",
@@ -469,9 +469,7 @@ def test_the_row_identities_are_read_at_publish_on_the_knowledge_as_merged(
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
     share = latest["semantics_budget_bytes"]
-    moved = sum(
-        (m["scanned_bytes"] or 0) + (m.get("probe_bytes") or 0) for m in latest["semantics"]
-    )
+    moved = sum(m["scanned_bytes"] or 0 for m in latest["semantics"])
     held = int((share - share // 2) * analysis.PUBLISH_SHARE)
     assert order == ["scopes", "identities"]
     assert caps["scopes"] == share - moved - held

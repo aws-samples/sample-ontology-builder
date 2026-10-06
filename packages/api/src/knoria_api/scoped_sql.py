@@ -6,6 +6,7 @@ a member may not see applied unseen.
 import logging
 import os
 import re
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -55,6 +56,19 @@ OUT_OF_SCOPE = "source.out_of_scope"
 _NOT_THERE = re.compile(r"Table '?(?:[\w-]+\.)?([\w-]+\.[\w-]+)'? does not exist", re.I)
 
 
+class Billed:
+    """What a question's queries were billed, answered or not (a query stopped at its cap,
+    one that failed, a check, a later path's): added from every thread they run on."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.bytes = 0
+
+    def add(self, scanned: int) -> None:
+        with self._lock:
+            self.bytes += scanned
+
+
 def _with_rules(
     snapshot: KnowledgeSnapshot,
     source_id: str,
@@ -88,13 +102,13 @@ class ScopedSql:
     snapshot: Callable[..., KnowledgeSnapshot]
 
     def later_runner(
-        self, project_id: str, scope: DataScope
+        self, project_id: str, scope: DataScope, billed: Billed | None = None
     ) -> Callable[[KnowledgeSnapshot], Callable[..., QueryResult]]:
         """The runner of SQL the paths after the QuerySpec write (Ontop, the model): over
         the knowledge given, capped to one row beyond those shown (later_sql)."""
 
         def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
-            run = self.sql_runner(project_id, snapshot, scope)
+            run = self.sql_runner(project_id, snapshot, scope, billed)
 
             def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
                 return run(table, later_sql(sql), *rest, **options)
@@ -104,15 +118,31 @@ class ScopedSql:
         return run_sql
 
     def sql_runner(
-        self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING
+        self,
+        project_id: str,
+        snapshot: KnowledgeSnapshot,
+        scope: DataScope = EVERYTHING,
+        billed: Billed | None = None,
     ) -> Callable[..., QueryResult]:
         """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
         reads that source's tables and what `scope` lets the person see; stopped past
         `max_scanned_bytes` when given, within the question's own limit. A plan
         (`EXPLAIN <query>`) only with `plan`: a verification's, never SQL a model or a
-        steward wrote."""
+        steward wrote. What each query was billed, answered or not, is added to
+        `billed`."""
 
-        def run(
+        def run(*asked: Any, **options: Any) -> QueryResult:
+            try:
+                result = read(*asked, **options)
+            except QueryFailed as error:
+                if billed is not None:
+                    billed.add(error.scanned_bytes)
+                raise
+            if billed is not None:
+                billed.add(result.scanned_bytes)
+            return result
+
+        def read(
             table: str,
             sql: str,
             checked: str | None = None,

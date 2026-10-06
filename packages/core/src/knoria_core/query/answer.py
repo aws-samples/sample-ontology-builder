@@ -131,7 +131,11 @@ class Answer(BaseModel):
     parts: list[str] = []
     elapsed_ms: dict[str, int] = {}
     tokens: dict[str, int] = {}
+    # What the answering query scanned (a scan floor's sample beside `estimate`).
     scanned_bytes: int = 0
+    # What every query the question ran was billed, answered or not: the answer's, a
+    # query stopped at its cap or failed, a check, a later path's (QuestionRunner.ask).
+    billed_bytes: int = 0
     # What the QuerySpec path's estimate said its SQL scans, beside what it scanned: a
     # sample of the table's scan floor (knowledge/scan_floor.py). None: not answered by it.
     estimate: ReadEstimate | None = None
