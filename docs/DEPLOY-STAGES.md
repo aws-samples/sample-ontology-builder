@@ -15,7 +15,7 @@
 
 ## 같은 계정·리전에 두 번째 단계를 두면 부딪히는 것
 
-1. **이름이 고정된 리소스 3개:** Cognito 도메인 `knoria-login-${account}`, Athena 작업 그룹 `knoria`(settings의 기본값도), AgentCore `runtimeName: knoria_steward`.
+1. **이름이 고정된 리소스 4개:** Cognito 도메인 `knoria-login-${account}`, Athena 작업 그룹 `knoria`(settings의 기본값도), AgentCore `runtimeName: knoria_steward`와 `knoria_answerer`.
 2. **`text2sql-api-role`을 이름으로 가져온다**(`Role.fromRoleName`, mutable). 두 단계의 정책이 한 역할에 쌓인다.
    - 고객은 이 역할을 **이름으로** 신뢰한다: 세션 이름 `text2sql-*`, External ID `knoria-<project>`. 둘 다 단계가 없다.
 3. **Glue `knoria_*`:** IAM 허락이 다른 단계의 데이터베이스까지 덮는다. `leftovers`도 계정의 모든 `knoria_*`를 나열해, 한 단계가 다른 단계의 잔여물을 본다.

@@ -15,7 +15,7 @@ from knoria_api.question_store import OntopRun, Question, update
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "LambdaQuestionStarter": ("api",),
+    "LambdaQuestionStarter": ("answerer", "api"),
 }
 
 

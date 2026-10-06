@@ -27,6 +27,19 @@ test('complete cognito config', async () => {
   expect(await loadConfig()).toEqual(cognito);
 });
 
+test('the answerer is named, and streamed from only when answerStream is true', async () => {
+  const arn = 'arn:aws:bedrock-agentcore:ap-northeast-2:123456789012:runtime/knoria_answerer-x';
+  serve({ ...cognito, answererRuntimeArn: arn, answerStream: true });
+  expect(await loadConfig()).toEqual({ ...cognito, answererRuntimeArn: arn, answerStream: true });
+  // Anything but true is off: a deployment that names the answerer still polls the API.
+  serve({ ...cognito, answererRuntimeArn: arn, answerStream: 'true' });
+  expect(await loadConfig()).toEqual({ ...cognito, answererRuntimeArn: arn });
+  serve({ auth: 'dev', answererRuntimeArn: arn, answerStream: true });
+  expect(await loadConfig()).toEqual({ auth: 'dev', answererRuntimeArn: arn, answerStream: true });
+  serve({ auth: 'dev', answererRuntimeArn: '', answerStream: true });
+  expect(await loadConfig()).toEqual({ auth: 'dev', answerStream: true });
+});
+
 test.each([
   ['no auth mode', { ...cognito, auth: undefined }],
   ['missing client', { ...cognito, clientId: '' }],

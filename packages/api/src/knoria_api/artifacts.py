@@ -7,7 +7,7 @@ import boto3
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "S3ArtifactStore": ("api", "steward", "worker"),
+    "S3ArtifactStore": ("answerer", "api", "steward", "worker"),
 }
 
 

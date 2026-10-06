@@ -60,8 +60,8 @@ export class EdgeStack extends Stack {
           visibilityConfig: visibility('RequestsPerIp'),
         },
         managed(2, 'AWSManagedRulesKnownBadInputsRuleSet'),
-        // Counted, not blocked: bodies over 8 KB are ordinary here. Only /api/* and
-        // /steward/* take a body (the site takes GET and HEAD), and a CSV source's table
+        // Counted, not blocked: bodies over 8 KB are ordinary here. Only /api/*, /answerer/*
+        // and /steward/* take a body (the site takes GET and HEAD), and a CSV source's table
         // specs (up to 20 tables, their columns) or a knowledge change set (up to 100
         // changes) run past 8 KB. Files never pass through: they go to S3 by presigned URL.
         // CSP reports are left out of it: a report names what a page was refused, which may

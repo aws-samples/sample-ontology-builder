@@ -106,5 +106,64 @@
       "xray:PutTelemetryRecords",
       "xray:PutTraceSegments"
     ]
+  },
+  "answerer": {
+    "_": "Data questions answered on AgentCore and streamed. It records and reads questions as the API's code does and writes their answers (a large one's body in S3, under projects/*/questions/), and the newest data it measured (projects/*/knowledge/newest.json); dynamodb:DeleteItem and dynamodb:ConditionCheckItem are the question store's transaction's (TransactWriteItems). Every query of a customer's data runs in the worker (lambda:InvokeFunction, as the Ontop translator and the graph reader are invoked): the role assumes no role, and the calls not_made are its local fallback's, with no worker named.",
+    "role": "AnswererExecutionRole",
+    "entry": "knoria_answerer/main.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:ConditionCheckItem",
+      "s3:GetObject",
+      "s3:ListBucket",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "bedrock:InvokeModel",
+      "lambda:InvokeFunction"
+    ],
+    "not_made": {
+      "knoria_api.source_access:_as_csv_reader": [
+        "sts AssumeRole"
+      ],
+      "knoria_api.source_access:_as_copy_reader": [
+        "sts AssumeRole"
+      ],
+      "knoria_core.sources.athena_glue:assume": [
+        "sts AssumeRole"
+      ],
+      "knoria_core.analysis.athena:run_query": [
+        "athena GetQueryExecution",
+        "athena GetQueryResults",
+        "athena StartQueryExecution",
+        "athena StopQueryExecution"
+      ],
+      "knoria_core.analysis.athena:_billed_once_stopped": [
+        "athena GetQueryExecution"
+      ]
+    },
+    "own": [
+      "bedrock-agentcore:GetWorkloadAccessToken",
+      "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+      "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+      "cloudwatch:PutMetricData",
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:GetAuthorizationToken",
+      "ecr:GetDownloadUrlForLayer",
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:DescribeLogGroups",
+      "logs:DescribeLogStreams",
+      "logs:PutLogEvents",
+      "xray:GetSamplingRules",
+      "xray:GetSamplingTargets",
+      "xray:PutTelemetryRecords",
+      "xray:PutTraceSegments"
+    ]
   }
 }

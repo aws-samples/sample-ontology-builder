@@ -24,8 +24,8 @@ from knoria_core.query.path import parallel_types
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "DynamoConversationRepository": ("api",),
-    "DynamoQuestionRepository": ("api", "steward", "worker"),
+    "DynamoConversationRepository": ("answerer", "api"),
+    "DynamoQuestionRepository": ("answerer", "api", "steward", "worker"),
     "hold_in_conversations": ("operator",),  # knoria_ops hold-conversations
 }
 

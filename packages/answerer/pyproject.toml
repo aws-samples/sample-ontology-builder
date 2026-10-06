@@ -1,0 +1,18 @@
+[project]
+name = "knoria-answerer"
+version = "0.1.0"
+description = "Knoria data questions answered on Bedrock AgentCore Runtime, streamed as they are answered"
+requires-python = ">=3.14"
+dependencies = [
+    "bedrock-agentcore>=1.1.5,<1.2.0",
+    "knoria-api",
+    "knoria-core",
+]
+
+[tool.uv.sources]
+knoria-api = { workspace = true }
+knoria-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

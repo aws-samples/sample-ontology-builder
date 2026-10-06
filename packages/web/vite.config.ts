@@ -19,6 +19,13 @@ export default defineConfig({
         target: process.env.KNORIA_STEWARD_URL ?? 'http://localhost:8080',
         rewrite: (path) => path.replace(/^\/steward/, ''),
       },
+      // The answerer (`mise run answerer-live`), as AgentCore Runtime serves it. The web
+      // streams from it once config.json names a runtime and turns answerStream on; any
+      // name does here, the local runtime serving /invocations alone.
+      '/answerer': {
+        target: process.env.KNORIA_ANSWERER_URL ?? 'http://localhost:8081',
+        rewrite: (path) => path.replace(/^\/answerer(\/runtimes\/[^/]+)?/, ''),
+      },
     },
   },
   test: {
