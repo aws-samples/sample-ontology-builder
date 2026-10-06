@@ -47,7 +47,11 @@ counted.
 
 A module with no baseline (a new one) holds the target, 90%. mutmut keeps what it ran in
 packages/core/mutants/ and runs again only the mutants of the functions that changed: a
-run stopped and started again goes on where it stopped.
+run stopped and started again goes on where it stopped. It keeps a verdict whatever its
+tests became, so a full run also judges again each function whose tests changed since
+(mutants/gate-test-digests.json: each function's digest of the tests mutmut's stats say
+reach it): a weakened or deleted test no longer leaves its mutants killed. A module
+named, or changed, is run again whole by mutmut itself.
 
 Before a shape is switched (d5, 2026-10-03): every module on the switched path, run on
 the commit that switches it (an earlier --full, then the incremental run on that commit);
@@ -59,6 +63,8 @@ widening only_mutate with a baseline of its own.
 """
 
 import argparse
+import ast
+import hashlib
 import json
 import os
 import re
@@ -67,6 +73,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "packages" / "core"
@@ -408,6 +415,145 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
     return found
 
 
+# ======================================================================================
+# What a verdict was judged by
+# ======================================================================================
+
+# mutmut keeps a mutant's verdict while its function's code is unchanged, whatever its
+# tests became: a test weakened or deleted leaves a killed mutant killed (the gate reads
+# high), a test added kills no survivor kept (2026-10-06: nodes' own_time_key). Each
+# function's verdicts are kept here with a digest of the test files that reach it, and
+# judged again when they change.
+DIGESTS = CORE / "mutants" / "gate-test-digests.json"
+_IMPORTED = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.M)
+
+
+def function_of_key(key: str) -> str:
+    """knoria_core.query.plan.nodes.x_f__mutmut_3 -> knoria_core.query.plan.nodes.x_f, as
+    mutmut's stats name it."""
+    return key.partition("__mutmut_")[0].replace("__init__.", "")
+
+
+def tests_of(stats: dict[str, Any]) -> dict[str, set[str]]:
+    """Each function's tests (mutmut's stats), as node ids (tests/x.py::test_y[case])."""
+    return {
+        function: set(tests)
+        for function, tests in stats.get("tests_by_mangled_function_name", {}).items()
+    }
+
+
+@dataclass(frozen=True)
+class TestFile:
+    """A test file as its tests are judged: each test's own source, and what they share
+    (the file's other code, the conftest.py files above it, the test package's modules it
+    imports: tests/x.py, tests/x/y.py)."""
+
+    shared: str
+    own: dict[str, str]
+
+    @classmethod
+    def read(cls, core: Path, path: str) -> TestFile:
+        tests = core / "tests"
+        found = core / path
+        if not found.exists():
+            return cls(shared="<gone>", own={})
+        text = found.read_text(encoding="utf-8")
+        own: dict[str, str] = {}
+        lines = text.splitlines(keepends=True)
+        taken: set[int] = set()
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
+                "test"
+            ):
+                first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                span = range(first - 1, node.end_lineno or node.lineno)
+                own[node.name] = "".join(lines[i] for i in span)
+                taken.update(span)
+        rest = "".join(line for i, line in enumerate(lines) if i not in taken)
+        h = hashlib.sha256(rest.encode())
+        for parent in [found.parent, *found.parent.parents]:
+            conftest = parent / "conftest.py"
+            if conftest.exists():
+                h.update(conftest.read_bytes())
+            if parent == tests:
+                break
+        for name in sorted(set(_IMPORTED.findall(text))):
+            parts = name.split(".")
+            for candidate in (
+                tests.joinpath(*parts).with_suffix(".py"),
+                tests.joinpath(*parts, "__init__.py"),
+            ):
+                if candidate.exists() and candidate != found:
+                    h.update(candidate.read_bytes())
+        return cls(shared=h.hexdigest(), own=own)
+
+    def digest(self, test: str) -> str:
+        """A test's digest: its own source and what it shares; a test no longer there is
+        gone (a case of a parametrized test is its function's)."""
+        name = test.partition("[")[0].rpartition("::")[2]
+        own = self.own.get(name, "<gone>")
+        return hashlib.sha256(f"{self.shared}\0{own}".encode()).hexdigest()
+
+
+def digests(core: Path, stats: dict[str, Any]) -> dict[str, str]:
+    """Each function's digest of the tests that reach it, as they are now."""
+    files: dict[str, TestFile] = {}
+    out = {}
+    for function, tests in tests_of(stats).items():
+        parts = []
+        for test in sorted(tests):
+            path = test.partition("::")[0]
+            if path not in files:
+                files[path] = TestFile.read(core, path)
+            parts.append(files[path].digest(test))
+        out[function] = hashlib.sha256("\n".join(parts).encode()).hexdigest()
+    return out
+
+
+def tests_changed(stored: dict[str, str], now: dict[str, str]) -> set[str]:
+    """The functions whose tests changed since their verdicts. One with no digest kept
+    (new, or kept before this) is as mutmut keeps it."""
+    return {f for f, digest in now.items() if f in stored and stored[f] != digest}
+
+
+def reset(core: Path, functions: set[str]) -> int:
+    """Each of those functions' mutants without a verdict, so mutmut tests it again; how
+    many."""
+    count = 0
+    for meta in sorted((core / "mutants" / "src").rglob("*.py.meta")):
+        data = json.loads(meta.read_text())
+        codes = data["exit_code_by_key"]
+        again = [
+            k for k, code in codes.items() if code is not None and function_of_key(k) in functions
+        ]
+        for key in again:
+            codes[key] = None
+        if again:
+            meta.write_text(json.dumps(data, indent=4))
+            count += len(again)
+    return count
+
+
+def _stats(core: Path) -> dict[str, Any]:
+    found = core / "mutants" / "mutmut-stats.json"
+    return json.loads(found.read_text()) if found.exists() else {}
+
+
+def _kept_digests() -> dict[str, str]:
+    return json.loads(DIGESTS.read_text()) if DIGESTS.exists() else {}
+
+
+def _keep_digests(modules: set[str] | None) -> None:
+    """The digests of the functions just judged (a run of `modules`, None: all), the
+    others' kept as they were: a function not run is not judged by its tests now."""
+    now = digests(CORE, _stats(CORE))
+    kept = _kept_digests()
+    for function, digest in now.items():
+        if modules is None or module_of(f"{function}__mutmut_0") in modules:
+            kept[function] = digest
+    DIGESTS.write_text(json.dumps(kept, indent=1, sort_keys=True) + "\n")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--full", action="store_true", help="every module, not the changed")
@@ -442,9 +588,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("mutation: no plan module differs from main; --full runs every one")
             return 0
         print(f"mutation: the plan modules changed from main: {', '.join(sorted(modules))}")
-    if not args.report and _run(None if modules is None else sorted(modules)) != 0:
-        print("mutation: mutmut run failed (a test failing unmutated fails it too)")
-        return 2
+    if not args.report:
+        if modules is None:
+            # A full run keeps every verdict mutmut has: those whose tests changed are
+            # judged again (modules named are run again whole by mutmut itself).
+            again = tests_changed(_kept_digests(), digests(CORE, _stats(CORE)))
+            if again:
+                n = reset(CORE, again)
+                print(f"mutation: {len(again)} functions' tests changed: {n} mutants run again")
+        if _run(None if modules is None else sorted(modules)) != 0:
+            print("mutation: mutmut run failed (a test failing unmutated fails it too)")
+            return 2
+        _keep_digests(modules)
     mutants = _mutants(modules)
     if not mutants:
         print("mutation: no results; run it without --report first")
