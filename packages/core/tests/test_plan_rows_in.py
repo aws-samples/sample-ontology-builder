@@ -6,12 +6,15 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.nodes import Filter, SemiJoin, walk
+import pytest
+
+from knoria_core.query.plan import PlanRefusal, compile_plan
+from knoria_core.query.plan.nodes import Filter, JoinPeriods, SemiJoin, walk
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
     Dimension,
+    During,
     Measure,
     Period,
     QuerySpec,
@@ -272,3 +275,100 @@ def test_a_table_whose_label_is_its_description_is_named_by_its_name():
     notes = [n.text for n in compile_plan(described, spec, today_is=T).notes]
     assert any("logs" in n for n in notes), notes
     assert not any(said[:10] in n for n in notes), notes
+
+
+# ======================================================================================
+# The rows inside another table's periods (정의 표 during): a purchase inside its player's
+# event, from the event's first day to its last, both in. Counted once when the answer
+# reads nothing of the events; once for each event it is in, by the event's columns,
+# when it does.
+# ======================================================================================
+
+D_PLAYERS = table(
+    "g.players",
+    [column("player_id", "string", "identifier")],
+    role="dimension",
+    key_columns=["player_id"],
+    key_verified=True,
+)
+D_PAY = table(
+    "g.pay",
+    [
+        column("paid_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("amt", "double", "measure"),
+    ],
+)
+D_EVENTS = table(
+    "g.events",
+    [
+        column("player_id", "string", "identifier"),
+        column("kind", "string", "code"),
+        column("starts", "date", "time"),
+        column("ends", "date", "time"),
+    ],
+)
+D_KNOWN = snapshot(
+    [D_PLAYERS, D_PAY, D_EVENTS],
+    joins=[
+        join("g.pay", "g.players", ("player_id", "player_id")),
+        join("g.events", "g.players", ("player_id", "player_id")),
+    ],
+)
+D_ROWS = {
+    "g.players": [("p1",), ("p2",)],
+    "g.pay": [
+        (date(2026, 7, 1), "p1", 10.0),  # in p1's sale and its pass
+        (date(2026, 7, 5), "p1", 20.0),  # in p1's sale only
+        (date(2026, 7, 9), "p1", 40.0),  # in none (the sale ended 7/5)
+        (date(2026, 7, 1), "p2", 80.0),  # in p2's event of no end: none
+    ],
+    "g.events": [
+        ("p1", "sale", date(2026, 7, 1), date(2026, 7, 5)),
+        ("p1", "pass", date(2026, 6, 20), date(2026, 7, 1)),
+        ("p2", "sale", date(2026, 7, 1), None),
+    ],
+}
+DURING = During(
+    column=ColumnRef(table="g.pay", column="paid_on"), table="g.events", start="starts", end="ends"
+)
+TOTAL = Measure(table="g.pay", aggregation="sum", column="amt", label="합")
+
+
+def _during_answer(spec: QuerySpec):
+    c = compile_plan(D_KNOWN, spec, today_is=date(2026, 9, 27))
+    return [tuple(_plain(v) for v in r) for r in _ran(loaded(D_KNOWN, D_ROWS), c.sql)], c
+
+
+def test_a_row_inside_any_period_of_its_subject_is_counted_once():
+    rows, c = _during_answer(QuerySpec(answerable=True, measures=[TOTAL], during=DURING))
+    assert rows == [(30.0,)]  # 10 + 20: once each, whatever periods hold them
+    assert not [n for n in walk(c.plan) if isinstance(n, JoinPeriods)]
+    assert [n.code for n in c.notes] == ["during.once"]
+
+
+def test_broken_down_by_a_period_s_column_a_row_counts_once_for_each_period_it_is_in():
+    by_kind = Dimension(table="g.events", column="kind", label="이벤트")
+    rows, c = _during_answer(
+        QuerySpec(answerable=True, measures=[TOTAL], dimensions=[by_kind], during=DURING)
+    )
+    assert sorted(rows) == [("pass", 10.0), ("sale", 30.0)]
+    assert [n.code for n in c.notes] == ["during.each"]
+
+
+def test_a_condition_on_the_periods_table_chooses_the_periods():
+    sales = Condition(table="g.events", column="kind", op="=", value="pass")
+    rows, _ = _during_answer(
+        QuerySpec(answerable=True, measures=[TOTAL], filters=[sales], during=DURING)
+    )
+    assert rows == [(10.0,)]
+    chosen = DURING.model_copy(update={"filters": [sales]})
+    rows, _ = _during_answer(QuerySpec(answerable=True, measures=[TOTAL], during=chosen))
+    assert rows == [(10.0,)]
+
+
+def test_a_figure_of_the_periods_themselves_is_not_planned():
+    events = Measure(table="g.events", aggregation="count", label="이벤트 수")
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(D_KNOWN, QuerySpec(answerable=True, measures=[events], during=DURING))
+    assert refused.value.code == "plan.unplanned"

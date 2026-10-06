@@ -35,7 +35,10 @@ from knoria_core.query.plan.bound import (
     BoundCompare,
     BoundDerived,
     BoundDimension,
+    BoundDuring,
     BoundGap,
+    BoundInside,
+    BoundJoin,
     BoundLater,
     BoundMeasure,
     BoundPeriod,
@@ -46,6 +49,7 @@ from knoria_core.query.plan.bound import (
     BoundSpec,
     BoundTopPerGroup,
     BoundWindow,
+    JoinEvidence,
     Shift,
     SpecPath,
     TimedMeasure,
@@ -626,13 +630,19 @@ def _one(
     derived = _derived(spec)
     counted = [_table(snapshot, t) for t in counted_ids]
     base = counted_ids[0]
-    dimensions = tuple(
-        _dimension(snapshot, spec, base, i, d, reading) for i, d in enumerate(spec.dimensions)
-    )
     paths = filter_paths if filter_paths is not None else range(len(spec.filters))
+    during = _during(snapshot, spec, base, list(paths), reading)
+    dimensions = tuple(
+        _period_dimension(snapshot, during, i, d)
+        if during is not None and d.table == during.rows.other.id
+        else _dimension(snapshot, spec, base, i, d, reading)
+        for i, d in enumerate(spec.dimensions)
+    )
+    # A condition on the periods' table chooses the periods (정의 표 during), not the rows.
     filters = tuple(
         (f"filters[{i}]", _condition(snapshot, base, c))
         for i, c in zip(paths, spec.filters, strict=True)
+        if during is None or c.table != during.rows.other.id
     )
     period = _period(snapshot, spec, counted, today, question)
     presences = tuple(
@@ -683,7 +693,82 @@ def _one(
         compare=_compare(spec, measures),
         rows_in=presences,
         windows=windows,
+        during=during,
     )
+
+
+def _during(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    counted: str,
+    paths: list[int],
+    reading: Reading | None,
+) -> BoundDuring | None:
+    """정의 표 during: the periods the counted rows are inside, tied to them as a rows_in's
+    other rows are (its subject, `per` if named), read by their own rules, during.filters
+    and the question's conditions on that table, every row; each period's start and end
+    read as days. `each` when the answer breaks down by a column of the periods."""
+    asked = spec.during
+    if asked is None:
+        return None
+    periods = _table(snapshot, asked.table)
+    if any(m.table == periods.id for m in spec.measures):
+        raise Unsupported("plan.unplanned", field="during")  # a figure of the periods
+    own = [c for c in spec.filters if c.table == periods.id]
+    # The subject the periods are of: the one asked (`per`), else the periods' table
+    # itself where the counted rows hold its key (orders inside their user's periods: the
+    # user), else the subject their rows_in would tie through (phase 1's `tie`, its direct
+    # tie first).
+    subject = asked.per
+    if subject is None and _reaches(snapshot, counted, periods.id):
+        subject = periods.id
+    rows = rows_in(
+        snapshot,
+        spec,
+        counted,
+        RowsIn(
+            table=periods.id,
+            subject=subject,
+            filters=[*asked.filters, *own],
+            within="ever",
+        ),
+        "during",
+        reading,
+    )
+    inside = BoundInside(
+        own=_reached(snapshot, counted, asked.column.table, asked.column.column),
+        start=bound_column(periods, asked.start),
+        end=bound_column(periods, asked.end),
+    )
+    join = BoundJoin(
+        id="during",
+        child=counted,
+        parent=rows.other,
+        pairs=tuple((m.name, t.name) for m, t in zip(rows.mine, rows.theirs, strict=True)),
+        parent_conditions=(),
+        aligned_on=None,
+        evidence=JoinEvidence("1:N", None, False, False),
+    )
+    read = frozenset(f"filters[{i}]" for i, c in zip(paths, spec.filters, strict=True) if c in own)
+    return BoundDuring(
+        source="during",
+        rows=replace(rows, source="during"),
+        inside=inside,
+        join=join,
+        each=any(d.table == periods.id for d in spec.dimensions),
+        conditions=read,
+    )
+
+
+def _period_dimension(
+    snapshot: KnowledgeSnapshot, during: BoundDuring, i: int, d: Dimension
+) -> BoundDimension:
+    """A breakdown by a column of the period a row is inside (during, each): reached
+    through the period join, as an N:1 parent's column is through its chain."""
+    if d.rows_in is not None or d.bins or d.fill:
+        raise Unsupported("plan.unplanned", field=f"dimensions[{i}]")
+    column = replace(bound_column(during.rows.other.knowledge, d.column), via=(during.join,))
+    return BoundDimension(i, d.label, column, d.time_grain, False, f"dimensions[{i}]")
 
 
 def _rules_read(

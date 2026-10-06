@@ -56,6 +56,7 @@ from knoria_core.query.plan.nodes import (
     InPeriod,
     InWindow,
     JoinN1,
+    JoinPeriods,
     Keep,
     Limit,
     Meet,
@@ -456,6 +457,7 @@ def check_i10(plan: Part, spec: BoundSpec) -> None:
 PLACE: dict[type[Part], int | None] = {
     Scan: 1,
     JoinN1: 1,
+    JoinPeriods: 1,
     Filter: 1,
     SemiJoin: 1,
     Pick: 1,

@@ -100,7 +100,7 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
 
 
 def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
-    if spec.during:
+    if spec.during and (spec.over or spec.funnel or spec.windows):
         raise Unsupported("plan.unplanned", field="during")
     for m in spec.measures:
         if m.derive is not None:

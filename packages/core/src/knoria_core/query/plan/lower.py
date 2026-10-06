@@ -14,7 +14,14 @@ from sqlglot import exp
 
 from knoria_core.knowledge.row_identity import is_text, marker_literal, row_identity_of
 from knoria_core.knowledge.row_identity import who as row_who
-from knoria_core.query.plan.bound import BoundColumn, BoundJoin, BoundPredicate, OwnRule, ParentRule
+from knoria_core.query.plan.bound import (
+    BoundColumn,
+    BoundInside,
+    BoundJoin,
+    BoundPredicate,
+    OwnRule,
+    ParentRule,
+)
 from knoria_core.query.plan.errors import PlanBug, Unsupported
 from knoria_core.query.plan.nodes import (
     AggMeasure,
@@ -36,6 +43,7 @@ from knoria_core.query.plan.nodes import (
     InPeriod,
     InWindow,
     JoinN1,
+    JoinPeriods,
     Keep,
     LastPer,
     Limit,
@@ -427,12 +435,56 @@ def _found(q: _Query, s: SemiJoin) -> exp.Expr:
                 expression=fragment("date_add('day', :n, :d)", n=number(span.end_days), d=anchor),
             )
         )
+    if s.inside is not None:
+        on += _inside(
+            s.inside, q.ref(s.inside.own), inner.ref(s.inside.start), inner.ref(s.inside.end)
+        )
     rows = exp.select("1").from_(source)
     for join in inner.joins:
         rows = rows.join(join)
     kept = all_of([*inner.where, *on])
     assert kept is not None
     return exp.Exists(this=rows.where(kept))
+
+
+def _inside(inside: BoundInside, own: exp.Expr, start: exp.Expr, end: exp.Expr) -> list[exp.Expr]:
+    """정의 표 during: the row's day from the period's first day to its last, both in; a
+    NULL on any side holds no row."""
+    day = as_day(inside.own, own)
+    return [
+        exp.GTE(this=day, expression=as_day(inside.start, start)),
+        exp.LTE(this=day.copy(), expression=as_day(inside.end, end)),
+    ]
+
+
+def _with_periods(q: _Query, n: JoinPeriods) -> None:
+    """정의 표 during (each): every period row of the same subject the row's day is in,
+    beside it (INNER JOIN on the period rows as their table reads them): a row in two
+    periods is two rows, one of none is none. Its columns are reached as `n.join`'s."""
+    inner = _Query(q.names, drop_hidden=q.drop_hidden)
+    source = _rows(inner, n.other)
+    q.reads |= inner.reads
+    rows = exp.select(exp.Column(this=exp.Star(), table=exp.to_identifier(inner.base))).from_(
+        source
+    )
+    for join in inner.joins:
+        rows = rows.join(join)
+    where = all_of(inner.where)
+    if where is not None:
+        rows = rows.where(where)
+    alias = q.names("p")
+    q.aliases[(n.join.id,)] = alias
+    on: list[exp.Expr] = [
+        exp.EQ(this=col(alias, theirs.name), expression=who(q, mine))
+        for mine, theirs in zip(n.mine, n.theirs, strict=True)
+    ]
+    on += _inside(
+        n.inside,
+        q.ref(n.inside.own),
+        col(alias, n.inside.start.name),
+        col(alias, n.inside.end.name),
+    )
+    q.joins.append(exp.Join(this=subquery(rows, alias), on=all_of(on), kind="INNER"))
 
 
 def _presence(q: _Query, s: SemiJoin) -> exp.Expr:
@@ -689,7 +741,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     below: list[Plan] = []
     node = plan
     while not isinstance(node, Scan | InnerRows):
-        if not isinstance(node, JoinN1 | Filter | Gaps):
+        if not isinstance(node, JoinN1 | JoinPeriods | Filter | Gaps):
             raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
@@ -716,6 +768,9 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     for n in reversed(below):
         if isinstance(n, Gaps):
             source = _with_gaps(q, source, n, joined)
+            continue
+        if isinstance(n, JoinPeriods):
+            _with_periods(q, n)
             continue
         if isinstance(n, JoinN1):
             joined.append(n)

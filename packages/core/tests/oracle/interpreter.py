@@ -367,6 +367,9 @@ class Data:
         orphan's parent columns are NULL."""
         if target == table_id:
             return row.get(column)
+        if _DURING in row and target in row[_DURING]:
+            # 정의 표 during (each): the period row the counted row fell in, beside it.
+            return row[_DURING][target].get(column)
         chain = self.path(table_id, target)
         if chain is None:
             raise uncovered("condition.unreachable", f"{table_id} -> {target}")
@@ -1178,6 +1181,62 @@ def _key_of(data: Data, other: str, subject: str) -> Callable[[dict], tuple]:
     return lambda r: tuple(r.get(c) for c in parents)
 
 
+_DURING = "__during__"
+
+
+class During:
+    """정의 표 during: the counted rows inside another table's periods, of the same subject
+    (D8's tie): the row's date from the period's start to its end, both in, each read as a
+    day; the periods by their own rules, during.filters and the question's conditions on
+    that table. A row is kept once when the answer reads nothing of the periods (once),
+    and once for each period it is in, the period beside it, when it does (each)."""
+
+    def __init__(self, ctx: Context, counted: str, during: contract.During):
+        data, spec = ctx.data, ctx.spec
+        self.data, self.counted, self.during = data, counted, during
+        periods = during.table
+        data.column(periods, during.start)
+        data.column(periods, during.end)
+        if any(m.table == periods for m in spec.measures):
+            raise uncovered("during.measure_of_periods")
+        tie = Presence(ctx, counted, RowsIn(table=periods, subject=during.per, within="ever"))
+        self.mine = tie.mine
+        own = [c for c in spec.filters if c.table == periods]
+        for c in during.filters:
+            if c.table != periods:
+                raise Undefined("during.filter_table", c.table)
+        kept = [
+            r
+            for r in data.rows[periods]
+            if kept_by_rules(data, periods, r)
+            and all(condition_holds(data, periods, r, c) for c in [*during.filters, *own])
+        ]
+        self.by_key: dict[tuple, list[dict]] = {}
+        theirs = tie._tie(periods, tie.subject)
+        for r in kept:
+            k = theirs(r)
+            if None not in k:
+                self.by_key.setdefault(k, []).append(r)
+        self.each = any(d.table == periods for d in spec.dimensions)
+
+    def _inside(self, row: dict) -> list[dict]:
+        column = self.during.column
+        d = day(self.data.value(self.counted, row, column.table, column.column))
+        if d is None:
+            return []
+        out = []
+        for p in self.by_key.get(self.mine(row), []):
+            start, end = day(p.get(self.during.start)), day(p.get(self.during.end))
+            if start is not None and end is not None and start <= d <= end:
+                out.append(p)
+        return out
+
+    def rows(self, rows: list[dict]) -> list[dict]:
+        if not self.each:
+            return [r for r in rows if self._inside(r)]
+        return [{**r, _DURING: {self.during.table: p}} for r in rows for p in self._inside(r)]
+
+
 class Presence:
     """rows_in (D8): whether a counted row's subject has rows in another table."""
 
@@ -1188,6 +1247,7 @@ class Presence:
         other = rows_in.table
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
+        self.subject = subject
         ranged = rows_in.start_days is not None or rows_in.end_days is not None
         if counted == other == subject and not rows_in.date and not ranged:
             # D8: every counted row is a row of its own table: with no date to read the
@@ -1443,13 +1503,18 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         report = {id(r) for r in rows}
         rows = data.rows[f.table]
     rows = [r for r in rows if kept_by_rules(data, f.table, r)]
-    for c in spec.filters:
+    during = spec.during
+    periods_table = during.table if during is not None else None
+    question = [c for c in spec.filters if c.table != periods_table]
+    if during is not None:
+        rows = During(ctx, f.table, during).rows(rows)
+    for c in question:
         if not data.reaches(f.table, c.table):
             raise uncovered("condition.unreachable", f"{f.table} -> {c.table}")  # D15
     for c in f.conditions:
         if not data.reaches(f.table, c.table):
             raise Undefined("measure.filter_table", c.table)
-    rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in spec.filters)]
+    rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
         for w in spec.windows:
@@ -2253,8 +2318,6 @@ def _refuse_windows_of_no_rows(spec: QuerySpec) -> None:
 
 def _refuse_unread(spec: QuerySpec) -> None:
     """Fields this M0 interpreter does not read yet: not covered, never guessed."""
-    if spec.during is not None:
-        raise uncovered("during")
     if not spec.answerable:
         raise Undefined("unanswerable")
 
