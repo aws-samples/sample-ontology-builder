@@ -44,6 +44,11 @@ from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import table as table_ref
 
 _UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
+# The verdict on such a value when the newest partition holds no row of it (ABSENT), and
+# how it is read back: a metric carried into a later version has it counted again on that
+# version's newest partition, not kept as judged on an older one (verify_changed).
+ABSENT = "{column} = '{value}'인 행이 최신 파티션에 없음"
+_ABSENT = re.compile(r"^(?P<column>\w+) = '(?P<value>.*)'인 행이 최신 파티션에 없음$")
 # The problem a metric with no verdict and none held for it shows, a release that reads
 # no `unverified` included: a code, "verify.unverified: <the engine's reason>", said in
 # the reader's language by the web (lib/problems.ts).
@@ -89,7 +94,7 @@ def _verify(
     problems: list[str] = []
     unverified: list[str] = []
     for problem in metric.problems:
-        unseen = _UNSEEN.match(problem)
+        unseen = _UNSEEN.match(problem) or _ABSENT.match(problem)
         if not unseen:
             problems.append(problem)
             continue
@@ -109,7 +114,7 @@ def _verify(
                 problems.append(f"값 확인 실패: {error}"[:300])
             continue
         if found == 0:
-            problems.append(f"{unseen['column']} = '{unseen['value']}'인 행이 최신 파티션에 없음")
+            problems.append(ABSENT.format(column=unseen["column"], value=unseen["value"]))
     try:
         query(f"EXPLAIN {metric_sql(snapshot, metric)}")
     except (JoinDayMismatch, DenominatorMissing, RuleOnly) as error:
@@ -295,7 +300,8 @@ def verify_changed(
     A metric's time-column verdict is its interpretation's, on the profile of the run
     that made it: kept, it is given again on this one (2026-10-06: a first analysis whose
     profiles were refused said 71 time columns held none, and the next analysis, which
-    read them, kept 46 of those verdicts)."""
+    read them, kept 46 of those verdicts). So is its verdict that the newest partition
+    holds no row of a filter value (ABSENT): counted again on the newest partition now."""
     found = {m.id: m for m in fresh.metrics}
     analysed = {t.id for t in fresh.tables}
     # Each metric's SQL reads its table's rules: worked out once for each side.

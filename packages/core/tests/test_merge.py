@@ -479,3 +479,36 @@ def test_a_kept_metric_s_time_column_verdict_is_given_again_on_the_new_profile()
     # Without this analysis's profile, the verdict is carried as before.
     carried = verify_changed(merged, fresh, query)
     assert [m.problems for m in carried.metrics] == [[f"{TIME_COLUMN_PROBLEM}base_dt"]]
+
+
+def test_a_kept_metric_s_value_absent_from_the_newest_partition_is_counted_again():
+    """A verdict that the newest partition holds no row of a filter value was judged on
+    that analysis's newest partition: a metric carried into a later version has it counted
+    on the newest partition now, lifted where rows hold it, kept where none do."""
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.verify import ABSENT, verify_changed
+
+    absent = ABSENT.format(column="yn", value="N")
+    stale = revenue(status="invalid", problems=[absent])
+    fresh = snapshot(2)
+    merged = replace_source(snapshot(1, stale), fresh, "s1")
+    assert [m.problems for m in merged.metrics] == [[absent]]  # kept by the merge
+
+    def holding(rows):
+        asked = []
+
+        def query(sql):
+            asked.append(sql)
+            if sql.startswith("EXPLAIN "):
+                return QueryResult(["plan"], [["ok"]], 0)
+            return QueryResult(["n"], [[str(rows)]], 0)
+
+        return query, asked
+
+    now, asked = holding(3)
+    read = verify_changed(merged, fresh, now)
+    assert [(m.status, m.problems) for m in read.metrics] == [("valid", [])]
+    assert any("'N'" in sql and "count(*)" in sql.lower() for sql in asked)
+    still, _ = holding(0)
+    kept = verify_changed(merged, fresh, still)
+    assert [(m.status, m.problems) for m in kept.metrics] == [("invalid", [absent])]
