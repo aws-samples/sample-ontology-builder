@@ -22,7 +22,7 @@ from typing import Any, Literal
 import boto3
 from pydantic import BaseModel
 
-from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
+from knoria_core.analysis.athena import AthenaTarget, QueryFailed, outside_the_data, run_query
 from knoria_core.analysis.size import column_bytes, file_layout, partition_bytes
 from knoria_core.sources.catalog import Column, Table
 
@@ -116,6 +116,11 @@ class TableProfile(BaseModel):
     scanned_bytes: int = 0
     queries: int = 0
     error: str = ""
+    # Why a read of it failed when the cause is outside the data, coded (athena.
+    # outside_the_data: access.denied, engine.busy); "" when none did, or the data's own.
+    # A run with one fails, rather than publish what was not read (2026-10-06: 11 of 17
+    # tables refused a grant, and the version was published active).
+    cause: str = ""
 
 
 def ident(name: str) -> str:
@@ -421,7 +426,13 @@ def profile_table(
         result.partition = pin_of(table, partitions)
     except Exception as error:
         log.exception("profile_table failed")
-        return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
+        return result.model_copy(
+            update={
+                "status": "failed",
+                "error": f"partitions: {error}",
+                "cause": outside_the_data(error),
+            }
+        )
     result.partition_bytes = partition_bytes(session, table, partitions, result.partition)
     result.storage_format = table.storage_format or None
     groups: list[int] = []
@@ -430,14 +441,18 @@ def profile_table(
     )
     result.file_layout = file_layout(table.storage_format, groups)
     where = partition_filter(table, result.partition)
+    # Each read lost, its cause outside the data ("" for the data's own): the count, and
+    # each column left unreadable. A query asked again in halves that answered lost nothing.
+    lost: list[str] = []
     try:
         counted = query(session, target, count_sql(table, where))
         meter.consume(counted.scanned_bytes)
         result.scanned_bytes += counted.scanned_bytes
         result.queries += 1
         result.partition_rows = int(counted.rows[0][0] or 0)
-    except QueryFailed:
+    except QueryFailed as error:
         result.partition_rows = None  # sample without a percentage; LIMIT still bounds it
+        lost.append(outside_the_data(error))
     result.sample_percent = sample_percent(result.partition_rows, sample_rows)
     all_columns = [*table.columns, *table.partition_keys]
     types = {c.name: c.type for c in all_columns}
@@ -469,6 +484,7 @@ def profile_table(
             last_error = str(error)
             if len(names) == 1:
                 unreadable.append(names[0])
+                lost.append(outside_the_data(error))
                 return
             middle = len(names) // 2
             attempt(names[:middle])
@@ -496,4 +512,5 @@ def profile_table(
     if unreadable:
         result.status = "partial" if profiled else "failed"
         result.error = last_error
+    result.cause = next((c for c in lost if c), "")
     return result

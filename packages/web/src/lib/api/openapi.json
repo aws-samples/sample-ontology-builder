@@ -3412,6 +3412,19 @@
       "title": "Failed Tables",
       "default": {}
      },
+     "partial_tables": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Partial Tables",
+      "default": {}
+     },
+     "held_candidate": {
+      "type": "string",
+      "title": "Held Candidate",
+      "default": ""
+     },
      "semantics": {
       "items": {
        "$ref": "#/components/schemas/MovementRead"
@@ -12599,6 +12612,11 @@
      "error": {
       "type": "string",
       "title": "Error",
+      "default": ""
+     },
+     "cause": {
+      "type": "string",
+      "title": "Cause",
       "default": ""
      }
     },
