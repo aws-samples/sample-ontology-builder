@@ -10,7 +10,8 @@ import pytest
 from knoria_core.knowledge.model import JoinKnowledge, MetricKnowledge
 from knoria_core.query.plan.bound import OwnRule, ParentRule, TimedMeasure, TimelessMeasure
 from knoria_core.query.plan.errors import ResolveError, Unsupported
-from knoria_core.query.plan.resolve import resolve, set_fields
+from knoria_core.query.plan.resolve import resolve
+from knoria_core.query.plan.resolve_fields import set_fields
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
