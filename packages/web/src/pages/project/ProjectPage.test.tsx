@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
+import { setAnswerer } from '../../lib/answerStream';
 import { ProjectPage } from './ProjectPage';
 import { sideKnowledge } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
@@ -160,6 +161,142 @@ afterEach(() => {
   holdSources = null;
   failing = false;
   vi.useRealTimers();
+  setAnswerer(undefined, undefined);
+});
+
+const ANSWERER = 'arn:aws:bedrock-agentcore:ap-northeast-2:123456789012:runtime/knoria_answerer-x';
+
+/** The answerer's stream, its events pushed by the test as the answer goes on. */
+function answererStream() {
+  const sent: unknown[] = [];
+  const encoder = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const respond = (init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(opened) {
+          controller = opened;
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  };
+  const push = (event: unknown) =>
+    controller!.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+  return { sent, respond, push, close: () => controller!.close() };
+}
+
+test('with the answerer on, a question streams its steps and its answer, and is not polled', async () => {
+  setAnswerer(ANSWERER, true);
+  const questions: Question[] = [];
+  renderPage([source], 'owner', questions);
+  const stream = answererStream();
+  const shown = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).startsWith('/answerer/') ? stream.respond(init) : shown(url, init),
+  );
+  const calls = () =>
+    vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), init] as const);
+
+  const box = await screen.findByLabelText('질문');
+  await waitUntil(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+  await waitUntil(() =>
+    expect(stream.sent).toEqual([
+      { project_id: 'p1', question: '7월 매출', conversation_id: null },
+    ]),
+  );
+  // Taken and recorded by the answerer, as the API would have.
+  const taken = {
+    id: 'q1',
+    conversation_id: 'c1',
+    question: '7월 매출',
+    asked_at: new Date().toISOString(),
+    status: 'running',
+    answer: null,
+    error: '',
+  };
+  questions.push(taken);
+  act(() => stream.push({ type: 'accepted', question_id: 'q1', question: taken }));
+  expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
+  // A step as it happens, kept as the record keeps it.
+  questions[0] = { ...taken, stage: 'queryspec', step: 'query' } as Question;
+  act(() => stream.push({ type: 'stage', stage: 'queryspec', step: 'query', tried: [] }));
+  expect(await screen.findByText('조회')).toBeInTheDocument();
+  // Its conversation read, the question running in it; then longer than a running
+  // question waits to be read again: it is not, while it streams.
+  await waitUntil(() =>
+    expect(calls().some(([url]) => url.endsWith('/conversations/c1/questions'))).toBe(true),
+  );
+  await new Promise((wait) => setTimeout(wait, 1500));
+  expect(calls().filter(([url]) => url.endsWith('/questions/q1'))).toEqual([]);
+  // The answer as stored.
+  const answered = { ...taken, status: 'not_answerable', error: '모르는 표입니다.' };
+  questions[0] = answered;
+  act(() => {
+    stream.push({ type: 'answer', question_id: 'q1', answer: null, question: answered });
+    stream.push({ type: 'done', question_id: 'q1' });
+    stream.close();
+  });
+  expect(await screen.findByText('모르는 표입니다.')).toBeInTheDocument();
+  // Never asked of the API, never read again while it streamed.
+  expect(calls().filter(([url, init]) => url.endsWith('/questions') && init?.method)).toEqual([]);
+  expect(calls().filter(([url]) => url.endsWith('/questions/q1'))).toEqual([]);
+});
+
+test('with the answerer named but answerStream off, a question is asked of the API', async () => {
+  setAnswerer(ANSWERER, false);
+  renderPage([source]);
+  const box = await screen.findByLabelText('질문');
+  await waitUntil(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+  expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
+  await waitUntil(() =>
+    expect(
+      vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), init?.method]),
+    ).toContainEqual([expect.stringMatching(/\/questions$/), 'POST']),
+  );
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/answerer/'))).toBe(
+    false,
+  );
+});
+
+test('with the answerer on, a reply to a question asked back is streamed too', async () => {
+  setAnswerer(ANSWERER, true);
+  const clarifying = {
+    id: 'q1',
+    conversation_id: 'c1',
+    question: '하늘별 매출',
+    asked_at: new Date().toISOString(),
+    status: 'needs_clarification',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        term: '하늘별',
+        question: "'하늘별'는 어떤 게임인가요?",
+        options: [{ label: '아이언윙', description: '', meaning: 'IRON', refers: [] }],
+      },
+    },
+  };
+  renderPage([source], 'owner', [clarifying]);
+  const stream = answererStream();
+  const shown = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).startsWith('/answerer/') ? stream.respond(init) : shown(url, init),
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /하늘별 매출/ }));
+  await userEvent.click((await screen.findAllByRole('radio'))[0]);
+  await userEvent.click(screen.getByRole('button', { name: '답하기' }));
+  await waitUntil(() =>
+    expect(stream.sent).toEqual([
+      { project_id: 'p1', reply_to: 'q1', reply: { option: 0, remember: false } },
+    ]),
+  );
+  // Not through the API's reply.
+  expect(replies).toEqual([]);
 });
 
 test('a read that fails or never answers does not hold the page: it comes in after a few seconds', async () => {

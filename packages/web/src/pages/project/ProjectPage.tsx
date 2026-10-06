@@ -19,6 +19,13 @@ import { useProjectActivity } from '../../lib/activity';
 import type { AnalysisRun } from '../../lib/analyses';
 import { ApiError } from '../../lib/api';
 import { answerTables } from '../../lib/answer-basis';
+import {
+  answersStream,
+  askStreamed,
+  streamed,
+  type AnswerEvent,
+  type Following,
+} from '../../lib/answerStream';
 import { useDraft } from '../../lib/draft';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
@@ -220,10 +227,15 @@ function Questions({
     queryFn: () => questionsApi.inConversation(projectId, current!),
     enabled: enabled && current !== null,
   });
+  // The questions the answerer is streaming to this screen: their steps and their answer
+  // come as they happen, so they are not read again while the stream lasts.
+  const [streaming, setStreaming] = useState<ReadonlySet<string>>(() => new Set());
   // While a question runs, it alone is read again, every two seconds, not the whole
   // conversation with every answer's rows; each reading takes its place in the
   // conversation, and a question settled is read no more.
-  const runningQuestions = (questions.data?.questions ?? []).filter(isRunning);
+  const runningQuestions = (questions.data?.questions ?? []).filter(
+    (q) => isRunning(q) && !streaming.has(q.id),
+  );
   useQueries({
     queries: runningQuestions.map((running) => ({
       queryKey: keys.question(projectId, running.conversation_id, running.id),
@@ -259,8 +271,29 @@ function Questions({
   const [follow, setFollow] = useState<string | null>(null);
   // A question sent keeps the card it was shown in once the API names it.
   const [cards, setCards] = useState<Record<string, string>>({});
+  // A question streamed by the answerer: each step and its answer put where the screen
+  // reads the question (its conversation, the one just sent); once the stream ends, from
+  // the API again, read as any other.
+  const following: Following = {
+    accepted: (taken) => setStreaming((held) => new Set(held).add(taken.id)),
+    changed: (taken, event: AnswerEvent) => {
+      const step = (q: Question) => (q.id === taken.id ? streamed(q, event) : q);
+      queryClient.setQueryData<{ questions: Question[] }>(
+        keys.conversation(projectId, taken.conversation_id),
+        (held) => held && { questions: held.questions.map(step) },
+      );
+      setSent((held) => held && step(held));
+    },
+    ended: (taken) => {
+      setStreaming((held) => new Set([...held].filter((id) => id !== taken.id)));
+      refresh(taken.conversation_id);
+    },
+  };
   const ask = useMutation({
-    mutationFn: (question: string) => questionsApi.ask(projectId, question, current ?? undefined),
+    mutationFn: (question: string) =>
+      answersStream()
+        ? askStreamed({ projectId, question, conversationId: current }, following)
+        : questionsApi.ask(projectId, question, current ?? undefined),
     onMutate: (question) => {
       setText('');
       const shown = sending(question, current);
@@ -282,7 +315,9 @@ function Questions({
   });
   const reply = useMutation({
     mutationFn: ({ id, answer }: { id: string; answer: ClarifyReply }) =>
-      questionsApi.reply(projectId, id, answer),
+      answersStream()
+        ? askStreamed({ projectId, replyTo: id, reply: answer }, following)
+        : questionsApi.reply(projectId, id, answer),
     onSuccess: (asked) => {
       refresh(asked.conversation_id);
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });

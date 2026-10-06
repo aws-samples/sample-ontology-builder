@@ -21,7 +21,7 @@ from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "DynamoDocumentRepository": ("api", "steward", "worker"),
+    "DynamoDocumentRepository": ("answerer", "api", "steward", "worker"),
     "S3DocumentFiles": ("api", "steward", "worker"),
 }
 

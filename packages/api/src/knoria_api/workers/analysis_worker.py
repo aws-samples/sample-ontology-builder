@@ -21,11 +21,10 @@ from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.comparison import compare_reports
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
-from knoria_api.deadlines import Overdue, question
+from knoria_api.deployed_runner import deployed_runner
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate
-from knoria_api.evidence import graph_evidence, with_evidence
 from knoria_api.knowledge_store import (
     DecisionRefused,
     DynamoKnowledgeRepository,
@@ -34,7 +33,7 @@ from knoria_api.knowledge_store import (
 )
 from knoria_api.local_time import LOCAL_ZONE, today_here
 from knoria_api.ontop_engine import ontop_engine
-from knoria_api.paths import lambda_translator, sparql_path
+from knoria_api.paths import sparql_path
 from knoria_api.probe import probe
 from knoria_api.project_deletion import (
     DynamoRecords,
@@ -67,7 +66,6 @@ from knoria_api.settings import get_settings
 from knoria_api.source_access import target_for
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_api.sources import BotoAthenaGlueConnector, connect
-from knoria_api.verified_store import DynamoVerifiedRepository
 from knoria_core.analysis.athena import (
     AthenaTarget,
     QueryFailed,
@@ -154,42 +152,16 @@ def _part_starter(configured: str) -> Callable[[Question], None] | None:
 @cache
 def _questions() -> QuestionRunner:
     settings = get_settings()
-    artifacts = S3ArtifactStore(settings.artifact_bucket)
-    return QuestionRunner(
-        # Read as the API reads it: a question past its deadline is not answered.
-        questions=Overdue(
-            DynamoQuestionRepository(settings.table_name, artifacts), question, keep=True
-        ),
-        project_open=project_open,
-        knowledge=DynamoKnowledgeRepository(settings.table_name),
-        artifacts=artifacts,
-        sources=DynamoSourceRepository(settings.table_name),
-        model_id=settings.llm_model_id,
-        changes=DynamoChangeRepository(settings.table_name),
-        scopes=DynamoProjectRepository(settings.table_name).scope_of,
-        translate=(
-            lambda_translator(settings.ontop_function_name)
-            if settings.ontop_function_name
-            else None
-        ),
-        verified=DynamoVerifiedRepository(settings.table_name),
-        spec_engine=settings.spec_engine,
-        split_questions=settings.split_questions,
-        # A part of a split question is a run of this worker of its own (its own time).
-        start_part=_part_starter(settings.question_function_name),
-        plan=settings.plan,
+    # The SQL runs here: the worker's role is the one customer accounts trust.
+    return deployed_runner(
+        settings,
         query_factory=capped_query(settings.question_scan_limit_bytes),
         scoped_query=(
             scoped_query(settings.question_scan_limit_bytes) if settings.scope_engine else None
         ),
-        evidence=with_evidence(
-            graph_evidence(
-                settings.graph_reader_function_name,
-                DynamoDocumentRepository(settings.table_name),
-            )
-            if settings.graph_reader_function_name
-            else None
-        ),
+        # A part of a split question is a run of this worker of its own (its own time).
+        start_part=_part_starter(settings.question_function_name),
+        project_open=project_open,
     )
 
 
@@ -741,7 +713,7 @@ def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
     its catalog captured; analysed as any source then."""
     import uuid
 
-    from knoria_api.repository import DynamoProjectRepository, Project, Role
+    from knoria_api.repository import Project, Role
     from knoria_api.source_store import (
         CaptureSummary,
         Source,

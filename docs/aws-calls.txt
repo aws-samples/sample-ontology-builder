@@ -1,6 +1,7 @@
 # Every AWS operation the code makes, the IAM actions it needs, and who makes it.
 # roles: worker (text2sql-api-role, the analysis worker), api (the API function's role),
-#   steward (the knowledge steward's AgentCore role),
+#   steward (the knowledge steward's AgentCore role), answerer (the answerer's AgentCore
+#   role: data questions answered and streamed, their queries run in the worker),
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).
@@ -28,18 +29,18 @@ athena ListQueryExecutions | athena:ListQueryExecutions | worker
 athena ListTableMetadata | athena:ListTableMetadata | customer
 athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartition glue:GetPartitions glue:CreateTable glue:BatchCreatePartition s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
-bedrock-runtime Converse | bedrock:InvokeModel | worker api steward
-dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward
+bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
+dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api steward
+dynamodb GetItem | dynamodb:GetItem | worker api steward answerer
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api steward
-dynamodb Query | dynamodb:Query | worker api steward operator
+dynamodb PutItem | dynamodb:PutItem | worker api steward answerer
+dynamodb Query | dynamodb:Query | worker api steward answerer operator
 dynamodb Scan | dynamodb:Scan | worker operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward operator
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator
 glue BatchCreatePartition | glue:BatchCreatePartition | worker
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker
@@ -50,16 +51,16 @@ glue GetDatabases | glue:GetDatabases | customer operator
 glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
-lambda Invoke | lambda:InvokeFunction | worker api steward
-s3 DeleteObject | s3:DeleteObject | worker api steward
+lambda Invoke | lambda:InvokeFunction | worker api steward answerer
+s3 DeleteObject | s3:DeleteObject | worker api steward answerer
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
 s3 GetBucketLocation | s3:GetBucketLocation | customer
-s3 GetObject | s3:GetObject | worker api steward customer
+s3 GetObject | s3:GetObject | worker api steward answerer customer
 s3 GetObjectVersion | s3:GetObjectVersion | worker api steward
 s3 HeadObject | s3:GetObject | worker api steward customer
 s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
-s3 PutObject | s3:PutObject | worker api steward
+s3 PutObject | s3:PutObject | worker api steward answerer
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker

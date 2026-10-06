@@ -1,7 +1,8 @@
 """Questions: asked through the API, answered in the worker.
 
 A question takes a model call and an Athena query, often longer than an HTTP request
-may last, so POST records it and starts the worker; the client polls GET.
+may last, so POST records it and starts the worker; the client polls GET. The answerer
+(knoria_answerer) takes a question in the same way and streams its answer instead.
 Each question is answered against the knowledge version active when it runs, with
 the words its asker taught that still wait for review: a word taught in a
 conversation is a pending change for everyone else, applied with others as one
@@ -13,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel
 
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
@@ -21,6 +22,13 @@ from knoria_api.deadlines import START_FAILED
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.question_intake import (
+    ClarificationReply,
+    QuestionInput,
+    asked,
+    conversation_or_404,
+    replied,
+)
 from knoria_api.question_runner import QuestionRunner
 from knoria_api.question_starters import QuestionStarter, comparing
 from knoria_api.question_store import (
@@ -29,34 +37,15 @@ from knoria_api.question_store import (
     OntopRun,
     Question,
     QuestionRepository,
-    TermAnswer,
     new_id,
     update,
 )
-from knoria_api.small_talk import reply as small_talk_reply
 from knoria_api.verified_store import VerifiedQuery
-from knoria_core.query.answer import Answer
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.shapes import merge_shapes
 from knoria_core.query.terms import term_from_assumption
 
 log = logging.getLogger(__name__)
-
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
-
-
-class QuestionInput(BaseModel):
-    question: Text
-    conversation_id: str | None = None
-
-
-class ClarificationReply(BaseModel):
-    """One of the offered options, or the user's own words."""
-
-    option: int | None = None
-    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-    # Keep the answer as a term of the knowledge (waiting for review), for everyone.
-    remember: bool = False
 
 
 class QuestionList(BaseModel):
@@ -89,7 +78,7 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 
 
 def _start(questions: QuestionRepository, starter: QuestionStarter, question: Question) -> Question:
-    questions.put(question)
+    """The worker started on a question recorded running (question_intake)."""
     try:
         starter.start(question)
     except Exception:
@@ -102,15 +91,6 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
         )
         raise
     return questions.get(question.project_id, question.id) or question
-
-
-def _conversation_or_404(
-    conversations: ConversationRepository, project_id: str, conversation_id: str, user: str
-) -> Conversation:
-    conversation = conversations.get(project_id, conversation_id)
-    if conversation is None or conversation.created_by != user:
-        raise HTTPException(404, "대화를 찾을 수 없습니다.")
-    return conversation
 
 
 @router.get("/conversations")
@@ -134,7 +114,7 @@ def conversation_questions(
     questions: Questions,
 ) -> QuestionList:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    _conversation_or_404(conversations, project_id, conversation_id, principal.sub)
+    conversation_or_404(conversations, project_id, conversation_id, principal.sub)
     return QuestionList(questions=questions.in_conversation(project_id, conversation_id))
 
 
@@ -149,48 +129,9 @@ def ask(
     conversations: Conversations,
     starter: Starter,
 ) -> Question:
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    if knowledge.active(project_id) is None:
-        raise HTTPException(409, "아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
-    now = datetime.now(UTC)
-    if body.conversation_id:
-        conversation = _conversation_or_404(
-            conversations, project_id, body.conversation_id, principal.sub
-        )
-    else:
-        conversation = Conversation(
-            id=new_id("conversation"),
-            project_id=project_id,
-            title=body.question[:60],
-            created_by=principal.sub,
-            created_at=now,
-            updated_at=now,
-        )
-    conversations.put(conversation.model_copy(update={"updated_at": now}))
-    question = Question(
-        id=new_id("question"),
-        project_id=project_id,
-        conversation_id=conversation.id,
-        question=body.question,
-        asked_by=principal.sub,
-        asked_at=now,
-        status="running",
-    )
-    said = small_talk_reply(body.question)
-    if said is not None:
-        # A greeting or a thanks alone: replied to here, no worker, no model, no catalog.
-        active = knowledge.active(project_id)
-        replied = Answer(
-            question=body.question,
-            status="chat",
-            message=said,
-            knowledge_version=active.version if active else 0,
-        )
-        question = question.model_copy(
-            update={"status": "chat", "answer": replied, "error": said, "finished_at": now}
-        )
-        questions.put(question)
-        return question
+    question = asked(projects, knowledge, conversations, questions, project_id, principal.sub, body)
+    if question.status != "running":
+        return question  # a greeting or a thanks, replied to
     return _start(questions, starter, question)
 
 
@@ -210,44 +151,8 @@ def reply(
     The term waits for an editor's review before anyone else's questions use it, so a
     viewer may teach one too.
     """
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    asked = questions.get(project_id, question_id)
-    if asked is None or asked.asked_by != principal.sub:
-        raise HTTPException(404, "질문을 찾을 수 없습니다.")
-    clarification = asked.answer.clarification if asked.answer else None
-    if asked.status != "needs_clarification" or clarification is None:
-        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
-    if body.option is None and not body.text:
-        raise HTTPException(422, "선택지를 고르거나 직접 입력하세요.")
-    if body.option is not None and not 0 <= body.option < len(clarification.options):
-        raise HTTPException(422, "없는 선택지입니다.")
-    now = datetime.now(UTC)
-    clarified = update(
-        questions,
-        project_id,
-        question_id,
-        lambda q: (
-            q.model_copy(update={"status": "clarified"})
-            if q.status == "needs_clarification"
-            else None
-        ),
-    )
-    if clarified is None:
-        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
-    conversation = conversations.get(project_id, asked.conversation_id)
-    if conversation:
-        conversations.put(conversation.model_copy(update={"updated_at": now}))
-    again = Question(
-        id=new_id("question"),
-        project_id=project_id,
-        conversation_id=asked.conversation_id,
-        question=asked.question,
-        asked_by=principal.sub,
-        asked_at=now,
-        status="running",
-        term_answer=TermAnswer(
-            question_id=asked.id, option=body.option, text=body.text, remember=body.remember
-        ),
+    again = replied(
+        projects, conversations, questions, project_id, question_id, principal.sub, body
     )
     return _start(questions, starter, again)
 

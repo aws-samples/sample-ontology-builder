@@ -281,6 +281,7 @@ export default {
     loadingProject: '프로젝트를 불러오는 중',
     conversation: '대화',
     arrived: '답이 왔습니다: {{question}}',
+    answererUnreachable: '질문을 보내지 못했습니다. 다시 보내 주세요.',
     exampleLastMonth: '지난달 {{metric}}',
     exampleDaily: '최근 7일 일별 {{metric}}',
     welcome: '연결된 지식에서 답을 찾으세요.',

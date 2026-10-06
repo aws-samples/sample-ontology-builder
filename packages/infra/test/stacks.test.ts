@@ -6,7 +6,13 @@ import { App, FileSystem, Stack } from 'aws-cdk-lib';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AppStack, ocrReader, originSecret, stewardContext } from '../src/stacks/app-stack.js';
+import {
+  AppStack,
+  answererContext,
+  ocrReader,
+  originSecret,
+  stewardContext,
+} from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
@@ -278,11 +284,120 @@ describe('app', () => {
         CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
         FunctionAssociations: [expect.objectContaining({ EventType: 'viewer-request' })],
       }),
+      expect.objectContaining({
+        PathPattern: '/answerer/*',
+        AllowedMethods: expect.arrayContaining(['POST']),
+        ViewerProtocolPolicy: 'https-only',
+        CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
+        FunctionAssociations: [expect.objectContaining({ EventType: 'viewer-request' })],
+      }),
     ]);
   });
 
+  test('/answerer/* reaches AgentCore as its own path, read within the heartbeat', () => {
+    const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
+    const config = distribution.Properties.DistributionConfig;
+    const route = config.CacheBehaviors.find(
+      (b: { PathPattern: string }) => b.PathPattern === '/answerer/*',
+    );
+    const origin = config.Origins.find((o: { Id: string }) => o.Id === route.TargetOriginId);
+    expect(origin.DomainName).toBe('bedrock-agentcore.ap-northeast-2.amazonaws.com');
+    expect(origin.CustomOriginConfig.OriginReadTimeout).toBe(60);
+    // No origin secret: the runtime checks the Cognito token itself (and again in its code).
+    expect(origin.OriginCustomHeaders).toBeUndefined();
+    const [fnId] = route.FunctionAssociations[0].FunctionARN['Fn::GetAtt'];
+    const code = app.toJSON().Resources[fnId].Properties.FunctionCode as string;
+    expect(code).toContain("request.uri.replace(/^\\/answerer/, '')");
+  });
+
+  function runtimeNamed(name: string) {
+    const found = Object.entries(app.findResources('AWS::BedrockAgentCore::Runtime')).find(
+      ([, r]) => r.Properties.AgentRuntimeName === name,
+    );
+    expect(found).toBeDefined();
+    return found!;
+  }
+
+  // The statements of the policies attached to a role whose logical id starts with `role`.
+  function statementsOf(role: string) {
+    return Object.values(app.findResources('AWS::IAM::Policy'))
+      .filter((p) => JSON.stringify(p.Properties.Roles).includes(role))
+      .flatMap(
+        (p) =>
+          p.Properties.PolicyDocument.Statement as {
+            Action: string | string[];
+            Resource: unknown;
+          }[],
+      );
+  }
+
+  test('the answerer runs on AgentCore beside the steward, admitting the same web client', () => {
+    const [, steward] = runtimeNamed('knoria_steward');
+    const [, answerer] = runtimeNamed('knoria_answerer');
+    const props = answerer.Properties;
+    expect(props.NetworkConfiguration).toEqual({ NetworkMode: 'PUBLIC' });
+    const jwt = props.AuthorizerConfiguration.CustomJWTAuthorizer;
+    expect(jwt.AllowedClients).toHaveLength(1);
+    expect(props.AuthorizerConfiguration).toEqual(steward.Properties.AuthorizerConfiguration);
+    expect(props.RequestHeaderConfiguration).toEqual({
+      RequestHeaderAllowlist: ['Authorization'],
+    });
+    // The API's and the worker's settings, and the worker it runs every query in.
+    const variables = props.EnvironmentVariables;
+    for (const [name, value] of Object.entries(steward.Properties.EnvironmentVariables)) {
+      expect(variables[name]).toEqual(value);
+    }
+    const worker = Object.entries(app.findResources('AWS::Lambda::Function')).find(
+      ([, f]) => f.Properties.Handler === 'knoria_api.workers.analysis_worker.handler',
+    )!;
+    expect(variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: worker[0] });
+    expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toEqual(expect.anything());
+    // It never reaches a customer account itself: no source worker, no trusted roles.
+    expect(variables.KNORIA_SOURCE_FUNCTION_NAME).toBeUndefined();
+    expect(variables.KNORIA_TRUSTED_ROLES).toBeUndefined();
+  });
+
+  test('the answerer runs as a role of its own that assumes no role and invokes only the worker, the graph reader and Ontop', () => {
+    const [, answerer] = runtimeNamed('knoria_answerer');
+    const role = JSON.stringify(answerer.Properties.RoleArn);
+    expect(role).not.toContain('text2sql-api-role');
+    expect(role).toContain('AnswererExecutionRole');
+    const statements = statementsOf('AnswererExecutionRole');
+    const actions = statements.flatMap((s) => [s.Action].flat());
+    expect(actions.filter((a) => a.startsWith('sts:'))).toEqual([]);
+    expect(actions.filter((a) => /^(athena|glue):/.test(a))).toEqual([]);
+    const functions = Object.entries(app.findResources('AWS::Lambda::Function'));
+    const idOf = (handler: string) =>
+      functions.find(([, f]) => f.Properties.Handler === handler)![0];
+    const invoked = statements
+      .filter((s) => [s.Action].flat().includes('lambda:InvokeFunction'))
+      .flatMap((s) => [s.Resource].flat());
+    expect(invoked).toEqual([
+      { 'Fn::GetAtt': [idOf('knoria_api.workers.analysis_worker.handler'), 'Arn'] },
+      { 'Fn::GetAtt': [idOf('knoria_api.workers.graph_reader.handler'), 'Arn'] },
+    ]);
+    // It writes and deletes only a question's body and the newest data it measured.
+    const writes = statements
+      .filter((s) => [s.Action].flat().some((a) => a === 's3:PutObject' || a === 's3:DeleteObject'))
+      .flatMap((s) => [s.Resource].flat())
+      .map((r) => JSON.stringify(r));
+    expect(writes.length).toBe(3);
+    for (const resource of writes)
+      expect(resource).toMatch(/\/projects\/\*\/(questions\/\*|knowledge\/newest\.json)"/);
+    // The model by Converse alone.
+    expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual(['bedrock:InvokeModel']);
+  });
+
+  test('config.json names the answerer, and the web streams from it only when answerStream is set', () => {
+    const [deployment] = Object.values(app.findResources('Custom::CDKBucketDeployment'));
+    const [answerer] = runtimeNamed('knoria_answerer');
+    expect(JSON.stringify(deployment.Properties.SourceMarkers)).toContain(
+      JSON.stringify({ 'Fn::GetAtt': [answerer, 'AgentRuntimeArn'] }),
+    );
+  });
+
   test('the steward runs on AgentCore, admitting only the web client, and measures through the worker', () => {
-    const [runtime] = Object.values(app.findResources('AWS::BedrockAgentCore::Runtime'));
+    const [, runtime] = runtimeNamed('knoria_steward');
     const props = runtime.Properties;
     expect(props.AgentRuntimeName).toBe('knoria_steward');
     expect(props.NetworkConfiguration).toEqual({ NetworkMode: 'PUBLIC' });
@@ -845,24 +960,27 @@ describe('the worker and the API are granted every AWS call their code makes', (
 // and CDK's own for the construct, and nothing else (packages/api/tests/test_narrow_roles.py
 // keeps the file up with the code).
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
-test.each(['graph', 'steward'])('the %s role is granted what it does and nothing else', (who) => {
-  const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
-  const granted = new Set<string>();
-  for (const resource of Object.values(app.toJSON().Resources) as {
-    Type: string;
-    Properties: {
-      Roles?: unknown[];
-      PolicyDocument: { Statement: { Action: string | string[] }[] };
-    };
-  }[]) {
-    if (resource.Type !== 'AWS::IAM::Policy') continue;
-    if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
-      continue;
-    for (const s of resource.Properties.PolicyDocument.Statement)
-      for (const a of [s.Action].flat()) granted.add(a);
-  }
-  expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
-});
+test.each(['graph', 'steward', 'answerer'])(
+  'the %s role is granted what it does and nothing else',
+  (who) => {
+    const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+    const granted = new Set<string>();
+    for (const resource of Object.values(app.toJSON().Resources) as {
+      Type: string;
+      Properties: {
+        Roles?: unknown[];
+        PolicyDocument: { Statement: { Action: string | string[] }[] };
+      };
+    }[]) {
+      if (resource.Type !== 'AWS::IAM::Policy') continue;
+      if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
+        continue;
+      for (const s of resource.Properties.PolicyDocument.Statement)
+        for (const a of [s.Action].flat()) granted.add(a);
+    }
+    expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
+  },
+);
 
 test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {
   const roles = app.findResources('AWS::IAM::Role');
@@ -1000,5 +1118,75 @@ describe('the steward image context', () => {
     expect(print(root)).toBe(before);
     writeFileSync(path.join(root, 'packages/core/src/c.py'), 'changed');
     expect(print(root)).not.toBe(before);
+  });
+});
+
+describe('the answerer image context', () => {
+  function tree(): string {
+    const root = mkdtempSync(path.join(tmpdir(), 'answerer-context-'));
+    const files = {
+      'pyproject.toml': 'p',
+      'uv.lock': 'u',
+      'pnpm-lock.yaml': 'l',
+      'docs/a.md': 'd',
+      'packages/core/src/c.py': 'c',
+      'packages/api/src/a.py': 'a',
+      'packages/api/tests/test_a.py': 't',
+      'packages/answerer/Dockerfile': 'FROM scratch',
+      'packages/answerer/src/m.py': 'm',
+      'packages/answerer/tests/test_m.py': 't',
+      'packages/steward/src/s.py': 's',
+      'packages/web/src/w.ts': 'w',
+    };
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      writeFileSync(path.join(root, name), text);
+    }
+    return root;
+  }
+
+  test('holds exactly what its Dockerfile copies: not the steward, not the web', () => {
+    const root = tree();
+    const staged = mkdtempSync(path.join(tmpdir(), 'answerer-staged-'));
+    FileSystem.copyDirectory(root, staged, { exclude: answererContext(root) });
+    for (const kept of [
+      'pyproject.toml',
+      'uv.lock',
+      'packages/core/src/c.py',
+      'packages/api/src/a.py',
+      'packages/answerer/Dockerfile',
+      'packages/answerer/src/m.py',
+    ]) {
+      expect(existsSync(path.join(staged, kept))).toBe(true);
+    }
+    for (const left of [
+      'pnpm-lock.yaml',
+      'docs',
+      'packages/steward',
+      'packages/web',
+      'packages/api/tests',
+      'packages/answerer/tests',
+    ]) {
+      expect(existsSync(path.join(staged, left))).toBe(false);
+    }
+    // What the Dockerfile copies is what the context holds.
+    const dockerfile = readFileSync(path.join(repoRoot, 'packages/answerer/Dockerfile'), 'utf-8');
+    const copied = [...dockerfile.matchAll(/^COPY (?!--)(.+) \S+$/gm)].flatMap((m) =>
+      m[1].split(' '),
+    );
+    expect(copied.sort()).toEqual(
+      ['pyproject.toml', 'uv.lock', 'packages/core', 'packages/api', 'packages/answerer'].sort(),
+    );
+  });
+
+  test('a steward-only change does not rebuild it; an answerer file does', () => {
+    const root = tree();
+    const print = () => FileSystem.fingerprint(root, { exclude: answererContext(root) });
+    const before = print();
+    writeFileSync(path.join(root, 'packages/steward/src/s.py'), 'changed');
+    writeFileSync(path.join(root, 'packages/answerer/tests/test_m.py'), 'changed');
+    expect(print()).toBe(before);
+    writeFileSync(path.join(root, 'packages/answerer/src/m.py'), 'changed');
+    expect(print()).not.toBe(before);
   });
 });

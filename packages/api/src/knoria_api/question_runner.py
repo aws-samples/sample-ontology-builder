@@ -60,6 +60,11 @@ LATER_PATHS_BY = 480
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
 
+# Who watches a question being answered: told the path now trying, its step and the
+# paths tried before it (stage, step, tried), each time they change, as the question's
+# record is (the answerer streams them).
+Watch = Callable[[dict[str, Any]], None]
+
 
 @dataclass
 class QuestionRunner(TermLearning, NewestData):
@@ -111,19 +116,21 @@ class QuestionRunner(TermLearning, NewestData):
         """This runner over knowledge version `version` (None: the active one)."""
         return replace(self, version=version)
 
-    def run(self, event: dict[str, Any]) -> dict[str, Any]:
+    def run(self, event: dict[str, Any], watch: Watch | None = None) -> dict[str, Any]:
+        """Answer the question `event` names and keep its answer: the one answer loop, the
+        worker's (an async invoke) and the answerer's (streamed, `watch` told each step)."""
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
         try:
-            return self._run(question)
+            return self._run(question, watch)
         finally:
             # A part, however its run ended, starts the one PARTS_AT_ONCE after it: the
             # line goes on (not in a deleted project).
             if question.parent_id and self.project_open(question.project_id):
                 self._next_part(question)
 
-    def _run(self, question: Question) -> dict[str, Any]:
+    def _run(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
         if question.status != "running":
             # Delivered again (an async invoke is at least once), or read past its deadline
             # after waiting in Lambda's queue: answered once, or not at all.
@@ -140,7 +147,7 @@ class QuestionRunner(TermLearning, NewestData):
             return {"status": "skipped"}  # no longer running: another write settled it
         question = started
         try:
-            finished = self._answer(question)
+            finished = self._answer(question, watch)
         except Exception as error:
             log.exception("run failed")
             # Recorded, not raised: a retried question would run its query twice.
@@ -277,7 +284,7 @@ class QuestionRunner(TermLearning, NewestData):
             log.error("question.finish_lost question=%s", question.id)
             raise
 
-    def _answer(self, question: Question) -> dict[str, Any]:
+    def _answer(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
         """The fields the answer sets, computed for `question`."""
         snapshot = self.snapshot(question.project_id, question.asked_by)
         added = applied = None
@@ -300,6 +307,12 @@ class QuestionRunner(TermLearning, NewestData):
         live: dict[str, Any] = {"stage": "", "step": "", "tried": []}
 
         def shown() -> None:
+            if watch is not None:
+                # A watcher gone (its stream closed) is no loss to the answer.
+                try:
+                    watch({**live, "tried": list(live["tried"])})
+                except Exception:
+                    log.exception("question.watch_failed")
             # The path and step alone, read again once: a step seen late is no loss.
             try:
                 update(
