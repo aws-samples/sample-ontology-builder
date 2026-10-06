@@ -1028,7 +1028,50 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
     asked = QuerySpec(answerable=True, **spec)
     if table == PAY and c.chance(0.15):
         asked = _first_day_trend(c, asked, feats)
+    elif table == PAY and c.chance(0.15):
+        asked = _share_over(c, asked, feats)
     return Example(w, asked, feats)
+
+
+def _share_over(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
+    """A share over an inner query (정의 표 D20, 2026-10-07): each subject's figure by
+    platform first, then the outer rows per platform, or the distinct subjects among them,
+    as a share of all (within no breakdown) or of their platform's."""
+    first = Measure(table=PAY, aggregation="count", label="건수")
+    inner = InnerQuery(
+        measures=[first],
+        dimensions=[
+            Dimension(table=PAY, column="player_id", label="대상"),
+            Dimension(table=PAY, column="platform", label="플랫폼"),
+        ],
+        period=spec.over.period if spec.over is not None else None,
+    )
+    counted = c.pick(
+        [
+            Measure(table="over", aggregation="count", label="행"),
+            # One row each per platform (D20): their distinct subjects add up across it.
+            Measure(table="over", aggregation="count_distinct", column="d0", label="대상 수"),
+        ]
+    )
+    dims = [Dimension(table="over", column="d1", label="플랫폼")]
+    within = None
+    if c.chance(0.5):
+        dims.append(Dimension(table="over", column="m0", label="건수"))
+        within = 0
+    feats.add("over.share")
+    return spec.model_copy(
+        update={
+            "over": inner,
+            "dimensions": dims,
+            "measures": [
+                counted,
+                Measure(label="비중", derive=Derived(op="share", of=0, within=within)),
+            ],
+            "filters": [],
+            "top": None,
+            "offset": 0,
+        }
+    )
 
 
 def _first_day_trend(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
@@ -1822,6 +1865,8 @@ def _aim(
             spec = spec.model_copy(update={"measures": [*spec.measures, m]})
     elif name == "derive.running_total" and spec.over is not None:
         spec = _first_day_trend(c, spec, feats)
+    elif name == "derive.share" and spec.over is not None:
+        spec = _share_over(c, spec, feats)
     elif name.startswith("derive.") and spec.over is not None:
         # A figure of two outer ones (정의 표 D20): the first, over another outer count.
         measures = list(spec.measures)

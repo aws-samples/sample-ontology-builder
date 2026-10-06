@@ -98,6 +98,9 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # A running total of new subjects along their first day, an inner query's (79,
     # 2026-10-07: plan.unplanned until then while phase 1 answered).
     ("over", "derive.running_total"): (NUMBER, ("outer",)),
+    # A share of the outer rows, or of an inner column's distinct subjects one row each
+    # (D20), by an inner breakdown (79, 2026-10-07: plan.unplanned until then).
+    ("over", "derive.share"): (NUMBER, ("outer",)),
     # An outer column named by its inner position with no table, or another, written beside
     # it (정의 표 over.inner): read as the inner result's on both compilers.
     ("over", "column.named"): (("none", "other"), ("outer",)),

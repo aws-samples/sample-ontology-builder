@@ -25,6 +25,7 @@ from knoria_core.knowledge.model import (
 )
 from knoria_core.query.over_columns import as_inner_columns
 from knoria_core.query.plan.bound import (
+    Additivity,
     BoundMeasure,
     BoundSpec,
     BoundStep,
@@ -331,6 +332,11 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
     return ColumnKnowledge(name=column, type=_inner_type(snapshot, inner, column), role="dimension")
 
 
+# Of the outer figures made after aggregating that are not of two (D20): a share of the
+# group's total (within a breakdown or of all), and a running total along an inner date.
+_OVER_ALONG = frozenset({"running_total", "share"})
+
+
 def _of_two(d: Derived) -> bool:
     """A figure made of two others of the same group: their difference, sum, ratio or
     change from one to the other (no reading along time)."""
@@ -351,7 +357,7 @@ def _over(
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
-        along = m.derive is not None and not _of_two(m.derive) and m.derive.op != "running_total"
+        along = m.derive is not None and not _of_two(m.derive) and m.derive.op not in _OVER_ALONG
         if m.rows_in or along:
             # A figure read along time over an inner result: not yet planned.
             raise Unsupported("plan.unplanned", field=f"measures[{i}]")
@@ -389,7 +395,21 @@ def _over(
     outer = _one(
         known, spec.model_copy(update={"over": None, "period": None}), ["over"], today, None
     )
-    return replace(outer, inner=inner, set_fields=set_fields(spec))
+    kept = {d.column.name for d in outer.dimensions}
+    measures = tuple(_one_row_each(m, names, len(over.dimensions), kept) for m in outer.measures)
+    return replace(outer, inner=inner, measures=measures, set_fields=set_fields(spec))
+
+
+def _one_row_each(m: BoundMeasure, names: list[str], keys: int, kept: set[str]) -> BoundMeasure:
+    """D20 (phase 1's _one_row_each): the inner rows are one per their breakdown, so the
+    distinct subjects of one of its columns are one row each of what the outer breakdown
+    keeps of the rest. Then they add up across the outer groups: a share of them is read
+    (2026-10-07, a share of players by their purchase band within each game)."""
+    inner = set(names[:keys])
+    column = m.target.name if m.target is not None else None
+    if m.agg != "count_distinct" or column not in inner or not inner - {column} <= kept:
+        return m
+    return replace(m, additivity=Additivity("additive"))
 
 
 # (the table, the date its figures are bucketed by, the period's move: 정의 표 shift.period)

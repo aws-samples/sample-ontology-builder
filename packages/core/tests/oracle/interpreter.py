@@ -1906,6 +1906,17 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
     return "double"
 
 
+def _inner_key(over: contract.InnerQuery, spec: QuerySpec, names: list[str]) -> dict[str, Any]:
+    """D20: the inner rows are one per their breakdown, so within the outer groups a column
+    of it is the row's key when the outer breakdown keeps the rest: the distinct subjects
+    of that column add up across the outer groups (phase 1's _one_row_each)."""
+    inner = set(names[: len(over.dimensions)])
+    kept = {d.column for d in spec.dimensions}
+    counted = {m.column for m in spec.measures if m.aggregation == "count_distinct"}
+    keys = sorted(c for c in counted & inner if inner - {c} <= kept)
+    return {"key_columns": keys[:1], "key_verified": True} if len(keys) == 1 else {}
+
+
 def _inner_column(data: Data, over: contract.InnerQuery, column: str) -> ColumnKnowledge:
     """D20: an inner result's column; a date of the counted rows (a breakdown on one, its
     first or last day) is still a date, written as its column writes days."""
@@ -2035,10 +2046,12 @@ def over_answer(ctx: Context) -> Answer:
     if any(m.rows_in or m.gap or m.between or m.window for m in spec.measures):
         raise uncovered("over.outer_figure")
     if any(
-        m.derive and not of_two(m.derive) and m.derive.op != "running_total" for m in spec.measures
+        m.derive and not of_two(m.derive) and m.derive.op not in ("running_total", "share")
+        for m in spec.measures
     ):
-        # A figure read along time over an inner result: a running total is defined (D20,
-        # 2026-10-07: new subjects by their first day, added up), the others not yet.
+        # A figure made after aggregating over an inner result: a share of the group's
+        # total and a running total along an inner date are defined (D20, 2026-10-07), the
+        # others read along time not yet.
         raise uncovered("over.outer_figure")
     if any(d.bins for d in spec.dimensions):
         raise uncovered("dimension.bins")
@@ -2102,6 +2115,7 @@ def over_answer(ctx: Context) -> Answer:
         name="over",
         role="event",
         columns=[_inner_column(data, over, n) for n in names],
+        **_inner_key(over, spec, names),
     )
     known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}

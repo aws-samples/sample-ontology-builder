@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.plan.nodes import InnerRows, walk
 from knoria_core.query.spec import (
     Condition,
@@ -266,3 +266,35 @@ def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_
         (date(2026, 7, 3), 1, 3),
     ]
     assert not any("재지 않아" in n.text for n in c.notes), [n.text for n in c.notes]
+
+
+def test_a_share_of_an_inner_column_s_distinct_subjects_reads_them_one_row_each():
+    """2026-10-07 (golden, phase 1 answered and the plan refused): payers by platform,
+    each of them once a platform (the inner rows are one per payer and platform), as a
+    share of all. Their distinct count adds up across the platforms the outer breakdown
+    keeps (D20, phase 1's _one_row_each); one it does not keep would not, and is refused."""
+    inner = InnerQuery(
+        measures=[Measure(table="dw.pay", aggregation="count", label="건수")],
+        dimensions=[
+            Dimension(table="dw.pay", column="guid", label="결제자"),
+            Dimension(table="dw.pay", column="platform", label="플랫폼"),
+        ],
+        period=PAY_DAYS,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=inner,
+        measures=[
+            Measure(table="over", aggregation="count_distinct", column="d0", label="결제자 수"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+        ],
+        dimensions=[Dimension(table="over", column="d1", label="플랫폼")],
+    )
+    rows, _ = answer(spec)
+    got = sorted((p, n, round(s, 4)) for p, n, s in rows)
+    assert got == [("aos", 1, 0.3333), ("ios", 2, 0.6667)]
+    # Not one row each by what is kept (the distinct payers of all platforms): refused.
+    alone = spec.model_copy(update={"dimensions": []})
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(PAYING, alone, today_is=date(2026, 9, 27))
+    assert refused.value.code == "derive.not_additive"
