@@ -207,6 +207,8 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
         "dw.big": ("semantics.over_budget", 32 * GiB, 3 * GiB, None),
     }
     assert [r.table for r in reads] == ["dw.broken", "dw.users", "dw.big"]
+    # Big's bound was past what was left, noted (read_budget.py); the others' within it.
+    assert [r.bound_note for r in reads] == ["", "", "semantics.over_bound"]
     # Nothing scanned by the failed one; big's probe within an eighth of what was left.
     assert asked == [20 * GiB, 20 * GiB, 17 * GiB // 8]
     assert {m.table: m.time_semantics for m in measured.metrics} == {
@@ -382,3 +384,15 @@ def test_a_probe_that_failed_after_reading_is_charged_what_it_scanned():
 
     _, [read] = measure_semantics(known, within, 2 * GiB)
     assert (read.outcome, read.probe_bytes) == ("semantics.failed", GiB)
+
+
+def test_a_movement_query_of_no_known_bound_runs_as_before_and_is_noted():
+    known = snapshot(
+        [USERS], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+    )
+    rows = query_on(known, {"dw.users": rows_over(8)})
+    measured, [read] = measure_semantics(known, lambda _cap: rows, BUDGET)
+    assert (read.outcome, read.bound_bytes, read.bound_note) == (
+        "measured", None, "semantics.unbounded",
+    )  # fmt: skip
+    assert measured.metrics[0].time_semantics == "cumulative"

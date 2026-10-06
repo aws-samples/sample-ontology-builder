@@ -32,7 +32,8 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
-from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
+from knoria_core.knowledge.read_budget import ReadBudget
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from knoria_core.stats import wilson
 
 HELD = 0.9
@@ -154,9 +155,15 @@ class RowIdentityRead(BaseModel):
     """One identity query of an analysis: its table, what it scanned, how it ended."""
 
     table: str
+    # What it reads at most (scan_estimate.upper_bound): the newest partition whole. None:
+    # a partition size not known.
+    bound_bytes: int | None = None
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as any other.
+    bound_note: Literal["", "row_identity.over_bound", "row_identity.unbounded"] = ""
     outcome: Literal["measured", "row_identity.over_budget", "row_identity.failed"]
     reason: str = ""
 
@@ -169,15 +176,17 @@ def measure_row_identities(
     done: dict[str, tuple[RowIdentityRead, QueryResult | None]] | None = None,
 ) -> tuple[KnowledgeSnapshot, list[RowIdentityRead]]:
     """Each table's markers' groups and identities, one query a table, each stopped past
-    what `budget_bytes` has left; a table not measured keeps none, said. Read on the
+    what `budget_bytes` has left, its upper bound recorded and noted (read_budget.py); a
+    table not measured keeps none, said. Read on the
     knowledge as published (the publish loop, after the merge): which identifiers are of
     one thing is the concepts as merged, not one run's grouping of them (2026-10-05: a run
     put a table's two payment ids in two concepts, the merge in one, and no identity was
     read). `done` holds what a query read by its SQL: a publish tried again reads none of
-    them twice."""
+    them twice, and what they were billed is taken off the budget."""
     reads: list[RowIdentityRead] = []
     tables = []
-    left = budget_bytes
+    spent = sum(r.scanned_bytes or 0 for r, _ in (done or {}).values())
+    budget = ReadBudget(budget_bytes - spent, query_within)
     for table in snapshot.tables:
         sql = row_identity_query(snapshot, table, profiles.get(table.id))
         if sql is None:
@@ -186,8 +195,7 @@ def measure_row_identities(
         if done is not None and sql in done:
             read, result = done[sql]
         else:
-            read, result = _read(table.id, sql, read_estimate(snapshot, sql), query_within, left)
-            left -= read.scanned_bytes or 0
+            read, result = _read(snapshot, table.id, sql, budget)
             if done is not None:
                 done[sql] = (read, result)
         reads.append(read)
@@ -205,28 +213,28 @@ def measure_row_identities(
 
 
 def _read(
-    table: str,
-    sql: str,
-    estimated: ReadEstimate,
-    query_within: Callable[[int], Callable[[str], QueryResult]],
-    left: int,
+    snapshot: KnowledgeSnapshot, table: str, sql: str, budget: ReadBudget
 ) -> tuple[RowIdentityRead, QueryResult | None]:
     """One table's query, run within what is left, and how it ended."""
-    if left <= 0:
-        return RowIdentityRead(
-            table=table, estimate=estimated, outcome="row_identity.over_budget"
-        ), None
+    bound = upper_bound(snapshot, sql)
+    read = RowIdentityRead(
+        table=table, bound_bytes=bound, estimate=read_estimate(snapshot, sql), outcome="measured"
+    )
+    if budget.spent:
+        return read.model_copy(update={"outcome": "row_identity.over_budget"}), None
+    if (note := budget.note(bound)) is not None:
+        read = read.model_copy(update={"bound_note": f"row_identity.{note}"})
     try:
-        result = query_within(left)(sql)
+        result = budget.run(sql)
     except QueryFailed as error:
-        spent = error.scanned_bytes or None
-        return RowIdentityRead(
-            table=table, scanned_bytes=spent, estimate=estimated,
-            outcome="row_identity.failed", reason=str(error)[:300],
-        ), None  # fmt: skip
-    return RowIdentityRead(
-        table=table, scanned_bytes=result.scanned_bytes, estimate=estimated, outcome="measured"
-    ), result
+        return read.model_copy(
+            update={
+                "scanned_bytes": error.scanned_bytes or None,
+                "outcome": "row_identity.failed",
+                "reason": str(error)[:300],
+            }
+        ), None
+    return read.model_copy(update={"scanned_bytes": result.scanned_bytes}), result
 
 
 def row_identity_of(table: TableKnowledge, column: str) -> RowIdentity | None:

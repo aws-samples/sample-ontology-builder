@@ -1283,6 +1283,11 @@ export interface components {
              * @default 0
              */
             scanned_bytes: number;
+            /**
+             * Billed Bytes
+             * @default 0
+             */
+            billed_bytes: number;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
              * Source
@@ -3667,6 +3672,12 @@ export interface components {
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "semantics.over_bound" | "semantics.unbounded";
+            /**
              * Outcome
              * @enum {string}
              */
@@ -3883,9 +3894,17 @@ export interface components {
                 string,
                 string
             ];
+            /** Bound Bytes */
+            bound_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "pair.over_bound" | "pair.unbounded";
             /**
              * Outcome
              * @enum {string}
@@ -4630,9 +4649,17 @@ export interface components {
         RowIdentityRead: {
             /** Table */
             table: string;
+            /** Bound Bytes */
+            bound_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "row_identity.over_bound" | "row_identity.unbounded";
             /**
              * Outcome
              * @enum {string}
@@ -4761,9 +4788,17 @@ export interface components {
             members: string[];
             /** Coded */
             coded: string;
+            /** Bound Bytes */
+            bound_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
+            /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "scope.over_bound" | "scope.unbounded";
             /**
              * Outcome
              * @enum {string}

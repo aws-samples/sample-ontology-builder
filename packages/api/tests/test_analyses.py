@@ -324,8 +324,10 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
         {
             "members": ["dw.a"],
             "coded": "dw.c",
+            "bound_bytes": None,
             "scanned_bytes": 5,
             "estimate": None,
+            "bound_note": "",
             "outcome": "measured",
             "reason": "",
         }
@@ -375,8 +377,10 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     assert latest["definition_pairs"] == [
         {
             "metrics": ["dw.a.n", "dw.b.n"],
+            "bound_bytes": None,
             "scanned_bytes": 7,
             "estimate": None,
+            "bound_note": "",
             "outcome": "measured",
             "reason": "",
         }

@@ -41,6 +41,7 @@ SALES = TableKnowledge(
         column("alt_ref"), column("amount"),
     ],
     temporal_partition_keys=["base_dt"], latest_partition={"base_dt": "2026-07-29"},
+    partition_bytes=1000,
 )  # fmt: skip
 
 
@@ -173,6 +174,42 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
     assert [(r.outcome, r.scanned_bytes) for r in reads] == [("row_identity.failed", 70)]
     _, reads = measure_row_identities(known, {SALES.id: profile()}, within, 0)
     assert [r.outcome for r in reads] == ["row_identity.over_budget"]
+
+
+def test_each_read_runs_within_what_the_billed_reads_left_its_bound_noted():
+    """Each read's bound is its newest partition whole (1000 bytes here), recorded and
+    noted when past what was left; the read runs as any other, within what is left. What
+    each read was billed, answered or stopped, is taken off, and a publish tried again
+    charges what it read before."""
+    other = SALES.model_copy(update={"id": "dw.refunds", "name": "refunds"})
+    known = knowing(SALES, other)
+    profiles = {SALES.id: profile(), other.id: profile()}
+    caps: list[int] = []
+
+    def within(cap):
+        def query(sql):
+            caps.append(cap)
+            raise ScanStopped("past its cap", 700)
+
+        return query
+
+    _, reads = measure_row_identities(known, profiles, within, 1500)
+    # The first: 1000 within 1500, billed 700; the second's 1000 past the 800 left, noted,
+    # and run within the 800.
+    assert [(r.table, r.outcome, r.bound_note, r.scanned_bytes) for r in reads] == [
+        ("dw.sales", "row_identity.failed", "", 700),
+        ("dw.refunds", "row_identity.failed", "row_identity.over_bound", 700),
+    ]
+    assert caps == [1500, 800]
+    # A publish tried again: the first is not read twice, and its 700 is still spent.
+    done: dict = {}
+    measure_row_identities(knowing(SALES), profiles, within, 1500, done)
+    caps.clear()
+    _, reads = measure_row_identities(known, profiles, within, 1500, done)
+    assert caps == [800]
+    unsized = other.model_copy(update={"partition_bytes": None})
+    _, reads = measure_row_identities(knowing(unsized), {other.id: profile()}, within, 10**9)
+    assert [(r.bound_bytes, r.bound_note) for r in reads] == [(None, "row_identity.unbounded")]
 
 
 def test_a_person_adds_or_removes_who_a_row_is_and_a_reanalysis_keeps_it():

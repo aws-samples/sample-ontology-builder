@@ -31,7 +31,7 @@ from knoria_api.question_store import (
     update,
 )
 from knoria_api.question_terms import TermLearning
-from knoria_api.scoped_sql import later_sql
+from knoria_api.scoped_sql import Billed, later_sql
 from knoria_api.source_store import SourceRepository
 from knoria_api.verified_store import InMemoryVerifiedRepository, VerifiedRepository, similar
 from knoria_core.bedrock import question_client
@@ -327,6 +327,8 @@ class QuestionRunner(TermLearning, NewestData):
             live["step"] = step
             shown()
 
+        # Every query the question runs, on every path, billed to its answer.
+        billed = Billed()
         result = self.ask(
             question.project_id,
             question.question,
@@ -334,7 +336,7 @@ class QuestionRunner(TermLearning, NewestData):
             earlier,
             scope,
             answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
-            later=self.later(question.project_id, scope, earlier),
+            later=self.later(question.project_id, scope, earlier, billed=billed),
             on_path=on_path,
             on_step=on_step,
             # A part reads the day its question was asked on, and is not split again.
@@ -342,6 +344,7 @@ class QuestionRunner(TermLearning, NewestData):
             split=self.split_questions and not question.parent_id,
             part=bool(question.parent_id),
             chosen=chosen,
+            billed=billed,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -406,11 +409,15 @@ class QuestionRunner(TermLearning, NewestData):
         split: bool = True,
         part: bool = False,
         chosen: Sequence[str] = (),
+        billed: Billed | None = None,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
         `pins`: the day and each table's newest data to read with, as they were (`pin`):
-        nothing is measured, so a spec compiles as it did then."""
+        nothing is measured, so a spec compiles as it did then. `billed`: where the
+        queries are billed, the later paths' too when they are given it; the answer says
+        the sum (billed_bytes)."""
+        billed = billed if billed is not None else Billed()
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
         if pins is None:
             # The model reads the newest data as kept; what is due is measured beside it,
@@ -434,7 +441,7 @@ class QuestionRunner(TermLearning, NewestData):
                 model_id=self.model_id,
                 engine=engine
                 or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
-                run_sql=self.sql_runner(project_id, snapshot, scope),
+                run_sql=self.sql_runner(project_id, snapshot, scope, billed),
                 today=today or datetime.now(LOCAL_ZONE).date(),
                 history=history,
                 answered=answered,
@@ -451,6 +458,7 @@ class QuestionRunner(TermLearning, NewestData):
             )
 
         def unmeasured(found: Answer) -> Answer:
+            found = found.model_copy(update={"billed_bytes": billed.bytes})
             # An answer that read no data (a reply in words, one asked back, a refusal)
             # says nothing of the newest data: it never waits for it to be measured.
             if not found.sql:
@@ -492,12 +500,14 @@ class QuestionRunner(TermLearning, NewestData):
         scope: DataScope,
         history: list[dict[str, str]] | None = None,
         today: date | None = None,
+        billed: Billed | None = None,
     ) -> list[Path]:
         """The paths after the QuerySpec, each over the person's scope: Ontop where it is
         deployed, then SQL the model writes. `today`: the day relative dates count from
-        (an evaluation's run day); None: today where the users are."""
+        (an evaluation's run day); None: today where the users are. `billed`: where their
+        queries are billed (the question's)."""
         today = today or datetime.now(LOCAL_ZONE).date()
-        run_sql = self.later_runner(project_id, scope)
+        run_sql = self.later_runner(project_id, scope, billed)
 
         def shown(run: PathRun) -> PathRun:
             """The path, its answer showing the SQL as it ran: capped."""

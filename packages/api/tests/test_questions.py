@@ -430,6 +430,45 @@ def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
     assert source_queries.limits == [None, 4096]
 
 
+def test_every_query_a_question_runs_is_billed_to_its_answer_answered_or_stopped(
+    app, client, project_id, as_user, model, source_queries
+):
+    """A query stopped at its cap answers nothing and is billed what Athena counted once
+    it ended (2026-10-06: 66.0 GB at a 5 GB cap): the answer says what its queries were
+    billed in all, not only what its answering query scanned."""
+    from knoria_core.analysis.athena import QueryResult, ScanStopped
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    source_queries.result = QueryResult(["n"], [["3"]], 1_000)
+    asked = ask(client, project_id, as_user("alice"))
+    answered = client.get(
+        f"/projects/{project_id}/questions/{asked.json()['id']}", headers=as_user("alice")
+    ).json()["answer"]
+    assert (answered["status"], answered["scanned_bytes"], answered["billed_bytes"]) == (
+        "answered", 1_000, 1_000,
+    )  # fmt: skip
+
+    def stopped(source, consume, max_scanned_bytes=None):
+        def query(sql):
+            raise ScanStopped("쿼리가 스캔 상한을 넘어 멈췄습니다.", 5_000)
+
+        return query
+
+    app.state.question_runner.query_factory = stopped
+    asked = ask(client, project_id, as_user("alice"))
+    capped = client.get(
+        f"/projects/{project_id}/questions/{asked.json()['id']}", headers=as_user("alice")
+    ).json()["answer"]
+    assert (capped["status"], capped["scanned_bytes"], capped["billed_bytes"]) == (
+        "not_answerable", 0, 5_000,
+    )  # fmt: skip
+
+
 def test_a_query_asked_to_stay_within_fewer_bytes_keeps_the_question_limit_too(monkeypatch):
     from knoria_api import analysis
 
