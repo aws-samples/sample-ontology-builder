@@ -11,7 +11,11 @@ from knoria_api.workers.analysis_worker import ACTIONS
 
 SOURCE = Path(__file__).parents[1] / "src" / "knoria_api"
 # The worker's own actions the API never asks: an operator's alone.
-OPERATOR = {"evaluate", "probe", "replay", "promote_version", "discard_version", "scope_probe"}
+OPERATOR = {
+    "evaluate", "probe", "replay", "promote_version", "discard_version", "scope_probe",
+    "source_inventory", "copy_manifest", "copy_objects", "copy_catalog", "copy_counts",
+    "copy_connect", "copy_delete",
+}  # fmt: skip
 
 
 def _events() -> list[tuple[str, int, ast.Dict]]:

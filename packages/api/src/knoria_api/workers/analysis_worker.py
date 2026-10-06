@@ -94,6 +94,7 @@ from knoria_core.sources.athena_glue import AthenaGlueConfig
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "_scope_probe": ("worker",),
+    "_copy_manifest": ("worker",),
 }
 
 
@@ -582,6 +583,206 @@ def _scope_probe(event: dict[str, Any]) -> dict[str, Any]:
     return said
 
 
+def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py inventory): what a source's tables hold in S3,
+    counted with the session its analysis reads with (analysis/inventory.py): objects and
+    bytes per table and partition, the encryption, the region. No object is read."""
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.inventory import inventory
+    from knoria_core.analysis.profile import glue_partitions
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    tables = [
+        inventory(session, t, glue_partitions(session, t) if t.partition_keys else [])
+        for t in catalog.tables
+    ]
+    return {"tables": [t.model_dump(mode="json") for t in tables]}
+
+
+def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): every object a source's tables hold, as
+    the engine reads them, listed with the customer's session and written as the import's
+    manifest in our copies bucket (one JSON object a line). Counts said; no object read."""
+    import json
+
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import clients, listed
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    customer_s3, _ = clients(session)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    lines, objects, size = [], 0, 0
+    for table in catalog.tables:
+        parts = glue_partitions(session, table) if table.partition_keys else []
+        locations = [p.get("StorageDescriptor", {}).get("Location", "") for p in parts]
+        for location in locations or [table.location]:
+            for o in listed(customer_s3, location):
+                lines.append(json.dumps({"table": table.qualified_name, **o.model_dump()}))
+                objects, size = objects + 1, size + o.size
+    key = f"{event['import_id']}/manifest.jsonl"
+    boto3.client("s3").put_object(
+        Bucket=get_settings().copies_bucket, Key=key, Body="\n".join(lines).encode()
+    )
+    return {"manifest": key, "objects": objects, "bytes": size}
+
+
+def _copy_objects(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): a batch of the manifest's objects copied
+    (warehouse_copy.copy_object): read with the customer's session, written with ours."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from knoria_api.source_access import session_for
+    from knoria_core.sources.warehouse_copy import SourceObject, clients, copy_object
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None:
+        return {"failed": f"소스 {event['source_id']}가 없습니다."}
+    customer_s3, our_s3 = clients(session_for(source))
+    bucket, import_id = get_settings().copies_bucket, event["import_id"]
+    objects = [SourceObject.model_validate(o) for o in event["objects"]]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = list(
+            pool.map(lambda o: copy_object(customer_s3, our_s3, o, bucket, import_id), objects)
+        )
+    return {"objects": [d.model_dump() for d in done]}
+
+
+def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): a source's tables made again in our
+    Glue database for the import (kcopy_<import>): the same definitions, read with the
+    customer's session, their locations the copy's, every partition registered."""
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import copy_catalog, glue_clients
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    customer_glue, our_glue = glue_clients(session)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    tables = [
+        (t.database, t.name, glue_partitions(session, t) if t.partition_keys else [])
+        for t in catalog.tables
+    ]
+    return copy_catalog(
+        customer_glue,
+        our_glue,
+        tables,
+        get_settings().copies_bucket,
+        event["import_id"],
+        f"kcopy_{event['import_id']}",
+    )
+
+
+def _copy_counts(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy verify): each table's rows, per partition,
+    counted by Athena in the source's own account (the customer's, or our copy's), by SQL
+    made here from the catalog, never a person's: the copy is verified against the source
+    to the row. Each query held to `max_scanned_bytes`."""
+    from knoria_api.analysis import source_query
+    from knoria_api.source_store import load_catalog
+    from knoria_core.sources.warehouse_copy import count_sql
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    run = source_query(source, lambda _: None, event.get("max_scanned_bytes"))
+    counts, scanned = {}, 0
+    for table in catalog.tables:
+        try:
+            result = run(count_sql(table))
+        except QueryFailed as error:
+            counts[table.name] = {"failed": str(error)[:300]}
+            continue
+        scanned += result.scanned_bytes
+        counts[table.name] = {"/".join(str(v) for v in r[:-1]): int(r[-1]) for r in result.rows}
+    return {"counts": counts, "scanned_bytes": scanned}
+
+
+def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy connect): a new project, its owner the
+    copied project's, whose one source is the copy (warehouse_copy, read with our role),
+    its catalog captured; analysed as any source then."""
+    import uuid
+
+    from knoria_api.repository import DynamoProjectRepository, Project, Role
+    from knoria_api.source_store import (
+        CaptureSummary,
+        Source,
+        WarehouseCopyConfig,
+        catalog_key,
+        save_catalog,
+    )
+    from knoria_core.sources import athena_glue
+
+    runner = _questions()
+    projects = DynamoProjectRepository(get_settings().table_name)
+    owners = [m.sub for m in projects.members(event["project_id"]) if m.role == Role.OWNER]
+    if not owners:
+        return {"failed": "복사한 프로젝트의 소유자가 없습니다."}
+    now = datetime.now(UTC)
+    project = Project(
+        id=f"project-{uuid.uuid4().hex[:12]}",
+        name=event["name"],
+        description=event.get("description", ""),
+        created_at=now,
+        updated_at=now,
+    )
+    projects.create(project, owners[0])
+    config = WarehouseCopyConfig(
+        import_id=event["import_id"], glue_database=f"kcopy_{event['import_id']}"
+    )
+    catalog = athena_glue.capture_catalog(boto3.Session(), [config.glue_database])
+    source_id = f"source-{uuid.uuid4().hex[:12]}"
+    key = catalog_key(project.id, source_id, catalog.captured_at)
+    save_catalog(runner.artifacts, key, catalog)
+    runner.sources.put(
+        Source(
+            id=source_id,
+            project_id=project.id,
+            kind="warehouse_copy",
+            name=event["name"],
+            config=config,
+            capture=CaptureSummary(
+                captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
+            ),
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    return {"project_id": project.id, "source_id": source_id, "tables": len(catalog.tables)}
+
+
+def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy delete): what the copy made, removed (its
+    objects and its Glue database); the customer's side is never touched."""
+    from knoria_core.sources.warehouse_copy import delete_copy, our_clients
+
+    our_s3, our_glue = our_clients()
+    import_id = event["import_id"]
+    return delete_copy(
+        our_s3, our_glue, get_settings().copies_bucket, import_id, f"kcopy_{import_id}"
+    )
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied). The API
     guarded it over its person's scope; here it must still read only that source's
@@ -646,6 +847,13 @@ ACTIONS = {
     "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
+    "source_inventory": lambda: _source_inventory,
+    "copy_manifest": lambda: _copy_manifest,
+    "copy_objects": lambda: _copy_objects,
+    "copy_catalog": lambda: _copy_catalog,
+    "copy_counts": lambda: _copy_counts,
+    "copy_connect": lambda: _copy_connect,
+    "copy_delete": lambda: _copy_delete,
     "scope_probe": lambda: _scope_probe,
 }
 
@@ -670,7 +878,27 @@ def project_open(project_id: str) -> bool:
     return _records().state(project_id) == "active"
 
 
+# Where an operator's asynchronous invocation keeps its result (knoria_ops invoke_async):
+# no long synchronous response to lose (2026-10-06: a 10-minute one was dropped).
+RESULTS = "ops-results/"
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    kept = event.pop("result_key", None)
+    if kept is not None and not (isinstance(kept, str) and kept.startswith(RESULTS)):
+        raise ValueError(f"a result is kept under {RESULTS} alone")
+    if kept is None:
+        return _handle(event, context)
+    # Kept, not raised: an asynchronous invocation that raised would be run again.
+    try:
+        done = _handle(event, context)
+    except Exception as error:
+        done = {"failed": f"{type(error).__name__}: {error}"[:1000], "raised": True}
+    S3ArtifactStore(get_settings().artifact_bucket).put_json(kept, json.dumps(done, default=str))
+    return done
+
+
+def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
     action = event.pop("action", None)
     if action not in ACTIONS:
         raise ValueError(f"unknown action: {action!r}")

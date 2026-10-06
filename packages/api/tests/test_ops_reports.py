@@ -31,6 +31,8 @@ def evaluate(monkeypatch, tmp_path, worker):
     out = tmp_path / "report.json"
     monkeypatch.setattr(knoria_ops, "deployed_function", lambda prefix: prefix)
     monkeypatch.setattr(knoria_ops.boto3, "client", lambda *_a, **_k: worker)
+    # The report read as a synchronous run's (test_ops_results: the async invocation).
+    monkeypatch.setattr(knoria_ops, "invoke_async", knoria_ops.invoke)
     monkeypatch.setattr(
         sys, "argv", ["knoria_ops.py", "evaluate", "p", str(cases), "--out", str(out)]
     )

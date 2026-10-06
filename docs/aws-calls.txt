@@ -26,7 +26,7 @@ athena GetQueryResults | athena:GetQueryResults | worker api customer
 athena ListDatabases | athena:ListDatabases | customer
 athena ListQueryExecutions | athena:ListQueryExecutions | worker
 athena ListTableMetadata | athena:ListTableMetadata | customer
-athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartitions s3:GetBucketLocation | worker api customer
+athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartitions glue:CreateTable glue:BatchCreatePartition s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward
 dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward
@@ -40,9 +40,9 @@ dynamodb Query | dynamodb:Query | worker api steward operator
 dynamodb Scan | dynamodb:Scan | worker operator
 dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward
 dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward operator
-glue BatchCreatePartition | glue:BatchCreatePartition | worker api
+glue BatchCreatePartition | glue:BatchCreatePartition | worker
 glue CreateDatabase | glue:CreateDatabase | worker api
-glue CreateTable | glue:CreateTable | worker api
+glue CreateTable | glue:CreateTable | worker
 glue DeleteDatabase | glue:DeleteDatabase | worker operator
 glue DeleteTable | glue:DeleteTable | worker api operator
 glue GetDatabase | glue:GetDatabase | worker
@@ -53,9 +53,10 @@ glue GetTables | glue:GetTables | worker api customer
 lambda Invoke | lambda:InvokeFunction | worker api steward
 s3 DeleteObject | s3:DeleteObject | worker api steward
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
+s3 GetBucketLocation | s3:GetBucketLocation | customer
 s3 GetObject | s3:GetObject | worker api steward customer
 s3 GetObjectVersion | s3:GetObjectVersion | worker api steward
-s3 HeadObject | s3:GetObject | worker api steward
+s3 HeadObject | s3:GetObject | worker api steward customer
 s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
 s3 PutObject | s3:PutObject | worker api steward
@@ -63,3 +64,7 @@ s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator
+s3 AbortMultipartUpload | s3:AbortMultipartUpload | worker
+s3 CompleteMultipartUpload | s3:PutObject | worker
+s3 CreateMultipartUpload | s3:PutObject | worker
+s3 UploadPart | s3:PutObject | worker

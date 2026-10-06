@@ -839,3 +839,12 @@ Unit A 후속(검토 요청 3건):
 
 ### 고객 식별자 중립화 (2026-10-05)
 테스트·골든·문서에 남아 있던 고객 데이터웨어하우스 고유의 식별자 7개(결제 약어, 활성·결제 사용자 플래그, 계정 id 이름)를 중립적인 이름으로 바꿨다. 이 문서의 과거 기록 안의 이름도 같이 바꿨다. 모두 단어 단위의 기계적 치환이고, 테스트 하나만 snake_case를 쪼갠 결과를 새 이름에 맞췄다. 바꾼 이름들은 로컬 식별자 목록에 올려 다시 들어오지 못하게 했다. git 기록에는 옛 이름이 남아 있다(기록을 고치는 것은 사용자의 결정).
+
+### 고객 데이터웨어하우스 1회 복사 (warehouse_copy, 2026-10-06)
+고객이 승인했고 사용자가 정했다: 전 기간을 1회 복사해 새 프로젝트로 쓰고, 우리 계정에서 역할 가정 없이 직접 읽는다. 설계는 로컬 문서 docs/local/warehouse-copy/PLAN.md에 있다.
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 보안 diff (Knoria-App, `cdk diff --security-only`). 추가만 있고 넓어지는 기존 권한은 없다: `CopyScopedReader` 역할(신뢰는 worker `text2sql-api-role`만, `sts:AssumeRole`); worker와 CopyScopedReader에 `knoria-copy` 작업그룹 Athena 실행·조회; CopyScopedReader에 `kcopy_*` DB와 테이블의 Glue 읽기(Get*만); worker에 `kcopy_*` Glue 만들기·지우기(CreateDatabase, CreateTable, BatchCreatePartition, DeleteTable, DeleteDatabase, Get*); worker에 Copies 버킷 읽기·쓰기·지우기(GetObject*, List*, PutObject, DeleteObject*, Abort*); CopyScopedReader에 Copies 읽기와 `athena-results/*` 쓰기. 리소스는 모두 `arn:aws:…:${AWS::AccountId}`와 `kcopy_*` / `knoria-copy` / Copies로 좁혔다 | 고객 쪽 정책은 바꾸지 않는다. 고객 역할로는 원본을 읽기만 한다(range GET, list, head). 복사본은 worker 자기 역할로 쓴다. CopyScopedReader는 Glue를 `kcopy_*`로만 닿고 `knoria_*`(CSV)는 닿지 않는다(infra 테스트). 그래서 한 kind의 session policy에 버그가 있어도 다른 kind의 데이터에 닿지 않는다 | App: 이 커밋 이전 App으로 배포(`rollback-to`). Data의 Copies 버킷은 RETAIN이라 비운 뒤 지운다 |
+| Knoria-Data에 `Copies` 버킷: Block Public Access, **SSE-S3**, TLS만 허용(bucket policy의 `aws:SecureTransport` 거부), BucketOwnerEnforced, 버전 관리 없음, RETAIN. App이 그 ARN을 cross-stack export로 읽으므로 **Data를 먼저 배포**한다 | 계획의 SSE-KMS(우리 CMK) 대신 SSE-S3를 썼다(d5 승인). CMK였다면 공유 Athena 경로(worker와 api가 같은 호출 줄, docs/aws-calls.txt)를 통해 api에도 kms:Decrypt를 줘야 해서 접근이 오히려 넓어진다. 이 저장소의 다른 버킷도 모두 SSE-S3이고, 접근은 버킷 정책과 IAM으로 막는다. 1회 복사이고 삭제 경로가 있어 버전 관리는 끈다 | 버킷을 비우고(`knoria_ops warehouse-copy delete <import>`) Data에서 리소스를 지운다 |
+| 삭제 경로: `knoria_ops warehouse-copy delete <import>`. import 접두어 아래 객체(manifest 포함)와 `kcopy_<import>` Glue DB만 지운다. 다른 접두어, `kcopy_`가 아닌 DB, 빈 import id는 거절한다(테스트). 새 프로젝트는 일반 프로젝트처럼 소유자가 지운다 | 지우는 것은 객체 삭제다. SSE-S3라 키를 예약 삭제할 일은 없다. Knoria가 만든 것만 지우고 고객 쪽은 건드리지 않는다 | – |
