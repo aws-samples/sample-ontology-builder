@@ -878,7 +878,27 @@ def project_open(project_id: str) -> bool:
     return _records().state(project_id) == "active"
 
 
+# Where an operator's asynchronous invocation keeps its result (knoria_ops invoke_async):
+# no long synchronous response to lose (2026-10-06: a 10-minute one was dropped).
+RESULTS = "ops-results/"
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    kept = event.pop("result_key", None)
+    if kept is not None and not (isinstance(kept, str) and kept.startswith(RESULTS)):
+        raise ValueError(f"a result is kept under {RESULTS} alone")
+    if kept is None:
+        return _handle(event, context)
+    # Kept, not raised: an asynchronous invocation that raised would be run again.
+    try:
+        done = _handle(event, context)
+    except Exception as error:
+        done = {"failed": f"{type(error).__name__}: {error}"[:1000], "raised": True}
+    S3ArtifactStore(get_settings().artifact_bucket).put_json(kept, json.dumps(done, default=str))
+    return done
+
+
+def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
     action = event.pop("action", None)
     if action not in ACTIONS:
         raise ValueError(f"unknown action: {action!r}")

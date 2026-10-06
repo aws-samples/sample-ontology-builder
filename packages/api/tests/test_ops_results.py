@@ -1,0 +1,143 @@
+"""An operator's long run invoked asynchronously: the worker keeps its result (or what it
+raised) under ops-results/, and knoria_ops polls for it; a synchronous response held ten
+minutes open was lost with the worker done (2026-10-06)."""
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from knoria_api.artifacts import InMemoryArtifactStore
+
+sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+try:
+    import knoria_ops
+finally:
+    sys.path.pop(0)
+
+
+@pytest.fixture
+def store(monkeypatch):
+    from knoria_api.workers import analysis_worker
+
+    kept = InMemoryArtifactStore()
+    monkeypatch.setattr(analysis_worker, "S3ArtifactStore", lambda bucket: kept)
+    monkeypatch.setattr(
+        analysis_worker, "get_settings", lambda: SimpleNamespace(artifact_bucket="b")
+    )
+    monkeypatch.setitem(analysis_worker.ACTIONS, "echo", lambda: lambda event: {"got": event})
+    return kept
+
+
+def test_a_result_asked_for_is_kept_under_ops_results(store):
+    from knoria_api.workers import analysis_worker
+
+    done = analysis_worker.handler({"action": "echo", "a": 1, "result_key": "ops-results/x"}, None)
+    assert done == {"got": {"a": 1}}
+    assert json.loads(store.get_json("ops-results/x")) == done
+
+
+def test_what_the_worker_raised_is_kept_not_raised(store):
+    from knoria_api.workers import analysis_worker
+
+    done = analysis_worker.handler({"action": "nothing", "result_key": "ops-results/y"}, None)
+    assert done["raised"] and "unknown action" in done["failed"]
+    assert json.loads(store.get_json("ops-results/y")) == done
+
+
+def test_a_result_is_kept_under_ops_results_alone(store):
+    from knoria_api.workers import analysis_worker
+
+    with pytest.raises(ValueError, match="ops-results/"):
+        analysis_worker.handler({"action": "echo", "result_key": "projects/p/x.json"}, None)
+
+
+def test_without_a_result_key_the_worker_raises_as_before(store):
+    from knoria_api.workers import analysis_worker
+
+    with pytest.raises(ValueError, match="unknown action"):
+        analysis_worker.handler({"action": "nothing"}, None)
+
+
+class Missing(Exception):
+    def __init__(self):
+        self.response = {"Error": {"Code": "NoSuchKey"}}
+
+
+class Polled:
+    """Our artifact store: the result there after `after` polls."""
+
+    def __init__(self, result, after=2):
+        self.result, self.after, self.asked, self.deleted = result, after, [], []
+
+    def get_json(self, key):
+        self.asked.append(key)
+        if len(self.asked) <= self.after:
+            raise Missing()
+        return json.dumps(self.result)
+
+    def delete(self, key):
+        self.deleted.append(key)
+
+
+@pytest.fixture
+def lambdas(monkeypatch):
+    invoked = []
+    client = SimpleNamespace(invoke=lambda **call: invoked.append(call))
+    monkeypatch.setattr(knoria_ops.boto3, "client", lambda service, **_: client)
+    monkeypatch.setattr(knoria_ops.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(
+        "knoria_api.settings.get_settings", lambda: SimpleNamespace(artifact_bucket="b")
+    )
+    return invoked
+
+
+def polled(monkeypatch, store):
+    monkeypatch.setattr("knoria_api.artifacts.S3ArtifactStore", lambda bucket: store)
+
+
+def test_an_async_invocation_is_polled_for_its_result_then_cleared(monkeypatch, lambdas):
+    store = Polled({"report": 1})
+    polled(monkeypatch, store)
+    assert knoria_ops.invoke_async("worker", {"action": "evaluate"}) == {"report": 1}
+    (call,) = lambdas
+    sent = json.loads(call["Payload"])
+    assert call["InvocationType"] == "Event"
+    assert sent["result_key"].startswith("ops-results/") and sent["action"] == "evaluate"
+    assert store.asked == [sent["result_key"]] * 3 and store.deleted == [sent["result_key"]]
+
+
+def test_an_async_run_that_raised_exits_as_a_synchronous_one(monkeypatch, lambdas):
+    polled(monkeypatch, Polled({"failed": "ValueError: no", "raised": True}, after=0))
+    with pytest.raises(SystemExit, match="ValueError: no"):
+        knoria_ops.invoke_async("worker", {"action": "evaluate"})
+
+
+def test_a_payload_too_large_to_queue_is_invoked_synchronously(monkeypatch, lambdas):
+    monkeypatch.setattr(knoria_ops, "invoke", lambda function, payload: {"sync": True})
+    big = {"action": "replay", "cases": ["x" * 1000] * 300}
+    assert knoria_ops.invoke_async("worker", big) == {"sync": True}
+    assert lambdas == []
+
+
+def test_copy_batches_are_sized_by_the_throughput_measured(monkeypatch):
+    gib = 1024**3
+    manifest = [{"bucket": "s", "key": f"k{i}", "size": gib // 4, "etag": "e"} for i in range(40)]
+    sizes = []
+    clock = {"now": 0.0}
+
+    def copied(worker, payload):
+        objects = payload["objects"]
+        sizes.append(sum(o["size"] for o in objects))
+        clock["now"] += sizes[-1] / (10 * 1024**2)  # 10 MiB/s
+        return {"objects": [{**o, "outcome": "copied"} for o in objects]}
+
+    monkeypatch.setattr(knoria_ops, "invoke_async", copied)
+    monkeypatch.setattr(knoria_ops.time, "monotonic", lambda: clock["now"])
+    args = SimpleNamespace(workers=1, batch_seconds=60.0, log=None)
+    assert knoria_ops._copy_run("worker", {}, manifest, args) == 0
+    # The first a gigabyte; then 10 MiB/s for 60 s: two quarter-gigabyte objects a batch.
+    assert sizes[0] == gib and set(sizes[1:]) == {gib // 2}
+    assert sum(sizes) == 10 * gib

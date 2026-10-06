@@ -130,43 +130,80 @@ def _manifest(bucket: str, import_id: str) -> list[dict[str, Any]]:
     return [json.loads(line) for line in body["Body"].read().decode().splitlines() if line]
 
 
+# A copy batch sized by the throughput measured so far, to run about BATCH_SECONDS (well
+# under the worker's 15 minutes); the first one FIRST_BATCH, every one within the clamp.
+FIRST_BATCH = 1024**3
+BATCH_CLAMP = (256 * 1024**2, 32 * 1024**3)
+MEASURED = 64 * 1024**2  # bytes copied in a batch for its throughput to count
+
+
 def _copy_run(
     worker: str, ids: dict[str, Any], manifest: list[dict[str, Any]], args: argparse.Namespace
 ) -> int:
-    """The manifest copied in batches of at most --batch-gb, --workers at a time; a batch
-    whose run failed is said and copied again by the next run (what is done is skipped)."""
+    """The manifest copied in batches, --workers at a time, each invoked asynchronously; a
+    batch's size is the throughput measured so far (bytes copied a second, a batch) times
+    --batch-seconds. A batch whose run failed is said and copied again by the next run
+    (what is done is skipped). Each batch's duration is logged."""
+    import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    limit = int(args.batch_gb * 1024**3)
-    batches: list[list[dict[str, Any]]] = [[]]
-    for obj in manifest:
-        size = sum(o["size"] for o in batches[-1])
-        if batches[-1] and size + obj["size"] > limit:
-            batches.append([])
-        batches[-1].append({k: obj[k] for k in ("bucket", "key", "size", "etag")})
+    lock = threading.Lock()
+    left = [{k: obj[k] for k in ("bucket", "key", "size", "etag")} for obj in manifest]
+    left.reverse()  # taken from the end, in the manifest's order
+    rates: list[float] = []
+    outcomes: dict[str, int] = {}
+    totals = {"bytes": 0, "batches": 0}
+
+    def target() -> int:
+        if not rates:
+            return FIRST_BATCH
+        rate = sorted(rates)[len(rates) // 2]  # the median: one slow or fast batch moves it not
+        return int(min(max(rate * args.batch_seconds, BATCH_CLAMP[0]), BATCH_CLAMP[1]))
+
+    def take() -> list[dict[str, Any]]:
+        with lock:
+            limit, size = target(), 0
+            batch: list[dict[str, Any]] = []
+            while left and (not batch or size + left[-1]["size"] <= limit):
+                batch.append(left.pop())
+                size += batch[-1]["size"]
+            return batch
 
     def one(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
         try:
-            done = invoke(worker, {"action": "copy_objects", **ids, "objects": batch})
+            done = invoke_async(worker, {"action": "copy_objects", **ids, "objects": batch})
         except SystemExit as error:  # the worker raised: the batch as failed
             return [{"key": o["key"], "size": o["size"], "outcome": "failed",
                      "reason": str(error)[:200]} for o in batch]  # fmt: skip
         results: list[dict[str, Any]] = done.get("objects", [])
         return results
 
-    outcomes: dict[str, int] = {}
-    copied_bytes = 0
+    def run() -> None:
+        while batch := take():
+            began = time.monotonic()
+            results = one(batch)
+            seconds = time.monotonic() - began
+            copied = sum(r["size"] for r in results if r["outcome"] == "copied")
+            with lock:
+                if copied >= MEASURED:
+                    rates.append(copied / seconds)
+                for r in results:
+                    outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
+                    totals["bytes"] += r["size"] if r["outcome"] != "failed" else 0
+                totals["batches"] += 1
+                n = totals["batches"]
+                line = {"batch": n, "objects": len(batch), "bytes": sum(o["size"] for o in batch),
+                        "copied": copied, "seconds": round(seconds, 1)}  # fmt: skip
+                if args.log:
+                    with open(args.log, "a", encoding="utf-8") as log:
+                        log.write(json.dumps({**line, "results": results}) + "\n")
+                print(f"{json.dumps(line)} {outcomes}", flush=True)
+
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for n, results in enumerate(pool.map(one, batches), 1):
-            for r in results:
-                outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
-                copied_bytes += r["size"] if r["outcome"] != "failed" else 0
-            if args.log:
-                with open(args.log, "a", encoding="utf-8") as log:
-                    log.write(json.dumps({"batch": n, "results": results}) + "\n")
-            print(f"batch {n}/{len(batches)}: {outcomes}", flush=True)
+        for running in [pool.submit(run) for _ in range(args.workers)]:
+            running.result()
     total = sum(o["size"] for o in manifest)
-    print(f"objects {len(manifest)}, bytes {copied_bytes}/{total}, {outcomes}")
+    print(f"objects {len(manifest)}, bytes {totals['bytes']}/{total}, {outcomes}")
     return 1 if outcomes.get("failed") else 0
 
 
@@ -205,6 +242,45 @@ def _copy_verify(
     print(f"tables {len(source['counts'])}, rows {rows}, differ {len(differ)}; scanned "
           f"{source['scanned_bytes']} + {copy['scanned_bytes']}")  # fmt: skip
     return 1 if differ else 0
+
+
+# What an asynchronous invocation may carry (Lambda's limit is 256 KB), and how long it is
+# waited for: the worker's 15 minutes, its queue, and a margin.
+ASYNC_PAYLOAD = 250_000
+ASYNC_WAIT = 1500
+
+
+def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) -> dict[str, Any]:
+    """The worker run as invoke does, without holding a connection open while it runs: an
+    asynchronous invocation, its result kept by the worker under ops-results/ and polled
+    for (2026-10-06: a 10-minute synchronous response was lost with the worker done)."""
+    import uuid
+
+    from knoria_api.artifacts import S3ArtifactStore
+    from knoria_api.settings import get_settings
+
+    key = f"ops-results/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.json"
+    body = json.dumps({**payload, "result_key": key}).encode()
+    if len(body) > ASYNC_PAYLOAD:  # too large to queue: run synchronously, as before
+        print(f"{len(body)} bytes: over {ASYNC_PAYLOAD}, invoked synchronously", file=sys.stderr)
+        return invoke(function, payload)
+    boto3.client("lambda").invoke(FunctionName=function, InvocationType="Event", Payload=body)
+    store = S3ArtifactStore(get_settings().artifact_bucket)
+    waited = 0.0
+    while waited < ASYNC_WAIT:
+        time.sleep(poll)
+        waited += poll
+        try:
+            kept: dict[str, Any] = json.loads(store.get_json(key))
+        except Exception as error:
+            if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                continue  # not done yet
+            raise
+        store.delete(key)
+        if kept.get("raised"):
+            sys.exit(f"{function} failed: {kept['failed']}")
+        return kept
+    sys.exit(f"{function}: no result under {key} after {ASYNC_WAIT}s")
 
 
 def write_report(path: str, report: object, command: str) -> None:
@@ -691,7 +767,9 @@ def main() -> None:
     copying.add_argument("--copy-source", help="the copy's source (verify)")
     copying.add_argument("--name", help="the new project's name (connect)")
     copying.add_argument("--workers", type=int, default=8)
-    copying.add_argument("--batch-gb", type=float, default=4.0)
+    copying.add_argument(
+        "--batch-seconds", type=float, default=240.0, help="how long a copy batch is sized to run"
+    )
     copying.add_argument("--max-gb", type=float, default=50.0, help="a count query's scan cap")
     copying.add_argument("--log", help="a local JSON lines file of what each batch did")
     comparing = commands.add_parser("compare-versions")
@@ -750,7 +828,7 @@ def main() -> None:
                 }
         cases = [c.model_dump(mode="json") for c in cases_of(recorded, gold)]
         version = args.version or recorded["knowledge_version"]
-        report = invoke(
+        report = invoke_async(
             deployed_function("AnalysisWorker"),
             {
                 "action": "replay",
@@ -1001,7 +1079,7 @@ def main() -> None:
             event["version"] = args.version
         if args.split is not None:
             event["split"] = args.split == "on"
-        report = invoke(deployed_function("AnalysisWorker"), event)
+        report = invoke_async(deployed_function("AnalysisWorker"), event)
         if args.out:
             write_report(args.out, report, "evaluate")
         print(f"split questions: {report.get('split_questions')}")
@@ -1131,7 +1209,7 @@ def main() -> None:
             with open(args.reuse, encoding="utf-8") as reused:
                 shapes = json.load(reused)["shapes"]
             event["questions"] = {s["shape"]: s["question"] for s in shapes if s["question"]}
-        report = invoke(deployed_function("AnalysisWorker"), event)
+        report = invoke_async(deployed_function("AnalysisWorker"), event)
         if args.out:
             write_report(args.out, report, "probe")
         marks = {"held": "O", "passed": "X", "none": "-"}
