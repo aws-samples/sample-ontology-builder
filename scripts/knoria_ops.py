@@ -261,15 +261,18 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
     import uuid
 
     from knoria_api.artifacts import S3ArtifactStore
-    from knoria_api.settings import get_settings
 
     key = f"ops-results/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.json"
     body = json.dumps({**payload, "result_key": key}).encode()
     if len(body) > ASYNC_PAYLOAD:  # too large to queue: run synchronously, as before
         print(f"{len(body)} bytes: over {ASYNC_PAYLOAD}, invoked synchronously", file=sys.stderr)
         return invoke(function, payload)
-    boto3.client("lambda").invoke(FunctionName=function, InvocationType="Event", Payload=body)
-    store = S3ArtifactStore(get_settings().artifact_bucket)
+    lambdas = boto3.client("lambda")
+    # Where the invoked function keeps it: its own bucket, read from its configuration (no
+    # Settings here: a command may run before load_deployed_settings, 2026-10-06).
+    config = lambdas.get_function_configuration(FunctionName=function)
+    store = S3ArtifactStore(config["Environment"]["Variables"]["KNORIA_ARTIFACT_BUCKET"])
+    lambdas.invoke(FunctionName=function, InvocationType="Event", Payload=body)
     waited = 0.0
     while waited < ASYNC_WAIT:
         time.sleep(poll)
