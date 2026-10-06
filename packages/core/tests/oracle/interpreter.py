@@ -1654,6 +1654,20 @@ class DimRead:
     grain: str | None = None
 
 
+def _own_bucketed(data: Data, dims: list[DimRead], t_i: int, figures: list[Figure]) -> bool:
+    """A breakdown beside the time bucket on the column it buckets a figure's rows by, its
+    raw value: each figure on its own date (D12), so any figure's (oracle 4302, 6817)."""
+    dr = dims[t_i]
+    if dr.kind == "bucket":
+        bucketed = {(dr.dim.table, dr.dim.column)}
+    else:
+        bucketed = {(f.table, on) for f in figures if (on := _own_time_column(data, dr, f))}
+    return any(
+        i != t_i and r.kind == "plain" and (r.dim.table, r.dim.column) in bucketed
+        for i, r in enumerate(dims)
+    )
+
+
 def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRead]:
     tables = {f.table for f in figures}
     out = []
@@ -1698,9 +1712,7 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         return None if p is None else ("있음" if p else "없음")
     if dr.kind == "own_time":
         # D12 (B1): each figure on its own date.
-        on = _bucket_column(dr, f, data.readings) or need_time(f)
-        if "axis_ignores_period_column" in data.readings:
-            on = time_columns(data.table(f.table))[0]
+        on = _own_time_column(data, dr, f) or need_time(f)
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
@@ -2259,6 +2271,21 @@ def aggregated_answer(ctx: Context) -> Answer:
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
     )
+    # §2.3 (d5, 2026-10-05; oracle 5319): the calendar's groups are the breakdowns apart
+    # from its time column. One on the raw value of the column a figure is bucketed by
+    # (its own date, D12; any figure's: one calendar serves all, 4302 and 6817) decides
+    # the bucket: the rows' groups, no calendar; a figure read along it, or every period
+    # filled, refused.
+    if t_i is not None and _own_bucketed(data, dims, t_i, everything):
+        along = any(
+            x.derive.op in READ_BACK_OPS
+            or x.derive.op == "running_total"
+            or (x.derive.op == "change_rate" and x.derive.other is None)
+            for x in derived
+        )
+        if fill or along:
+            raise Undefined("time.own_grouped", dims[t_i].dim.column or "")
+        spine = reads_back = False
     calendar_walked = spine or reads_back
     if fill and len(dims) != 1 and "spine_fill_only" in data.readings:
         raise uncovered("dimension.fill_many")
@@ -2566,6 +2593,15 @@ def _same_reading(a: Any, b: Any) -> bool:
     if isinstance(a, Loose) or isinstance(b, Loose):
         return a is b
     return abs(float(a) - float(b)) < 1e-12
+
+
+def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
+    """The column an own-time bucket groups the figure's rows by (dim_value's); None: the
+    figure has no time."""
+    on = _bucket_column(dr, f, data.readings) or f.time
+    if on is not None and "axis_ignores_period_column" in data.readings:
+        return time_columns(data.table(f.table))[0]
+    return on
 
 
 def _bucket_column(dr: DimRead, f: Figure, readings: frozenset = NO_READINGS) -> str | None:

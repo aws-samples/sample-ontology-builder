@@ -283,6 +283,29 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
     sys.exit(f"{function}: no result under {key} after {ASYNC_WAIT}s")
 
 
+def lost_in_candidate(project_id: str, active: int, candidate: int, settings: Any) -> int:
+    """Read only: the person edits of version `active` that `candidate` lost, each named;
+    1 if any (a re-analysis that dropped a person's ruling is not handed off)."""
+    from knoria_api.artifacts import S3ArtifactStore
+    from knoria_api.knowledge_store import DynamoKnowledgeRepository, find_version, load_snapshot
+    from knoria_core.knowledge.edit import lost_edits
+
+    repo = DynamoKnowledgeRepository(settings.table_name)
+    store = S3ArtifactStore(settings.artifact_bucket)
+    snapshots = []
+    for number in (active, candidate):
+        version = find_version(repo, project_id, number)
+        if version is None:
+            print(f"v{number} of {project_id} is not found")
+            return 1
+        snapshots.append(load_snapshot(store, version))
+    lost = lost_edits(snapshots[0], snapshots[1])
+    print(f"edits v{active} {len(snapshots[0].edits)}, lost in v{candidate} {len(lost)}")
+    for said in lost:
+        print(f"  LOST {said}")
+    return 1 if lost else 0
+
+
 def write_report(path: str, report: object, command: str) -> None:
     """A report kept whole or not at all: what the worker returned is a report (its cases),
     written beside its place and renamed into it. Otherwise the run fails, saying so, and
@@ -772,6 +795,13 @@ def main() -> None:
     )
     copying.add_argument("--max-gb", type=float, default=50.0, help="a count query's scan cap")
     copying.add_argument("--log", help="a local JSON lines file of what each batch did")
+
+    carried = commands.add_parser(
+        "carried", help="the person edits of the active version a candidate lost (exit 1)"
+    )
+    carried.add_argument("project_id")
+    carried.add_argument("active", type=int)
+    carried.add_argument("candidate", type=int)
     comparing = commands.add_parser("compare-versions")
     comparing.add_argument(
         "--other-days", action="store_true", help="compare runs asked on different days"
@@ -1278,6 +1308,9 @@ def main() -> None:
 
     if args.command == "warehouse-copy":
         sys.exit(warehouse_copy(args, settings))
+
+    if args.command == "carried":
+        sys.exit(lost_in_candidate(args.project_id, args.active, args.candidate, settings))
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.

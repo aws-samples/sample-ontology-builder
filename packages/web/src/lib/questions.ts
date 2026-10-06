@@ -206,6 +206,21 @@ export function sending(question: string, conversationId: string | null): Questi
 }
 
 /** Still being answered: the question, or the Ontop reading compared with it. */
+/**
+ * How often a running question is read again: twice a second for its first ten seconds,
+ * when most answers and every step change come, then every two seconds (2026-10-05: at two
+ * seconds throughout, an answer stored waited a second on average to be shown).
+ */
+export const POLL_FAST_MS = 500;
+export const POLL_MS = 2000;
+export const POLL_FAST_FOR_MS = 10_000;
+
+export function pollEvery(askedAt: string, now: number = Date.now()): number {
+  const asked = new Date(askedAt).getTime();
+  if (Number.isNaN(asked)) return POLL_MS;
+  return now - asked < POLL_FAST_FOR_MS ? POLL_FAST_MS : POLL_MS;
+}
+
 export const isRunning = (question: Question) =>
   question.status === 'running' || question.ontop?.status === 'running';
 

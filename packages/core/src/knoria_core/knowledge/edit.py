@@ -939,3 +939,28 @@ def _where(change: Change) -> str:
         case ConceptAdd():
             return change.name
     return ""
+
+
+def lost_edits(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[str]:
+    """The person edits the active version holds whose effect a candidate does not show,
+    each named (its kind and what it edits): a re-analysis that drops a person's ruling in
+    silence is not handed off (d5, 2026-10-05). An edit's effect is shown when applying it
+    to the candidate again changes nothing; one that no longer applies there is lost."""
+    lost = []
+    for raw in active.edits:
+        if raw.get("kind") not in _REPLAYED:
+            continue
+        change = _Edit.model_validate({"change": raw}, context=STORED).change
+        what = _where(change) or ".".join(
+            str(v)
+            for k in ("table", "metric", "term", "concept", "column")
+            if (v := getattr(change, k, None))
+        )
+        try:
+            again = apply_change(candidate, change)
+        except EditError as error:
+            lost.append(f"{raw.get('kind')} {what}: {error}")
+            continue
+        if again.model_dump(exclude={"edits"}) != candidate.model_dump(exclude={"edits"}):
+            lost.append(f"{raw.get('kind')} {what}: not in the candidate")
+    return lost

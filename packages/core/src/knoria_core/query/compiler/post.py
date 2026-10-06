@@ -362,6 +362,27 @@ def _flag(covered: exp.Expression | None) -> exp.Expression:
     return exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0))
 
 
+def _own_grouped(snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int) -> bool:
+    """A breakdown beside the time bucket on the column it buckets a figure by, its raw
+    value: each figure on its own date (§2.3 rule 1), so any figure's (oracle 4302)."""
+    raw = {
+        (d.table, d.column)
+        for i, d in enumerate(spec.dimensions)
+        if i != time_at and not d.time_grain and not d.bins and d.rows_in is None
+    }
+    timed = spec.dimensions[time_at]
+    bucketed = set()
+    for m in spec.measures:
+        if _counted_on(snapshot, m) is None:
+            continue  # a figure made of others: its rows are theirs
+        on = _along(snapshot, spec, m, time_at)
+        bucketed.add((on.table, on.column))
+        if (below := _denominator(snapshot, m)) is not None and spec.over is None:
+            under = read_along(snapshot, spec, below.table, below, timed)
+            bucketed.add((under.table, under.column))
+    return bool(raw & bucketed)
+
+
 def on_own_time(snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int) -> bool:
     """Whether the time bucket buckets each figure by its own date (§2.3 rule 1: then
     the answer is a calendar, every bucket a row). Figures of an inner query's rows
@@ -501,6 +522,13 @@ def post_query(
         any(d.fill for d in spec.dimensions) or own_time or (spec.over is not None and bool(along))
     )
     reads_back = [m for m in along if _reads_back(m.derive)]
+    # A breakdown on the bucketed column itself (its raw value) decides the bucket: no
+    # calendar crossed with it (§2.3; oracle 5319, 2026-10-05), and none to read along.
+    if time_at is not None and _own_grouped(snapshot, spec, time_at):
+        if along or any(d.fill for d in spec.dimensions):
+            timed = spec.dimensions[time_at]
+            raise CompileError("time.own_grouped", column=timed.column, grain=grain)
+        filled = False
     spine = grain is not None and (bool(reads_back) or filled)
     lookback = max(
         [
