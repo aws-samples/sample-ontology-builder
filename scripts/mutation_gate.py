@@ -424,7 +424,7 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
 # high), a test added kills no survivor kept (2026-10-06: nodes' own_time_key). Each
 # function's verdicts are kept here with a digest of the test files that reach it, and
 # judged again when they change.
-DIGESTS = CORE / "mutants" / "gate-test-digests.json"
+DIGESTS = "gate-test-digests.json"  # in CORE/mutants/, beside mutmut's own
 # How a digest is made: digests made otherwise are none to compare (the next run records
 # them), never a reason to judge every function again.
 DIGEST_FORM = 2
@@ -546,7 +546,8 @@ def _stats(core: Path) -> dict[str, Any]:
 
 
 def _kept_digests() -> dict[str, str]:
-    kept = json.loads(DIGESTS.read_text()) if DIGESTS.exists() else {}
+    found = CORE / "mutants" / DIGESTS
+    kept = json.loads(found.read_text()) if found.exists() else {}
     functions: dict[str, str] = kept.get("functions", {})
     return functions if kept.get("form") == DIGEST_FORM else {}
 
@@ -560,7 +561,10 @@ def _keep_digests(modules: set[str] | None) -> None:
         if modules is None or module_of(f"{function}__mutmut_0") in modules:
             kept[function] = digest
     written = {"form": DIGEST_FORM, "functions": kept}
-    DIGESTS.write_text(json.dumps(written, indent=1, sort_keys=True) + "\n")
+    if (CORE / "mutants").is_dir():  # none: mutmut has run nothing here
+        (CORE / "mutants" / DIGESTS).write_text(
+            json.dumps(written, indent=1, sort_keys=True) + "\n"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
