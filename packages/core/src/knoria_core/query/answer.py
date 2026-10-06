@@ -67,6 +67,9 @@ from knoria_core.query.terms import grounded_options
 
 log = logging.getLogger(__name__)
 
+# The knowledge given, with each table's newest data as measured now (answer's `fresh`).
+Fresh = Callable[[KnowledgeSnapshot], KnowledgeSnapshot]
+
 
 class Refusal(BaseModel):
     """Why a spec was not answered: a code of query/refusals.py and its values, for the
@@ -360,7 +363,7 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
 
 def _by_spec(
     question: str,
-    snapshot: KnowledgeSnapshot,
+    hinted: KnowledgeSnapshot,
     *,
     engine: SpecEngine,
     client: Any,
@@ -375,10 +378,15 @@ def _by_spec(
     split: bool = True,
     part: bool = False,
     chosen: Sequence[str] = (),
+    fresh: Fresh | None = None,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer.
     `chosen`: the members of a family (one per game) the person picked earlier in the
-    conversation, for a question that names none (alike_tables.family_choice)."""
+    conversation, for a question that names none (alike_tables.family_choice).
+    `fresh`: the knowledge with each table's newest data as measured now, while the model
+    reads `hinted` (the newest data as kept): the spec's days, its compile and its answer
+    read the fresh one, so the days are code's whatever the model was shown."""
+    snapshot = hinted
     result = Answer(
         question=question,
         status="failed",
@@ -403,7 +411,7 @@ def _by_spec(
         started = time.monotonic()
         try:
             authored = engine.author(
-                SpecRequest(question, snapshot, today, history, answered, failed)
+                SpecRequest(question, hinted, today, history, answered, failed)
             )
         except (ContextTooLarge, ModelBusy) as error:
             # Not asked (the knowledge it reads is past the budget), or not answered (the
@@ -419,6 +427,8 @@ def _by_spec(
             failed, why = (None, error.raw), "unreadable"
             continue
         spec = authored.spec
+        if fresh is not None:
+            snapshot = fresh(hinted)
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
@@ -1029,6 +1039,7 @@ def _cascade(
     split: bool = True,
     part: bool = False,
     chosen: Sequence[str] = (),
+    fresh: Fresh | None = None,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -1048,7 +1059,9 @@ def _cascade(
     later path not started by then is not started (question.out_of_time), so the question
     ends inside the worker's time with the reasons it has. A question asking independent
     computations is split (status split, `parts`), each asked on its own by the runner;
-    `split` false (a part being answered) does not split it again.
+    `split` false (a part being answered) does not split it again. `fresh`: the
+    knowledge with the newest data measured beside the model's reading (_by_spec): every
+    step after it reads that.
     """
     step = on_step or (lambda _: None)
     if on_path:
@@ -1069,6 +1082,7 @@ def _cascade(
         split=split,
         part=part,
         chosen=chosen,
+        fresh=fresh,
     )
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
@@ -1103,6 +1117,8 @@ def _cascade(
             }
         )
 
+    # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
+    seen = fresh(snapshot) if fresh is not None else snapshot
     for path in later:
         if start_by is not None and time.monotonic() > start_by:
             reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
@@ -1113,7 +1129,7 @@ def _cascade(
         started = time.monotonic()
         refused = ""
         try:
-            got = path.run(question, snapshot, first._periods)
+            got = path.run(question, seen, first._periods)
         except (ContextTooLarge, ModelBusy) as error:
             got, refused = PathAnswer(status="failed", message=str(error)), error.code
         except Exception as error:  # a later path failing is reported, not raised

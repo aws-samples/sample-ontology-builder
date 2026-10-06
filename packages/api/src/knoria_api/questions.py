@@ -20,6 +20,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 from typing import Annotated, Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -64,6 +65,7 @@ from knoria_api.question_store import (
     update,
 )
 from knoria_api.settings import get_settings
+from knoria_api.small_talk import reply as small_talk_reply
 from knoria_api.source_access import copy_output
 from knoria_api.source_store import (
     CsvConfig,
@@ -733,9 +735,16 @@ class QuestionRunner:
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
         `pins`: the day and each table's newest data to read with, as they were (`pin`):
         nothing is measured, so a spec compiles as it did then."""
+        fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
         if pins is None:
-            newest = self._newest(project_id, snapshot)
-            snapshot = _with_newest(snapshot, newest)
+            # The model reads the newest data as kept; what is due is measured beside it,
+            # and the spec's days, its compile and its answer read that (answer's `fresh`):
+            # the days are code's, measured, whatever the model was shown.
+            kept = self._kept_newest(project_id)
+            measured = self._measured_beside(project_id, snapshot, kept)
+            if measured is not None:
+                fresh = lambda over: _with_newest(over, measured())  # noqa: E731
+            snapshot = _with_newest(snapshot, kept)
         else:
             snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
         client = self.model_client()
@@ -762,10 +771,20 @@ class QuestionRunner:
                 split=split,
                 part=part,
                 chosen=chosen,
+                fresh=fresh,
             )
 
+        def unmeasured(found: Answer) -> Answer:
+            # An answer that read no data (a reply in words, one asked back, a refusal)
+            # says nothing of the newest data: it never waits for it to be measured.
+            if not found.sql:
+                return found
+            if pins is not None:
+                return _with_unmeasured(found, snapshot, newest)
+            return _with_unmeasured(found, snapshot, measured() if measured else kept)
+
         if not linking.needed(snapshot):
-            return _with_unmeasured(asked(snapshot), snapshot, newest)
+            return unmeasured(asked(snapshot))
         # Past the target the prompt is the question's tables in full (linking.py): the
         # person's view is what is linked, so no table they may not see is named. A
         # question those tables do not answer is linked once more with twice as many,
@@ -789,7 +808,7 @@ class QuestionRunner:
                 found = found.model_copy(update={"fallthrough": [*found.fallthrough, missed]})
         tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
         found = found.model_copy(update={"tokens": tokens})
-        return _with_unmeasured(found, snapshot, newest)
+        return unmeasured(found)
 
     def pin(self, project_id: str, snapshot: KnowledgeSnapshot, today: date | None = None) -> Pins:
         """What a question asked now reads besides its spec and the knowledge: the day
@@ -823,22 +842,55 @@ class QuestionRunner:
         table's oldest partition is read in the same query, as it is now."""
         return _with_newest(snapshot, self._newest(project_id, snapshot))
 
-    def _newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
-        """table -> what was measured newest of it, for the tables of `snapshot` (the ones
-        its question may read), each measured again once stale: by one question at a
-        time, the others reading what it measured."""
+    def _newest_key(self, project_id: str) -> str:
         # Another version's is kept beside it: the active version's is not measured again
         # for it, nor its tables measured with the active version's.
-        key = (
+        return (
             f"projects/{project_id}/knowledge/newest.json"
             if self.version is None
             else f"{version_prefix(project_id, self.version)}/newest.json"
         )
 
+    def _kept_newest(self, project_id: str) -> dict[str, dict[str, Any]]:
+        """table -> what was last measured newest of it, as kept, measuring nothing."""
+        with contextlib.suppress(Exception):  # not measured yet
+            kept: dict[str, dict[str, Any]] = json.loads(
+                self.artifacts.get_json(self._newest_key(project_id))
+            )["tables"]
+            return kept
+        return {}
+
+    def _measured_beside(
+        self, project_id: str, snapshot: KnowledgeSnapshot, kept: dict[str, dict[str, Any]]
+    ) -> Callable[[], dict[str, dict[str, Any]]] | None:
+        """The newest data of `snapshot`'s tables measured in a thread of its own, when
+        any is due, to be waited for when it is read; None: nothing is due, the kept is
+        the newest (2026-10-05: measured before the model was asked, it held a greeting
+        5 seconds)."""
+        if not any(_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
+            return None
+        pool = ThreadPoolExecutor(max_workers=1)
+        measuring = pool.submit(self._newest, project_id, snapshot)
+        pool.shutdown(wait=False)
+
+        @cache
+        def measured() -> dict[str, dict[str, Any]]:
+            try:
+                return measuring.result()
+            except Exception:
+                log.warning("newest data of project %s not measured", project_id, exc_info=True)
+                return kept
+
+        return measured
+
+    def _newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
+        """table -> what was measured newest of it, for the tables of `snapshot` (the ones
+        its question may read), each measured again once stale: by one question at a
+        time, the others reading what it measured."""
+        key = self._newest_key(project_id)
+
         def stored() -> dict[str, dict[str, Any]]:
-            with contextlib.suppress(Exception):  # not measured yet
-                return json.loads(self.artifacts.get_json(key))["tables"]
-            return {}
+            return self._kept_newest(project_id)
 
         kept = stored()
         if not any(_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
@@ -1678,6 +1730,21 @@ def ask(
         asked_at=now,
         status="running",
     )
+    said = small_talk_reply(body.question)
+    if said is not None:
+        # A greeting or a thanks alone: replied to here, no worker, no model, no catalog.
+        active = knowledge.active(project_id)
+        replied = Answer(
+            question=body.question,
+            status="chat",
+            message=said,
+            knowledge_version=active.version if active else 0,
+        )
+        question = question.model_copy(
+            update={"status": "chat", "answer": replied, "error": said, "finished_at": now}
+        )
+        questions.put(question)
+        return question
     return _start(questions, starter, question)
 
 
