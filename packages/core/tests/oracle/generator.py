@@ -35,6 +35,7 @@ from knoria_core.query.spec import (
     DatePoint,
     Derived,
     Dimension,
+    During,
     Funnel,
     Gap,
     InnerQuery,
@@ -1025,7 +1026,83 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
             spec["dimensions"] = [
                 d.model_copy(update={"table": written}) for d in spec["dimensions"]
             ]
-    return Example(w, QuerySpec(answerable=True, **spec), feats)
+    asked = QuerySpec(answerable=True, **spec)
+    if table == PAY and c.chance(0.15):
+        asked = _first_day_trend(c, asked, feats)
+    elif table == PAY and c.chance(0.15):
+        asked = _share_over(c, asked, feats)
+    return Example(w, asked, feats)
+
+
+def _share_over(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
+    """A share over an inner query (정의 표 D20, 2026-10-07): each subject's figure by
+    platform first, then the outer rows per platform, or the distinct subjects among them,
+    as a share of all (within no breakdown) or of their platform's."""
+    first = Measure(table=PAY, aggregation="count", label="건수")
+    inner = InnerQuery(
+        measures=[first],
+        dimensions=[
+            Dimension(table=PAY, column="player_id", label="대상"),
+            Dimension(table=PAY, column="platform", label="플랫폼"),
+        ],
+        period=spec.over.period if spec.over is not None else None,
+    )
+    counted = c.pick(
+        [
+            Measure(table="over", aggregation="count", label="행"),
+            # One row each per platform (D20): their distinct subjects add up across it.
+            Measure(table="over", aggregation="count_distinct", column="d0", label="대상 수"),
+        ]
+    )
+    dims = [Dimension(table="over", column="d1", label="플랫폼")]
+    within = None
+    if c.chance(0.5):
+        dims.append(Dimension(table="over", column="m0", label="건수"))
+        within = 0
+    feats.add("over.share")
+    return spec.model_copy(
+        update={
+            "over": inner,
+            "dimensions": dims,
+            "measures": [
+                counted,
+                Measure(label="비중", derive=Derived(op="share", of=0, within=within)),
+            ],
+            "filters": [],
+            "top": None,
+            "offset": 0,
+        }
+    )
+
+
+def _first_day_trend(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
+    """New subjects by their first day, added up (정의 표 D20, 2026-10-07): the inner
+    query's first day of each subject, bucketed by the outer one, counted and their running
+    total."""
+    inner = spec.over
+    assert inner is not None
+    first = Measure(table=PAY, aggregation="min", column="paid_on", label="첫날")
+    inner = inner.model_copy(
+        update={
+            "measures": [first],
+            "dimensions": [Dimension(table=PAY, column="player_id", label="대상")],
+        }
+    )
+    grain = c.pick(["day", "week", "month"])
+    feats.add("over.first_day_trend")
+    return spec.model_copy(
+        update={
+            "over": inner,
+            "dimensions": [Dimension(table="over", column="m0", label="첫날", time_grain=grain)],
+            "measures": [
+                Measure(table="over", aggregation="count", label="새 대상"),
+                Measure(label="누적", derive=Derived(op="running_total", of=0)),
+            ],
+            "filters": [],
+            "top": None,
+            "offset": 0,
+        }
+    )
 
 
 def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
@@ -1787,6 +1864,10 @@ def _aim(
         elif spec.funnel is None:
             m = _typed_measure(c, w, table, feats, agg=agg, by_kind=kind)
             spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+    elif name == "derive.running_total" and spec.over is not None:
+        spec = _first_day_trend(c, spec, feats)
+    elif name == "derive.share" and spec.over is not None:
+        spec = _share_over(c, spec, feats)
     elif name.startswith("derive.") and spec.over is not None:
         # A figure of two outer ones (정의 표 D20): the first, over another outer count.
         measures = list(spec.measures)
@@ -1919,6 +2000,74 @@ def two_subject_world(c: Chooser) -> World:
     w.snapshot = w.snapshot.model_copy(update={"tables": [*tables, games], "joins": joins})
     w.features.add("two_subjects")
     return w
+
+
+EVENTS = "o.events"
+
+
+def during_world(c: Chooser) -> World:
+    """The base world with a table of periods (정의 표 during): each player's events, from
+    a start day to an end day, some overlapping, some of no end, a test kind beside."""
+    w = world(c)
+    kind = "date" if c.chance(0.6) else "string"
+    events = _table(
+        EVENTS,
+        [
+            _col("player_id", "string", "identifier"),
+            _col("kind", "string", "code"),
+            _col("starts", kind, "time"),
+            _col("ends", kind, "time"),
+        ],
+    )
+    rows = []
+    for pid in PLAYER_IDS:
+        for _ in range(c.pick([0, 1, 2])):
+            a, b = sorted([c.pick(DAYS), c.pick(DAYS)])
+            end = None if c.chance(0.1) else b
+            starts, ends = (a, end) if kind == "date" else (a.isoformat(), end and end.isoformat())
+            rows.append((pid, c.pick(["sale", "pass", "test"]), starts, ends))
+    w.rows[EVENTS] = rows
+    joins = [*w.snapshot.joins, _join(EVENTS, PLAYERS, [("player_id", "player_id")], True)]
+    w.snapshot = w.snapshot.model_copy(
+        update={"tables": [*w.snapshot.tables, events], "joins": joins}
+    )
+    w.features.add("during")
+    return w
+
+
+def during_example(c: Chooser) -> Example:
+    """Purchases inside their player's events (정의 표 during): counted once (no column of
+    the events read) or once for each event (broken down by its kind)."""
+    w = during_world(c)
+    feats = set(w.features) | {"shape.during"}
+    measure = c.pick(
+        [
+            Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(table=PAY, aggregation="count_distinct", column="player_id", label="대상"),
+        ]
+    )
+    during = During(
+        column=ColumnRef(table=PAY, column=w.pay_day_column),
+        table=EVENTS,
+        start="starts",
+        end="ends",
+        filters=[Condition(table=EVENTS, column="kind", op="!=", value="test")]
+        if c.chance(0.4)
+        else [],
+    )
+    dims = []
+    if c.chance(0.5):
+        dims.append(Dimension(table=EVENTS, column="kind", label="이벤트"))
+        feats.add("during.each")
+    if c.chance(0.3):
+        dims.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    spec: dict[str, Any] = {"measures": [measure], "dimensions": dims, "during": during}
+    if c.chance(0.3):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.2):
+        spec["filters"] = [Condition(table=EVENTS, column="kind", op="=", value="sale")]
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
 def two_subjects_example(c: Chooser, choice: str | None = None) -> Example:

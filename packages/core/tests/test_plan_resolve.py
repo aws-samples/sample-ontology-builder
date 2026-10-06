@@ -331,17 +331,22 @@ def test_a_condition_the_knowledge_cannot_read_as_written_is_refused(condition, 
 
 
 def test_a_shape_the_plan_does_not_compute_yet_is_refused_naming_its_field():
-    during = QuerySpec(
-        answerable=True,
-        measures=[amount()],
-        during=During(
-            column=ColumnRef(table="dw.orders", column="ordered_on"),
-            table="dw.users",
-            start="signup_on",
-            end="signup_on",
-        ),
+    """The rows inside another table's periods are planned (정의 표 during, 2026-10-07);
+    a figure of the periods themselves is not."""
+    during = During(
+        column=ColumnRef(table="dw.orders", column="ordered_on"),
+        table="dw.users",
+        start="signup_on",
+        end="signup_on",
     )
-    assert refused("plan.unplanned", during, kind=Unsupported).params == {"field": "during"}
+    counted = QuerySpec(answerable=True, measures=[amount()], during=during)
+    assert bound(counted).during is not None
+    periods = QuerySpec(
+        answerable=True,
+        measures=[amount(), Measure(table="dw.users", aggregation="count", label="y")],
+        during=during,
+    )
+    assert refused("plan.unplanned", periods, kind=Unsupported).params == {"field": "during"}
 
 
 def test_figures_of_two_tables_are_bound_as_a_part_each_met_on_the_breakdown():

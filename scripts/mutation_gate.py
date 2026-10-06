@@ -30,7 +30,8 @@ names: test_plan_types, which runs mypy (minutes a mutant, and it judges types, 
 answers); the oracle package, whose surveys run only with KNORIA_ORACLE=1; and the two
 sweeps over every compiler's answers, trino_conformance and figures_metamorphic (13-16 s a
 run, which each of the thousands of mutants reaching the compilers would run again; the
-normal suite and the oracle hold them). The list is derived, written to
+normal suite and the oracle hold them), and the golden corpus, the plan's since
+2026-10-07 (310 cases, 2.5 min a run). The list is derived, written to
 [tool.mutmut] (`--write-selection`), and lint and the commit hook fail when it is not the
 derived one (`--check-selection`): a test of the plan left out would kill nothing, silently
 (alike_tables, code_values and row_identity were, each found late). Any change to the list
@@ -350,6 +351,7 @@ NOT_RUN = (
     "tests/oracle/",
     "tests/test_trino_conformance.py",
     "tests/test_figures_metamorphic.py",
+    "tests/test_golden.py",
 )
 _SELECTION = re.compile(r"(pytest_add_cli_args_test_selection = \[\n)(.*?)(\])", re.S)
 

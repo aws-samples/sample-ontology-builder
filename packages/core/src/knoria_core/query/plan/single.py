@@ -53,6 +53,7 @@ from knoria_core.query.plan.nodes import (
     InPeriod,
     InWindow,
     JoinN1,
+    JoinPeriods,
     Lagged,
     LastPer,
     Limit,
@@ -180,8 +181,13 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
     columns += [w.column for w in windows]
     # A date the row reaches N:1 (one picked is read in its own subquery).
     columns += [p.column for p in points if p.rows is None]
+    if spec.during is not None:
+        # The row's own date a period holds it by (its column, or one it reaches N:1).
+        columns.append(spec.during.inside.own)
     found: list[tuple[BoundJoin, ...]] = []
     for c in columns:
+        if c.via and c.via[0].id == "during":
+            continue  # a period's column, reached through its JoinPeriods (during)
         for n in range(1, len(c.via) + 1):
             chain = c.via[:n]
             if chain not in found:
@@ -551,7 +557,32 @@ def rows_of(
         plan = Filter(input=plan, predicate=rule, scope="rule", hidden=rule.hidden)
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
+    if spec.during is not None:
+        plan = _during(spec, plan, keys)
     return plan, days, times, partition_period
+
+
+def _during(spec: BoundSpec, rows: Plan, keys: list[GrainKey]) -> Plan:
+    """정의 표 during: the rows inside the periods of the same subject. Read beside each
+    period they are in when the answer breaks down by a period's column (each), else kept
+    once if any period holds them (once)."""
+    during = spec.during
+    assert during is not None
+    source = frozenset({during.source, *during.conditions})
+    other = elsewhere_rows(spec, during.rows)
+    if during.each:
+        return JoinPeriods(
+            input=rows,
+            other=other,
+            subject=during.rows.subject,
+            mine=during.rows.mine,
+            theirs=during.rows.theirs,
+            inside=during.inside,
+            join=during.join,
+            source=source,
+        )
+    found = replace(semi_join(spec, during.rows, "rows", "", keys), inside=during.inside)
+    return Filter(input=rows, predicate=found, scope="row", source=source)
 
 
 def _gap_of(spec: BoundSpec) -> BoundMeasure | None:

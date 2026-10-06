@@ -17,6 +17,7 @@ from knoria_core.knowledge.sql import coverage
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import (
     BoundColumn,
+    BoundInside,
     BoundPeriod,
     BoundPredicate,
     BoundSpec,
@@ -41,6 +42,7 @@ from knoria_core.query.plan.nodes import (
     InPeriod,
     InWindow,
     JoinN1,
+    JoinPeriods,
     Keep,
     Limit,
     Meet,
@@ -333,6 +335,35 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
             said.noted.add(id(n))
 
 
+def _during_notes(
+    said: Said, node: Part, inside: BoundInside, whose: BoundTable, code: str
+) -> None:
+    """정의 표 during: which rows were counted, inside whose periods, once or each."""
+    periods = inside.start.table
+    said.add(
+        node,
+        note(
+            code,
+            column=inside.own.label,
+            whose=note("whose.same", subject=whose.label or whose.name),
+            periods=periods.label or periods.name,
+            start=inside.start.name,
+            end=inside.end.name,
+        ),
+    )
+
+
+def _quiet(said: Said, other: Plan) -> None:
+    """The period rows' own reading (every partition) is said by the during note."""
+    for n in walk(other):
+        if (
+            isinstance(n, Filter)
+            and n.scope in ("partition", "row")
+            and not isinstance(n.predicate, BoundPredicate)
+        ):
+            said.noted.add(id(n))
+
+
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
     days = {s.table.id: s.days for s in own_scans(plan)}
@@ -393,7 +424,15 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note("over.population", by=subjects, measures=measures))
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
+            if n.predicate.inside is not None:
+                _during_notes(said, n, n.predicate.inside, n.predicate.subject, "during.once")
+                _quiet(said, n.predicate.other)
+                continue
             _elsewhere_notes(said, n, n.predicate, period)
+            continue
+        if isinstance(n, JoinPeriods):
+            _during_notes(said, n, n.inside, n.subject, "during.each")
+            _quiet(said, n.other)
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, InWindow):
             # A window not over yet for the latest rows counts what has passed of it.

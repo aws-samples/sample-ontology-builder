@@ -367,6 +367,9 @@ class Data:
         orphan's parent columns are NULL."""
         if target == table_id:
             return row.get(column)
+        if _DURING in row and target in row[_DURING]:
+            # 정의 표 during (each): the period row the counted row fell in, beside it.
+            return row[_DURING][target].get(column)
         chain = self.path(table_id, target)
         if chain is None:
             raise uncovered("condition.unreachable", f"{table_id} -> {target}")
@@ -1178,6 +1181,62 @@ def _key_of(data: Data, other: str, subject: str) -> Callable[[dict], tuple]:
     return lambda r: tuple(r.get(c) for c in parents)
 
 
+_DURING = "__during__"
+
+
+class During:
+    """정의 표 during: the counted rows inside another table's periods, of the same subject
+    (D8's tie): the row's date from the period's start to its end, both in, each read as a
+    day; the periods by their own rules, during.filters and the question's conditions on
+    that table. A row is kept once when the answer reads nothing of the periods (once),
+    and once for each period it is in, the period beside it, when it does (each)."""
+
+    def __init__(self, ctx: Context, counted: str, during: contract.During):
+        data, spec = ctx.data, ctx.spec
+        self.data, self.counted, self.during = data, counted, during
+        periods = during.table
+        data.column(periods, during.start)
+        data.column(periods, during.end)
+        if any(m.table == periods for m in spec.measures):
+            raise uncovered("during.measure_of_periods")
+        tie = Presence(ctx, counted, RowsIn(table=periods, subject=during.per, within="ever"))
+        self.mine = tie.mine
+        own = [c for c in spec.filters if c.table == periods]
+        for c in during.filters:
+            if c.table != periods:
+                raise Undefined("during.filter_table", c.table)
+        kept = [
+            r
+            for r in data.rows[periods]
+            if kept_by_rules(data, periods, r)
+            and all(condition_holds(data, periods, r, c) for c in [*during.filters, *own])
+        ]
+        self.by_key: dict[tuple, list[dict]] = {}
+        theirs = tie._tie(periods, tie.subject)
+        for r in kept:
+            k = theirs(r)
+            if None not in k:
+                self.by_key.setdefault(k, []).append(r)
+        self.each = any(d.table == periods for d in spec.dimensions)
+
+    def _inside(self, row: dict) -> list[dict]:
+        column = self.during.column
+        d = day(self.data.value(self.counted, row, column.table, column.column))
+        if d is None:
+            return []
+        out = []
+        for p in self.by_key.get(self.mine(row), []):
+            start, end = day(p.get(self.during.start)), day(p.get(self.during.end))
+            if start is not None and end is not None and start <= d <= end:
+                out.append(p)
+        return out
+
+    def rows(self, rows: list[dict]) -> list[dict]:
+        if not self.each:
+            return [r for r in rows if self._inside(r)]
+        return [{**r, _DURING: {self.during.table: p}} for r in rows for p in self._inside(r)]
+
+
 class Presence:
     """rows_in (D8): whether a counted row's subject has rows in another table."""
 
@@ -1188,6 +1247,7 @@ class Presence:
         other = rows_in.table
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
+        self.subject = subject
         ranged = rows_in.start_days is not None or rows_in.end_days is not None
         if counted == other == subject and not rows_in.date and not ranged:
             # D8: every counted row is a row of its own table: with no date to read the
@@ -1443,13 +1503,18 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         report = {id(r) for r in rows}
         rows = data.rows[f.table]
     rows = [r for r in rows if kept_by_rules(data, f.table, r)]
-    for c in spec.filters:
+    during = spec.during
+    periods_table = during.table if during is not None else None
+    question = [c for c in spec.filters if c.table != periods_table]
+    if during is not None:
+        rows = During(ctx, f.table, during).rows(rows)
+    for c in question:
         if not data.reaches(f.table, c.table):
             raise uncovered("condition.unreachable", f"{f.table} -> {c.table}")  # D15
     for c in f.conditions:
         if not data.reaches(f.table, c.table):
             raise Undefined("measure.filter_table", c.table)
-    rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in spec.filters)]
+    rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
         for w in spec.windows:
@@ -1906,6 +1971,42 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
     return "double"
 
 
+def _inner_key(over: contract.InnerQuery, spec: QuerySpec, names: list[str]) -> dict[str, Any]:
+    """D20: the inner rows are one per their breakdown, so within the outer groups a column
+    of it is the row's key when the outer breakdown keeps the rest: the distinct subjects
+    of that column add up across the outer groups (phase 1's _one_row_each)."""
+    inner = set(names[: len(over.dimensions)])
+    kept = {d.column for d in spec.dimensions}
+    counted = {m.column for m in spec.measures if m.aggregation == "count_distinct"}
+    keys = sorted(c for c in counted & inner if inner - {c} <= kept)
+    return {"key_columns": keys[:1], "key_verified": True} if len(keys) == 1 else {}
+
+
+def _inner_column(data: Data, over: contract.InnerQuery, column: str) -> ColumnKnowledge:
+    """D20: an inner result's column; a date of the counted rows (a breakdown on one, its
+    first or last day) is still a date, written as its column writes days."""
+    index = int(column[1:])
+    if column.startswith("d"):
+        d = over.dimensions[index]
+        if d.time_grain:
+            return ColumnKnowledge(name=column, type="date", role="time")
+        source = (d.table, d.column)
+    else:
+        m = over.measures[index]
+        metric = _metric(data.snapshot, m.metric) if m.metric else None
+        agg = metric.aggregation if metric else m.aggregation
+        source = (
+            ((metric.table, metric.target_column) if metric else (m.table, m.column))
+            if agg in ("min", "max", "first", "last")
+            else (None, None)
+        )
+    table, name = source
+    known = data.column(table, name) if table and name else None
+    if known is not None and (known.role == "time" or known.type in ("date", "timestamp")):
+        return known.model_copy(update={"name": column, "partition_key": False})
+    return ColumnKnowledge(name=column, type=_inner_type(data, over, column), role="dimension")
+
+
 def months_later(d: date, months: int) -> date:
     """The same day `months` later (earlier when negative), a month's last day its last."""
     index = d.year * 12 + d.month - 1 + months
@@ -2009,9 +2110,13 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("over.outer_rows_in")
     if any(m.rows_in or m.gap or m.between or m.window for m in spec.measures):
         raise uncovered("over.outer_figure")
-    if any(m.derive and not of_two(m.derive) for m in spec.measures):
-        # A figure read along time (the one before, a running total) over an inner result:
-        # not defined here.
+    if any(
+        m.derive and not of_two(m.derive) and m.derive.op not in ("running_total", "share")
+        for m in spec.measures
+    ):
+        # A figure made after aggregating over an inner result: a share of the group's
+        # total and a running total along an inner date are defined (D20, 2026-10-07), the
+        # others read along time not yet.
         raise uncovered("over.outer_figure")
     if any(d.bins for d in spec.dimensions):
         raise uncovered("dimension.bins")
@@ -2074,10 +2179,8 @@ def over_answer(ctx: Context) -> Answer:
         database="over",
         name="over",
         role="event",
-        columns=[
-            ColumnKnowledge(name=n, type=_inner_type(data, over, n), role="dimension")
-            for n in names
-        ],
+        columns=[_inner_column(data, over, n) for n in names],
+        **_inner_key(over, spec, names),
     )
     known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
@@ -2215,8 +2318,6 @@ def _refuse_windows_of_no_rows(spec: QuerySpec) -> None:
 
 def _refuse_unread(spec: QuerySpec) -> None:
     """Fields this M0 interpreter does not read yet: not covered, never guessed."""
-    if spec.during is not None:
-        raise uncovered("during")
     if not spec.answerable:
         raise Undefined("unanswerable")
 
@@ -2267,6 +2368,11 @@ def aggregated_answer(ctx: Context) -> Answer:
         _bucket_column(dims[t_i], f, data.readings) == f.time for f in everything
     )
     spine = t_i is not None and (fill or (own_times and "spine_fill_only" not in data.readings))
+    if t_i is not None and dims[t_i].dim.table == "over":
+        # D20 (Q2): a bucket of an inner result's date groups its rows and walks no
+        # calendar; a running total along it walks the calendar the inner rows bound
+        # (정의 표 over.inner, 2026-10-07), whichever of its dates the figure is on.
+        spine = fill or any(x.derive.op == "running_total" for x in derived)
     reads_back = t_i is not None and any(
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
@@ -2294,7 +2400,13 @@ def aggregated_answer(ctx: Context) -> Answer:
     for f in everything:
         # With no period and no calendar, time buckets only group the rows (D12: each on
         # its column); a figure of two dates needs one only to be read in a period.
-        if t_i is not None and dims[t_i].kind == "own_time" and (ctx.period or calendar_walked):
+        over = f.table == "over"  # D20: no period of its own, its bucket is its column's
+        if (
+            t_i is not None
+            and not over
+            and dims[t_i].kind == "own_time"
+            and (ctx.period or calendar_walked)
+        ):
             need_time(f)
             if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
                 # A calendar over one date, the period over another: not defined here.
