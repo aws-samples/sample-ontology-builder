@@ -14,6 +14,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.days import newest_day
+from knoria_core.knowledge.labels import labelled
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.row_identity import who
 from knoria_core.knowledge.sql import (
@@ -24,7 +25,6 @@ from knoria_core.knowledge.sql import (
     partition_pin,
 )
 from knoria_core.query.compiler.dates import (
-    as_day,
     bucket,
     grain_start,
     partitions_within,
@@ -32,7 +32,6 @@ from knoria_core.query.compiler.dates import (
 )
 from knoria_core.query.compiler.knowledge import (
     date_of,
-    labelled,
     may_be_empty,
     own_conditions,
     table_label,
@@ -40,6 +39,7 @@ from knoria_core.query.compiler.knowledge import (
 )
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.compiler.rows import Rows
+from knoria_core.query.dates import as_day
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Period, RowsIn
 from knoria_core.query.subjects import own_rows_ask_nothing

@@ -26,7 +26,7 @@ from knoria_core.analysis.athena import every_row
 from knoria_core.analysis.profile import TEMPORAL_PARTITION
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.answer import Answer
-from knoria_core.query.compiler.dates import as_day
+from knoria_core.query.dates import as_day
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note
 from knoria_core.sqltree import all_of, any_of, cast, fragment, render, string, subquery

@@ -1,5 +1,5 @@
 """The ranks an answer is said to keep are the rows its SQL keeps: the reader of an answer
-takes `read_as.shown` as given (review.py), so the words (order.rank_window) and the cut
+takes `read_as.shown` as given (review.py), so the words (ranks.rank_window) and the cut
 (order.finished) are held to one another here, by running the SQL on DuckDB against the
 ranks worked out apart in Python: sorted by the first measure, ties by every column before
 it in order (as the plan's TotalOrder: the same rows every time).
@@ -12,7 +12,7 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from knoria_core.query.compiler.order import RankWindow, rank_window
+from knoria_core.query.ranks import RankWindow, rank_window
 from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec, Top
 
 _SEMANTICS = Path(__file__).resolve().parent / "test_query_semantics.py"
