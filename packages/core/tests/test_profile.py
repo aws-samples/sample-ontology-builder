@@ -145,6 +145,7 @@ def test_unreadable_column_is_isolated_and_the_rest_profiled(session):
     assert profile.status == "partial"
     assert profile.unreadable_columns == ["broken"]
     assert "HIVE_BAD_DATA" in profile.error
+    assert profile.cause == ""  # the data's own: published, listed
     assert {c.name for c in profile.columns} == {"guid", "payment_amount", "memo", "base_dt"}
     guid = next(c for c in profile.columns if c.name == "guid")
     assert (guid.non_null, guid.distinct, guid.values_complete) == (4, 2, True)
@@ -256,3 +257,60 @@ def test_a_placeholder_out_of_the_sample_is_found_among_the_frequent_values(mark
     )  # fmt: skip
     assert no_value_marker(column.model_copy(update={"frequent": []})) is None
     assert no_value_marker(column) == ValueCount(value=marker, count=1019)
+
+
+class RefusedAthena(FakeAthena):
+    """Every query refused for who asked (2026-10-06: a grant missing on our catalog)."""
+
+    def __call__(self, session, target, sql):
+        raise QueryFailed(
+            "Insufficient permissions to execute the query. User: arn:aws:sts::1:assumed-role/r"
+            " is not authorized to perform: glue:GetPartition on resource: t"
+        )
+
+
+def test_a_profile_refused_a_grant_says_its_cause_outside_the_data(session):
+    profile = profile_table(session, TARGET, SALES, budget_of(10**9)[0], query=RefusedAthena())
+    assert (profile.status, profile.cause) == ("failed", "access.denied")
+
+
+class BusyOnce(FakeAthena):
+    """The first profile query turned away for the engine's load; the halves answer."""
+
+    def __init__(self):
+        super().__init__()
+        self.turned = False
+
+    def __call__(self, session, target, sql):
+        if not sql.startswith("SELECT count(*)") and not self.turned:
+            self.turned = True
+            raise QueryFailed("TOO_MANY_REQUESTS: rate exceeded")
+        return super().__call__(session, target, sql)
+
+
+def test_a_query_turned_away_then_answered_in_halves_lost_nothing_and_says_no_cause(session):
+    profile = profile_table(session, TARGET, SALES, budget_of(10**9)[0], query=BusyOnce())
+    # Only `broken` (the data's own) is unreadable: the turned-away read was not lost.
+    assert (profile.status, profile.unreadable_columns, profile.cause) == (
+        "partial",
+        ["broken"],
+        "",
+    )
+
+
+def test_what_is_outside_the_data_is_told_from_the_data_s_own():
+    from knoria_core.analysis.athena import outside_the_data
+
+    class Denied(Exception):
+        def __init__(self, message):
+            super().__init__(message)
+            self.response = {"Error": {"Code": "AccessDeniedException"}}
+
+    assert outside_the_data(Denied("no")) == "access.denied"
+    assert outside_the_data(QueryFailed("x is not authorized to perform: glue:GetTable")) == (
+        "access.denied"
+    )
+    assert outside_the_data(QueryFailed("ThrottlingException: Rate exceeded")) == "engine.busy"
+    assert outside_the_data(QueryFailed("x", transient=True)) == "engine.busy"
+    assert outside_the_data(QueryFailed("HIVE_BAD_DATA: Malformed ORC file")) == ""
+    assert outside_the_data(QueryFailed("TYPE_MISMATCH: bigint")) == ""

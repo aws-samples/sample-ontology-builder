@@ -65,6 +65,10 @@ class FakeProfiler:
     def __init__(self):
         self.scanned = 1_000
         self.fail: set[str] = set()
+        # Tables refused for a cause outside their data (a grant missing), and tables
+        # read in part for the data's own (a malformed file).
+        self.refuse: set[str] = set()
+        self.partial: set[str] = set()
         self.calls: list[str] = []
 
     def __call__(self, source, table, meter):
@@ -72,6 +76,25 @@ class FakeProfiler:
         if table.name in self.fail:
             return TableProfile(
                 database=table.database, table=table.name, status="failed", error="HIVE_BAD_DATA"
+            )
+        if table.name in self.refuse:
+            return TableProfile(
+                database=table.database,
+                table=table.name,
+                status="failed",
+                error="not authorized to perform: glue:GetPartition",
+                cause="access.denied",
+            )
+        if table.name in self.partial:
+            meter.consume(self.scanned)
+            return TableProfile(
+                database=table.database,
+                table=table.name,
+                status="partial",
+                sample_rows=10,
+                scanned_bytes=self.scanned,
+                unreadable_columns=["end_dt"],
+                error="HIVE_BAD_DATA: Malformed ORC file",
             )
         meter.consume(self.scanned)
         return TableProfile(
