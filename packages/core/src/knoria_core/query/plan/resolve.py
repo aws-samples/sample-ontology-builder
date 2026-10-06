@@ -50,6 +50,7 @@ from knoria_core.query.plan.resolve_fields import (
 )
 from knoria_core.query.plan.resolve_tables import (
     _condition,
+    _is_time,
     _reaches,
     _table,
     bound_column,
@@ -299,6 +300,37 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
     return "double"
 
 
+def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> ColumnKnowledge:
+    """An inner result's column as the outer question reads it: its type, and a date of
+    the counted rows (a breakdown on one, a first or last day of one) still a date, written
+    as its column writes days, so the outer question may bucket it (new subjects by their
+    first day: 2026-10-07, a golden case phase 1 answered)."""
+    found = _OVER_COLUMN.match(column)
+    assert found is not None
+    index = int(found[2])
+    source: tuple[str | None, str | None] = (None, None)
+    if found[1] == "d":
+        d = inner.dimensions[index]
+        if d.time_grain:
+            return ColumnKnowledge(name=column, type="date", role="time")
+        source = (d.table, d.column)
+    else:
+        m = inner.measures[index]
+        metric = _metric(snapshot, m.metric) if m.metric else None
+        agg = metric.aggregation if metric else m.aggregation
+        if agg in ("min", "max", "first", "last"):
+            source = (metric.table, metric.target_column) if metric else (m.table, m.column)
+    table, name = source
+    known = (
+        next((c for c in _table(snapshot, table).columns if c.name == name), None)
+        if table and name
+        else None
+    )
+    if known is not None and _is_time(known):
+        return known.model_copy(update={"name": column, "partition_key": False})
+    return ColumnKnowledge(name=column, type=_inner_type(snapshot, inner, column), role="dimension")
+
+
 def _of_two(d: Derived) -> bool:
     """A figure made of two others of the same group: their difference, sum, ratio or
     change from one to the other (no reading along time)."""
@@ -319,7 +351,8 @@ def _over(
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
-        if m.rows_in or (m.derive is not None and not _of_two(m.derive)):
+        along = m.derive is not None and not _of_two(m.derive) and m.derive.op != "running_total"
+        if m.rows_in or along:
             # A figure read along time over an inner result: not yet planned.
             raise Unsupported("plan.unplanned", field=f"measures[{i}]")
         if m.derive is not None:
@@ -350,10 +383,7 @@ def _over(
         name="over",
         label="안쪽 결과",
         role="event",
-        columns=[
-            ColumnKnowledge(name=n, type=_inner_type(snapshot, inner_spec, n), role="dimension")
-            for n in names
-        ],
+        columns=[_inner_column(snapshot, inner_spec, n) for n in names],
     )
     known = snapshot.model_copy(update={"tables": [*snapshot.tables, rows], "joins": []})
     outer = _one(

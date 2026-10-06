@@ -95,6 +95,9 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # A figure made of the outer ones over an inner query (79, 2026-10-03: a share of the
     # inner rows, plan.unplanned until then while phase 1 answered).
     ("over", "derive.ratio"): (NUMBER, ("outer",)),
+    # A running total of new subjects along their first day, an inner query's (79,
+    # 2026-10-07: plan.unplanned until then while phase 1 answered).
+    ("over", "derive.running_total"): (NUMBER, ("outer",)),
     # An outer column named by its inner position with no table, or another, written beside
     # it (정의 표 over.inner): read as the inner result's on both compilers.
     ("over", "column.named"): (("none", "other"), ("outer",)),

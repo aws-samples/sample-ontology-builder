@@ -9,7 +9,15 @@ import pytest
 
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.nodes import InnerRows, walk
-from knoria_core.query.spec import Condition, Dimension, InnerQuery, Measure, Period, QuerySpec
+from knoria_core.query.spec import (
+    Condition,
+    Derived,
+    Dimension,
+    InnerQuery,
+    Measure,
+    Period,
+    QuerySpec,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import PAY_DAYS, PAY_ROWS, PAYING, _plain, _ran, loaded
@@ -227,3 +235,34 @@ def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written
             == (written is not None)
             == ("over.table_ignored" in [n.code for n in phase1.notes])
         )
+
+
+def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_bound():
+    """2026-10-07 (golden, phase 1 answered and the plan refused): new payers by the day of
+    their first payment, an inner query's, and their running total. A figure read along
+    the bucket walks the calendar the inner rows bound (D20): a day no one first paid on
+    is a row of 0, its running total carried. No note says the inner result's first day
+    was not measured: its rows bound the calendar by definition."""
+    first = InnerQuery(
+        measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫 결제일")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+        period=PAY_DAYS,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=first,
+        measures=[
+            Measure(table="over", aggregation="count", label="새 결제자"),
+            Measure(label="누적", derive=Derived(op="running_total", of=0)),
+        ],
+        dimensions=[Dimension(table="over", column="m0", label="첫 결제일", time_grain="day")],
+    )
+    rows = {"dw.pay": [*PAY_ROWS["dw.pay"], (date(2026, 7, 3), "u3", "aos", 5.0)]}
+    c = compile_plan(PAYING, spec, today_is=date(2026, 9, 27))
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, rows), c.sql)]
+    assert sorted(got) == [
+        (date(2026, 7, 1), 2, 2),
+        (date(2026, 7, 2), 0, 2),
+        (date(2026, 7, 3), 1, 3),
+    ]
+    assert not any("재지 않아" in n.text for n in c.notes), [n.text for n in c.notes]

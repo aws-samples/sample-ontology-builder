@@ -9,7 +9,16 @@ world made. A class leaves this list with its fix.
 from oracle.engine import Outcome
 from oracle.generator import Example
 
-CLASSES = {}
+
+def phase1_first_day_trend(ex: Example, out: Outcome, compiler: str) -> bool:
+    """K-phase1-first-day-trend (phase 1; fix unit: its deletion, step 5): new subjects
+    bucketed by their first day, an inner query's, as written in a text date: phase 1
+    reads the inner first day as no date, every bucket NULL. The plan answers it
+    (2026-10-07)."""
+    return compiler == "phase1" and out.kind == "mismatch" and "over.first_day_trend" in ex.features
+
+
+CLASSES = {"K-phase1-first-day-trend": phase1_first_day_trend}
 
 
 def known(ex: Example, out: Outcome, compiler: str) -> str:
