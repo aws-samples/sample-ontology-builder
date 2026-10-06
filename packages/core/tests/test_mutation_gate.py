@@ -299,6 +299,49 @@ def test_a_function_s_digest_moves_with_each_test_that_reaches_it(tmp_path):
     )
 
 
+def test_every_digest_moves_with_a_conftest_above_the_tests_up_to_the_repository_s_root(
+    tmp_path, monkeypatch
+):
+    """pytest loads every conftest.py from a test's folder up to the repository's root (the
+    root's is the whole suite's: no network, fake AWS credentials). Each of them is what a
+    test file's tests share; a conftest.py above the root is not read. A core outside the
+    repository (the other tests' own layouts) is its own top."""
+    repo = tmp_path / "repo"
+    core = repo / "packages" / "core"
+    _tests(
+        core,
+        **{
+            "test_a.py": "def test_one():\n    pass\n",
+            "deep/test_b.py": "def test_x():\n    pass\n",
+        },
+    )
+    for folder in (tmp_path, repo, repo / "packages", core):
+        (folder / "conftest.py").write_text("")
+    monkeypatch.setattr(gate, "ROOT", repo)
+    one, x = f"{PERIODS}.x_one", f"{PERIODS}.x_x"
+    stats = {
+        "tests_by_mangled_function_name": {
+            one: ["tests/test_a.py::test_one"],
+            x: ["tests/deep/test_b.py::test_x"],
+        }
+    }
+    first = gate.digests(core, stats)
+    for folder in (repo, repo / "packages", core):
+        (folder / "conftest.py").write_text("import pytest\n")
+        assert gate.tests_changed(first, gate.digests(core, stats)) == {one, x}, folder
+        (folder / "conftest.py").write_text("")
+    assert gate.tests_changed(first, gate.digests(core, stats)) == set()
+    (tmp_path / "conftest.py").write_text("import pytest\n")  # above the root
+    assert gate.tests_changed(first, gate.digests(core, stats)) == set()
+    # The repository elsewhere: core is the top, and the conftest.py above it is not read.
+    monkeypatch.setattr(gate, "ROOT", tmp_path / "elsewhere")
+    first = gate.digests(core, stats)
+    (repo / "conftest.py").write_text("import os\n")
+    assert gate.tests_changed(first, gate.digests(core, stats)) == set()
+    (core / "conftest.py").write_text("import os\n")
+    assert gate.tests_changed(first, gate.digests(core, stats)) == {one, x}
+
+
 def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_falls(
     tmp_path, monkeypatch, capsys
 ):

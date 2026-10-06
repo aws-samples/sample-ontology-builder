@@ -851,7 +851,6 @@ Unit A 후속(검토 요청 3건):
 | 삭제 경로: `knoria_ops warehouse-copy delete <import>`. import 접두어 아래 객체(manifest 포함)와 `kcopy_<import>` Glue DB만 지운다. 다른 접두어, `kcopy_`가 아닌 DB, 빈 import id는 거절한다(테스트). 새 프로젝트는 일반 프로젝트처럼 소유자가 지운다 | 지우는 것은 객체 삭제다. SSE-S3라 키를 예약 삭제할 일은 없다. Knoria가 만든 것만 지우고 고객 쪽은 건드리지 않는다 | – |
 | 보안 diff 추가 (Knoria-App, 2026-10-06): `glue:GetPartition`(단수형)을 넣는다. 대상은 worker의 CopyCatalog와 CsvCatalog, api의 CsvCatalog, CopyScopedReader와 CSV reader의 Glue 읽기다. 리소스는 그대로(`kcopy_*`, `knoria_*`)이고 늘어나는 것은 동작 하나다 | 복사본의 첫 분석에서 파티션 테이블 11개의 profile이 `glue:GetPartition` 거부로 실패했다. 파티션 값을 지정한 쿼리는 Athena가 GetPartitions가 아니라 GetPartition으로 읽는다. verify의 COUNT는 GROUP BY로 파티션을 모두 읽어 GetPartitions만 썼기 때문에 걸리지 않았다. Athena 실행 줄(docs/aws-calls.txt)에 그 동작을 넣었고, infra 테스트가 이 줄을 실행하는 역할마다 그 동작을 요구한다. CSV 테이블은 지금 파티션이 없지만, 같은 줄을 실행하므로 같은 권한을 받는다 | App: 이 커밋 이전 App으로 배포한다 |
 | 실행과 검증 (2026-10-06, import `i20261006`). inventory → manifest → run → catalog → connect → verify 순서로 돌렸다. 테이블 17개, 객체 93,321개, 2,072,670,042,313 bytes(SSE-S3, 버킷 하나, 같은 리전)를 실패 없이 복사했다. 214개 배치에 약 68분 걸렸고, 가장 긴 배치는 243초다. 카탈로그는 `kcopy_i20261006`(테이블 17, 파티션 4,517)이고, 새 프로젝트는 verify가 끝날 때까지 분석하지 않았다. **verify:** 객체와 바이트는 manifest와 모두 같다. 행 수는 16개 테이블을 양쪽 Athena로 파티션 단위까지 세어 모두 같았다. 가장 큰 테이블(502 GB) 하나는 우리 쪽 COUNT가 `knoria-copy` 작업그룹의 쿼리당 100 GiB cutoff에 걸린다. 그래서 복사본의 ORC footer 행 수(파일 12,400개, 우리 Glue 파티션 위치 아래)를 파티션별로 더했고, 원본 쪽 Athena COUNT와 124/124 파티션이 같았다. 합계 182,664,867,845행이다. verify의 Athena 스캔 비용은 약 $3.6이다 | 복사본 객체는 원본과 바이트가 같다(크기, 그리고 IfMatch ETag로 읽은 range). 평범한 ORC에서 COUNT(*)가 읽는 값이 footer 행 수다. 우리 파티션 위치 아래 파일을 셌으므로 카탈로그가 복사본을 가리키는지도 함께 확인된다(위치가 복사본 밖인 파티션은 0개). cutoff는 질문 비용을 막는 장치라 그대로 둔다(d5 승인). 처음 verify에서 양쪽이 같은 이유로 실패한 테이블이 "같음"으로 읽혔다. 이제 한쪽이라도 세지 못한 테이블은 일치가 아니라 미검증으로 보고한다(225392b1) | `knoria_ops warehouse-copy delete i20261006`. 새 프로젝트는 소유자가 지운다 |
-||||||| parent of 99b74286 (feat: the knowledge scored against a warehouse's own column documentation)
 
 ## 2026-10-01
 
@@ -867,6 +866,9 @@ Unit A 후속(검토 요청 3건):
   담고 있다(500/500). 분석기는 카탈로그를 읽는다. 그래서 아래 점수는 독립된 진실이 아니다. "카탈로그가 스스로
   말한 것을 지식으로 얼마나 옮겼나"를 잰 것이다. 라벨 95%와 제외 규칙 9/9도 그렇게 읽는다. 카탈로그 주석이 없는
   고객에게는 이 점수를 기대할 수 없다. 이 겹침은 스크립트가 첫 줄로 센다.
+  이 점수는 카탈로그가 스스로 적은 문서를 지식으로 얼마나 옮겼는지를 잰 것이고, 독립된 정확도가 아니다. 독립된
+  정확도는 고객이 직접 쓴 gold SQL(고객 41문항 gold 세트, gold-customer-rN)에 대한 답의 실행 정확도(EX)이고,
+  매 release의 배포 후 점검이 이것을 돌린다.
 - 결과(v30. 인스턴스 16을 맞췄고, 문서의 테이블 3은 지식에 없다):
 
 | 점검 | 맞음 | 비고 |
