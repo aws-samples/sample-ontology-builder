@@ -15,12 +15,14 @@ people's corrections (their labels and synonyms name most namesakes). Names only
 nominate: the structure alone pairs every population of one entity (the active and the
 paying players are both players), and which of two namesakes is right is never read from
 a name; it is measured, then a person's decision. Each is measured in one query, the
-compilers' own: the two metrics by day over the newest DAYS days both tables hold, each
-counted on its own date with its rules (an across query), within what the analysis'
-semantics budget has left; tables of no known newest day are counted over all their rows
-when both are small (WHOLE_ROWS, as a CSV upload is), and not at all otherwise.
+plan compiler's, as a question's answer is: the two metrics by day over the newest DAYS
+days both tables hold, each counted on its own date with its rules (an across query),
+within what the analysis' semantics budget has left; tables of no known newest day are
+counted over all their rows when both are small (WHOLE_ROWS, as a CSV upload is), and not
+at all otherwise.
 """
 
+import logging
 from collections.abc import Callable
 from datetime import timedelta
 from itertools import combinations
@@ -38,12 +40,13 @@ from knoria_core.knowledge.model import (
 )
 from knoria_core.knowledge.read_budget import ReadBudget
 from knoria_core.knowledge.semantics import namesakes
-from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.compiler.knowledge import date_of
-from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
+from knoria_core.query.plan.resolve import time_of
 from knoria_core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
 from knoria_core.query.subjects import same_subject
+
+log = logging.getLogger(__name__)
 
 DAYS = 14
 # Tables of no known newest day (no dated partition, no measured date) counted whole, by
@@ -114,12 +117,10 @@ def pair_query(
     a, b = pair
     tables = [snapshot.table(m.table) for m in pair]
     newest = [newest_day(t) for t in tables]
-    try:
-        dates = [
-            m.time_column or date_of(snapshot, t, None) for m, t in zip(pair, tables, strict=True)
-        ]
-    except CompileError:
-        return None
+    # The day each is counted on, as the plan reads a figure with no period named: none
+    # found, or several to choose from, is no day to count on.
+    bare = QuerySpec(answerable=True)
+    dates = [time_of(bare, t, m.time_column)[0] for m, t in zip(pair, tables, strict=True)]
     if None in dates:
         return None
     period = None
@@ -135,8 +136,12 @@ def pair_query(
         period=period,
     )
     try:
-        compiled = compile_spec(snapshot, spec)
-    except CompileError:
+        compiled = compile_plan(snapshot, spec)
+    except PlanRefusal:
+        # Refused by the plan, which answers questions: not measured, never another reading.
+        return None
+    except PlanBug as error:
+        log.error("definitions: the plan's mistake on %s and %s: %s", a.id, b.id, error)
         return None
 
     def read(rows: list[list]) -> list[DefinitionDay]:

@@ -75,6 +75,15 @@ def test_a_measurement_goes_through_the_compiler_and_names_its_columns():
     assert (check.label, check.columns, check.rows) == ("이탈", ["이탈"], [["0"]])
 
 
+def test_a_measurement_the_plan_refuses_is_said_with_its_code_and_never_run():
+    def run_sql(table: str, query: str) -> QueryResult:
+        raise AssertionError("a refused measurement runs nothing")
+
+    unknown = {"measures": [{"metric": "dw.sales.nothing", "label": "없음"}]}
+    check = measure(SNAPSHOT, MeasureInput.model_validate(unknown), run_sql)
+    assert check.error.startswith("[metric.unknown] ") and check.sql == ""
+
+
 def test_a_term_proposed_in_a_conversation_is_its_persons():
     raw = stamped({"summary": "이탈 유저 용어", "changes": [TERM]}, "alice", "chat:c1")
     [change] = Proposal.model_validate(raw).changes

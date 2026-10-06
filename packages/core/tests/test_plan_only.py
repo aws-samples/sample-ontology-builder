@@ -45,6 +45,8 @@ NO_FIGURE = {
     "Option.meaning": "asked back, not computed",
     "Option.refers": "asked back, not computed",
 }
+# Spec fields phase 1 reads through a property of the spec, not by their name.
+READ_AS = {"Top.lowest": "QuerySpec.order"}
 
 
 def _fields() -> list[str]:
@@ -78,7 +80,9 @@ def test_a_spec_field_phase_1_reads_nowhere_is_plan_only_or_carries_no_figure():
         for f in _fields()
         if not re.search(rf"\.{f.split('.')[1]}\b|[\"']{f.split('.')[1]}[\"']", source)
     }
-    assert unread - owned - NO_FIGURE.keys() == set()
+    assert unread - owned - NO_FIGURE.keys() - READ_AS.keys() == set()
+    assert READ_AS.keys() <= unread
+    assert all(re.search(rf"\.{p.split('.')[1]}\b", source) for p in READ_AS.values())
     # And none listed beside it is read after all, or owned twice.
     assert NO_FIGURE.keys() <= unread | owned
     assert not owned & NO_FIGURE.keys()

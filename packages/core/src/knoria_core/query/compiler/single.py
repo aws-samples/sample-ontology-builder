@@ -19,6 +19,7 @@ from collections.abc import Callable
 from sqlglot import exp
 
 from knoria_core.knowledge.days import earliest_day, newest_day
+from knoria_core.knowledge.labels import labelled
 from knoria_core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -40,7 +41,6 @@ from knoria_core.knowledge.sql import (
     row_rules,
 )
 from knoria_core.query.compiler.dates import (
-    as_day,
     as_time,
     grain_of,
     partitions_within,
@@ -58,7 +58,6 @@ from knoria_core.query.compiler.knowledge import (
     denominator,
     has_column,
     join_path,
-    labelled,
     may_be_empty,
     measure_tables,
     metric_by_id,
@@ -75,6 +74,7 @@ from knoria_core.query.compiler.knowledge import (
 from knoria_core.query.compiler.order import finished, newest_kept
 from knoria_core.query.compiler.result import Compiled, CompileError, Point
 from knoria_core.query.compiler.rows import Rows
+from knoria_core.query.dates import as_day
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
 from knoria_core.query.subjects import counted_columns

@@ -183,3 +183,9 @@ def table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
     table = snapshot.table(table_id)
     label = table_labels(snapshot)[table_id] if table.label else ""
     return label if label and len(label) <= SHORT_LABEL else table.name
+
+
+def labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
+    """A column's label, else its name."""
+    found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
+    return found.label if found and found.label else column
