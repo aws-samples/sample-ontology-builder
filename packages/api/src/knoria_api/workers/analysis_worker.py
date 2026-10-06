@@ -828,7 +828,11 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
             "stopped_bytes": error.scanned_bytes,
         }
     except QueryFailed as error:
-        return {"failed": str(error)[:1000], "transient": error.transient}
+        return {
+            "failed": str(error)[:1000],
+            "transient": error.transient,
+            "scanned_bytes": error.scanned_bytes,
+        }
     return {
         "columns": result.columns,
         "rows": result.rows,

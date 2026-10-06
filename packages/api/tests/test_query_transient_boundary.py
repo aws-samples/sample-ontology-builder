@@ -59,7 +59,11 @@ def test_the_worker_says_the_kind_of_the_failure(monkeypatch, transient):
         {"project_id": "project-1", "source_id": "source-1", "sql": "SELECT 1"}
     )
 
-    assert got == {"failed": "query timed out after 240s", "transient": transient}
+    assert got == {
+        "failed": "query timed out after 240s",
+        "transient": transient,
+        "scanned_bytes": 0,
+    }
 
 
 def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(monkeypatch):
@@ -108,3 +112,47 @@ def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(
     with pytest.raises(ScanStopped) as raised:
         analysis.worker_query("worker")(Source(), counted.append)("SELECT 1")
     assert counted == [7] and raised.value.scanned_bytes == 7
+
+
+def test_a_query_stopped_at_its_time_is_counted_for_what_it_scanned_on_each_side(monkeypatch):
+    """Every byte a query we started scanned is charged: one stopped at its timeout, or
+    failed after reading, as one stopped at its cap is (2026-10-06)."""
+    from knoria_api.workers import analysis_worker
+
+    monkeypatch.setattr(analysis, "session_for", lambda source, policy: None)
+    monkeypatch.setattr(analysis, "target_for", lambda source, settings: None)
+    monkeypatch.setattr(analysis, "get_settings", lambda: None)
+
+    def timed_out(*args, **kwargs):
+        raise QueryFailed("query timed out after 240s", transient=True, scanned_bytes=9)
+
+    monkeypatch.setattr(analysis, "run_query", timed_out)
+    counted: list[int] = []
+    with pytest.raises(QueryFailed):
+        analysis.source_query(Source(), counted.append, 5)("SELECT 1")
+    assert counted == [9]
+
+    class Runner:
+        class sources:
+            @staticmethod
+            def get(project_id, source_id):
+                return Source()
+
+        @staticmethod
+        def snapshot(project_id):
+            return None
+
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: Runner())
+    monkeypatch.setattr(analysis_worker, "source_columns", lambda snapshot, source_id: {})
+    monkeypatch.setattr(analysis_worker, "guard_sql", lambda sql, columns: None)
+    monkeypatch.setattr(analysis_worker, "source_query", analysis.source_query)
+    said = analysis_worker._source_query(
+        {"project_id": "project-1", "source_id": "source-1", "sql": "SELECT 1"}
+    )
+    assert said["scanned_bytes"] == 9 and "stopped_bytes" not in said
+
+    monkeypatch.setattr(analysis.lambdas, "call", lambda *a, **k: said)
+    counted.clear()
+    with pytest.raises(QueryFailed) as raised:
+        analysis.worker_query("worker")(Source(), counted.append)("SELECT 1")
+    assert counted == [9] and raised.value.scanned_bytes == 9 and raised.value.transient
