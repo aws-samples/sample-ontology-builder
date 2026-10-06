@@ -291,13 +291,15 @@ M3_SHAPES = frozenset(
     }
 )
 # The shapes the plan took over before phase 1's deletion (2026-10-07): the rows inside
-# another table's periods (during) and a running total along an inner query's own date.
+# another table's periods (during), a running total along an inner query's own date, and
+# figures each on a partition key by a breakdown (§2.3 rule 1's exception).
 M3_DURING = frozenset(
     {
         "semantics::test_a_condition_on_the_counted_table_keeps_to_its_rows[0]",
         "semantics::test_new_subjects_by_their_first_day_are_0_on_the_days_between_and_so_many_so_far[0]",
         "semantics::test_rows_during_any_period_count_once_when_the_periods_are_not_the_breakdown[0]",
         "semantics::test_rows_during_periods_count_once_for_each_period_they_fall_in_by_that_period[0]",
+        "semantics::test_figures_each_on_a_partition_key_read_only_their_partitions_and_say_so[0]",
     }
 )
 IN_SCOPE = M1_SCOPE | M2_SCOPE | M3_SCOPE | M3_ROWS_IN | M3_SHAPES | M3_DURING

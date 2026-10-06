@@ -41,6 +41,7 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InnerRows,
     InPeriod,
+    InRanges,
     InWindow,
     JoinN1,
     JoinPeriods,
@@ -314,6 +315,9 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
         return exp.paren(
             any_of([in_period(x.column, q.ref(x.column), x.start, x.end) for x in p.parts])
         )
+    if isinstance(p, InRanges):
+        each = [all_of([condition(q, x) for x in r]) for r in p.ranges]
+        return exp.paren(any_of([e for e in each if e is not None]))
     if isinstance(p, Pin):
         return all_of([exp.EQ(this=q.ref(c), expression=typed(c.type, v)) for c, v in p.values])
     if isinstance(p, PartitionWindow):
