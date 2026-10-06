@@ -615,7 +615,12 @@ export class AppStack extends Stack {
       name: copyWorkgroupName,
       recursiveDeleteOption: true,
       workGroupConfiguration: {
-        enforceWorkGroupConfiguration: true,
+        // Not enforced: every query of ours names its project's folder under this output
+        // (project_output), and a scoped member's session may write there alone. Enforced,
+        // Athena wrote every result to the root instead, which that session is refused
+        // (measured 2026-10-07), and a project's results outlived it. The bucket encrypts
+        // by default; the per-query scan limit and the engine hold either way.
+        enforceWorkGroupConfiguration: false,
         resultConfiguration: {
           outputLocation: `s3://${props.copies.bucketName}/athena-results/`,
           encryptionConfiguration: { encryptionOption: 'SSE_S3' },
