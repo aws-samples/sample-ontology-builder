@@ -1,0 +1,298 @@
+"""The columns an Ontop answer shows: the SPARQL's projected variables, read from the head
+of Ontop's reformulation (sparql.native_head), not the native SQL's columns by position.
+
+The head says how each variable is made from the native SQL's columns:
+
+    ans1(item_type, total_amount, share)
+    CONSTRUCT [item_type, total_amount, share] [item_type/RDF(item_type1m98,xsd:string),
+        total_amount/RDF(DOUBLE PRECISIONToVARCHAR(sum2),xsd:double),
+        share/RDF(v3,IF_ELSE_NULL(AND4(IS_NOT_NULL(v2), ...),xsd:double))]
+       NATIVE [item_type1m98, sum2, sum3, v0, v2, v3]
+
+A variable is an RDF term of a value and a datatype: its value where the datatype is
+not NULL, else unbound (a NULL). Here share's value is v3, kept only where its condition
+holds. The native columns that only decide that, sum3, v0 and v2, are not the answer's.
+Shown by position they came back as six columns, a sum twice, a grand total, a 0, the share.
+Of 1354 stored answered runs on the active versions (2026-10-07), 158 had more native
+columns than projected variables.
+
+projected() writes that as SQL over the native SQL, one column per variable, named as the
+SPARQL names it:
+
+    SELECT CASE WHEN <its datatype is not NULL> THEN <its value> END AS "share" ...
+
+A cast of the term to text (BIGINTToVARCHAR) is how Ontop writes an RDF literal. It is
+left out, so the value keeps the native column's type; another cast is kept.
+
+Each variable's value is one native column, under casts and COALESCE2(column, constant).
+A variable whose value is a constant (players_2plus/"0"^^xsd:integer: Ontop proved it) or
+reads several columns is not shown from the native SQL: projected() raises Unread, as it
+does for a function not read here, and the path passes the question on
+(PROJECTION_UNREAD). The native columns are not shown by position then. Of those 1354
+runs a constant came in 3, none of them matching its gold; several columns came in none.
+"""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot import exp
+
+# The code a path refusal is counted by: the head makes a variable this module does not
+# show (a constant, several columns, a form not read).
+PROJECTION_UNREAD = "ontop.projection_unread"
+
+_ANSWER = re.compile(r"ans\d+\((.*)\)$")
+# A cast between SQL types: DECIMAL(38, 18)ToVARCHAR, DOUBLE PRECISIONToBIGINT.
+_CAST = re.compile(r"^([A-Z][A-Z0-9 ,()]*)To([A-Z][A-Z0-9 ,()]*)$")
+_TYPED = re.compile(r"^RDF_TYPE\{(.*)\}$")  # RDF_TYPE{2=xsd:string}(v3): a type by a code
+_CONSTANT = re.compile(r'^"(.*)"\^\^(.+)$', re.S)
+_NUMBERS = ("BIGINT", "INTEGER", "INT", "DOUBLE", "DECIMAL", "REAL", "FLOAT", "NUMERIC")
+_SQL = "ontop"  # the native SQL's alias in the query over it
+
+
+class Unread(ValueError):
+    """A term of the head this module does not read."""
+
+
+@dataclass(frozen=True)
+class Term:
+    """A function applied to its arguments, or a leaf: a column, a constant, a type."""
+
+    name: str
+    args: tuple[Term, ...] = ()
+    leaf: bool = False
+
+
+@dataclass(frozen=True)
+class Head:
+    variables: tuple[str, ...]
+    terms: dict[str, Term]  # a variable's RDF term; none: the native column of its name
+    native: tuple[str, ...]
+
+
+def parse(head: str) -> Head:
+    """The head's answer variables, their terms and the native columns (Unread if its
+    form is not one this module reads)."""
+    lines = [line.strip() for line in head.splitlines() if line.strip()]
+    answer = _ANSWER.match(lines[0]) if lines else None
+    constructs = [line for line in lines if line.startswith("CONSTRUCT ")]
+    natives = [line for line in lines if line.startswith("NATIVE ")]
+    if not answer or len(constructs) != 1 or len(natives) != 1:
+        raise Unread("the head is not one CONSTRUCT over one NATIVE")
+    variables = tuple(_split(answer.group(1)))
+    if not variables:
+        raise Unread("the head projects no variable")
+    native = tuple(_split(_bracketed(natives[0].removeprefix("NATIVE ").strip())))
+    body = constructs[0].removeprefix("CONSTRUCT ").strip()
+    end = body.find("]")
+    if not body.startswith("[") or end < 0:
+        raise Unread("the CONSTRUCT names no [variables]")
+    rest = body[end + 1 :].strip()
+    terms = {}
+    for item in _split(_bracketed(rest)) if rest else []:
+        variable, _, term = item.partition("/")
+        terms[variable.strip()] = _term(term.strip())
+    return Head(variables=variables, terms=terms, native=native)
+
+
+def projected(head: str, native_sql: str) -> exp.Select:
+    """The SQL whose columns are the SPARQL's variables, over Ontop's native SQL (Unread
+    when the head makes a variable it does not show)."""
+    read = parse(head)
+    columns = [exp.alias_(_variable(read, v), v, quoted=True) for v in read.variables]
+    inner = sqlglot.parse_one(native_sql, dialect="trino")
+    return exp.select(*columns).from_(
+        exp.Subquery(this=inner, alias=exp.TableAlias(this=exp.to_identifier(_SQL)))
+    )
+
+
+def _variable(read: Head, variable: str) -> exp.Expression:
+    term = read.terms.get(variable)
+    if term is None:
+        if variable not in read.native:
+            raise Unread(f"{variable}: neither a term nor a native column")
+        return _column(variable)
+    if term.leaf:
+        # A constant bound to the variable (players_2plus/"0"^^xsd:integer): Ontop proved
+        # its value from the mapping, not read from the rows.
+        raise Unread(f"{variable}: a constant")
+    if term.name != "RDF" or len(term.args) != 2:
+        raise Unread(f"{variable}: not an RDF term")
+    value, datatype = term.args
+    read_from = _columns(value, read)
+    if len(read_from) != 1:
+        raise Unread(f"{variable}: its value reads {len(read_from)} native columns")
+    shown = _value(value, read)
+    present = _present(datatype, read)
+    if present is None:
+        return shown
+    return exp.Case(ifs=[exp.If(this=present, true=shown)])
+
+
+def _value(term: Term, read: Head) -> exp.Expression:
+    """A term's value, its casts to text left out (the native column's type kept)."""
+    if term.leaf:
+        found = _CONSTANT.match(term.name)
+        if found:
+            return _constant(found.group(1), found.group(2))
+        if term.name == "NULL":
+            return exp.Null()
+        if term.name in read.native:
+            return _column(term.name)
+        raise Unread(f"a leaf neither constant nor native: {term.name}")
+    a = term.args
+    cast = _CAST.match(term.name)
+    if cast and len(a) == 1:
+        # To text it is how Ontop writes an RDF literal: left out, the value keeps its
+        # type. Any other is a cast of the value (a double to BIGINT drops its fraction).
+        inner = _value(a[0], read)
+        to = cast.group(2).strip()
+        return (
+            inner if to == "VARCHAR" else exp.cast(inner, exp.DataType.build(to, dialect="trino"))
+        )
+    if term.name == "COALESCE2" and len(a) == 2:
+        return exp.Coalesce(this=_value(a[0], read), expressions=[_value(a[1], read)])
+    if term.name == "IF_THEN_ELSE" and len(a) == 3:
+        return exp.Case(
+            ifs=[exp.If(this=_condition(a[0], read), true=_value(a[1], read))],
+            default=_value(a[2], read),
+        )
+    return _condition(term, read)
+
+
+def _condition(term: Term, read: Head) -> exp.Expression:
+    """A boolean term as SQL."""
+    a, name = term.args, term.name
+    if term.leaf:
+        found = _CONSTANT.match(name)
+        if found and found.group(2).strip().upper() == "BOOLEAN":
+            return exp.true() if found.group(1).lower() == "true" else exp.false()
+        return _value(term, read)
+    if name == "IS_NOT_NULL" and len(a) == 1:
+        return exp.Not(this=exp.Is(this=_value(a[0], read), expression=exp.Null()))
+    if name == "IS_TRUE" and len(a) == 1:
+        return exp.Is(this=_condition(a[0], read), expression=exp.true())
+    if name == "NOT" and len(a) == 1:
+        return exp.Not(this=exp.Paren(this=_condition(a[0], read)))
+    if re.fullmatch(r"AND\d+", name) and a:
+        return exp.Paren(this=exp.and_(*(_condition(x, read) for x in a)))
+    if re.fullmatch(r"OR\d+", name) and a:
+        return exp.Paren(this=exp.or_(*(_condition(x, read) for x in a)))
+    if name in ("STRICT_EQ2", "NUM_NON_STRICT_EQ") and len(a) == 2:
+        return exp.EQ(this=_value(a[0], read), expression=_value(a[1], read))
+    if re.fullmatch(r"BOOL_CASE\d+_UNORDERED", name) and len(a) % 2 == 1:
+        return _case(a, read, _condition)
+    raise Unread(f"a function not read here: {name}")
+
+
+def _present(datatype: Term, read: Head) -> exp.Expression | None:
+    """Where the term's datatype is not NULL, so the variable is bound; None: always."""
+    a, name = datatype.args, datatype.name
+    if datatype.leaf:
+        if name == "NULL":
+            return exp.false()
+        return None  # a type (xsd:double): always bound
+    if name == "IF_ELSE_NULL" and len(a) == 2:
+        inner = _present(a[1], read)
+        cond = _condition(a[0], read)
+        return cond if inner is None else exp.Paren(this=exp.and_(cond, inner))
+    if name == "IF_THEN_ELSE" and len(a) == 3:
+        yes, no = _present(a[1], read), _present(a[2], read)
+        if yes is None and no is None:
+            return None
+        return exp.Case(
+            ifs=[exp.If(this=_condition(a[0], read), true=yes or exp.true())],
+            default=no or exp.true(),
+        )
+    if re.fullmatch(r"CASE\d+_UNORDERED", name) and len(a) % 2 == 1:
+        return _case(a, read, lambda t, r: _present(t, r) or exp.true())
+    typed = _TYPED.match(name)
+    if typed and len(a) == 1:
+        # The type is the one a code names: bound where the code is one of those named.
+        codes = [item.partition("=")[0].strip() for item in _split(typed.group(1))]
+        return exp.In(this=_value(a[0], read), expressions=[exp.Literal.number(c) for c in codes])
+    raise Unread(f"a datatype not read here: {name}")
+
+
+def _columns(term: Term, read: Head) -> set[str]:
+    """The native columns a term reads."""
+    if term.leaf:
+        return {term.name} & set(read.native)
+    return set().union(*(_columns(a, read) for a in term.args))
+
+
+def _case(
+    args: tuple[Term, ...], read: Head, branch: Callable[[Term, Head], exp.Expression]
+) -> exp.Expression:
+    """CASEn: condition, branch pairs and the default last."""
+    pairs = list(zip(args[:-1:2], args[1:-1:2], strict=True))
+    return exp.Case(
+        ifs=[exp.If(this=_condition(c, read), true=branch(t, read)) for c, t in pairs],
+        default=branch(args[-1], read),
+    )
+
+
+def _column(name: str) -> exp.Column:
+    return exp.column(name, table=_SQL, quoted=True)
+
+
+def _constant(text: str, kind: str) -> exp.Expression:
+    kind = kind.strip().removeprefix("xsd:").upper()
+    if kind == "BOOLEAN":
+        return exp.true() if text.lower() == "true" else exp.false()
+    if any(kind.startswith(n) for n in _NUMBERS):
+        return exp.Literal.number(text)
+    return exp.Literal.string(text)
+
+
+def _split(text: str) -> list[str]:
+    """Items separated by commas at the top level: not inside (), [] or "a quote"."""
+    items, depth, quoted, current = [], 0, False, ""
+    for ch in text:
+        if ch == '"':
+            quoted = not quoted
+        elif not quoted and ch in "([{":
+            depth += 1
+        elif not quoted and ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0 and not quoted:
+            items.append(current.strip())
+            current = ""
+        else:
+            current += ch
+    if current.strip():
+        items.append(current.strip())
+    return items
+
+
+def _bracketed(text: str) -> str:
+    if not (text.startswith("[") and text.endswith("]")):
+        raise Unread(f"not a [list]: {text[:40]}")
+    return text[1:-1]
+
+
+def _term(text: str) -> Term:
+    """One term: NAME(args), a constant ("0"^^BIGINT), a column or a type."""
+    text = text.strip()
+    if text.startswith('"'):
+        return Term(name=text, leaf=True)
+    if not text.endswith(")"):
+        return Term(name=text, leaf=True)
+    # The arguments are the last parenthesis: a name may have its own (DECIMAL(38, 18)ToVARCHAR).
+    depth, opened = 0, -1
+    for i in range(len(text) - 1, -1, -1):
+        if text[i] == ")":
+            depth += 1
+        elif text[i] == "(":
+            depth -= 1
+            if depth == 0:
+                opened = i
+                break
+    if opened <= 0:
+        raise Unread(f"an unbalanced term: {text[:40]}")
+    return Term(
+        name=text[:opened].strip(),
+        args=tuple(_term(x) for x in _split(text[opened + 1 : -1])),
+    )
