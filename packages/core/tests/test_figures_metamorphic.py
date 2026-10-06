@@ -15,7 +15,7 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.plan import answer_rows, compile_plan
+from knoria_core.query.plan import PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.spec import Condition, Measure, QuerySpec
 
 _SEMANTICS = Path(__file__).resolve().parent / "test_query_semantics.py"
@@ -47,7 +47,7 @@ OTHERS = [
 def _plan(snapshot, spec, rows):
     try:
         compiled = compile_plan(snapshot, spec, today_is=date(2026, 9, 27))
-    except Exception:  # unplanned or refused: nothing to hold
+    except PlanRefusal:  # refused with a code: nothing to hold; any other error fails
         return None
     ran = [list(r) for r in S._ran(S.loaded(snapshot, rows), compiled.sql)]
     own, _ = answer_rows(compiled, ran)

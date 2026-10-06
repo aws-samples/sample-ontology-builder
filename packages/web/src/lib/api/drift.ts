@@ -1,8 +1,10 @@
 /**
  * The screen's types against the API's (schema.gen.ts, made from its OpenAPI schema by
- * `mise run api-types`): a field the screen reads that the API does not send fails the
- * build. The screen may narrow a type (a status's values) or leave fields out.
+ * `mise run api-types`): a field the screen reads that the API does not send, or sends
+ * with a type that does not fit the screen's (fits.ts), fails the build. The screen may
+ * narrow a type (a status's values) or leave fields out.
  */
+import { fieldsOf } from './fits';
 import type { components } from './schema.gen';
 import type { AnalysisRun, TableResult } from '../analyses';
 import type {
@@ -63,16 +65,6 @@ import type {
 } from '../sources';
 
 type S = components['schemas'];
-
-/** `true` only when every field of `Screen` is one the API's type has. */
-type Fields<Screen, Api> =
-  Exclude<keyof Screen, keyof Api> extends never
-    ? true
-    : { missingFromApi: Exclude<keyof Screen, keyof Api> };
-
-function fieldsOf<Screen, Api>(ok: Fields<Screen, Api>): Fields<Screen, Api> {
-  return ok;
-}
 
 export const checked = {
   AnalysisRun: fieldsOf<AnalysisRun, S['AnalysisRun']>(true),
