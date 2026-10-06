@@ -25,6 +25,7 @@ from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.plan.bound import (
     BoundColumn,
     BoundGap,
+    BoundInside,
     BoundJoin,
     BoundLater,
     BoundPredicate,
@@ -214,6 +215,33 @@ class JoinN1(Part):
 
 
 @dataclass(frozen=True, kw_only=True)
+class JoinPeriods(Part):
+    """정의 표 during (each): each row beside every period row of `other` it falls in, of
+    the same subject (`mine` = `theirs`, the row's date inside the period): a row in two
+    periods is two rows, one of none is none. The period's columns are reached through
+    `join` (its id names them, as an N:1 chain names a parent's)."""
+
+    input: Plan
+    other: Plan
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    inside: BoundInside
+    join: BoundJoin
+
+    def __post_init__(self) -> None:
+        if not self.mine or len(self.mine) != len(self.theirs):
+            _refuse(self, "a period is tied by as many columns on each side")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, JoinN1 | Filter):
+                _refuse(self, "the period rows are a table's rows, joined and kept")
+            node = node.input
+        if node.table.id != self.join.parent.id:
+            _refuse(self, "the period rows are the periods table's")
+
+
+@dataclass(frozen=True, kw_only=True)
 class Filter(Part):
     input: Plan
     predicate: Predicate
@@ -249,6 +277,8 @@ class SemiJoin(Part):
     label: str = ""
     later: BoundLater | None = None
     span: BoundSpan | None = None
+    # 정의 표 during (once): the row's date inside the other row's period, beside the tie.
+    inside: BoundInside | None = None
 
     def __post_init__(self) -> None:
         if not self.mine or len(self.mine) != len(self.theirs):
@@ -926,6 +956,7 @@ Plan = (
     | InnerRows
     | Gaps
     | JoinN1
+    | JoinPeriods
     | Filter
     | Aggregate
     | Project

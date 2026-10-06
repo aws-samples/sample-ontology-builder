@@ -1240,9 +1240,11 @@ def plan_refusals() -> set[str]:
             spec(dimensions=[Dimension(table=orders, column="status", label="x")], top=Top(n=1))
         ),
         _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
+        # A figure of the periods themselves, beside the rows inside them: not planned
+        # (정의 표 during counts the rows, broken down by a period's columns).
         _refusal(
             spec(
-                measures=[amount()],
+                measures=[amount(), Measure(table="dw.users", aggregation="count", label="y")],
                 during=During(
                     column=ORDERED_ON, table="dw.users", start="signup_on", end="signup_on"
                 ),
