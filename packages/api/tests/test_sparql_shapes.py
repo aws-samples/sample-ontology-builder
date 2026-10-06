@@ -100,3 +100,64 @@ def test_a_group_key_the_select_writes_out_again_is_read_by_its_name():
     assert f"GROUP BY ({MONTH} AS ?m)" in unnamed and ungrouped(unnamed) == []
     # Anything else is left as written.
     assert named_keys(ALIASED) == ALIASED and named_keys(BOUND) == BOUND
+
+
+def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_them():
+    """2026-10-06: Ontop's SQL shown by position gave item_type_share six columns (a sum
+    twice, a grand total, a 0, the share). The translator's head says how each projected
+    variable is made: the path runs the SQL over Ontop's that makes those alone, in the
+    SPARQL's order and names. With no head it runs Ontop's SQL as it is. A variable the
+    head makes from no native column is passed on."""
+    from knoria_core.analysis.athena import QueryResult
+
+    sparql = "SELECT ?t (COUNT(?r) AS ?n) WHERE { ?r <urn:x:t> ?t } GROUP BY ?t"
+    native = (
+        'SELECT r1."t" AS "t1", COUNT(*) AS "v2", 0 AS "v3" FROM "dw"."users" r1 GROUP BY r1."t"'
+    )
+    head = (
+        "ans1(t, n)\nCONSTRUCT [t, n] [n/RDF(BIGINTToVARCHAR(v2),xsd:integer), "
+        "t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2, v3]"
+    )
+
+    def asked(translated):
+        ran: list[str] = []
+
+        class Model:
+            def converse(self, **_):
+                written = {"answerable": True, "sparql": sparql}
+                return {
+                    "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                    "usage": {"inputTokens": 1, "outputTokens": 1},
+                }
+
+        def run(table, sql, *checked):
+            ran.append(sql)
+            return QueryResult(["t", "n"], [["a", "2"]], 0)
+
+        got = sparql_path(
+            project_id="p",
+            client=Model(),
+            model_id="m",
+            today=date(2026, 7, 30),
+            translate=lambda *_: translated,
+            run_sql=lambda _: run,
+        )("유형별 사용자 수", SNAPSHOT)
+        return got, ran
+
+    got, [sql] = asked({"sql": native, "head": head})
+    assert got.status == "answered", got.message
+    assert sql.startswith('SELECT "ontop"."t1" AS "t", "ontop"."v2" AS "n" FROM (')
+    assert '"v3" AS' not in sql.split(" FROM (")[0]
+    # The SQL shown is the one run.
+    assert got.sql == sql
+    # No head (an older translator): Ontop's SQL as it is.
+    _, [plain] = asked({"sql": native})
+    assert '"ontop"' not in plain and '"v3"' in plain
+    # A variable no native column holds (a constant Ontop proved): passed on, not run,
+    # its columns not shown by position.
+    constant = head.replace("n/RDF(BIGINTToVARCHAR(v2),xsd:integer)", 'n/"0"^^xsd:integer')
+    passed, ran = asked({"sql": native, "head": constant})
+    assert passed.status == "not_answerable" and ran == []
+    assert (
+        passed.message.startswith("[ontop.projection_unread]") and "n: a constant" in passed.message
+    )

@@ -5,6 +5,7 @@ Each runs its SQL through `run_sql`, the runner's firewall over the person's sco
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -15,6 +16,7 @@ from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, plain, texts
+from knoria_core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
 from knoria_core.query.path import PathAnswer, StatedPeriod, types_for
 from knoria_core.query.read import answer_read
 from knoria_core.query.sparql import (
@@ -177,6 +179,25 @@ def sparql_path(
                 message=f"실행 실패: {error}"[:500],
                 tokens=tokens,
             )
+        # The SPARQL's own columns, in its order and names, as Ontop's head makes each
+        # from the native SQL's. A translator that sends no head: the native columns.
+        head = translated.get("head")
+        if head:
+            try:
+                expanded = replace(expanded, sql=projected(head, expanded.sql).sql("trino"))
+                checked = projected(head, checked).sql("trino") if checked else None
+            except Unread as error:
+                # A variable not read from one native column: not shown by position.
+                return PathAnswer(
+                    status="not_answerable",
+                    source=written.sparql,
+                    sql=sql,
+                    message=(
+                        f"[{PROJECTION_UNREAD}] Ontop이 SPARQL의 값을 SQL의 컬럼 하나로 "
+                        f"만들지 않습니다: {error}"
+                    )[:500],
+                    tokens=tokens,
+                )
         # What the person asked for: a rule they may not see is applied, not shown.
         shown = checked or expanded.sql
         try:
