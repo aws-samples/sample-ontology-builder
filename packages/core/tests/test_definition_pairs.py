@@ -167,23 +167,28 @@ def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
     assert after.definition_pairs[0].agree is None
 
 
-def test_a_pair_whose_bound_is_past_what_is_left_or_not_known_is_not_started():
-    """Its bound: the DAYS partitions of both tables, whole (28 bytes here). Athena's stop
-    is polled and a wide scan's count jumps past it (2026-10-06): a pair whose bound does
-    not fit is not asked of the engine, coded."""
+def test_a_pair_whose_bound_is_past_what_is_left_or_not_known_runs_and_is_noted():
+    """Its bound: the DAYS partitions of both tables, whole (28 bytes here), recorded and
+    noted when past what was left or not known; the pair is measured as any other."""
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    caps: list[int] = []
 
     def within(cap):
-        raise AssertionError("not started")
+        caps.append(cap)
+        return lambda sql: QueryResult([], [], 5)
 
-    after, reads = measure_definition_pairs(known, within, 27, source_id="s")
-    assert [(r.outcome, r.bound_bytes) for r in reads] == [("pair.over_budget", 2 * DAYS)]
-    assert after.definition_pairs[0].agree is None
+    _, reads = measure_definition_pairs(known, within, 27, source_id="s")
+    assert [(r.outcome, r.bound_bytes, r.bound_note) for r in reads] == [
+        ("measured", 2 * DAYS, "pair.over_bound")
+    ]
+    assert caps == [27]
     unsized = known.model_copy(
         update={"tables": [t.model_copy(update={"partition_bytes": None}) for t in known.tables]}
     )
     _, reads = measure_definition_pairs(unsized, within, 10**12, source_id="s")
-    assert [(r.outcome, r.bound_bytes) for r in reads] == [("pair.unbounded", None)]
+    assert [(r.outcome, r.bound_bytes, r.bound_note) for r in reads] == [
+        ("measured", None, "pair.unbounded")
+    ]
 
 
 def test_a_person_decides_which_definition_is_the_project_s_and_it_outlives_a_reanalysis():

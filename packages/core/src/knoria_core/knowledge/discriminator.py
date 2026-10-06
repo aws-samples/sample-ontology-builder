@@ -224,7 +224,10 @@ class ScopeRead(BaseModel):
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
-    outcome: Literal["measured", "scope.over_budget", "scope.unbounded", "scope.failed"]
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as any other.
+    bound_note: Literal["", "scope.over_bound", "scope.unbounded"] = ""
+    outcome: Literal["measured", "scope.over_budget", "scope.failed"]
     reason: str = ""
 
 
@@ -234,9 +237,9 @@ def measure_scope_values(
     budget_bytes: int,
 ) -> tuple[KnowledgeSnapshot, list[ScopeRead]]:
     """Each family member's scope values, measured: one query per table across its family,
-    each started only when its bound fits what `budget_bytes` has left (read_budget.py),
-    stopped past what is left as a backstop (`query_within(left)`); a table whose query
-    was not run or failed gives the family none, said.
+    each stopped past what `budget_bytes` has left (`query_within(left)`), its upper bound
+    recorded beside it and noted when past what was left or not known (read_budget.py); a
+    table whose query was not run (nothing left) or failed gives the family none, said.
 
     A member told by two tables across its family (the payments and the refunds, both of
     every game) holds the value once, as the table with the strongest evidence says it."""
@@ -257,13 +260,11 @@ def measure_scope_values(
                 estimate=read_estimate(snapshot, sql),
                 outcome="measured",
             )
-            held = budget.held(bound)
-            if held is not None:
-                outcome = "scope.unbounded" if held == "unbounded" else "scope.over_budget"
-                reads.append(
-                    read.model_copy(update={"outcome": outcome, "reason": budget.why(bound)})
-                )
+            if budget.spent:
+                reads.append(read.model_copy(update={"outcome": "scope.over_budget"}))
                 continue
+            if (note := budget.note(bound)) is not None:
+                read = read.model_copy(update={"bound_note": f"scope.{note}"})
             try:
                 result = budget.run(sql)
             except QueryFailed as error:

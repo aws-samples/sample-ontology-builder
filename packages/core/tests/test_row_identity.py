@@ -176,41 +176,40 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
     assert [r.outcome for r in reads] == ["row_identity.over_budget"]
 
 
-def test_a_read_starts_only_when_its_partition_fits_what_the_billed_reads_left():
-    """Each read's bound is its newest partition whole (1000 bytes here). What each read
-    was billed, answered or stopped, is taken off; one whose bound is then past what is
-    left is not asked of the engine. A publish tried again charges what it read before."""
+def test_each_read_runs_within_what_the_billed_reads_left_its_bound_noted():
+    """Each read's bound is its newest partition whole (1000 bytes here), recorded and
+    noted when past what was left; the read runs as any other, within what is left. What
+    each read was billed, answered or stopped, is taken off, and a publish tried again
+    charges what it read before."""
     other = SALES.model_copy(update={"id": "dw.refunds", "name": "refunds"})
     known = knowing(SALES, other)
     profiles = {SALES.id: profile(), other.id: profile()}
-    asked: list[int] = []
+    caps: list[int] = []
 
     def within(cap):
         def query(sql):
-            asked.append(cap)
-            if '"refunds"' in sql:
-                raise AssertionError("not started")
+            caps.append(cap)
             raise ScanStopped("past its cap", 700)
 
         return query
 
     _, reads = measure_row_identities(known, profiles, within, 1500)
-    # The first: 1000 fits 1500, stopped and billed 700; the second's 1000 is past the 800.
-    assert [(r.table, r.outcome, r.bound_bytes, r.scanned_bytes) for r in reads] == [
-        ("dw.sales", "row_identity.failed", 1000, 700),
-        ("dw.refunds", "row_identity.over_budget", 1000, None),
+    # The first: 1000 within 1500, billed 700; the second's 1000 past the 800 left, noted,
+    # and run within the 800.
+    assert [(r.table, r.outcome, r.bound_note, r.scanned_bytes) for r in reads] == [
+        ("dw.sales", "row_identity.failed", "", 700),
+        ("dw.refunds", "row_identity.failed", "row_identity.over_bound", 700),
     ]
-    assert asked == [1500]
+    assert caps == [1500, 800]
     # A publish tried again: the first is not read twice, and its 700 is still spent.
     done: dict = {}
     measure_row_identities(knowing(SALES), profiles, within, 1500, done)
-    asked.clear()
+    caps.clear()
     _, reads = measure_row_identities(known, profiles, within, 1500, done)
-    assert [r.outcome for r in reads] == ["row_identity.failed", "row_identity.over_budget"]
-    assert asked == []
+    assert caps == [800]
     unsized = other.model_copy(update={"partition_bytes": None})
     _, reads = measure_row_identities(knowing(unsized), {other.id: profile()}, within, 10**9)
-    assert [(r.outcome, r.bound_bytes) for r in reads] == [("row_identity.unbounded", None)]
+    assert [(r.bound_bytes, r.bound_note) for r in reads] == [(None, "row_identity.unbounded")]
 
 
 def test_a_person_adds_or_removes_who_a_row_is_and_a_reanalysis_keeps_it():

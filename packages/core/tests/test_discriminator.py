@@ -228,38 +228,43 @@ def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
         ("measured", 33, 25), ("scope.failed", 33, 70),
     ]  # fmt: skip
     assert [len(t.scope_values) for t in measured.tables[:3]] == [1, 1, 1]
-    # 40: the sales' bound of 33 fits and it scans 25; the second's 33 is past the 15 left,
-    # and it is not started.
-    caps.clear()
-    _, reads = measure_scope_values(known, within, 40)
+    # 20: the sales scan 25 of it, and nothing is left for the second.
+    _, reads = measure_scope_values(known, within, 20)
     assert [r.outcome for r in reads] == ["measured", "scope.over_budget"]
-    assert caps == [40]
 
     measured, reads = measure_scope_values(knowing(), within, 0)
     assert {r.outcome for r in reads} == {"scope.over_budget"}
     assert all(not t.scope_values for t in measured.tables)
 
 
-def test_a_read_whose_bound_is_past_what_is_left_or_not_known_is_not_started():
-    """Athena's stop is polled and a wide scan's count jumps: a stopped query had read 6 to
-    30 times its cap by then (2026-10-06). A containment read starts only when its whole
-    partitions fit what is left; else it is not asked of the engine, coded."""
+def test_a_partition_bound_far_past_the_budget_never_refuses_a_read():
+    """A whole partition's bytes are every column's: a containment read takes two of them
+    (on ORC nothing measures less, 2026-10-04: 1,616 GB bound on a 27 GB share). Each read
+    runs within what is left, stopped past it if it must be, never refused on the bound:
+    its bound is recorded beside it, noted when past what was left or not known."""
     huge = knowing()
     huge = huge.model_copy(
         update={"tables": [t.model_copy(update={"partition_bytes": 10**13}) for t in huge.tables]}
     )
 
     def within(cap: int):
-        raise AssertionError("not started")
+        def query(sql: str) -> QueryResult:
+            return answered(_own_game, 3)
+
+        return query
 
     _, reads = measure_scope_values(huge, within, 100)
-    assert [(r.outcome, r.bound_bytes) for r in reads] == [("scope.over_budget", 33 * 10**13)]
-    assert "past the 100 bytes left" in reads[0].reason
+    assert {r.outcome for r in reads} == {"measured"} and sum(r.scanned_bytes for r in reads) <= 100
+    assert [(r.bound_bytes, r.bound_note) for r in reads] == [(33 * 10**13, "scope.over_bound")]
+    _, reads = measure_scope_values(knowing(), within, 100)
+    assert [(r.bound_bytes, r.bound_note) for r in reads] == [(33, "")]
     unsized = huge.model_copy(
         update={"tables": [t.model_copy(update={"partition_bytes": None}) for t in huge.tables]}
     )
-    _, reads = measure_scope_values(unsized, within, 10**15)
-    assert [(r.outcome, r.bound_bytes) for r in reads] == [("scope.unbounded", None)]
+    _, reads = measure_scope_values(unsized, within, 100)
+    assert [(r.outcome, r.bound_bytes, r.bound_note) for r in reads] == [
+        ("measured", None, "scope.unbounded")
+    ]
 
 
 def _au(game: str, *conditions: Condition) -> QuerySpec:

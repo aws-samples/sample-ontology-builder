@@ -585,9 +585,9 @@ class Pipeline:
         # knowledge as published, so neither starves the other (2026-10-04: the scope values
         # took it all, and no row identity was read): the row identities (one partition a
         # table), then the definition pairs (two tables over their newest days).
-        # Each read starts only when its bound fits what is left (knowledge/read_budget.py),
-        # and what it was billed, answered or not, is taken off.
-        left = semantics_budget - sum(m.scanned_bytes or 0 for m in movements)
+        left = semantics_budget - sum(
+            (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
+        )
         held_for_publish = int((semantics_budget - movements_budget) * PUBLISH_SHARE)
         # Which code value each table of a family (one per game) holds the rows of: a term
         # naming the code then picks the table (knowledge/discriminator.py).

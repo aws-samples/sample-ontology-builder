@@ -1,12 +1,15 @@
-"""What an analysis stage's measuring reads may scan, and which of them start.
+"""What an analysis stage's measuring reads may scan, read down as each is billed, and how
+each read's upper bound stood against what was left when it started.
 
-A read starts only when its upper bound (scan_estimate.upper_bound: the partitions it
-keeps, whole) fits what its budget has left. One whose bound is past what is left, or not
-known, is not started, coded (`over_budget`, `unbounded`). Athena's per-query stop is
-polled, and a wide parallel scan's count jumps: a stopped query had read 6 to 30 times
-its cap by then (2 GB cap, 64.7 GB billed; 2026-10-06). The cap a read that starts is
-given (what is left) is a backstop, not the line. What a read is billed, answered or
-not, is taken off what is left.
+Athena's per-query stop is polled, and a wide parallel scan's count jumps: a stopped query
+had read 6 to 30 times its cap by then (2 GB cap, 64.7 GB billed; 2026-10-06). So a read's
+upper bound (scan_estimate.upper_bound: the partitions it keeps, whole) is recorded beside
+it, with a note when it was past what was left (`over_bound`) or not known (`unbounded`).
+The note holds no read back: the whole-partition bound is far above what a columnar read
+scans (24.3 GiB bound, 2.9 GiB scanned; 2026-10-06), and the reads it would hold measure
+what answers depend on (scope values, time semantics). A read is held only when nothing
+is left; the cap it starts with (what is left) is its stop. What a read is billed,
+answered or not, is taken off what is left.
 """
 
 from collections.abc import Callable
@@ -14,7 +17,14 @@ from typing import Literal
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 
-Held = Literal["over_budget", "unbounded"]
+Note = Literal["over_bound", "unbounded"]
+
+
+def bound_note(bound: int | None, left: int) -> Note | None:
+    """How a read's upper bound stood against what was left: past it, not known, or within."""
+    if bound is None:
+        return "unbounded"
+    return "over_bound" if bound > left else None
 
 
 class ReadBudget:
@@ -26,19 +36,13 @@ class ReadBudget:
         self.left = budget_bytes
         self.query_within = query_within
 
-    def held(self, bound: int | None) -> Held | None:
-        """Why a read of upper bound `bound` is not started; None when it fits."""
-        if bound is None:
-            return "unbounded"
-        if self.left <= 0 or bound > self.left:
-            return "over_budget"
-        return None
+    @property
+    def spent(self) -> bool:
+        """Nothing is left: a read is not started."""
+        return self.left <= 0
 
-    def why(self, bound: int | None) -> str:
-        """A read held, in words: its bound against what was left."""
-        if bound is None:
-            return "upper bound not known: a table it reads has no partition size"
-        return f"upper bound {bound} bytes past the {max(self.left, 0)} bytes left"
+    def note(self, bound: int | None) -> Note | None:
+        return bound_note(bound, self.left)
 
     def run(self, sql: str) -> QueryResult:
         """`sql` run within what is left, its billed bytes taken off, answered or failed."""

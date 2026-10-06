@@ -9524,6 +9524,17 @@
       ],
       "title": "Bound Bytes"
      },
+     "probe_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Probe Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -9545,12 +9556,21 @@
        }
       ]
      },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "semantics.over_bound",
+       "semantics.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
+     },
      "outcome": {
       "type": "string",
       "enum": [
        "measured",
        "semantics.over_budget",
-       "semantics.unbounded",
        "semantics.failed"
       ],
       "title": "Outcome"
@@ -9981,13 +10001,22 @@
        }
       ]
      },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "pair.over_bound",
+       "pair.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
+     },
      "outcome": {
       "type": "string",
       "enum": [
        "measured",
        "pair.unmeasurable",
        "pair.over_budget",
-       "pair.unbounded",
        "pair.failed"
       ],
       "title": "Outcome"
@@ -11500,12 +11529,21 @@
        }
       ]
      },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "row_identity.over_bound",
+       "row_identity.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
+     },
      "outcome": {
       "type": "string",
       "enum": [
        "measured",
        "row_identity.over_budget",
-       "row_identity.unbounded",
        "row_identity.failed"
       ],
       "title": "Outcome"
@@ -11766,12 +11804,21 @@
        }
       ]
      },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "scope.over_bound",
+       "scope.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
+     },
      "outcome": {
       "type": "string",
       "enum": [
        "measured",
        "scope.over_budget",
-       "scope.unbounded",
        "scope.failed"
       ],
       "title": "Outcome"

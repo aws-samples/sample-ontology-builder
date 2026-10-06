@@ -3666,14 +3666,22 @@ export interface components {
             columns: number;
             /** Bound Bytes */
             bound_bytes: number | null;
+            /** Probe Bytes */
+            probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "semantics.over_bound" | "semantics.unbounded";
+            /**
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "semantics.over_budget" | "semantics.unbounded" | "semantics.failed";
+            outcome: "measured" | "semantics.over_budget" | "semantics.failed";
             /**
              * Reason
              * @default
@@ -3892,10 +3900,16 @@ export interface components {
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "pair.over_bound" | "pair.unbounded";
+            /**
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.unbounded" | "pair.failed";
+            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.failed";
             /**
              * Reason
              * @default
@@ -4641,10 +4655,16 @@ export interface components {
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "row_identity.over_bound" | "row_identity.unbounded";
+            /**
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "row_identity.over_budget" | "row_identity.unbounded" | "row_identity.failed";
+            outcome: "measured" | "row_identity.over_budget" | "row_identity.failed";
             /**
              * Reason
              * @default
@@ -4774,10 +4794,16 @@ export interface components {
             scanned_bytes?: number | null;
             estimate?: components["schemas"]["ReadEstimate"] | null;
             /**
+             * Bound Note
+             * @default
+             * @enum {string}
+             */
+            bound_note: "" | "scope.over_bound" | "scope.unbounded";
+            /**
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "scope.over_budget" | "scope.unbounded" | "scope.failed";
+            outcome: "measured" | "scope.over_budget" | "scope.failed";
             /**
              * Reason
              * @default
