@@ -448,3 +448,34 @@ def test_a_table_the_analysis_failed_is_held_with_its_joins_to_tables_analysed_a
     assert (
         replace_source(active, made([orders("user_id"), bare]), "s").table("dw.users").label == ""
     )
+
+
+def test_a_kept_metric_s_time_column_verdict_is_given_again_on_the_new_profile():
+    """2026-10-06: a first analysis whose profiles were refused said its time columns
+    held no time; the next one read them, and its metrics kept that verdict."""
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.analysis.interpret import TIME_COLUMN_PROBLEM
+    from knoria_core.knowledge.verify import verify_changed
+
+    dated = SALES.model_copy(
+        update={"columns": [*SALES.columns, ColumnKnowledge(name="base_dt", type="string")]}
+    )
+    stale = revenue(
+        time_column="base_dt", status="invalid", problems=[f"{TIME_COLUMN_PROBLEM}base_dt"]
+    )
+    fresh = snapshot(2).model_copy(update={"tables": [dated]})
+    merged = replace_source(snapshot(1, stale).model_copy(update={"tables": [dated]}), fresh, "s1")
+    assert [m.status for m in merged.metrics] == ["invalid"]  # kept by the merge, as published
+
+    def query(sql):
+        return QueryResult(["plan"], [["ok"]], 0)
+
+    read = verify_changed(merged, fresh, query, lambda table, column: True)
+    assert [(m.status, m.problems) for m in read.metrics] == [("valid", [])]
+    still = verify_changed(merged, fresh, query, lambda table, column: False)
+    assert [(m.status, m.problems) for m in still.metrics] == [
+        ("invalid", [f"{TIME_COLUMN_PROBLEM}base_dt"])
+    ]
+    # Without this analysis's profile, the verdict is carried as before.
+    carried = verify_changed(merged, fresh, query)
+    assert [m.problems for m in carried.metrics] == [[f"{TIME_COLUMN_PROBLEM}base_dt"]]

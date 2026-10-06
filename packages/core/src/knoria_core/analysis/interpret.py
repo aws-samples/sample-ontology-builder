@@ -298,6 +298,22 @@ def tool_spec() -> dict[str, Any]:
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
 _TEMPORAL_TYPE = re.compile(r"^(date|timestamp)")
 _TEMPORAL_VALUE = re.compile(r"^\d{4}-?\d{2}-?\d{2}")
+# The problem a metric whose time column holds no time shows (check), and a re-check on
+# a later analysis's profile gives again or takes away (knowledge/verify.verify_changed).
+TIME_COLUMN_PROBLEM = "시간 컬럼이 아님: "
+
+
+def holds_time(column_type: str, observed: ColumnProfile | None) -> bool:
+    """A time column: of a date or timestamp type, or whose profiled values are dates
+    (a string partition key, a timestamp written as text)."""
+    return bool(
+        _TEMPORAL_TYPE.match(column_type.lower())
+        or (
+            observed is not None
+            and observed.values
+            and all(_TEMPORAL_VALUE.match(v.value) for v in observed.values[:20])
+        )
+    )
 
 
 def profiled_values(profiles: dict[str, ColumnProfile], column: str) -> set[str] | None:
@@ -344,14 +360,10 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
             issues.append(Issue(where=where, problem=f"분모 지표가 없음: {metric.divide_by}"))
         if known(where, metric.time_column) and metric.time_column:
             column = columns[metric.time_column]
-            observed = profiles.get(metric.time_column)
-            temporal = _TEMPORAL_TYPE.match(column.type.lower()) or (
-                observed is not None
-                and observed.values
-                and all(_TEMPORAL_VALUE.match(v.value) for v in observed.values[:20])
-            )
-            if not temporal:
-                issues.append(Issue(where=where, problem=f"시간 컬럼이 아님: {metric.time_column}"))
+            if not holds_time(column.type, profiles.get(metric.time_column)):
+                issues.append(
+                    Issue(where=where, problem=f"{TIME_COLUMN_PROBLEM}{metric.time_column}")
+                )
         named = [c for c in metric.filters if known(where, c.column)]
         issues += [
             Issue(where=where, problem=problem)
