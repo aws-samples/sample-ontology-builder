@@ -425,6 +425,9 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
 # function's verdicts are kept here with a digest of the test files that reach it, and
 # judged again when they change.
 DIGESTS = CORE / "mutants" / "gate-test-digests.json"
+# How a digest is made: digests made otherwise are none to compare (the next run records
+# them), never a reason to judge every function again.
+DIGEST_FORM = 2
 _IMPORTED = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.M)
 
 
@@ -543,7 +546,9 @@ def _stats(core: Path) -> dict[str, Any]:
 
 
 def _kept_digests() -> dict[str, str]:
-    return json.loads(DIGESTS.read_text()) if DIGESTS.exists() else {}
+    kept = json.loads(DIGESTS.read_text()) if DIGESTS.exists() else {}
+    functions: dict[str, str] = kept.get("functions", {})
+    return functions if kept.get("form") == DIGEST_FORM else {}
 
 
 def _keep_digests(modules: set[str] | None) -> None:
@@ -554,7 +559,8 @@ def _keep_digests(modules: set[str] | None) -> None:
     for function, digest in now.items():
         if modules is None or module_of(f"{function}__mutmut_0") in modules:
             kept[function] = digest
-    DIGESTS.write_text(json.dumps(kept, indent=1, sort_keys=True) + "\n")
+    written = {"form": DIGEST_FORM, "functions": kept}
+    DIGESTS.write_text(json.dumps(written, indent=1, sort_keys=True) + "\n")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

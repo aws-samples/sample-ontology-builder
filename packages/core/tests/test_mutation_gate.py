@@ -369,3 +369,10 @@ def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_
     # Judged by its tests as they are now: the next full run tests nothing again.
     assert gate.main(["--full"]) == 1
     assert "tests changed" not in capsys.readouterr().out
+    # Digests made another way are none to compare: recorded anew, nothing judged again.
+    kept = json.loads((mutants / "gate-test-digests.json").read_text())
+    stale = {"form": kept["form"] - 1, "functions": {f: "x" for f in kept["functions"]}}
+    (mutants / "gate-test-digests.json").write_text(json.dumps(stale))
+    assert gate.main(["--full"]) == 1
+    assert "tests changed" not in capsys.readouterr().out
+    assert json.loads((mutants / "gate-test-digests.json").read_text()) == kept
