@@ -122,6 +122,15 @@ class AnyInPeriod:
 
 
 @dataclass(frozen=True)
+class InRanges:
+    """§2.3 rule 1's exception: every figure holds a condition on a partition key, which
+    is its period; the question reads the rows inside any figure's, and its groups are of
+    those rows (a range each figure's conditions, all of them)."""
+
+    ranges: tuple[tuple[BoundPredicate, ...], ...]
+
+
+@dataclass(frozen=True)
 class Pin:
     """The newest partition: every key at its newest value."""
 
@@ -170,6 +179,7 @@ _Predicates = (
     BoundPredicate
     | InPeriod
     | AnyInPeriod
+    | InRanges
     | Pin
     | EveryPartition
     | PartitionWindow
