@@ -56,6 +56,8 @@ def test_it_grants_the_readable_tables_and_where_their_data_lies_alone():
     assert "arn:aws:s3:::lake/sales/orders/*" in places
     assert not [r for r in places if "refunds" in r or r == "arn:aws:s3:::lake/sales/*"]
     assert "arn:aws:s3:::results/athena/*" in resources(p, "s3:PutObject")
+    # A query naming a partition's values reads that partition by them (glue:GetPartition).
+    assert resources(p, "glue:GetPartition") == glue
 
 
 def test_a_database_is_collapsed_only_when_every_table_it_holds_is_readable():
