@@ -1137,6 +1137,18 @@ export interface components {
                 [key: string]: string;
             };
             /**
+             * Partial Tables
+             * @default {}
+             */
+            partial_tables: {
+                [key: string]: string;
+            };
+            /**
+             * Held Candidate
+             * @default
+             */
+            held_candidate: string;
+            /**
              * Semantics
              * @default []
              */
@@ -5171,6 +5183,11 @@ export interface components {
              * @default
              */
             error: string;
+            /**
+             * Cause
+             * @default
+             */
+            cause: string;
         };
         /** TableResult */
         TableResult: {

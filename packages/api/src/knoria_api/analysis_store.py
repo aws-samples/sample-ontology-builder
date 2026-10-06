@@ -73,6 +73,11 @@ class AnalysisRun(BaseModel):
     # Tables whose profile or interpretation failed this run, each with why: what the
     # active version knew of them was kept as it was (merge.replace_source's held).
     failed_tables: dict[str, str] = {}
+    # Tables read in part for the data's own cause (analysis.publish), each with why.
+    partial_tables: dict[str, str] = {}
+    # Why the version was published as a candidate though no run asked it (a first
+    # version with a table not read: analysis.first_version_incomplete); "" when not.
+    held_candidate: str = ""
     # Each movement query that measured metrics' time semantics: its bound, what it
     # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
     semantics: list[MovementRead] = []
