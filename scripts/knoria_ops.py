@@ -142,8 +142,10 @@ def _copy_run(
 ) -> int:
     """The manifest copied in batches, --workers at a time, each invoked asynchronously; a
     batch's size is the throughput measured so far (bytes copied a second, a batch) times
-    --batch-seconds. A batch whose run failed is said and copied again by the next run
-    (what is done is skipped). Each batch's duration is logged."""
+    --batch-seconds, and --batch-objects at most (each object is requests of its own, and
+    the batch's list is the async invocation's payload). A batch whose run failed is said
+    and copied again by the next run (what is done is skipped). Each batch's duration is
+    logged."""
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -164,7 +166,9 @@ def _copy_run(
         with lock:
             limit, size = target(), 0
             batch: list[dict[str, Any]] = []
-            while left and (not batch or size + left[-1]["size"] <= limit):
+            while left and len(batch) < args.batch_objects:
+                if batch and size + left[-1]["size"] > limit:
+                    break
                 batch.append(left.pop())
                 size += batch[-1]["size"]
             return batch
@@ -257,15 +261,18 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
     import uuid
 
     from knoria_api.artifacts import S3ArtifactStore
-    from knoria_api.settings import get_settings
 
     key = f"ops-results/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.json"
     body = json.dumps({**payload, "result_key": key}).encode()
     if len(body) > ASYNC_PAYLOAD:  # too large to queue: run synchronously, as before
         print(f"{len(body)} bytes: over {ASYNC_PAYLOAD}, invoked synchronously", file=sys.stderr)
         return invoke(function, payload)
-    boto3.client("lambda").invoke(FunctionName=function, InvocationType="Event", Payload=body)
-    store = S3ArtifactStore(get_settings().artifact_bucket)
+    lambdas = boto3.client("lambda")
+    # Where the invoked function keeps it: its own bucket, read from its configuration (no
+    # Settings here: a command may run before load_deployed_settings, 2026-10-06).
+    config = lambdas.get_function_configuration(FunctionName=function)
+    store = S3ArtifactStore(config["Environment"]["Variables"]["KNORIA_ARTIFACT_BUCKET"])
+    lambdas.invoke(FunctionName=function, InvocationType="Event", Payload=body)
     waited = 0.0
     while waited < ASYNC_WAIT:
         time.sleep(poll)
@@ -792,6 +799,9 @@ def main() -> None:
     copying.add_argument("--workers", type=int, default=8)
     copying.add_argument(
         "--batch-seconds", type=float, default=240.0, help="how long a copy batch is sized to run"
+    )
+    copying.add_argument(
+        "--batch-objects", type=int, default=1000, help="the most objects a copy batch holds"
     )
     copying.add_argument("--max-gb", type=float, default=50.0, help="a count query's scan cap")
     copying.add_argument("--log", help="a local JSON lines file of what each batch did")
