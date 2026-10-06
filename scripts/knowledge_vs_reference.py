@@ -596,9 +596,9 @@ def render(
 
 
 def _bedrock_ask(model: str) -> tuple[Callable[[str], str], dict[str, int]]:
-    import boto3
+    from knoria_core.bedrock import model_client
 
-    client = boto3.client("bedrock-runtime")
+    client = model_client()
     used = {"input": 0, "output": 0}
 
     def ask(text: str) -> str:

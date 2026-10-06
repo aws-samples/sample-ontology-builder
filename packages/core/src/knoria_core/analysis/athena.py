@@ -16,6 +16,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "run_query": ("api", "customer", "worker"),
+    # Reads a stopped query's billed bytes for run_query, in its session.
+    "_billed_once_stopped": ("api", "customer", "worker"),
 }
 
 
