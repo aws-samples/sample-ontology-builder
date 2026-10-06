@@ -164,9 +164,10 @@ class PairRead(BaseModel):
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
-    outcome: Literal[
-        "measured", "pair.unmeasurable", "pair.over_budget", "pair.unbounded", "pair.failed"
-    ]
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as any other.
+    bound_note: Literal["", "pair.over_bound", "pair.unbounded"] = ""
+    outcome: Literal["measured", "pair.unmeasurable", "pair.over_budget", "pair.failed"]
     reason: str = ""
 
 
@@ -179,9 +180,9 @@ def measure_definition_pairs(
     done: dict[tuple[str, str], tuple[DefinitionPair, PairRead]] | None = None,
 ) -> tuple[KnowledgeSnapshot, list[PairRead]]:
     """Every candidate pair of `source_id`'s tables on the knowledge as published (merged,
-    corrections replayed), each measured in one query started only when its bound fits
-    what `budget_bytes` has left (read_budget.py), stopped past what is left as a backstop
-    (`query_within(left)`). A pair not measured keeps what the version before
+    corrections replayed), each measured in one query stopped past what `budget_bytes`
+    has left (`query_within(left)`), its upper bound recorded and noted (read_budget.py).
+    A pair not measured keeps what the version before
     measured of the same two metrics, said; a person's decision stays with its pair;
     another source's pairs stay as they were. `done`: pairs already measured by this
     analysis (a publish tried again over a newer version), not asked again."""
@@ -229,14 +230,11 @@ def measure_definition_pairs(
             estimate=read_estimate(snapshot, sql),
             outcome="measured",
         )
-        held = budget.held(bound)
-        if held is not None:
-            outcome = "pair.unbounded" if held == "unbounded" else "pair.over_budget"
-            keep(
-                unmeasured,
-                asked.model_copy(update={"outcome": outcome, "reason": budget.why(bound)}),
-            )
+        if budget.spent:
+            keep(unmeasured, asked.model_copy(update={"outcome": "pair.over_budget"}))
             continue
+        if (note := budget.note(bound)) is not None:
+            asked = asked.model_copy(update={"bound_note": f"pair.{note}"})
         try:
             result = budget.run(sql)
         except QueryFailed as error:

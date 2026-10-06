@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.knowledge.dynamics import dynamics_columns, dynamics_query, read_dynamics
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -29,9 +29,9 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
     ValueDynamics,
 )
-from knoria_core.knowledge.read_budget import ReadBudget
+from knoria_core.knowledge.read_budget import bound_note
 from knoria_core.knowledge.sql import column_type, date_form, typed
-from knoria_core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
@@ -182,6 +182,26 @@ def movement_query(table: TableKnowledge, columns: list[str]) -> str | None:
     return render(query)
 
 
+def probe_query(table: TableKnowledge, columns: list[str]) -> str | None:
+    """The columns a movement query reads, on its newest day alone: what one partition of
+    them takes, read whole (a checksum of each, which no file's statistics answer)."""
+    days = _days(table)
+    key, entity = _followed(table)
+    if days is None or key is None:
+        return None
+    query = (
+        exp.select(
+            *(
+                exp.alias_(exp.func("checksum", col(None, c)), f"c{i}", quoted=True)
+                for i, c in enumerate(dict.fromkeys([*entity, *columns]))
+            )
+        )
+        .from_(table_ref(table.database, table.name))
+        .where(exp.EQ(this=col(None, key), expression=typed(column_type(table, key), days[0])))
+    )
+    return render(query)
+
+
 def read_movement(rows: list[list[str | None]], width: int) -> list[list[PairCount]]:
     """The query's rows (a day each) as each column's pairs."""
     found: list[list[PairCount]] = [[] for _ in range(width)]
@@ -231,16 +251,36 @@ class MovementRead(BaseModel):
 
     table: str
     columns: int
-    # What it reads at most (scan_estimate.upper_bound): its newest PAIRS + 1 partitions
-    # whole. None: a partition size not known. Run only when it fit what was left.
+    # What it reads at most (upper_bound): its newest PAIRS + 1 partitions, of the
+    # columns it reads. None: not profiled.
     bound_bytes: int | None
+    # A bound past what the budget had left: what one partition of its columns took, read
+    # first (probe_query); the query ran only if PAIRS + 1 times that fitted.
+    probe_bytes: int | None = None
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
-    outcome: Literal["measured", "semantics.over_budget", "semantics.unbounded", "semantics.failed"]
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as before.
+    bound_note: Literal["", "semantics.over_bound", "semantics.unbounded"] = ""
+    outcome: Literal["measured", "semantics.over_budget", "semantics.failed"]
     reason: str = ""
     # A metric's movement, or a snapshot's codes' values (knowledge/dynamics.py).
     kind: Literal["movement", "dynamics"] = "movement"
+
+
+def upper_bound(table: TableKnowledge) -> int | None:
+    """What a table's movement query reads at most: its newest PAIRS + 1 partitions whole
+    (partition_bytes, the largest of the newest). Not the columns it reads: the engine
+    reads a columnar file by more than its columns (Trino reads an ORC stripe under 8 MiB
+    whole and merges reads less than 1 MiB apart, a Parquet file's alike), so a bound of
+    the columns' bytes or widths is no bound; on a warehouse of 30 to 55 columns a stripe,
+    a read scanned 10.2 times its column bound (2026-10-05). A format's columns bound its
+    reads only where its measured scanned / estimated ratios show it. None: no partition
+    size known. A bound only decides whether a read is tried, its one partition read first
+    when past what is left: each read is stopped past what the budget has left
+    (measure_semantics), whatever it said."""
+    return None if table.partition_bytes is None else (PAIRS + 1) * table.partition_bytes
 
 
 def failed(read: MovementRead, error: QueryFailed) -> MovementRead:
@@ -254,10 +294,12 @@ def measure_semantics(
 ) -> tuple[KnowledgeSnapshot, list[MovementRead]]:
     """Each valid metric's time semantics, measured: one movement query per snapshot table
     its metrics read (their columns together), within `budget_bytes` for them all. The
-    smallest bound first; each starts only when its bound fits what the budget has left
-    (read_budget.py), stopped past what is left as a backstop (`query_within(bytes)`).
-    A table not read, or whose query fails, leaves its metrics not measured (a transient
-    failure is no verdict), said so with its code, and the analysis goes on."""
+    smallest are read first, each stopped past what the budget has left
+    (`query_within(bytes)`). One whose bound is more than that has one partition of its
+    columns read first, within an eighth of the bound or of what is left, and is run only
+    if PAIRS + 1 times what that took fits; else not run, its probe's bytes said. A table not
+    read, or whose query fails, leaves its metrics not measured (a transient failure is
+    no verdict), said so with its code, and the analysis goes on."""
     tables = {t.id: t for t in snapshot.tables}
     wanted: dict[str, list[str]] = {}
     for metric in snapshot.metrics:
@@ -269,7 +311,7 @@ def measure_semantics(
             if c not in wanted[table.id]:
                 wanted[table.id].append(c)
     queries = [
-        (table_id, columns, sql, upper_bound(snapshot, sql))
+        (table_id, columns, sql, upper_bound(tables[table_id]))
         for table_id, columns in wanted.items()
         if (sql := movement_query(tables[table_id], columns)) is not None
     ]
@@ -277,7 +319,7 @@ def measure_semantics(
     queries.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     # Then each snapshot's codes' values, in what the movement reads left (dynamics.py).
     coded = [
-        (t.id, found, sql, upper_bound(snapshot, sql))
+        (t.id, found, sql, upper_bound(t))
         for t in snapshot.tables
         if (found := dynamics_columns(t, snapshot.code_domains))
         and (sql := dynamics_query(t, found)) is not None
@@ -285,9 +327,9 @@ def measure_semantics(
     coded.sort(key=lambda q: (q[3] is None, q[3] or 0, q[0]))
     movement: dict[tuple[str, str], str] = {}
     reads: list[MovementRead] = []
-    budget = ReadBudget(budget_bytes, query_within)
+    budget = _Budget(budget_bytes, query_within, snapshot)
     for table_id, columns, sql, bound in queries:
-        read, result = _measure(budget, snapshot, table_id, len(columns), sql, bound)
+        read, result = budget.run(tables[table_id], columns, sql, bound)
         reads.append(read)
         if result is None:
             continue
@@ -295,7 +337,7 @@ def measure_semantics(
             movement[(table_id, column)] = classify(pairs)
     dynamics: dict[str, dict[str, dict[str, ValueDynamics]]] = {}
     for table_id, found, sql, bound in coded:
-        read, result = _measure(budget, snapshot, table_id, len(found), sql, bound)
+        read, result = budget.run(tables[table_id], [c.name for c in found], sql, bound)
         reads.append(read.model_copy(update={"kind": "dynamics"}))
         if result is not None:
             dynamics[table_id] = read_dynamics(result.rows, found)
@@ -337,32 +379,68 @@ def _with_dynamics(
     )
 
 
-def _measure(
-    budget: ReadBudget,
-    snapshot: KnowledgeSnapshot,
-    table: str,
-    columns: int,
-    sql: str,
-    bound: int | None,
-) -> tuple[MovementRead, QueryResult | None]:
-    """One query, started only when its bound fits what is left, and how it ended."""
-    read = MovementRead(
-        table=table,
-        columns=columns,
-        bound_bytes=bound,
-        estimate=read_estimate(snapshot, sql),
-        outcome="measured",
-    )
-    held = budget.held(bound)
-    if held is not None:
-        outcome = "semantics.unbounded" if held == "unbounded" else "semantics.over_budget"
-        return read.model_copy(update={"outcome": outcome, "reason": budget.why(bound)}), None
-    try:
-        result = budget.run(sql)
-    except QueryFailed as error:
-        stopped = error.scanned_bytes or None
-        return failed(read, error).model_copy(update={"scanned_bytes": stopped}), None
-    return read.model_copy(update={"scanned_bytes": result.scanned_bytes}), result
+class _Budget:
+    """What the semantics reads of an analysis may scan, read down as each is run: one
+    query run within what is left, its bound probed first when past it (measure_semantics
+    says how)."""
+
+    def __init__(
+        self,
+        budget_bytes: int,
+        query_within: Callable[[int], Callable[[str], QueryResult]],
+        snapshot: KnowledgeSnapshot,
+    ) -> None:
+        self.left = budget_bytes
+        self.query_within = query_within
+        self.snapshot = snapshot
+
+    def run(
+        self, table: TableKnowledge, columns: list[str], sql: str, bound: int | None
+    ) -> tuple[MovementRead, QueryResult | None]:
+        read = MovementRead(
+            table=table.id,
+            columns=len(columns),
+            bound_bytes=bound,
+            estimate=read_estimate(self.snapshot, sql),
+            outcome="measured",
+        )
+        if (note := bound_note(bound, self.left)) is not None:
+            read = read.model_copy(update={"bound_note": f"semantics.{note}"})
+        over = read.model_copy(update={"outcome": "semantics.over_budget"})
+        if self.left <= 0:
+            return over, None
+        if bound is not None and bound > self.left:
+            # The bound is of widths before compression: what one partition takes, read.
+            probe = probe_query(table, columns)
+            cap = min(bound, self.left) // (PAIRS + 1)
+            if probe is None or cap <= 0:
+                return over, None
+            try:
+                probed = self.query_within(cap)(probe).scanned_bytes
+            except ScanStopped as error:
+                self.left -= error.scanned_bytes
+                return over.model_copy(update={"probe_bytes": error.scanned_bytes}), None
+            except QueryFailed as error:
+                self.left -= error.scanned_bytes
+                failed_probe = failed(read, error)
+                return failed_probe.model_copy(
+                    update={"probe_bytes": error.scanned_bytes or None}
+                ), None
+            self.left -= probed
+            read = read.model_copy(update={"probe_bytes": probed})
+            # Run on a probe only with half of what is left to spare: one partition's scan
+            # read the full query short by more than half (20.7 GB stopped at its cap on a
+            # table whose probe said it fit, 2026-10-04), and what it spent is gone.
+            if 2 * (PAIRS + 1) * probed > self.left:
+                return read.model_copy(update={"outcome": "semantics.over_budget"}), None
+        try:
+            result = self.query_within(self.left)(sql)
+        except QueryFailed as error:
+            stopped = error.scanned_bytes or None
+            self.left -= stopped or 0
+            return failed(read, error).model_copy(update={"scanned_bytes": stopped}), None
+        self.left -= result.scanned_bytes
+        return read.model_copy(update={"scanned_bytes": result.scanned_bytes}), result
 
 
 # How each semantics is said beside a metric in the catalogs the models read.
