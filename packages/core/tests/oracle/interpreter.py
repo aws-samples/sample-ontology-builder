@@ -2368,6 +2368,11 @@ def aggregated_answer(ctx: Context) -> Answer:
         _bucket_column(dims[t_i], f, data.readings) == f.time for f in everything
     )
     spine = t_i is not None and (fill or (own_times and "spine_fill_only" not in data.readings))
+    if t_i is not None and dims[t_i].dim.table == "over":
+        # D20 (Q2): a bucket of an inner result's date groups its rows and walks no
+        # calendar; a running total along it walks the calendar the inner rows bound
+        # (정의 표 over.inner, 2026-10-07), whichever of its dates the figure is on.
+        spine = fill or any(x.derive.op == "running_total" for x in derived)
     reads_back = t_i is not None and any(
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
@@ -2395,7 +2400,13 @@ def aggregated_answer(ctx: Context) -> Answer:
     for f in everything:
         # With no period and no calendar, time buckets only group the rows (D12: each on
         # its column); a figure of two dates needs one only to be read in a period.
-        if t_i is not None and dims[t_i].kind == "own_time" and (ctx.period or calendar_walked):
+        over = f.table == "over"  # D20: no period of its own, its bucket is its column's
+        if (
+            t_i is not None
+            and not over
+            and dims[t_i].kind == "own_time"
+            and (ctx.period or calendar_walked)
+        ):
             need_time(f)
             if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
                 # A calendar over one date, the period over another: not defined here.
