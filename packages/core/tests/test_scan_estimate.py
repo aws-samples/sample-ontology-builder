@@ -127,3 +127,29 @@ def test_a_measuring_read_keeps_its_estimate_one_table_s_by_its_columns_and_its_
     blind = SNAPSHOT.model_copy(update={"tables": [table("sales")]})
     assert read_estimate(blind, one).bytes is None
     assert read_estimate(SNAPSHOT, "SELECT FROM WHERE").bytes is None
+
+
+def test_an_upper_bound_is_the_partitions_kept_whole_as_often_as_each_is_read():
+    """Never the columns' bytes (a columnar read scans by more than its columns); a key
+    bounded only by another row's, every partition; a CTE named twice, read twice; a
+    table of no size, of no partition count, or outside the knowledge, no bound."""
+    from knoria_core.query.scan_estimate import upper_bound
+
+    sized = SNAPSHOT.model_copy(
+        update={"tables": [SALES.model_copy(update={"partition_bytes": 4 * GB}), FLAGS]}
+    )
+    # Sales, 12 days whole (not its measured columns); flags, read on the counted row's
+    # day: every one of its 212 partitions.
+    assert upper_bound(sized, SQL) == 12 * 4 * GB + 212 * 10 * GB
+    twice = (
+        "WITH f AS (SELECT uid FROM dw.flags WHERE dt = '2026-07-31') "
+        "SELECT * FROM f AS a JOIN f AS b ON a.uid = b.uid"
+    )
+    assert upper_bound(sized, twice) == 2 * 10 * GB
+    assert upper_bound(SNAPSHOT, SQL) is None  # sales has no partition_bytes
+    assert upper_bound(sized, "SELECT * FROM dw.elsewhere WHERE dt = '2026-07-31'") is None
+    no_first = sized.model_copy(
+        update={"tables": [FLAGS.model_copy(update={"earliest_partition": {}})]}
+    )
+    assert upper_bound(no_first, "SELECT * FROM dw.flags") is None
+    assert upper_bound(sized, "SELECT FROM WHERE") is None

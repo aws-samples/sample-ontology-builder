@@ -16,9 +16,8 @@ from knoria_core.knowledge.semantics import (
     classify,
     measure_semantics,
     movement_query,
-    probe_query,
-    upper_bound,
 )
+from knoria_core.query.scan_estimate import upper_bound
 
 
 def p(compared, down, up):
@@ -58,6 +57,7 @@ def daily(columns):
         latest_partition={"base_dt": NEWEST.isoformat()},
         key_columns=["base_dt", "uid"],
         key_verified=True,
+        partition_bytes=1024**2,
     )
 
 
@@ -168,9 +168,10 @@ def test_the_table_is_read_once_each_day_against_the_day_before_it_holds():
 
 
 def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first():
-    """Each query stopped past what the budget has left; one whose bound is more than that
-    not run; one that fails or is not run leaves its metrics not measured (a re-analysis
-    keeps what was measured before), with its code."""
+    """Each query starts only when its bound fits what the budget has left, stopped past
+    what is left as a backstop; one whose bound is past it is not started; one that fails
+    or is not run leaves its metrics not measured (a re-analysis keeps what was measured
+    before), with its code."""
     from knoria_core.analysis.athena import QueryFailed
 
     GiB = 1024**3
@@ -192,23 +193,23 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
             asked.append(cap)
             if '"broken"' in sql:
                 raise QueryFailed("stopped")
-            if "CHECKSUM" in sql.upper():  # big's one partition: 3 GiB, 24 for its eight
-                return QueryResult([], [], 3 * GiB)
+            if '"big"' in sql:
+                raise AssertionError("not started")
             found = rows(sql)
             return QueryResult(found.columns, found.rows, 3 * GiB)
 
         return run
 
     measured, reads = measure_semantics(known, within, 20 * GiB)
-    said = {r.table: (r.outcome, r.bound_bytes, r.probe_bytes, r.scanned_bytes) for r in reads}
+    said = {r.table: (r.outcome, r.bound_bytes, r.scanned_bytes) for r in reads}
     assert said == {
-        "dw.broken": ("semantics.failed", 8, None, None),
-        "dw.users": ("measured", 8 * GiB, None, 3 * GiB),
-        "dw.big": ("semantics.over_budget", 32 * GiB, 3 * GiB, None),
+        "dw.broken": ("semantics.failed", 8, None),
+        "dw.users": ("measured", 8 * GiB, 3 * GiB),
+        "dw.big": ("semantics.over_budget", 32 * GiB, None),
     }
     assert [r.table for r in reads] == ["dw.broken", "dw.users", "dw.big"]
-    # Nothing scanned by the failed one; big's probe within an eighth of what was left.
-    assert asked == [20 * GiB, 20 * GiB, 17 * GiB // 8]
+    # Nothing scanned by the failed one; big's 32 GiB past the 17 left, never asked.
+    assert asked == [20 * GiB, 20 * GiB]
     assert {m.table: m.time_semantics for m in measured.metrics} == {
         "dw.users": "cumulative",
         "dw.broken": None,
@@ -223,100 +224,66 @@ def test_a_movement_query_is_bounded_by_its_newest_partitions_whole_never_its_co
     whatever columns it reads or the profile measured; unknown without a partition size."""
     GiB = 1024**3
     sized = USERS.model_copy(update={"rows": 1_000_000, "partition_bytes": 4 * GiB})
-    assert upper_bound(sized) == 8 * 4 * GiB
+
+    def bound(table):
+        return upper_bound(snapshot([table], [], []), movement_query(table, ["paid_total"]))
+
+    assert bound(sized) == 8 * 4 * GiB
     measured = sized.model_copy(update={"column_bytes": {"uid": 1024, "paid_total": 1024}})
-    assert upper_bound(measured) == 8 * 4 * GiB
-    assert upper_bound(sized.model_copy(update={"partition_bytes": None})) is None
+    assert bound(measured) == 8 * 4 * GiB
+    assert bound(sized.model_copy(update={"partition_bytes": None})) is None
 
 
-def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_it_fits():
-    """Its bound not known but as the partitions whole, over the budget: one partition of
-    the columns it reads is read first, within an eighth of what is left, and the query is
-    run if twice eight times that fits what is left after it (one partition read the full
-    query short by more than half, 2026-10-04); else not, its probe's bytes said, and a
-    probe stopped at its cap is counted for what it scanned."""
-    from knoria_core.analysis.athena import ScanStopped
-
+def test_a_bound_past_what_is_left_or_not_known_is_not_started():
+    """Athena's stop is polled and a wide scan's count jumps: a stopped query had read 6 to
+    30 times its cap by then (2 GB cap, 64.7 GB billed; 2026-10-06). A read whose bound
+    does not fit what is left is not asked of the engine at all, coded; nor is one whose
+    bound is not known."""
     GiB = 1024**3
     wide = USERS.model_copy(update={"rows": 3, "partition_bytes": 30 * GiB})  # 240 GiB whole
-    known = snapshot(
-        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
-    )
-    rows = query_on(known, {"dw.users": rows_over(8)})
+    paid = [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
 
-    def probed(one, stopped=False):
-        caps = []
+    def within(cap):
+        raise AssertionError("not started")
 
-        def within(cap):
-            def run(sql):
-                caps.append(cap)
-                if "CHECKSUM" not in sql.upper():
-                    found = rows(sql)
-                    return QueryResult(found.columns, found.rows, 6 * GiB)
-                if stopped:
-                    raise ScanStopped("stopped", one)
-                return QueryResult([], [], one)
-
-            return run
-
-        measured, [read] = measure_semantics(known, within, 20 * GiB)
-        return measured.metrics[0].time_semantics, read, caps
-
-    # One partition took 1 GiB: twice eight fit the 19 left, and it is measured.
-    found, read, caps = probed(1 * GiB)
-    assert (found, read.outcome, read.probe_bytes, read.scanned_bytes) == (
-        "cumulative", "measured", 1 * GiB, 6 * GiB,
+    measured, [read] = measure_semantics(snapshot([wide], [], paid), within, 20 * GiB)
+    assert (read.outcome, read.bound_bytes, read.scanned_bytes) == (
+        "semantics.over_budget", 240 * GiB, None,
     )  # fmt: skip
-    assert caps == [20 * GiB // 8, 19 * GiB]
-    # 1.5 GiB: eight fit the 18.5 left, twice eight do not; not run, said.
-    found, read, caps = probed(3 * GiB // 2)
-    assert (found, read.outcome, read.probe_bytes) == (None, "semantics.over_budget", 3 * GiB // 2)
-    assert caps == [20 * GiB // 8]
-    # 3 GiB: 24 do not fit the 17 left; not run, the probe's bytes said.
-    found, read, caps = probed(3 * GiB)
-    assert (found, read.outcome, read.probe_bytes) == (None, "semantics.over_budget", 3 * GiB)
-    assert caps == [20 * GiB // 8]
-    # Stopped at its cap: past an eighth already, not run, what it scanned counted.
-    found, read, _ = probed(20 * GiB // 8 + 1, stopped=True)
-    assert (found, read.outcome, read.probe_bytes) == (
-        None, "semantics.over_budget", 20 * GiB // 8 + 1,
-    )  # fmt: skip
+    assert measured.metrics[0].time_semantics is None
+    unsized = wide.model_copy(update={"partition_bytes": None})
+    _, [read] = measure_semantics(snapshot([unsized], [], paid), within, 10**15)
+    assert (read.outcome, read.bound_bytes) == ("semantics.unbounded", None)
 
 
-def test_a_probe_reads_the_movement_s_columns_on_its_newest_day_alone():
-    tree = sqlglot.parse_one(probe_query(USERS, ["paid_total"]), read="trino")
-    assert [t.name for t in tree.find_all(sqlglot.exp.Table)] == ["users"]
-    read = {c.name for c in tree.find_all(sqlglot.exp.Column)}
-    assert read == {"uid", "paid_total", "base_dt"}
-    assert "'2026-07-29'" in tree.sql("trino") and "'2026-07-28'" not in tree.sql("trino")
-
-
-def test_a_read_past_what_is_left_never_spends_past_the_budget():
-    """A read scans more than any bound said: it is stopped past what the budget has left,
-    its probe first, charged what it scanned. Spend stays within the budget."""
+def test_a_read_that_scans_past_its_bound_is_stopped_at_what_is_left_and_charged():
+    """The cap is the backstop: a read whose bound fit but which scans more is stopped
+    past what the budget has left, charged what it scanned, and the next is held."""
     from knoria_core.analysis.athena import ScanStopped
 
     GiB = 1024**3
-    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
+    sized = USERS.model_copy(update={"rows": 10**9, "partition_bytes": GiB // 8})  # 1 GiB
+    other = sized.model_copy(update={"id": "dw.other", "name": "other"})
+    paid = [Filter(column="paid_total", op=">", value="0")]
     known = snapshot(
-        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+        [sized, other],
+        [],
+        [metric("paid", "uid", paid), metric("paid", "uid", paid, table_id="dw.other")],
     )
-    spent: list[int] = []
+    caps: list[int] = []
 
     def within(cap):
         def run(_sql):
-            actual = 5 * GiB  # what the read really scans
-            if actual > cap:
-                spent.append(cap)
-                raise ScanStopped("past its cap", cap)
-            spent.append(actual)
-            raise AssertionError("not reached")
+            caps.append(cap)
+            raise ScanStopped("past its cap", cap + GiB // 2)  # what it really scanned
 
         return run
 
-    _, [read] = measure_semantics(known, within, 2 * GiB)
-    assert read.outcome == "semantics.over_budget" and read.probe_bytes == 2 * GiB // 8
-    assert sum(spent) <= 2 * GiB
+    _, reads = measure_semantics(known, within, 2 * GiB)
+    assert [(r.outcome, r.scanned_bytes) for r in reads] == [
+        ("semantics.failed", 2 * GiB + GiB // 2), ("semantics.over_budget", None),
+    ]  # fmt: skip
+    assert caps == [2 * GiB]
 
 
 def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the_stop_saw():
@@ -352,26 +319,26 @@ def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the
     engine = Wide()
     session = type("S", (), {"client": lambda self, name: engine})()
     target = AthenaTarget(workgroup="w", output_location="s3://r/")
-    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
+    # Its bound (eight partitions of 256 MiB) fits the 2 GiB; it scans far past it.
+    sized = USERS.model_copy(update={"rows": 10**9, "partition_bytes": GiB // 4})
     known = snapshot(
-        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+        [sized], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
     )
 
     def within(cap):
         return lambda sql: run_query(session, target, sql, poll_s=0, max_scanned_bytes=cap)
 
     _, [read] = measure_semantics(known, within, 2 * GiB)
-    # The probe's cap was 2 GiB / 8; it was seen at 3 GiB, and billed 9 GiB once it ended.
-    assert (read.outcome, read.probe_bytes) == ("semantics.over_budget", 9 * GiB)
+    # Its cap was 2 GiB; it was seen at 3 GiB, and billed 9 GiB once it ended.
+    assert (read.outcome, read.scanned_bytes) == ("semantics.failed", 9 * GiB)
 
 
-def test_a_probe_that_failed_after_reading_is_charged_what_it_scanned():
+def test_a_read_that_failed_after_reading_is_charged_what_it_scanned():
     from knoria_core.analysis.athena import QueryFailed
 
     GiB = 1024**3
-    wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
     known = snapshot(
-        [wide], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
+        [USERS], [], [metric("paid", "uid", [Filter(column="paid_total", op=">", value="0")])]
     )
 
     def within(cap):
@@ -381,4 +348,4 @@ def test_a_probe_that_failed_after_reading_is_charged_what_it_scanned():
         return run
 
     _, [read] = measure_semantics(known, within, 2 * GiB)
-    assert (read.outcome, read.probe_bytes) == ("semantics.failed", GiB)
+    assert (read.outcome, read.scanned_bytes) == ("semantics.failed", GiB)

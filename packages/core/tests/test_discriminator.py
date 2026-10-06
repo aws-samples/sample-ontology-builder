@@ -43,10 +43,12 @@ def master(game: str) -> TableKnowledge:
             *(ColumnKnowledge(name=f"c{i}", type="string", role="other") for i in range(6)),
         ],
         temporal_partition_keys=["day"], latest_partition={"day": "2026-07-29"},
-        key_columns=["day", "uid"], key_verified=True,
+        key_columns=["day", "uid"], key_verified=True, partition_bytes=1,
     )  # fmt: skip
 
 
+# Each partition 1 byte whole: a containment read's bound is the sales' DAYS partitions and
+# each member's newest, 33 bytes.
 SALES = TableKnowledge(
     id="dw.sales", source_id="s", database="dw", name="sales", role="event", label="결제",
     columns=[
@@ -57,6 +59,7 @@ SALES = TableKnowledge(
         ColumnKnowledge(name="only", type="string", role="code", values=["X"]),
     ],
     temporal_partition_keys=["day"], latest_partition={"day": "2026-07-29"},
+    partition_bytes=1,
 )  # fmt: skip
 
 
@@ -221,35 +224,42 @@ def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
     measured, reads = measure_scope_values(known, within, 100)
     # The sales scan 25; the second is read within the 75 left, stopped at 70 and charged.
     assert caps == [100, 75]
-    assert [(r.outcome, r.scanned_bytes) for r in reads] == [
-        ("measured", 25), ("scope.failed", 70),
+    assert [(r.outcome, r.bound_bytes, r.scanned_bytes) for r in reads] == [
+        ("measured", 33, 25), ("scope.failed", 33, 70),
     ]  # fmt: skip
     assert [len(t.scope_values) for t in measured.tables[:3]] == [1, 1, 1]
-    _, reads = measure_scope_values(known, within, 20)
+    # 40: the sales' bound of 33 fits and it scans 25; the second's 33 is past the 15 left,
+    # and it is not started.
+    caps.clear()
+    _, reads = measure_scope_values(known, within, 40)
     assert [r.outcome for r in reads] == ["measured", "scope.over_budget"]
+    assert caps == [40]
 
     measured, reads = measure_scope_values(knowing(), within, 0)
     assert {r.outcome for r in reads} == {"scope.over_budget"}
     assert all(not t.scope_values for t in measured.tables)
 
 
-def test_a_partition_bound_far_past_the_budget_never_refuses_a_read():
-    """A whole partition's bytes are every column's: a containment read takes two of them
-    (on ORC nothing measures less, 2026-10-04: 1,616 GB bound on a 27 GB share). Each read
-    runs within what is left, stopped past it if it must be, never refused on the bound."""
+def test_a_read_whose_bound_is_past_what_is_left_or_not_known_is_not_started():
+    """Athena's stop is polled and a wide scan's count jumps: a stopped query had read 6 to
+    30 times its cap by then (2026-10-06). A containment read starts only when its whole
+    partitions fit what is left; else it is not asked of the engine, coded."""
     huge = knowing()
     huge = huge.model_copy(
         update={"tables": [t.model_copy(update={"partition_bytes": 10**13}) for t in huge.tables]}
     )
 
     def within(cap: int):
-        def query(sql: str) -> QueryResult:
-            return answered(_own_game, 3)
-
-        return query
+        raise AssertionError("not started")
 
     _, reads = measure_scope_values(huge, within, 100)
-    assert {r.outcome for r in reads} == {"measured"} and sum(r.scanned_bytes for r in reads) <= 100
+    assert [(r.outcome, r.bound_bytes) for r in reads] == [("scope.over_budget", 33 * 10**13)]
+    assert "past the 100 bytes left" in reads[0].reason
+    unsized = huge.model_copy(
+        update={"tables": [t.model_copy(update={"partition_bytes": None}) for t in huge.tables]}
+    )
+    _, reads = measure_scope_values(unsized, within, 10**15)
+    assert [(r.outcome, r.bound_bytes) for r in reads] == [("scope.unbounded", None)]
 
 
 def _au(game: str, *conditions: Condition) -> QuerySpec:
