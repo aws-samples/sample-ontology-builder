@@ -227,9 +227,11 @@ def _compiled(
 ) -> tuple[_Ready | None, str, Shadow | None, Refusal | None, str]:
     """The spec compiled to what runs (None, and why, when it does not compile): phase
     1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
-    line saying both (Shadow). The plan failing in any way never changes the answer, but
-    for a spec of a construct only the plan answers (plan_only.py): the plan's, its
-    refusal the reason it is not answered."""
+    line saying both (Shadow). With every shape switched (PlanUse.final) the plan's
+    refusal is the answer's: phase 1 does not read again a spec the plan refused. Fewer
+    switched, the plan refusing or failing never changes the answer, but for a spec of a
+    construct only the plan answers (plan_only.py): the plan's, its refusal the reason it
+    is not answered. The plan's crash is phase 1's answer while phase 1 is kept."""
     if plan_only(spec):
         return _routed(snapshot, spec, question, today, sense_read)
     started = time.monotonic()
@@ -263,6 +265,12 @@ def _compiled(
         shadow.plan_code = error.code
         if error.code == "plan.unplanned":
             shadow.plan_field = unplanned_field(error.params.get("field", ""))
+        if use.final:
+            # The plan's refusal is the answer's: said, coded, and the model's retry told.
+            shadow.plan_ms = int((time.monotonic() - started) * 1000)
+            shadow.ran = "plan"
+            told = f"[{error.code}] {error.text}"
+            return None, told, shadow, _refusal(error.code, error.params), error.text
     except Exception as error:  # the plan failing never fails the answer
         planned = None
         shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
