@@ -30,6 +30,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from knoria_core.knowledge.days import covered_from
+from knoria_core.knowledge.labels import a_name
 from knoria_core.knowledge.model import TableKnowledge
 from knoria_core.knowledge.row_identity import row_identity_of
 from knoria_core.knowledge.sql import spine_range
@@ -213,7 +214,7 @@ def _meet(
     )
     # The tables of the parts met, a ratio's other table too (not only the question's own):
     # two are a meeting of tables (across.met), one a meeting of its own dates.
-    tables = tuple(dict.fromkeys(t.label or t.name for t in met.values()))
+    tables = tuple(dict.fromkeys(t.label if a_name(t.label) else t.name for t in met.values()))
     return Meet(
         parts=tuple(rows for _, rows in parts),
         on=tuple(k.name for k in keys),

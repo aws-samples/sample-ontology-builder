@@ -238,3 +238,37 @@ def test_the_subject_of_rows_elsewhere_is_the_one_the_counted_columns_name_on_bo
     assert refused.value.code == "rows_in.subject"
     with pytest.raises(CompileError):
         compile_spec(known, any_row)
+
+
+def test_a_table_whose_label_is_its_description_is_named_by_its_name():
+    """2026-10-07, the live corpus: an analysis wrote a table's whole description as its
+    label, and every plan note named the table by it ("<two sentences>에 행이 없는 플레이어만
+    셌습니다"). A label that is no name (labels.a_name) names nothing: the table's name."""
+    from test_plan_resolve import SHOP, T
+
+    from knoria_core.query.plan import compile_plan
+    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+
+    said = "로그인 기록을 한 건씩 담는 테이블이다. 플레이어가 언제 접속했는지 기록한다."
+    described = SHOP.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"label": said}) if t.id == "dw.logs" else t
+                for t in SHOP.tables
+            ]
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.orders",
+                aggregation="count",
+                label="건수",
+                rows_in=[RowsIn(table="dw.logs")],
+            )
+        ],
+    )
+    notes = [n.text for n in compile_plan(described, spec, today_is=T).notes]
+    assert any("logs" in n for n in notes), notes
+    assert not any(said[:10] in n for n in notes), notes
