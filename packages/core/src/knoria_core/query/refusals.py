@@ -33,6 +33,7 @@ PLAN = {
     ),
     "between.metric": "{measure}: 사이(between)는 지표가 아닌 측정값에 씁니다.",
     "bug.additive": "{measure}: 더할 수 없는 값을 {what}(으)로 다시 더합니다.",
+    "bug.base_table": "SQL을 실행할 테이블 {table}이(가) 지식에 없습니다.",
     "bug.combine": "합치는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.contradiction": "SQL이 {column}에 서로 다른 두 값을 동시에 요구합니다(I17).",
     "bug.date_form": "날짜 형식을 모르는 {column}이(가) {use}에 쓰였습니다.",

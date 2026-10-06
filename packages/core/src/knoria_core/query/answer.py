@@ -269,8 +269,12 @@ def _compiled(
         shadow.crash = _crash(shadow.spec_hash, spec, error)
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
     if planned is not None and shadow.shapes and set(shadow.shapes) <= use.shapes:
-        shadow.ran = "plan"
-        return _planned(planned), "", shadow, None, ""
+        if not _plan_fits(spec, planned):
+            # A result the answer cannot lay out is the plan's mistake: coded, phase 1's.
+            shadow.plan_code = "plan.render_mismatch"
+        else:
+            shadow.ran = "plan"
+            return _planned(planned), "", shadow, None, ""
     return (_phase1(first) if first else None), refused, shadow, refusal, said
 
 
@@ -317,6 +321,9 @@ def _routed(
     shadow.plan_ms = int((time.monotonic() - started) * 1000)
     shadow.plan_sql = digest(planned.sql)
     shadow.shapes = tuple(sorted(shapes_of(planned)))
+    if not _plan_fits(spec, planned):
+        shadow.plan_code = "plan.render_mismatch"
+        return None, _ROUTED_CRASH, shadow, None, _ROUTED_CRASH
     shadow.ran = "plan"
     return _planned(planned), "", shadow, None, ""
 
@@ -386,13 +393,75 @@ def _by_spec(
     `fresh`: the knowledge with each table's newest data as measured now, while the model
     reads `hinted` (the newest data as kept): the spec's days, its compile and its answer
     read the fresh one, so the days are code's whatever the model was shown."""
-    snapshot = hinted
     result = Answer(
         question=question,
         status="failed",
-        knowledge_version=snapshot.version,
+        knowledge_version=hinted.version,
         spec_engine=engine.name,
     )
+    try:
+        return _spec_path(
+            result,
+            question,
+            hinted,
+            engine=engine,
+            client=client,
+            model_id=model_id,
+            run_sql=run_sql,
+            today=today,
+            history=history,
+            answered=answered,
+            check=check,
+            on_step=on_step,
+            plan=plan,
+            split=split,
+            part=part,
+            chosen=chosen,
+            fresh=fresh,
+        )
+    except Exception as error:  # the path's mistake fails it, not the question
+        log.warning("answer.spec_path_failed %s", json.dumps(failure_of(error)))
+        return result.model_copy(update={"message": _PATH_FAILED}), _fell("crash", _PATH_FAILED)
+
+
+# The QuerySpec path failing on its own mistake: said so, a later path tries.
+_PATH_FAILED = "질문을 계산하는 중 오류가 나 이 경로로 답하지 못했습니다."
+
+
+def failure_of(error: BaseException) -> dict[str, Any]:
+    """An unexpected exception as a log can keep it: its type and where it was raised in
+    knoria's code (file:function:line), never its message, which may hold the data."""
+    frames = [
+        f"{f.filename.rsplit('/', 1)[-1]}:{f.name}:{f.lineno}"
+        for f in traceback.extract_tb(error.__traceback__)
+        if "/knoria_" in f.filename
+    ]
+    return {"error": type(error).__name__, "frames": frames}
+
+
+def _spec_path(
+    result: Answer,
+    question: str,
+    hinted: KnowledgeSnapshot,
+    *,
+    engine: SpecEngine,
+    client: Any,
+    model_id: str,
+    run_sql: Callable[[str, str], QueryResult],
+    today: date,
+    history: list[dict[str, str]] | None,
+    answered: list[dict[str, str]] | None,
+    check: bool,
+    on_step: Callable[[str], None],
+    plan: PlanUse,
+    split: bool,
+    part: bool,
+    chosen: Sequence[str],
+    fresh: Fresh | None,
+) -> tuple[Answer, Fallthrough | None]:
+    """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
+    fails on a mistake of its own."""
+    snapshot = hinted
     failed: tuple[QuerySpec | None, str] | None = None
     # The compiler's refusal of the last spec and its words, when that is why it was not
     # answered.
@@ -665,8 +734,27 @@ def _render(
     are added here, text (varchar). The types are none when the SQL's are not
     one for each column it returned."""
     domains = {d.id: d.values for d in snapshot.code_domains}
+    columns, layout = _layout(spec, compiled)
+    rendered = []
+    for row in rows.rows:
+        out: list[str | None] = []
+        values = iter(row)
+        for kind, domain in layout:
+            if kind == "code":
+                out.append(domains.get(domain or "", {}).get(out[-1] or "", None))
+            else:
+                out.append(next(values))
+        out += list(values)
+        rendered.append(out)
+    return columns, _types_of(layout, rows.types, len(columns)), rendered
+
+
+def _layout(spec: QuerySpec, compiled: _Ready) -> tuple[list[str], list[tuple[str, str | None]]]:
+    """The answer's columns and how each dimension's are read from a row (kind, code
+    domain): its value, then which identifier it is and its joined name when the SQL
+    returns them (each a value), a code's name from its list (none); the measures after."""
     columns: list[str] = []
-    layout: list[tuple[str, str | None]] = []  # (kind, code domain)
+    layout: list[tuple[str, str | None]] = []
     for index, dimension in enumerate(spec.dimensions):
         columns.append(dimension.label)
         layout.append(("value", None))
@@ -684,18 +772,17 @@ def _render(
     if compiled.labels:
         # A query of its own shape (a funnel's steps) names its columns itself.
         columns, layout = list(compiled.labels), []
-    rendered = []
-    for row in rows.rows:
-        out: list[str | None] = []
-        values = iter(row)
-        for kind, domain in layout:
-            if kind == "code":
-                out.append(domains.get(domain or "", {}).get(out[-1] or "", None))
-            else:
-                out.append(next(values))
-        out += list(values)
-        rendered.append(out)
-    return columns, _types_of(layout, rows.types, len(columns)), rendered
+    return columns, layout
+
+
+def _plan_fits(spec: QuerySpec, compiled: plan_compiler.PlanCompiled) -> bool:
+    """Whether the plan's result is the row _render reads: its outputs (the carried
+    apart) one for each value the layout takes and each measure; a funnel names its own."""
+    ready = _planned(compiled)
+    if ready.labels:
+        return True
+    _, layout = _layout(spec, ready)
+    return len(compiled.labels) == sum(k == "value" for k, _ in layout) + len(spec.measures)
 
 
 def _types_of(layout: list[tuple[str, str | None]], told: tuple[str, ...], width: int) -> list[str]:
