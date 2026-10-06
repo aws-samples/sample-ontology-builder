@@ -2698,7 +2698,7 @@ def test_a_list_of_which_ones_and_rows_matched_on_values_measured_the_same():
         compile_spec(unmeasured, spec)
 
     # A date written as text that is no date ("_") reads as none, not as a failed query.
-    from knoria_core.query.compiler.dates import as_day
+    from knoria_core.query.dates import as_day
     from knoria_core.sqltree import column, render
 
     day = render(as_day(SALES, "payment_time", column(None, "x"))).lower()

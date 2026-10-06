@@ -13,8 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from knoria_core.knowledge.labels import labelled, table_label
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler.knowledge import labelled, table_label
 from knoria_core.query.firewall import Refused, reads, source_columns
 from knoria_core.query.notes import Note
 from knoria_core.query.ratios import Counted, ratios

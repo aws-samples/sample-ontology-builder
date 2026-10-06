@@ -15,6 +15,7 @@ the parts meet on the bucket.
 
 from sqlglot import exp
 
+from knoria_core.knowledge.labels import labelled
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from knoria_core.knowledge.row_identity import met_on_who
 from knoria_core.query.compiler.empty import (
@@ -30,7 +31,6 @@ from knoria_core.query.compiler.knowledge import (
     column_label,
     denominator,
     denominator_metric,
-    labelled,
     measure_tables,
     metric_of,
     named_period,
