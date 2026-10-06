@@ -67,7 +67,9 @@ SHAPES = frozenset(
 
 def named_shapes(value: str) -> frozenset[str]:
     """The shapes KNORIA_PLAN_SHAPES switches: names split on commas, each one of SHAPES
-    (ValueError naming the others)."""
+    (ValueError naming the others); "all", every one (the plan's refusals final)."""
+    if value.strip() == "all":
+        return SHAPES
     shapes = frozenset(s.strip() for s in value.split(",") if s.strip())
     routed = sorted(shapes & CONSTRUCTS.keys())
     if routed:
@@ -90,6 +92,14 @@ class PlanUse:
     @property
     def on(self) -> bool:
         return self.shadow or bool(self.shapes)
+
+    @property
+    def final(self) -> bool:
+        """Every shape switched: the plan's refusal is the answer's, never phase 1's
+        reading of the same spec (2026-10-06: phase 1 showed a count as a ratio where the
+        plan refused a division it did not plan). Fewer switched is the kill switch: a
+        spec the plan does not answer is phase 1's, as before."""
+        return self.shapes >= SHAPES
 
 
 OFF = PlanUse()

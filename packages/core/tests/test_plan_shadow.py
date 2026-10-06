@@ -482,3 +482,38 @@ def test_a_base_table_the_knowledge_does_not_hold_is_a_plan_bug():
     with pytest.raises(PlanBug) as bug:
         _base_table(held, bound)
     assert bug.value.code == "bug.base_table"
+
+
+def test_with_every_shape_switched_the_plan_s_refusal_is_the_answer_s(caplog, monkeypatch):
+    """2026-10-06 (d5): a plan refusal fell back to phase 1, whose reading of the same spec
+    showed a count as a ratio (a division the plan did not plan, phase 1 dropped). With
+    every shape switched the plan's refusal is final: coded, said, its code the answer's
+    refusal, phase 1 not run on it. Fewer switched (the kill switch) is phase 1's again;
+    a crash, the plan's mistake, is phase 1's too while it is kept."""
+
+    def refused(*_, **__):
+        raise Unsupported("plan.unplanned", field="measures[0].divide_by")
+
+    monkeypatch.setattr(plan_compiler, "compile_plan", refused)
+    every = PlanUse(shadow=True, shapes=named_shapes("all"))
+    assert every.shapes == SHAPES
+    assert every.final and not PlanUse(shapes=frozenset({"single"})).final
+    with caplog.at_level(logging.INFO, logger="knoria_core.query.plan.shadow"):
+        found, ran = _asked(BY_STATUS, every)
+    assert found.status != "answered" and not ran, (found.status, ran)
+    assert found.refusal is not None and found.refusal.code == "plan.unplanned"
+    lines = _lines(caplog)
+    assert lines and all(
+        line["ran"] == "plan" and line["plan_code"] == "plan.unplanned" for line in lines
+    )
+    # The kill switch: fewer shapes switched, phase 1 answers it as before.
+    alone, _ = _asked(BY_STATUS, PlanUse())
+    switched, _ = _asked(BY_STATUS, PlanUse(shadow=True, shapes=SHAPES - {"single"}))
+    assert _same(switched, alone)
+
+    def crashed(*_, **__):
+        raise RuntimeError("the plan's mistake")
+
+    monkeypatch.setattr(plan_compiler, "compile_plan", crashed)
+    kept, _ = _asked(BY_STATUS, every)
+    assert _same(kept, alone) and kept.plan_crash is not None

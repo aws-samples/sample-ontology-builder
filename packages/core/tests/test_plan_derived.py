@@ -594,6 +594,21 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(PAYING, other, today_is=T)
     assert refused.value.code == "derive.fields"
+    # Its metric's own table written on it is the same words too, as the base counts
+    # them (2026-10-06, avg_sessions_per_player_by_game): read once, as phase 1 does.
+    tabled = plain.model_copy(
+        update={"measures": [base, running.model_copy(update={"table": "dw.pay"})]}
+    )
+    assert (
+        compile_plan(PAYING, tabled, today_is=T).sql == compile_plan(PAYING, plain, today_is=T).sql
+    )
+    # Another table there is not.
+    elsewhere = plain.model_copy(
+        update={"measures": [base, running.model_copy(update={"table": "dw.users"})]}
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(PAYING, elsewhere, today_is=T)
+    assert refused.value.code == "derive.fields"
 
 
 def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days():
