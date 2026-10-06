@@ -108,9 +108,12 @@ def _shown(question: Question) -> dict[str, Any]:
 _ANSWERING: set[asyncio.Task[dict[str, Any]]] = set()
 
 
-async def _answering(services: Services, question: Question) -> AsyncIterator[dict[str, Any]]:
-    """The answer loop run in a thread of its own, its steps as stage events. The answer
-    is kept by the loop whether or not the stream is still read."""
+def _begun(
+    services: Services, question: Question
+) -> tuple[asyncio.Task[dict[str, Any]], asyncio.Queue[dict[str, Any] | None]]:
+    """The answer loop started in a thread of its own, held apart from the stream: once
+    begun, the answer is run and kept whether or not anyone reads its steps. Begun before
+    the question is said accepted, so a stream closed on that first event still answers."""
     loop = asyncio.get_running_loop()
     steps: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
@@ -133,6 +136,13 @@ async def _answering(services: Services, question: Question) -> AsyncIterator[di
     task = asyncio.create_task(answer())
     _ANSWERING.add(task)
     task.add_done_callback(_ANSWERING.discard)
+    return task, steps
+
+
+async def _answering(
+    task: asyncio.Task[dict[str, Any]], steps: asyncio.Queue[dict[str, Any] | None]
+) -> AsyncIterator[dict[str, Any]]:
+    """A begun answer's steps, as stage events, until it ends."""
     while (step := await steps.get()) is not None:
         yield step
     # Shielded: a stream closed while it ends leaves the answer running to its end.
@@ -157,10 +167,11 @@ async def ask(
             "status": error.status_code,
         }
         return
+    begun = _begun(services, question) if question.status == "running" else None
     yield {"type": "accepted", "question_id": question.id, "question": _shown(question)}
-    if question.status == "running":
+    if begun is not None:
         try:
-            async for event in beating(_answering(services, question), services.heartbeat):
+            async for event in beating(_answering(*begun), services.heartbeat):
                 yield {"type": "working"} if event is None else event
         except Exception as error:
             log.exception("answerer.answer_failed question=%s", question.id)

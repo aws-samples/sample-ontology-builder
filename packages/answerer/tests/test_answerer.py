@@ -237,6 +237,44 @@ def test_a_stream_closed_while_answering_leaves_the_answer_to_be_kept(
     assert ended == ["begun", "ended"]
 
 
+def test_a_stream_closed_right_after_accepted_still_answers_the_question(
+    client, services, connected, model
+):
+    # The boundary the test above misses: the screen goes away on the first event, before
+    # any step. The answer was begun before it was said accepted, so it runs once all the
+    # same, and the question does not stay running.
+    model.spec = COUNTED
+    ended: list[str] = []
+    runs: list[str] = []
+    run = services.runner.run
+
+    def counted(payload, watch):
+        runs.append(payload["question_id"])
+        return run(payload, watch)
+
+    def busy():
+        ended.append("begun")
+        return lambda: ended.append("ended")
+
+    services.busy = busy
+    services.runner.run = counted
+
+    async def run_and_close():
+        events = ask(services, "alice", {"project_id": connected, "question": "결제 건수"})
+        accepted = await anext(events)
+        assert accepted["type"] == "accepted"
+        assert len(stream._ANSWERING) == 1
+        await events.aclose()
+        while stream._ANSWERING:
+            await asyncio.sleep(0.01)
+        return accepted
+
+    accepted = asyncio.run(run_and_close())
+    assert runs == [accepted["question_id"]]
+    assert stored(client, connected, accepted["question_id"])["status"] == "answered"
+    assert ended == ["begun", "ended"]
+
+
 def test_a_watcher_that_fails_does_not_fail_the_answer(client, services, connected, model):
     model.spec = COUNTED
     first = streamed(services, {"project_id": connected, "question": "결제 건수"})[0]["question"]
