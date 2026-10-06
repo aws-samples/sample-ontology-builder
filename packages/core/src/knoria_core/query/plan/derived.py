@@ -431,9 +431,11 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         [t.knowledge for t in spec.tables if t.id in counted],
         (period.start, period.end) if period is not None and dated <= axes else None,
     )
+    # An inner query's result has no first day to measure: its rows bound the calendar by
+    # definition (phase 1's calendar_bounds), nothing left unmeasured to say.
     unmeasured = (
         ()
-        if bounded.measured
+        if bounded.measured or spec.inner is not None
         else tuple(sorted(t.label or t.name for t in spec.tables if t.id in counted))
     )
     on_period = period is not None and dated <= axes

@@ -1025,7 +1025,40 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
             spec["dimensions"] = [
                 d.model_copy(update={"table": written}) for d in spec["dimensions"]
             ]
-    return Example(w, QuerySpec(answerable=True, **spec), feats)
+    asked = QuerySpec(answerable=True, **spec)
+    if table == PAY and c.chance(0.15):
+        asked = _first_day_trend(c, asked, feats)
+    return Example(w, asked, feats)
+
+
+def _first_day_trend(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
+    """New subjects by their first day, added up (정의 표 D20, 2026-10-07): the inner
+    query's first day of each subject, bucketed by the outer one, counted and their running
+    total."""
+    inner = spec.over
+    assert inner is not None
+    first = Measure(table=PAY, aggregation="min", column="paid_on", label="첫날")
+    inner = inner.model_copy(
+        update={
+            "measures": [first],
+            "dimensions": [Dimension(table=PAY, column="player_id", label="대상")],
+        }
+    )
+    grain = c.pick(["day", "week", "month"])
+    feats.add("over.first_day_trend")
+    return spec.model_copy(
+        update={
+            "over": inner,
+            "dimensions": [Dimension(table="over", column="m0", label="첫날", time_grain=grain)],
+            "measures": [
+                Measure(table="over", aggregation="count", label="새 대상"),
+                Measure(label="누적", derive=Derived(op="running_total", of=0)),
+            ],
+            "filters": [],
+            "top": None,
+            "offset": 0,
+        }
+    )
 
 
 def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
@@ -1787,6 +1820,8 @@ def _aim(
         elif spec.funnel is None:
             m = _typed_measure(c, w, table, feats, agg=agg, by_kind=kind)
             spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+    elif name == "derive.running_total" and spec.over is not None:
+        spec = _first_day_trend(c, spec, feats)
     elif name.startswith("derive.") and spec.over is not None:
         # A figure of two outer ones (정의 표 D20): the first, over another outer count.
         measures = list(spec.measures)

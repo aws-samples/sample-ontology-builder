@@ -1906,6 +1906,31 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
     return "double"
 
 
+def _inner_column(data: Data, over: contract.InnerQuery, column: str) -> ColumnKnowledge:
+    """D20: an inner result's column; a date of the counted rows (a breakdown on one, its
+    first or last day) is still a date, written as its column writes days."""
+    index = int(column[1:])
+    if column.startswith("d"):
+        d = over.dimensions[index]
+        if d.time_grain:
+            return ColumnKnowledge(name=column, type="date", role="time")
+        source = (d.table, d.column)
+    else:
+        m = over.measures[index]
+        metric = _metric(data.snapshot, m.metric) if m.metric else None
+        agg = metric.aggregation if metric else m.aggregation
+        source = (
+            ((metric.table, metric.target_column) if metric else (m.table, m.column))
+            if agg in ("min", "max", "first", "last")
+            else (None, None)
+        )
+    table, name = source
+    known = data.column(table, name) if table and name else None
+    if known is not None and (known.role == "time" or known.type in ("date", "timestamp")):
+        return known.model_copy(update={"name": column, "partition_key": False})
+    return ColumnKnowledge(name=column, type=_inner_type(data, over, column), role="dimension")
+
+
 def months_later(d: date, months: int) -> date:
     """The same day `months` later (earlier when negative), a month's last day its last."""
     index = d.year * 12 + d.month - 1 + months
@@ -2009,9 +2034,11 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("over.outer_rows_in")
     if any(m.rows_in or m.gap or m.between or m.window for m in spec.measures):
         raise uncovered("over.outer_figure")
-    if any(m.derive and not of_two(m.derive) for m in spec.measures):
-        # A figure read along time (the one before, a running total) over an inner result:
-        # not defined here.
+    if any(
+        m.derive and not of_two(m.derive) and m.derive.op != "running_total" for m in spec.measures
+    ):
+        # A figure read along time over an inner result: a running total is defined (D20,
+        # 2026-10-07: new subjects by their first day, added up), the others not yet.
         raise uncovered("over.outer_figure")
     if any(d.bins for d in spec.dimensions):
         raise uncovered("dimension.bins")
@@ -2074,10 +2101,7 @@ def over_answer(ctx: Context) -> Answer:
         database="over",
         name="over",
         role="event",
-        columns=[
-            ColumnKnowledge(name=n, type=_inner_type(data, over, n), role="dimension")
-            for n in names
-        ],
+        columns=[_inner_column(data, over, n) for n in names],
     )
     known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
