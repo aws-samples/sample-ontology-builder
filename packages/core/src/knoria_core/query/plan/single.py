@@ -76,7 +76,7 @@ from knoria_core.query.plan.nodes import (
     own_time_key,
 )
 from knoria_core.query.plan.periods import bucket_start
-from knoria_core.query.plan.resolve import bound_column
+from knoria_core.query.plan.resolve_tables import bound_column
 from knoria_core.query.spec import ROWS_SHOWN
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
