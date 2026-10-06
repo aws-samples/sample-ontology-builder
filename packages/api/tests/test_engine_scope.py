@@ -70,6 +70,8 @@ def runner(found, catalog=CATALOG):
     held._scope_policy = lambda *a: QuestionRunner._scope_policy(held, *a)
     held._located = lambda *a: QuestionRunner._located(held, *a)
     held._csv_policy = lambda *a: QuestionRunner._csv_policy(held, *a)
+    held._copy_policy = lambda *a: QuestionRunner._copy_policy(held, *a)
+    held.policy_for = lambda *a: QuestionRunner.policy_for(held, *a)
     return held, ran
 
 
@@ -304,6 +306,87 @@ def test_the_scope_probe_reads_inside_and_is_refused_outside_saying_what_aws_too
     assert said["packed_percent"] == 31 and said["inside"] == "read"
     assert said["outside"].startswith("refused: AccessDenied")
     assert "salaries" not in asked["Policy"]
+    get_settings.cache_clear()
+
+
+PARTITIONED = Catalog(
+    captured_at=NOW,
+    databases=["kcopy_i1"],
+    tables=[
+        Table(
+            database="kcopy_i1",
+            name=n,
+            location=f"s3://copies/i1/lake/{n}/",
+            columns=[Column(name="x", type="int")],
+            partition_keys=[Column(name="base_dt", type="string")],
+        )
+        for n in ("sales", "salaries")
+    ],
+)
+
+
+def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reader(
+    monkeypatch,
+):
+    """2026-10-06: a query naming a partition's values is read by glue:GetPartition; the
+    probe asks one, as a scoped person's would be, on a copied warehouse too."""
+    from knoria_api.settings import get_settings
+    from knoria_api.source_store import WarehouseCopyConfig
+    from knoria_api.workers import analysis_worker
+    from knoria_core.analysis.athena import QueryFailed, QueryResult
+
+    monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
+    reader = "arn:aws:iam::123456789012:role/CopyScopedReader"
+    monkeypatch.setenv("KNORIA_COPY_SCOPED_READER_ROLE_ARN", reader)
+    monkeypatch.setenv("KNORIA_COPIES_BUCKET", "copies")
+    get_settings.cache_clear()
+    copied = source().model_copy(
+        update={
+            "kind": "warehouse_copy",
+            "config": WarehouseCopyConfig(import_id="i1", glue_database="kcopy_i1"),
+        }
+    )
+    held, _ = runner(copied, PARTITIONED)
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: held)
+    asked = {}
+
+    class Sts:
+        def assume_role(self, **request):
+            asked.update(request)
+            return {
+                "Credentials": {"AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"},
+                "PackedPolicySize": 33,
+            }
+
+    monkeypatch.setattr(analysis_worker.boto3, "client", lambda *a, **k: Sts())
+    ran = []
+
+    def query(session, target, sql, **_):
+        ran.append(sql)
+        if "WHERE" in sql:
+            raise QueryFailed("not authorized to perform: glue:GetPartition")
+        if "salaries" in sql:
+            raise QueryFailed("AccessDeniedException: glue:GetTable")
+        return QueryResult(["_col0"], [["1"]], 0)
+
+    monkeypatch.setattr(analysis_worker, "run_query", query)
+    monkeypatch.setattr(analysis_worker, "target_for", lambda *a: None)
+
+    said = analysis_worker._scope_probe(
+        {
+            "project_id": "p",
+            "source_id": "s",
+            "inside": "kcopy_i1.sales",
+            "outside": "kcopy_i1.salaries",
+            "partition": {"base_dt": "2026-10-01"},
+        }
+    )
+
+    assert asked["RoleArn"] == reader and "ExternalId" not in asked
+    assert "kcopy_i1" in asked["Policy"] and said["packed_percent"] == 33
+    assert said["inside"] == "read" and said["outside"].startswith("refused")
+    assert said["inside_partition"].startswith("refused: not authorized")
+    assert """WHERE "base_dt" = '2026-10-01'""" in ran[-1]
     get_settings.cache_clear()
 
 
