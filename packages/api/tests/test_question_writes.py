@@ -134,7 +134,7 @@ def test_the_paths_tried_are_shown_as_the_cascade_falls_through_and_cleared_at_t
     questions.put(asked())
     monkeypatch.setattr(runner, "snapshot", lambda *_args: None)
     monkeypatch.setattr(runner, "scopes", lambda *_args: None)
-    monkeypatch.setattr(runner, "later", lambda *_args: ())
+    monkeypatch.setattr(runner, "later", lambda *_args, **_kwargs: ())
     seen: list[tuple[str, str, list[str]]] = []
 
     def ask(*_args, on_path, on_step, **_kwargs):

@@ -29,6 +29,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
     ValueDynamics,
 )
+from knoria_core.knowledge.read_budget import bound_note
 from knoria_core.knowledge.sql import column_type, date_form, typed
 from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
 from knoria_core.sqltree import all_of, render
@@ -259,6 +260,9 @@ class MovementRead(BaseModel):
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as before.
+    bound_note: Literal["", "semantics.over_bound", "semantics.unbounded"] = ""
     outcome: Literal["measured", "semantics.over_budget", "semantics.failed"]
     reason: str = ""
     # A metric's movement, or a snapshot's codes' values (knowledge/dynamics.py).
@@ -400,6 +404,8 @@ class _Budget:
             estimate=read_estimate(self.snapshot, sql),
             outcome="measured",
         )
+        if (note := bound_note(bound, self.left)) is not None:
+            read = read.model_copy(update={"bound_note": f"semantics.{note}"})
         over = read.model_copy(update={"outcome": "semantics.over_budget"})
         if self.left <= 0:
             return over, None

@@ -41,7 +41,8 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.labels import table_families
 from knoria_core.knowledge.model import KnowledgeSnapshot, ScopeValue, TableKnowledge
-from knoria_core.query.scan_estimate import ReadEstimate, read_estimate
+from knoria_core.knowledge.read_budget import ReadBudget
+from knoria_core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from knoria_core.stats import wilson
 
 # The Wilson lower bound a value's containment in a member must reach, and its margin over
@@ -217,9 +218,15 @@ class ScopeRead(BaseModel):
 
     members: list[str] = []
     coded: str
+    # What it reads at most (scan_estimate.upper_bound): the table's DAYS partitions and
+    # each member's newest, whole. None: a partition size not known.
+    bound_bytes: int | None = None
     scanned_bytes: int | None = None
     # What a question's estimate says the query scans (scan_estimate.read_estimate).
     estimate: ReadEstimate | None = None
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as any other.
+    bound_note: Literal["", "scope.over_bound", "scope.unbounded"] = ""
     outcome: Literal["measured", "scope.over_budget", "scope.failed"]
     reason: str = ""
 
@@ -230,58 +237,48 @@ def measure_scope_values(
     budget_bytes: int,
 ) -> tuple[KnowledgeSnapshot, list[ScopeRead]]:
     """Each family member's scope values, measured: one query per table across its family,
-    each stopped past what `budget_bytes` has left (`query_within(left)`); a table whose
-    query was not run or failed gives the family none, said. What is read stays within the
-    budget plus one read's overshoot: Athena stops a query some bytes past its cap.
+    each stopped past what `budget_bytes` has left (`query_within(left)`), its upper bound
+    recorded beside it and noted when past what was left or not known (read_budget.py); a
+    table whose query was not run (nothing left) or failed gives the family none, said.
 
     A member told by two tables across its family (the payments and the refunds, both of
     every game) holds the value once, as the table with the strongest evidence says it."""
     reads: list[ScopeRead] = []
     measured: dict[str, dict[tuple[str, str], ScopeValue]] = {}
-    left = budget_bytes
+    budget = ReadBudget(budget_bytes, query_within)
     for family in table_families(snapshot.tables):
         members = [m.id for m in family]
         for coded in coded_tables(snapshot, family):
             sql = containment_query(family, coded)
             if sql is None:
                 continue
-            estimated = read_estimate(snapshot, sql)
-            if left <= 0:
-                reads.append(
-                    ScopeRead(
-                        members=members,
-                        coded=coded.table.id,
-                        estimate=estimated,
-                        outcome="scope.over_budget",
-                    )
-                )
-                continue
-            try:
-                result = query_within(left)(sql)
-            except QueryFailed as error:
-                spent = error.scanned_bytes or None
-                left -= spent or 0
-                reads.append(
-                    ScopeRead(
-                        members=members,
-                        coded=coded.table.id,
-                        scanned_bytes=spent,
-                        estimate=estimated,
-                        outcome="scope.failed",
-                        reason=str(error)[:300],
-                    )
-                )
-                continue
-            left -= result.scanned_bytes
-            reads.append(
-                ScopeRead(
-                    members=members,
-                    coded=coded.table.id,
-                    scanned_bytes=result.scanned_bytes,
-                    estimate=estimated,
-                    outcome="measured",
-                )
+            bound = upper_bound(snapshot, sql)
+            read = ScopeRead(
+                members=members,
+                coded=coded.table.id,
+                bound_bytes=bound,
+                estimate=read_estimate(snapshot, sql),
+                outcome="measured",
             )
+            if budget.spent:
+                reads.append(read.model_copy(update={"outcome": "scope.over_budget"}))
+                continue
+            if (note := budget.note(bound)) is not None:
+                read = read.model_copy(update={"bound_note": f"scope.{note}"})
+            try:
+                result = budget.run(sql)
+            except QueryFailed as error:
+                reads.append(
+                    read.model_copy(
+                        update={
+                            "scanned_bytes": error.scanned_bytes or None,
+                            "outcome": "scope.failed",
+                            "reason": str(error)[:300],
+                        }
+                    )
+                )
+                continue
+            reads.append(read.model_copy(update={"scanned_bytes": result.scanned_bytes}))
             matrix = read_containment(result, family)
             for member_id, value in scope_values(matrix, coded).items():
                 kept = measured.setdefault(member_id, {})

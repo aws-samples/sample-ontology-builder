@@ -34,6 +34,7 @@ EVENTS = table(
     ],
     temporal_partition_keys=["base_dt"],
     latest_partition={"base_dt": "2026-07-03"},
+    partition_bytes=1,
 )
 DAILY = table(
     "g.daily",
@@ -44,6 +45,7 @@ DAILY = table(
     ],
     temporal_partition_keys=["base_dt"],
     latest_partition={"base_dt": "2026-07-03"},
+    partition_bytes=1,
 )
 
 
@@ -163,6 +165,30 @@ def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
     after, reads = measure_definition_pairs(known, stopped, 100, source_id="s")
     assert [(r.outcome, r.scanned_bytes) for r in reads] == [("pair.failed", 70)]
     assert after.definition_pairs[0].agree is None
+
+
+def test_a_pair_whose_bound_is_past_what_is_left_or_not_known_runs_and_is_noted():
+    """Its bound: the DAYS partitions of both tables, whole (28 bytes here), recorded and
+    noted when past what was left or not known; the pair is measured as any other."""
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    caps: list[int] = []
+
+    def within(cap):
+        caps.append(cap)
+        return lambda sql: QueryResult([], [], 5)
+
+    _, reads = measure_definition_pairs(known, within, 27, source_id="s")
+    assert [(r.outcome, r.bound_bytes, r.bound_note) for r in reads] == [
+        ("measured", 2 * DAYS, "pair.over_bound")
+    ]
+    assert caps == [27]
+    unsized = known.model_copy(
+        update={"tables": [t.model_copy(update={"partition_bytes": None}) for t in known.tables]}
+    )
+    _, reads = measure_definition_pairs(unsized, within, 10**12, source_id="s")
+    assert [(r.outcome, r.bound_bytes, r.bound_note) for r in reads] == [
+        ("measured", None, "pair.unbounded")
+    ]
 
 
 def test_a_person_decides_which_definition_is_the_project_s_and_it_outlives_a_reanalysis():

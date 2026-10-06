@@ -3674,6 +3674,11 @@
       "title": "Scanned Bytes",
       "default": 0
      },
+     "billed_bytes": {
+      "type": "integer",
+      "title": "Billed Bytes",
+      "default": 0
+     },
      "estimate": {
       "anyOf": [
        {
@@ -9551,6 +9556,16 @@
        }
       ]
      },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "semantics.over_bound",
+       "semantics.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
+     },
      "outcome": {
       "type": "string",
       "enum": [
@@ -9954,6 +9969,17 @@
       "minItems": 2,
       "title": "Metrics"
      },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -9974,6 +10000,16 @@
         "type": "null"
        }
       ]
+     },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "pair.over_bound",
+       "pair.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
      },
      "outcome": {
       "type": "string",
@@ -11461,6 +11497,17 @@
       "type": "string",
       "title": "Table"
      },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -11481,6 +11528,16 @@
         "type": "null"
        }
       ]
+     },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "row_identity.over_bound",
+       "row_identity.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
      },
      "outcome": {
       "type": "string",
@@ -11715,6 +11772,17 @@
       "type": "string",
       "title": "Coded"
      },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
@@ -11735,6 +11803,16 @@
         "type": "null"
        }
       ]
+     },
+     "bound_note": {
+      "type": "string",
+      "enum": [
+       "",
+       "scope.over_bound",
+       "scope.unbounded"
+      ],
+      "title": "Bound Note",
+      "default": ""
      },
      "outcome": {
       "type": "string",
