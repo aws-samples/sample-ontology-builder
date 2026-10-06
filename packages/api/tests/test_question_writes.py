@@ -64,7 +64,7 @@ def test_an_answer_that_keeps_meeting_writes_is_said_lost_not_dropped(app, monke
         put(question)
 
     monkeypatch.setattr(questions, "put", raced)
-    caplog.set_level(logging.ERROR, logger="knoria_api.questions")
+    caplog.set_level(logging.ERROR, logger="knoria_api.question_runner")
 
     assert runner.run({"project_id": "p", "question_id": "question-1"}) == {"status": "lost"}
     assert len(tries) == 6  # FINISH_TRIES
@@ -111,9 +111,9 @@ def test_a_step_shown_while_the_answer_runs_takes_nothing_written_meanwhile(app,
     def answering(question):
         update(questions, "p", "question-1", lambda q: q.model_copy(update={"remembered": [1]}))
         # The path shown after it: its stage and step alone.
-        from knoria_api import questions as module
+        from knoria_api import question_runner
 
-        module.update(
+        question_runner.update(
             questions, "p", "question-1", lambda q: q.model_copy(update={"stage": "ontop"})
         )
         seen["mid"] = questions.get("p", "question-1")

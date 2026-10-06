@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 
 from knoria_api.errors import coded
-from knoria_api.questions import QuestionRunner
+from knoria_api.question_runner import QuestionRunner
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from knoria_core.knowledge.verify import edited_metrics, verify_edited

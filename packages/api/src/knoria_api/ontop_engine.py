@@ -3,8 +3,9 @@
 from datetime import date, datetime
 
 from knoria_api.evaluation import Engine
+from knoria_api.local_time import LOCAL_ZONE
 from knoria_api.paths import lambda_translator, sparql_path
-from knoria_api.questions import LOCAL_ZONE, QuestionRunner
+from knoria_api.question_runner import QuestionRunner
 
 
 def ontop_engine(

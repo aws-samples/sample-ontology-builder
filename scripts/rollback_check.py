@@ -559,6 +559,18 @@ def _write() -> dict[str, Any]:
         load_snapshot,
         publish_version,
     )
+
+    # The reader runs in the deployed release's tree too, from before questions.py was
+    # split (2026-10-06): its names are read from wherever that tree keeps them.
+    try:
+        from knoria_api.pins import Pins, TablePin
+        from knoria_api.question_runner import QuestionRunner
+    except ModuleNotFoundError:
+        from knoria_api.questions import (  # type: ignore[attr-defined,no-redef]
+            Pins,
+            QuestionRunner,
+            TablePin,
+        )
     from knoria_api.question_store import (
         Conversation,
         DynamoConversationRepository,
@@ -567,7 +579,6 @@ def _write() -> dict[str, Any]:
         OntopRun,
         Question,
     )
-    from knoria_api.questions import Pins, QuestionRunner, TablePin
     from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
     from knoria_core.analysis.interpret import (
@@ -1115,8 +1126,12 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     from knoria_api.chat_store import DynamoChatRepository, load_transcript
     from knoria_api.document_store import DynamoDocumentRepository
     from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+
+    try:  # the deployed release's tree, from before the split (see above)
+        from knoria_api.question_runner import QuestionRunner
+    except ModuleNotFoundError:
+        from knoria_api.questions import QuestionRunner  # type: ignore[attr-defined]
     from knoria_api.question_store import DynamoConversationRepository, DynamoQuestionRepository
-    from knoria_api.questions import QuestionRunner
     from knoria_api.source_store import DynamoSourceRepository, load_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository
     from knoria_core.analysis.interpret import InterpretationResult

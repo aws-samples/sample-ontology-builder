@@ -15,6 +15,8 @@ from knoria_api import (
     knowledge_chat,
     knowledge_impact,
     projects,
+    question_runner,
+    question_starters,
     questions,
     sources,
 )
@@ -192,9 +194,9 @@ def create_app(
     else:
         app.state.csv_import_starter = None
 
-    graph_loader = questions.graph_loader(settings.graph_loader_function_name)
+    graph_loader = question_starters.graph_loader(settings.graph_loader_function_name)
     app.state.graph_loader = graph_loader
-    runner = questions.QuestionRunner(
+    runner = question_runner.QuestionRunner(
         app.state.questions,
         app.state.knowledge,
         app.state.artifacts,
@@ -222,9 +224,9 @@ def create_app(
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
     app.state.question_starter = (
-        questions.LambdaQuestionStarter(settings.question_function_name)
+        question_starters.LambdaQuestionStarter(settings.question_function_name)
         if settings.question_function_name
-        else questions.InlineQuestionStarter(runner)
+        else question_starters.InlineQuestionStarter(runner)
     )
 
     app.state.document_files = (

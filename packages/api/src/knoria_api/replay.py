@@ -17,7 +17,8 @@ from datetime import UTC, date, datetime
 from pydantic import BaseModel
 
 from knoria_api.evaluation import GoldFailed, _judge, run_gold
-from knoria_api.questions import Pins, QuestionRunner, tables_read
+from knoria_api.pins import Pins, tables_read
+from knoria_api.question_runner import QuestionRunner
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.model import STORED, KnowledgeSnapshot
 from knoria_core.query.engines import ReplayEngine

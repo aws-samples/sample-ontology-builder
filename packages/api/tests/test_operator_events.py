@@ -66,7 +66,7 @@ def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
 
 # What pins a question's data clock (an evaluation's as_of, a replay's kept pins) is an
 # operator's: it bounds what the cascade reads. Only these modules hold it.
-CLOCKED = {"evaluation.py", "replay.py", "probe.py", "questions.py"}
+CLOCKED = {"evaluation.py", "replay.py", "probe.py"}
 
 
 def _calls_and_fields():
