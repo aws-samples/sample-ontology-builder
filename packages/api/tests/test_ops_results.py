@@ -3,6 +3,7 @@ raised) under ops-results/, and knoria_ops polls for it; a synchronous response 
 minutes open was lost with the worker done (2026-10-06)."""
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,20 +83,40 @@ class Polled:
         self.deleted.append(key)
 
 
+class Lambdas:
+    """The worker's function: its configuration (its bucket), and what was invoked."""
+
+    def __init__(self):
+        self.invoked = []
+
+    def get_function_configuration(self, FunctionName):
+        return {"Environment": {"Variables": {"KNORIA_ARTIFACT_BUCKET": "worker-bucket"}}}
+
+    def invoke(self, **call):
+        self.invoked.append(call)
+
+
 @pytest.fixture
 def lambdas(monkeypatch):
-    invoked = []
-    client = SimpleNamespace(invoke=lambda **call: invoked.append(call))
+    # No Settings stubbed, no KNORIA_ variable set: an operator's command may invoke
+    # before load_deployed_settings (2026-10-06: evaluate failed building Settings).
+    for name in [n for n in os.environ if n.startswith("KNORIA_")]:
+        monkeypatch.delenv(name)
+    from knoria_api.settings import get_settings
+
+    get_settings.cache_clear()
+    client = Lambdas()
     monkeypatch.setattr(knoria_ops.boto3, "client", lambda service, **_: client)
     monkeypatch.setattr(knoria_ops.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(
-        "knoria_api.settings.get_settings", lambda: SimpleNamespace(artifact_bucket="b")
-    )
-    return invoked
+    return client.invoked
 
 
 def polled(monkeypatch, store):
-    monkeypatch.setattr("knoria_api.artifacts.S3ArtifactStore", lambda bucket: store)
+    def opened(bucket):
+        assert bucket == "worker-bucket"  # where the invoked function keeps its result
+        return store
+
+    monkeypatch.setattr("knoria_api.artifacts.S3ArtifactStore", opened)
 
 
 def test_an_async_invocation_is_polled_for_its_result_then_cleared(monkeypatch, lambdas):
@@ -157,3 +178,19 @@ def test_a_copy_batch_holds_batch_objects_at_most(monkeypatch):
     args = SimpleNamespace(workers=1, batch_seconds=240.0, batch_objects=10, log=None)
     assert knoria_ops._copy_run("worker", {}, manifest, args) == 0
     assert counts == [10, 10, 5]
+
+
+def test_evaluate_invokes_in_a_clean_environment(monkeypatch, lambdas, tmp_path):
+    """The command as an operator runs it: nothing loaded before the invocation."""
+    report = {"cases": [], "matched": 0, "scored": 0, "knowledge_version": 1, "key": "k"}
+    polled(monkeypatch, Polled(report, after=0))
+    monkeypatch.setattr(knoria_ops, "deployed_function", lambda prefix: prefix)
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(json.dumps({"id": "c1", "question": "q", "gold_sql": "SELECT 1"}) + "\n")
+    out = tmp_path / "report.json"
+    monkeypatch.setattr(
+        sys, "argv", ["knoria_ops.py", "evaluate", "p", str(cases), "--out", str(out)]
+    )
+    knoria_ops.main()
+    (call,) = lambdas
+    assert call["InvocationType"] == "Event" and out.exists()
