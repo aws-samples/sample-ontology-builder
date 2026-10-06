@@ -239,3 +239,130 @@ def test_the_selection_is_written_in_place_and_checked_against_the_derived_one(
     assert "tests/test_c.py imports the plan" in said and "tests/test_b.py is in" in said
     assert gate.main(["--write-selection"]) == 0
     assert gate.main(["--check-selection"]) == 0
+
+
+def _tests(core, **files):
+    for name, text in files.items():
+        path = core / "tests" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def test_a_function_s_digest_moves_with_each_test_that_reaches_it(tmp_path):
+    """A function's verdicts were judged by the tests reaching it (mutmut's stats): each
+    test's own source, and what its file's tests share (the file's other code, the
+    conftest.py above it, the test modules it imports). A test changed moves only the
+    functions it reaches."""
+    _tests(
+        tmp_path,
+        **{
+            "conftest.py": "",
+            "helper.py": "X = 1\n",
+            "test_a.py": "from helper import X\n\n\ndef test_one():\n    assert X\n\n\n"
+            "def test_two():\n    assert X\n",
+            "test_b.py": "def test_x():\n    pass\n",
+        },
+    )
+    one, two, x = (f"{PERIODS}.x_{n}" for n in ("one", "two", "x"))
+    stats = {
+        "tests_by_mangled_function_name": {
+            one: ["tests/test_a.py::test_one"],
+            two: ["tests/test_a.py::test_two[case]"],
+            x: ["tests/test_b.py::test_x"],
+        }
+    }
+    first = gate.digests(tmp_path, stats)
+    text = (tmp_path / "tests" / "test_a.py").read_text()
+    _tests(
+        tmp_path,
+        **{"test_a.py": text.replace("def test_one():\n    assert X", "def test_one():\n    pass")},
+    )
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one}
+    _tests(tmp_path, **{"test_a.py": text, "helper.py": "X = 2\n"})
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two}
+    _tests(tmp_path, **{"helper.py": "X = 1\n", "test_a.py": "Y = 0\n" + text})
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two}
+    _tests(tmp_path, **{"test_a.py": text, "conftest.py": "import pytest\n"})
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two, x}
+    _tests(tmp_path, **{"conftest.py": ""})
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == set()
+    (tmp_path / "tests" / "test_b.py").unlink()  # a test deleted: judged again
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {x}
+    # A function with no digest kept is as mutmut keeps it.
+    assert gate.tests_changed({}, first) == set()
+    assert gate.function_of_key(f"{PERIODS}.x_a__mutmut_3") == f"{PERIODS}.x_a"
+    assert gate.function_of_key("knoria_core.query.plan.__init__.x_c__mutmut_1") == (
+        "knoria_core.query.plan.x_c"
+    )
+
+
+def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_falls(
+    tmp_path, monkeypatch, capsys
+):
+    """2026-10-06 (d5): mutmut kept a killed mutant killed after the test that killed it
+    changed. A full run tests again the mutants of each function whose tests changed;
+    another function's verdicts stand."""
+    from mutmut.stats import status_by_exit_code
+
+    killed_code = next(c for c, s in status_by_exit_code.items() if s == "killed")
+    lived_code = next(c for c, s in status_by_exit_code.items() if s == "survived")
+    a, b = f"{PERIODS}.x_a", f"{PERIODS}.x_b"
+    core = tmp_path
+    _tests(core, **{"test_a.py": "def test_t():\n    assert 1 == 1\n", "test_b.py": ""})
+    mutants = core / "mutants"
+    meta = mutants / "src" / "knoria_core" / "query" / "plan" / "periods.py.meta"
+    meta.parent.mkdir(parents=True)
+    keys = {
+        f"{a}__mutmut_1": killed_code,
+        f"{a}__mutmut_2": killed_code,
+        f"{b}__mutmut_1": killed_code,
+    }
+    meta.write_text(json.dumps({"exit_code_by_key": keys}))
+    stats = {
+        "tests_by_mangled_function_name": {
+            a: ["tests/test_a.py::test_t"],
+            b: ["tests/test_b.py::test_t"],
+        }
+    }
+    (mutants / "mutmut-stats.json").write_text(json.dumps(stats))
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"target": 90, "modules": {"periods": {"score": 100.0}}}))
+    (tmp_path / "equivalents.tsv").write_text("")
+    for name, value in {
+        "BASELINE": baseline,
+        "EQUIVALENTS": tmp_path / "equivalents.tsv",
+        "CORE": core,
+        "ROOT": tmp_path,
+        "DIGESTS": mutants / "gate-test-digests.json",
+    }.items():
+        monkeypatch.setattr(gate, name, value)
+    # The weakened test kills nothing: mutmut, asked again, finds the mutants alive.
+    weak = {"now": False}
+
+    def mutmut_run(modules):
+        data = json.loads(meta.read_text())
+        codes = data["exit_code_by_key"]
+        for key, code in codes.items():
+            if code is None:
+                codes[key] = lived_code if weak["now"] else killed_code
+        meta.write_text(json.dumps(data))
+        return 0
+
+    def read(modules):
+        codes = json.loads(meta.read_text())["exit_code_by_key"]
+        return [mutant(k, status_by_exit_code[c]) for k, c in codes.items()]
+
+    monkeypatch.setattr(gate, "_run", mutmut_run)
+    monkeypatch.setattr(gate, "_mutants", read)
+    assert gate.main(["--full"]) == 0  # the digests kept from here
+    _tests(core, **{"test_a.py": "def test_t():\n    assert True\n"})
+    weak["now"] = True
+    assert gate.main(["--full"]) == 1
+    out = capsys.readouterr().out
+    assert "1 functions' tests changed: 2 mutants run again" in out
+    assert "periods: 33.33% is below its baseline 100.00%" in out
+    codes = json.loads(meta.read_text())["exit_code_by_key"]
+    assert codes[f"{b}__mutmut_1"] == killed_code  # untouched: its tests did not change
+    # Judged by its tests as they are now: the next full run tests nothing again.
+    assert gate.main(["--full"]) == 1
+    assert "tests changed" not in capsys.readouterr().out
