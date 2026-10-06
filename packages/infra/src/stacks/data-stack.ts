@@ -1,6 +1,12 @@
 import { Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { AttributeType, Billing, TableV2 } from 'aws-cdk-lib/aws-dynamodb';
-import { BlockPublicAccess, Bucket, BucketEncryption, HttpMethods } from 'aws-cdk-lib/aws-s3';
+import {
+  BlockPublicAccess,
+  Bucket,
+  BucketEncryption,
+  HttpMethods,
+  ObjectOwnership,
+} from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 /** Stateful resources. Retained on stack deletion so the app stack can be rebuilt freely. */
@@ -12,6 +18,13 @@ export class DataStack extends Stack {
   readonly datalake: Bucket;
   /** Uploaded documents and everything analysis made of them, deleted with them. */
   readonly documents: Bucket;
+  /**
+   * Warehouses copied once into our account, an import id's prefix each (the worker
+   * writes them, reading the customer's with its session): read by the worker and a
+   * copy reader only. Encrypted as every bucket here is (S3-managed): a key of our own
+   * would have every role that runs an Athena query granted its decrypt.
+   */
+  readonly copies: Bucket;
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -65,6 +78,15 @@ export class DataStack extends Stack {
           noncurrentVersionExpiration: Duration.days(30),
         },
       ],
+    });
+    this.copies = new Bucket(this, 'Copies', {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      objectOwnership: ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      // A one-time copy with a delete path (knoria_ops): no versions to keep or erase.
+      versioned: false,
+      removalPolicy: RemovalPolicy.RETAIN,
     });
     this.documents = new Bucket(this, 'Documents', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,

@@ -1,7 +1,8 @@
 """Where a source's queries run.
 
 Customer databases run in the customer account through their role and workgroup.
-Uploaded CSV tables live in our own account, queried with our role and workgroup.
+Uploaded CSV tables and copied warehouses live in our own account, queried with our role
+and their workgroup (a scoped member's, as a reader of that kind alone).
 Everything downstream (capture, profiling, SQL) gets a session and a target and
 does not care which.
 """
@@ -10,7 +11,7 @@ import boto3
 
 from knoria_api.csv_warehouse import project_output
 from knoria_api.settings import Settings, get_settings
-from knoria_api.source_store import CsvConfig, Source
+from knoria_api.source_store import CsvConfig, Source, WarehouseCopyConfig
 from knoria_core.analysis.athena import AthenaTarget
 from knoria_core.sources import athena_glue
 
@@ -18,6 +19,7 @@ from knoria_core.sources import athena_glue
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "_as_csv_reader": ("worker",),
+    "_as_copy_reader": ("worker",),
 }
 
 
@@ -28,6 +30,11 @@ def session_for(source: Source, policy: str | None = None) -> boto3.Session:
         if policy is None:
             return boto3.Session()
         return _as_csv_reader(source.project_id, policy)
+    if isinstance(source.config, WarehouseCopyConfig):
+        # Our own account: our role, no customer role; a scoped member as the copy reader.
+        if policy is None:
+            return boto3.Session()
+        return _as_copy_reader(source.project_id, policy)
     return athena_glue.assume(source.config, source.project_id, policy)
 
 
@@ -39,7 +46,23 @@ def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
         DurationSeconds=900,
         Policy=policy,
     )
-    credentials = assumed["Credentials"]
+    return _held(assumed["Credentials"])
+
+
+def _as_copy_reader(project_id: str, policy: str) -> boto3.Session:
+    # Its own function, not the CSV reader's: what each role reaches is decided apart
+    # (docs/narrow-roles.json), and one reader's call is not the other's.
+    role = get_settings().copy_scoped_reader_role_arn
+    assumed = boto3.client("sts").assume_role(
+        RoleArn=role,
+        RoleSessionName=(athena_glue.SESSION_PREFIX + project_id)[:64],
+        DurationSeconds=900,
+        Policy=policy,
+    )
+    return _held(assumed["Credentials"])
+
+
+def _held(credentials: dict[str, str]) -> boto3.Session:
     return boto3.Session(
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],
@@ -53,6 +76,11 @@ def target_for(source: Source, settings: Settings) -> AthenaTarget:
             workgroup=settings.csv_workgroup,
             output_location=project_output(settings.csv_query_output, source.project_id),
         )
+    if isinstance(source.config, WarehouseCopyConfig):
+        return AthenaTarget(
+            workgroup=settings.copy_workgroup,
+            output_location=project_output(copy_output(settings), source.project_id),
+        )
     return AthenaTarget(
         workgroup=source.config.workgroup,
         output_location=source.config.output_location,
@@ -60,7 +88,12 @@ def target_for(source: Source, settings: Settings) -> AthenaTarget:
     )
 
 
+def copy_output(settings: Settings) -> str:
+    """The copy workgroup's query results, in the copies bucket."""
+    return f"s3://{settings.copies_bucket}/athena-results/" if settings.copies_bucket else ""
+
+
 def databases_of(source: Source) -> list[str]:
-    if isinstance(source.config, CsvConfig):
+    if isinstance(source.config, CsvConfig | WarehouseCopyConfig):
         return [source.config.glue_database]
     return source.config.databases

@@ -9,7 +9,7 @@ from typing import Any, Literal, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Key
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.sources.athena_glue import AthenaGlueConfig
@@ -52,13 +52,30 @@ class CsvConfig(BaseModel):
     tables: list[CsvTable]
 
 
+class WarehouseCopyConfig(BaseModel):
+    """A customer's warehouse copied once into our account (sources/warehouse_copy.py):
+    its Glue database of our own (kcopy_*), read with our role, no customer role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    import_id: str
+    glue_database: str
+
+    @field_validator("glue_database")
+    @classmethod
+    def _ours(cls, value: str) -> str:
+        if not value.startswith("kcopy_"):
+            raise ValueError("a copied warehouse's database is one of ours (kcopy_*)")
+        return value
+
+
 class Source(BaseModel):
     id: str
     project_id: str
-    kind: Literal["athena_glue", "csv_upload"]
+    kind: Literal["athena_glue", "csv_upload", "warehouse_copy"]
     name: str
-    # A plain union: each config has fields the other lacks, so validation picks the right one.
-    config: AthenaGlueConfig | CsvConfig
+    # A plain union: each config has fields the others lack, so validation picks the right one.
+    config: AthenaGlueConfig | CsvConfig | WarehouseCopyConfig
     status: Literal["ready", "importing", "failed"] = "ready"
     created_at: datetime
     updated_at: datetime
