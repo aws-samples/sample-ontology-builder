@@ -452,7 +452,8 @@ class TestFile:
     own: dict[str, str]
 
     @classmethod
-    def read(cls, core: Path, path: str) -> TestFile:
+    def read(cls, core: Path, path: str, seen: frozenset[str] = frozenset()) -> TestFile:
+        """`seen`: the test modules on the way here (an import cycle reads each once)."""
         tests = core / "tests"
         found = core / path
         if not found.exists():
@@ -477,14 +478,16 @@ class TestFile:
                 h.update(conftest.read_bytes())
             if parent == tests:
                 break
+        # A test module imported is read as its tests share it: its tests are its own.
         for name in sorted(set(_IMPORTED.findall(text))):
             parts = name.split(".")
             for candidate in (
                 tests.joinpath(*parts).with_suffix(".py"),
                 tests.joinpath(*parts, "__init__.py"),
             ):
-                if candidate.exists() and candidate != found:
-                    h.update(candidate.read_bytes())
+                imported = str(candidate.relative_to(core))
+                if candidate.exists() and candidate != found and imported not in seen:
+                    h.update(cls.read(core, imported, seen | {path}).shared.encode())
         return cls(shared=h.hexdigest(), own=own)
 
     def digest(self, test: str) -> str:

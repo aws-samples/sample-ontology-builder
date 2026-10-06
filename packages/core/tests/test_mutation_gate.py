@@ -261,14 +261,16 @@ def test_a_function_s_digest_moves_with_each_test_that_reaches_it(tmp_path):
             "test_a.py": "from helper import X\n\n\ndef test_one():\n    assert X\n\n\n"
             "def test_two():\n    assert X\n",
             "test_b.py": "def test_x():\n    pass\n",
+            "test_c.py": "from test_a import X\n\n\ndef test_z():\n    assert X\n",
         },
     )
-    one, two, x = (f"{PERIODS}.x_{n}" for n in ("one", "two", "x"))
+    one, two, x, z = (f"{PERIODS}.x_{n}" for n in ("one", "two", "x", "z"))
     stats = {
         "tests_by_mangled_function_name": {
             one: ["tests/test_a.py::test_one"],
             two: ["tests/test_a.py::test_two[case]"],
             x: ["tests/test_b.py::test_x"],
+            z: ["tests/test_c.py::test_z"],
         }
     }
     first = gate.digests(tmp_path, stats)
@@ -277,13 +279,14 @@ def test_a_function_s_digest_moves_with_each_test_that_reaches_it(tmp_path):
         tmp_path,
         **{"test_a.py": text.replace("def test_one():\n    assert X", "def test_one():\n    pass")},
     )
+    # (test_c imports test_a for what its tests share, not for its tests)
     assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one}
     _tests(tmp_path, **{"test_a.py": text, "helper.py": "X = 2\n"})
-    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two}
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two, z}
     _tests(tmp_path, **{"helper.py": "X = 1\n", "test_a.py": "Y = 0\n" + text})
-    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two}
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two, z}
     _tests(tmp_path, **{"test_a.py": text, "conftest.py": "import pytest\n"})
-    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two, x}
+    assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == {one, two, x, z}
     _tests(tmp_path, **{"conftest.py": ""})
     assert gate.tests_changed(first, gate.digests(tmp_path, stats)) == set()
     (tmp_path / "tests" / "test_b.py").unlink()  # a test deleted: judged again
