@@ -451,6 +451,8 @@ def profile_table(
         result.queries += 1
         result.partition_rows = int(counted.rows[0][0] or 0)
     except QueryFailed as error:
+        meter.consume(error.scanned_bytes)  # billed though it answered nothing
+        result.scanned_bytes += error.scanned_bytes
         result.partition_rows = None  # sample without a percentage; LIMIT still bounds it
         lost.append(outside_the_data(error))
     result.sample_percent = sample_percent(result.partition_rows, sample_rows)
@@ -481,6 +483,8 @@ def profile_table(
         try:
             answer = query(session, target, sql)
         except QueryFailed as error:
+            meter.consume(error.scanned_bytes)  # billed though it answered nothing
+            result.scanned_bytes += error.scanned_bytes
             last_error = str(error)
             if len(names) == 1:
                 unreadable.append(names[0])

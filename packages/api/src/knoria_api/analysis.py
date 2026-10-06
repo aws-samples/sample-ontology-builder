@@ -160,8 +160,9 @@ def source_query(
             result = run_query(
                 session, target, sql, max_rows=50_000, max_scanned_bytes=max_scanned_bytes
             )
-        except ScanStopped as error:
-            consume(error.scanned_bytes)  # billed though it answered nothing
+        except QueryFailed as error:
+            # Billed though it answered nothing: stopped at its cap or its time, or failed.
+            consume(error.scanned_bytes)
             raise
         consume(result.scanned_bytes)
         return result
@@ -241,8 +242,13 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                 if "stopped_bytes" in body:  # stopped at its cap: billed though it answered nothing
                     consume(body["stopped_bytes"])
                     raise ScanStopped(body["failed"], body["stopped_bytes"])
+                # Failed or stopped at its time: what it scanned is billed too.
+                billed = body.get("scanned_bytes", 0)
+                consume(billed)
                 # A worker of an earlier release says no kind: read from its words.
-                raise QueryFailed(body["failed"], transient=body.get("transient"))
+                raise QueryFailed(
+                    body["failed"], transient=body.get("transient"), scanned_bytes=billed
+                )
             result = QueryResult(
                 body["columns"],
                 body["rows"],

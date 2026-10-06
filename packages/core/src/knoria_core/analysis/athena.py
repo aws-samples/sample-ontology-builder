@@ -58,14 +58,22 @@ class QueryFailed(Exception):
     again later it may answer; unless said, read from the words as _BUSY does.
     `asked_again`: transient, but not to be asked again now (retrying raises it): the
     SDK already asked the API again (a start or a look refused), or the query already
-    had its time (stopped at it)."""
+    had its time (stopped at it). `scanned_bytes`: what it scanned before it failed or was
+    stopped, as Athena said once it ended: billed though it answered nothing (0: none, or
+    not known)."""
 
     def __init__(
-        self, message: str = "", *, transient: bool | None = None, asked_again: bool = False
+        self,
+        message: str = "",
+        *,
+        transient: bool | None = None,
+        asked_again: bool = False,
+        scanned_bytes: int = 0,
     ) -> None:
         super().__init__(message)
         self.transient = bool(_BUSY.search(message)) if transient is None else transient
         self.asked_again = asked_again
+        self.scanned_bytes = scanned_bytes
 
 
 class QueryTruncated(QueryFailed):
@@ -79,8 +87,7 @@ class ScanStopped(QueryFailed):
     billed; it counts on past the stop, and a wide scan's count jumps past its cap)."""
 
     def __init__(self, message: str, scanned_bytes: int) -> None:
-        super().__init__(message, transient=False)
-        self.scanned_bytes = scanned_bytes
+        super().__init__(message, transient=False, scanned_bytes=scanned_bytes)
 
 
 @dataclass(frozen=True)
@@ -240,7 +247,10 @@ def run_query(
                 # Its time spent turned away by the account's quota: not the query's.
                 athena.stop_query_execution(QueryExecutionId=execution_id)
                 raise QueryFailed(
-                    f"query timed out after {timeout_s:.0f}s", transient=True, asked_again=True
+                    f"query timed out after {timeout_s:.0f}s",
+                    transient=True,
+                    asked_again=True,
+                    scanned_bytes=_billed_once_stopped(athena, execution_id, 0, poll_s),
                 ) from error
             wait = min(wait * 2, poll_s)
             _sleep(wait)
@@ -250,10 +260,12 @@ def run_query(
             break
         if _now() > deadline:
             athena.stop_query_execution(QueryExecutionId=execution_id)
+            seen = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
             raise QueryFailed(
                 f"query timed out after {timeout_s:.0f}s",
                 transient=_queued_mostly(execution),
                 asked_again=True,
+                scanned_bytes=_billed_once_stopped(athena, execution_id, seen, poll_s),
             )
         so_far = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
         if max_scanned_bytes is not None and so_far > max_scanned_bytes:
@@ -269,7 +281,9 @@ def run_query(
     scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
     if state != "SUCCEEDED":
         reason = execution["Status"].get("StateChangeReason", state)
-        raise QueryFailed(reason, transient=_failed_for_now(execution, reason))
+        raise QueryFailed(
+            reason, transient=_failed_for_now(execution, reason), scanned_bytes=scanned
+        )
 
     columns: list[str] = []
     types: tuple[str, ...] = ()
@@ -337,5 +351,6 @@ def cut(result: QueryResult, sql: str, whole: bool) -> QueryResult:
     log.error("query result cut at %d rows, refused as partial: %s", len(result.rows), tables)
     raise QueryTruncated(
         f"결과가 {len(result.rows)}행에서 잘려 전부 읽지 못했습니다 ({tables}): "
-        "부분 결과로 재지 않습니다."
+        "부분 결과로 재지 않습니다.",
+        scanned_bytes=result.scanned_bytes,
     )
