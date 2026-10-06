@@ -297,6 +297,7 @@ export default {
     loadingProject: 'Opening the project',
     conversation: 'Conversation',
     arrived: 'Answered: {{question}}',
+    answererUnreachable: 'The question could not be sent. Please send it again.',
     exampleLastMonth: '{{metric}} last month',
     exampleDaily: 'Daily {{metric}} over the last 7 days',
     welcome: 'Find answers in your connected knowledge.',

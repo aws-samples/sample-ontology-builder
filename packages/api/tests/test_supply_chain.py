@@ -46,8 +46,9 @@ def test_the_lambda_bundle_installs_each_wheel_by_the_lock_s_hash():
     assert "--no-hashes" not in text and "'--require-hashes'" in text
 
 
-def test_uv_is_one_version_where_it_runs_and_where_the_steward_is_built():
+def test_uv_is_one_version_where_it_runs_and_where_the_runtimes_are_built():
     tools = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]
     assert "latest" not in tools.values()
-    steward = (ROOT / "packages/steward/Dockerfile").read_text()
-    assert f"ghcr.io/astral-sh/uv:{tools['uv']}@" in steward
+    for runtime in ("steward", "answerer"):
+        dockerfile = (ROOT / f"packages/{runtime}/Dockerfile").read_text()
+        assert f"ghcr.io/astral-sh/uv:{tools['uv']}@" in dockerfile, runtime

@@ -1,7 +1,14 @@
+/** Where questions are answered: the answerer's AgentCore Runtime, streamed (/answerer/*). */
+type Answering = {
+  answererRuntimeArn?: string;
+  /** Questions are streamed from the answerer only when this is on; else the API polled. */
+  answerStream?: boolean;
+};
+
 /** Runtime configuration served at /config.json: the local dev file, or written by the deployment. */
 export type RuntimeConfig =
-  | { auth: 'dev' }
-  | {
+  | ({ auth: 'dev' } & Answering)
+  | ({
       auth: 'cognito';
       region: string;
       userPoolId: string;
@@ -9,13 +16,22 @@ export type RuntimeConfig =
       cognitoDomain: string;
       /** The steward's AgentCore Runtime, reached through CloudFront at /steward/*. */
       stewardRuntimeArn?: string;
-    };
+    } & Answering);
+
+/** The answerer's fields as given, and only when given as they are meant: a string, true. */
+function answering(config: Record<string, unknown>): Answering {
+  const found: Answering = {};
+  const arn = config.answererRuntimeArn;
+  if (typeof arn === 'string' && arn) found.answererRuntimeArn = arn;
+  if (config.answerStream === true) found.answerStream = true;
+  return found;
+}
 
 export async function loadConfig(): Promise<RuntimeConfig> {
   const response = await fetch('/config.json', { cache: 'no-store' });
   if (!response.ok) throw new Error(`config.json: ${response.status}`);
   const config = (await response.json()) as Record<string, unknown>;
-  if (config.auth === 'dev') return { auth: 'dev' };
+  if (config.auth === 'dev') return { auth: 'dev', ...answering(config) };
   const fields = ['region', 'userPoolId', 'clientId', 'cognitoDomain'] as const;
   if (
     config.auth !== 'cognito' ||
@@ -23,5 +39,8 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   ) {
     throw new Error('config.json must declare auth "dev" or complete Cognito settings');
   }
-  return config as RuntimeConfig;
+  const settings = { ...config };
+  delete settings.answererRuntimeArn;
+  delete settings.answerStream;
+  return { ...(settings as RuntimeConfig), ...answering(config) };
 }

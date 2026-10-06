@@ -6,7 +6,6 @@ The conversation is recorded where the API reads it: what people see in the tabl
 model's side of the exchange in S3. Accepting or applying a proposal goes through the API.
 """
 
-import asyncio
 import json
 import logging
 import uuid
@@ -36,6 +35,7 @@ from knoria_api.document_store import DocumentRepository
 from knoria_api.local_time import LOCAL_ZONE
 from knoria_api.question_store import Question, QuestionRepository
 from knoria_api.repository import ProjectRepository
+from knoria_api.streaming import HEARTBEAT, beating
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.steward import Check, MeasureInput
@@ -47,7 +47,6 @@ from knoria_steward.desk import Desk
 log = logging.getLogger(__name__)
 
 STALE = timedelta(minutes=15)
-HEARTBEAT = 15.0
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 
@@ -168,40 +167,6 @@ def _chat(services: Services, request: TurnInput, user: str, now: datetime) -> K
     )
 
 
-async def _beating(events: AsyncIterator[dict], every: float) -> AsyncIterator[dict | None]:
-    """The events, with None whenever `every` seconds pass without one: a measurement or a
-    long tool call is silent, and CloudFront closes a response that stays silent.
-
-    One task reads the stream to its end: the agent keeps context (its trace) across
-    steps, which a new task per step would break."""
-    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
-
-    async def read() -> None:
-        try:
-            async for event in events:
-                await queue.put(("event", event))
-        except Exception as error:
-            await queue.put(("error", error))
-        else:
-            await queue.put(("end", None))
-
-    reader = asyncio.create_task(read())
-    try:
-        while True:
-            try:
-                kind, value = await asyncio.wait_for(queue.get(), timeout=every)
-            except TimeoutError:
-                yield None
-                continue
-            if kind == "end":
-                return
-            if kind == "error":
-                raise value
-            yield value
-    finally:
-        reader.cancel()
-
-
 def _failed(chat: KnowledgeChat, error: str) -> KnowledgeChat:
     return chat.model_copy(
         update={"status": "failed", "error": error, "updated_at": datetime.now(UTC)}
@@ -258,7 +223,7 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
         )
         told: set[str] = set()
         shown = 0
-        async for event in _beating(agent.stream_async(message), HEARTBEAT):
+        async for event in beating(agent.stream_async(message), HEARTBEAT):
             if event is None:
                 yield {"type": "working"}
                 continue

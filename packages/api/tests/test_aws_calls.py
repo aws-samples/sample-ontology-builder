@@ -11,7 +11,12 @@ import botocore.session
 from botocore import xform_name
 
 ROOT = Path(__file__).parents[3]
-SOURCES = [ROOT / "packages/api/src", ROOT / "packages/core/src", ROOT / "packages/steward/src"]
+SOURCES = [
+    ROOT / "packages/api/src",
+    ROOT / "packages/core/src",
+    ROOT / "packages/steward/src",
+    ROOT / "packages/answerer/src",
+]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
 
 
@@ -61,9 +66,7 @@ def test_every_aws_call_the_code_makes_is_listed_with_its_permission():
 
 def test_every_listed_line_names_its_actions_and_known_roles():
     for call, (actions, roles) in listed().items():
-        assert set(roles.split()) <= {"worker", "api", "steward", "customer", "operator", "none"}, (
-            call
-        )
+        assert set(roles.split()) <= aws_sites.ROLES, call
         assert actions == "-" or all(":" in a for a in actions.split()), call
 
 
@@ -74,7 +77,8 @@ import aws_sites  # noqa: E402
 
 EVERY = aws_sites.modules()
 SITES = aws_sites.sites(EVERY)
-RUN = ("worker", "api", "steward")  # our own roles; customer is a customer's session
+# Our own roles; customer is a customer's session.
+RUN = ("worker", "api", "steward", "answerer")
 
 
 def declared(site: tuple[str, str]) -> set[str]:

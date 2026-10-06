@@ -12,16 +12,22 @@ import botocore.session
 from botocore import xform_name
 
 ROOT = Path(__file__).parents[3]
-SOURCES = [ROOT / "packages/api/src", ROOT / "packages/core/src", ROOT / "packages/steward/src"]
+SOURCES = [
+    ROOT / "packages/api/src",
+    ROOT / "packages/core/src",
+    ROOT / "packages/steward/src",
+    ROOT / "packages/answerer/src",
+]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
 # operator: code in the packages an operator's script runs with their own profile
 # (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
-ROLES = {"worker", "api", "steward", "customer", "operator", "none"}
+ROLES = {"worker", "api", "steward", "answerer", "customer", "operator", "none"}
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
     "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),
     "worker": ("knoria_api/workers/analysis_worker.py",),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
+    "answerer": ("knoria_answerer/main.py",),
 }
 MODULE = "<module>"
 # boto3's S3 transfers: several operations each (a large upload in parts), listed by name.
@@ -185,7 +191,7 @@ def declared(every: dict[str, Module], site: tuple[str, str]) -> set[str]:
 def crossings(every: dict[str, Module], found: dict[tuple[str, str], set[str]]) -> list[str]:
     """A caller that uses another caller (a lazy import inside a function included) with
     a role of ours the other does not declare: the list would miss that role's call."""
-    ours = {"worker", "api", "steward"}
+    ours = {"worker", "api", "steward", "answerer"}
     outside = []
     for site in found:
         mine = declared(every, site) & ours

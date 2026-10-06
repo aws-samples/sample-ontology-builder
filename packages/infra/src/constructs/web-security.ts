@@ -9,7 +9,10 @@ import type { Construct } from 'constructs';
 /** Where browsers post violations (csp_reports.py in the API), reached through /api/*. */
 export const CSP_REPORT_PATH = '/api/csp-report';
 
-/** Everything the web app reaches outside its own origin (/, /api/*, /steward/*, /config.json). */
+/**
+ * Everything the web app reaches outside its own origin (/, /api/*, /steward/*, /answerer/*,
+ * /config.json).
+ */
 export interface WebOrigins {
   region: string;
   /** The Cognito login domain (https://...): the token exchange, and silent renewal's frame. */

@@ -61,10 +61,10 @@ owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨�
 
 ## 우리 계정의 권한
 
-- **최소 권한:** API, worker, steward, 그래프 로더는 각자 역할이 있다.
+- **최소 권한:** API, worker, steward, answerer, 그래프 로더는 각자 역할이 있다. 고객 계정이 신뢰하는 역할로 도는 것은 worker 하나다. answerer는 고객 데이터를 읽는 모든 질의를 worker에 맡긴다.
   - 모든 AWS 호출은 그 호출을 하는 코드 옆에 `RUNS_AS`로 누가 부르는지 적는다.
   - `docs/aws-calls.txt`는 호출마다 IAM 액션과 역할을 적는다.
-  - steward와 그래프 로더처럼 코드의 클래스보다 좁은 역할은 `docs/narrow-roles.json`에 손으로 적은 집합을 둔다. 그 역할이 닿지만 하지 않는 호출은 `not_made`로 둔다.
+  - steward, answerer, 그래프 로더처럼 코드의 클래스보다 좁은 역할은 `docs/narrow-roles.json`에 손으로 적은 집합을 둔다. 그 역할이 닿지만 하지 않는 호출은 `not_made`로 둔다.
 - **양쪽 검사:**
   - `packages/api/tests/test_aws_calls.py`: 코드의 모든 호출이 목록에 있는지, 목록의 역할이 선언과 같은지, 한 역할의 코드가 다른 역할만 선언한 코드로 건너가지 않는지 본다. 늦은 import도 잡는다.
   - `packages/api/tests/test_narrow_roles.py`: 좁은 역할이 닿는 모든 호출이 허락됐거나 `not_made`인지, `not_made`가 코드에 실제로 있는지 본다.
