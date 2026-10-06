@@ -52,7 +52,12 @@ from knoria_core.analysis.athena import (
     retrying,
     run_query,
 )
-from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
+from knoria_core.analysis.interpret import (
+    InterpretationResult,
+    bedrock_invoke,
+    holds_time,
+    interpret,
+)
 from knoria_core.analysis.lag import measure_lags
 from knoria_core.analysis.link import Axis, Markers, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
@@ -77,7 +82,7 @@ from knoria_core.knowledge.verify import (
     verify_keys,
     verify_metrics,
 )
-from knoria_core.sources.catalog import Table
+from knoria_core.sources.catalog import Catalog, Table
 
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -274,6 +279,24 @@ class ProfilesRefused(Exception):
         self.refused = refused
         listed = ", ".join(f"{t} ({c})" for t, c in sorted(refused.items()))
         super().__init__(f"[{self.code}] {len(refused)}개 테이블을 읽지 못했습니다: {listed}")
+
+
+def holds_time_on(
+    catalog: Catalog, profiles: dict[str, TableProfile]
+) -> Callable[[str, str], bool]:
+    """Whether a table's column holds time, on this run's profile (interpret.holds_time)."""
+    types = {
+        (f"{t.database}.{t.name}", c.name): c.type
+        for t in catalog.tables
+        for c in [*t.columns, *t.partition_keys]
+    }
+
+    def holds(table: str, column: str) -> bool:
+        profile = profiles.get(table)
+        observed = next((c for c in profile.columns if c.name == column), None) if profile else None
+        return holds_time(types.get((table, column), ""), observed)
+
+    return holds
 
 
 def refuse_outside_failures(profiles: dict[str, TableProfile]) -> None:
@@ -636,7 +659,7 @@ class Pipeline:
             snapshot, skipped = replay(snapshot)
             # What the analysis did not verify itself (a published metric it kept, an edit
             # that redefined one) is checked against the tables as they now are.
-            snapshot = verify_changed(snapshot, fresh, planned)
+            snapshot = verify_changed(snapshot, fresh, planned, holds_time_on(catalog, profiles))
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
             # Two metrics named as one figure counting one entity on two tables, by day:

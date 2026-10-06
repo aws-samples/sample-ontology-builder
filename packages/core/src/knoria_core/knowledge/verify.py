@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlglot import exp
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.interpret import TIME_COLUMN_PROBLEM
 from knoria_core.analysis.link import key_sql
 from knoria_core.analysis.unseen import unseen_values
 from knoria_core.knowledge.concepts import uniqueness_candidates
@@ -280,12 +281,21 @@ def _computes_alike(
 
 
 def verify_changed(
-    snapshot: KnowledgeSnapshot, fresh: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+    snapshot: KnowledgeSnapshot,
+    fresh: KnowledgeSnapshot,
+    query: Callable[[str], QueryResult],
+    holds_time: Callable[[str, str], bool] | None = None,
 ) -> KnowledgeSnapshot:
     """Check again, after the merge and the replayed edits, each metric of the analysed
     tables that is not the one the analysis verified: a published metric kept over a
     new analysis, or one a person's edit redefined. Against the tables as they are now
-    (a column gone is known without asking), then planned like any metric."""
+    (a column gone is known without asking), then planned like any metric.
+
+    `holds_time(table, column)`: whether a column holds time, on this analysis's profile.
+    A metric's time-column verdict is its interpretation's, on the profile of the run
+    that made it: kept, it is given again on this one (2026-10-06: a first analysis whose
+    profiles were refused said 71 time columns held none, and the next analysis, which
+    read them, kept 46 of those verdicts)."""
     found = {m.id: m for m in fresh.metrics}
     analysed = {t.id for t in fresh.tables}
     # Each metric's SQL reads its table's rules: worked out once for each side.
@@ -313,6 +323,8 @@ def verify_changed(
             check_denominator(snapshot, metric)
         except EditError as error:
             return metric.model_copy(update={"status": "invalid", "problems": [str(error)]})
+        if holds_time is not None:
+            metric = _time_column_again(metric, holds_time)
         verified = found.get(metric.id)
         if verified is not None and _computes_alike(ruled, metric, fresh_ruled, verified):
             # Its words changed (a label, synonyms, a description), not what it computes:
@@ -329,6 +341,16 @@ def verify_changed(
     with ThreadPoolExecutor(max_workers=6) as pool:
         metrics = list(pool.map(check, snapshot.metrics))
     return snapshot.model_copy(update={"metrics": metrics})
+
+
+def _time_column_again(
+    metric: MetricKnowledge, holds_time: Callable[[str, str], bool]
+) -> MetricKnowledge:
+    """A metric's time-column verdict given on this analysis's profile, not carried."""
+    problems = [p for p in metric.problems if not p.startswith(TIME_COLUMN_PROBLEM)]
+    if metric.time_column and not holds_time(metric.table, metric.time_column):
+        problems.append(f"{TIME_COLUMN_PROBLEM}{metric.time_column}")
+    return metric.model_copy(update={"problems": problems})
 
 
 def verify_metrics(
