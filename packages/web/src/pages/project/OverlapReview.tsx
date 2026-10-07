@@ -15,7 +15,8 @@ import {
   type ChangeSet,
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
-import { usePendingReview, waitedSince } from '../source/KnowledgeEditor';
+import { waitedSince } from '../source/pending-changes';
+import { usePendingReview } from '../source/usePendingReview';
 import { useSteward } from './StewardDock';
 import './review.css';
 

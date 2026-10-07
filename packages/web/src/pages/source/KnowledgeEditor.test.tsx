@@ -3,14 +3,10 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
-import {
-  ConceptBindButton,
-  ConceptEdit,
-  DraftBar,
-  DraftProvider,
-  PendingChanges,
-  TableEdit,
-} from './KnowledgeEditor';
+import { DraftBar } from './DraftBar';
+import { DraftProvider } from './DraftContext';
+import { ConceptBindButton, ConceptEdit, TableEdit } from './KnowledgeEditor';
+import { PendingChanges } from './PendingChanges';
 import { sideKnowledge } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
 

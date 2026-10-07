@@ -19,7 +19,8 @@ import {
   type Evidence,
 } from '../../lib/documents';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { DraftProvider, PendingChanges } from '../source/KnowledgeEditor';
+import { DraftProvider } from '../source/DraftContext';
+import { PendingChanges } from '../source/PendingChanges';
 import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
 import { DocumentViewer, type Mark } from './DocumentViewer';

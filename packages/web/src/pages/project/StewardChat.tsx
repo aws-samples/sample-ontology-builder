@@ -17,7 +17,7 @@ import { LoadError } from '../../components/LoadError';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ImpactView } from '../source/ImpactView';
-import { usePendingChanges } from '../source/KnowledgeEditor';
+import { usePendingChanges } from '../source/usePendingReview';
 import { useKnowledge } from '../source/KnowledgeView';
 import './steward.css';
 import { keys } from '../../lib/query-keys';

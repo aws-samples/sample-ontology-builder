@@ -38,14 +38,8 @@ import {
   useRevealed,
 } from './inspector-parts';
 import type { Focus, TableTab } from './knowledge-focus';
-import {
-  ColumnEdit,
-  DraftButton,
-  MetricAddButton,
-  MetricEdit,
-  TableEdit,
-  useDraft,
-} from './KnowledgeEditor';
+import { useDraft } from './DraftContext';
+import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Go = (focus: Focus, replace?: boolean) => void;
