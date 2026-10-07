@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import Dimension, Measure, PlanSpec, QuerySpec, RelativePeriod
 
 KNOWN = snapshot(
@@ -68,3 +68,15 @@ def test_a_relative_period_note_keeps_the_fields_its_words_need(period, words, s
     assert said.params["asked"].text == words
     assert (said.params["start"], said.params["end"]) == (start, end)
     assert said.text == f"{words}({start}~{end}) 기준입니다."
+
+
+def test_an_entries_refusal_says_the_key_requirement_when_the_condition_is_placed_right():
+    from test_plan_entered import KNOWN, USERS, churned, spec
+
+    known = KNOWN.model_copy(update={"tables": [USERS.model_copy(update={"key_verified": False})]})
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, spec(churned("entries")), today_is=date(2026, 7, 29))
+    assert refused.value.code == "condition.entries_where"
+    assert refused.value.params == {"column": "user_type"}
+    assert "날짜 파티션" in refused.value.text
+    assert "검증된 대상 키" in refused.value.text

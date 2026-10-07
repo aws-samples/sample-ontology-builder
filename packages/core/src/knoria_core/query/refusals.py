@@ -65,7 +65,7 @@ PLAN = {
     ),
     "condition.entries_where": (
         "{column}의 entries(그날 새로 그 값이 된 대상)는 질문이나 측정값의 조건에서, 세는 "
-        "테이블의 자기 컬럼에만 씁니다."
+        "테이블의 자기 컬럼에만 씁니다. 그 테이블에 날짜 파티션과 검증된 대상 키가 있어야 합니다."
     ),
     "condition.reading_unneeded": (
         "{column}의 조건에는 reading({reading})을 쓰지 않습니다: 그날그날 바뀌는 값이거나 "
