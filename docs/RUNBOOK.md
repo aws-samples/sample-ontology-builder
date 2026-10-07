@@ -138,9 +138,46 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 GitLab CI(`.gitlab-ci.yml`의 `mise run ci`)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
 
-- **병합**(`scripts/merge_one.sh`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 mypy, `mise run lint`, rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
+- **병합**(`mise run release:merge <sha> <branch>`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 mypy, `mise run lint`, rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
 - **main의 CI가 빨갛다면** 새 병합을 받지 않는다. 그 병합의 작성자가 앞으로 고치거나, 그 병합 하나를 되돌린다. 빨간 상태로 조용히 넘어가지 않는다.
 - **배포**: 후보 커밋 자신의 main CI가 초록일 때만 배포한다. 그 위에 rollback-check와 model-smoke가 더해진다.
 - **넘기기 전 로컬 점검**: lint, mypy, 훅, 바뀐 테스트 모듈만 돌린다. 전체 루트 pytest와 `pnpm -r test`는 로컬에서 돌리지 않는다(이 기기 부하가 200을 넘어 웹 테스트가 시간 초과로 실패했다).
 - **oracle 조사**(`KNORIA_ORACLE=1`, 1만 건, 두 차분 모두)는 CI가 돌리지 않으므로 로컬에서 돌린다. plan이나 oracle을 바꾼 단위에서만 돌리고, 결과를 요청에 싣는다. 빨간 결과는 모든 실패가 이름 붙은 알려진 종류가 아니면 막는다. CI가 생기면 밤마다 도는 작업으로 옮긴다.
 - **도구 위치**: 병합·배포 도우미는 저장소(`scripts/`)나 `docs/local/`에 둔다. `/tmp`는 재부팅에 지워진다(2026-10-02에 모든 도우미와 작업 중이던 파일이 사라졌다).
+
+### 릴리스 태스크
+
+`release:merge`와 `release:deploy`는 `scripts/release/`의 스크립트를 실행한다.
+병합은 현재 저장소의 main에서만 실행한다. `docs/local/ops/freeze` 또는
+`/tmp/knoria-freeze`가 있으면 멈춘다. 훅의 범위 검사와 `scripts/merge_queue.sh`를
+거쳐 커밋하고, mypy·lint·rollback-check 후 fast-forward push한다.
+`KNORIA_MERGE_QUEUE`로 대기 파일을 지정할 수 있고, `KNORIA_QUEUE_OK`에는 충돌을
+허용한 이유를 적는다. 과거 CI Python 수정 이전의 실패만 `KNORIA_CI_RED_OK`로
+허용할 수 있다. 그 수정 이후의 실패와 CI를 읽지 못한 경우는 멈춘다.
+
+`mise run release:deploy <sha>`는 후보의 main CI를 확인한 뒤 배포 잠금 안에서
+깨끗한 배포 트리를 checkout한다. 기본 경로는 저장소 옆 `knoria-deploy`이고
+`KNORIA_DEPLOY_TREE`로 바꾼다. 핫픽스의 `KNORIA_CI_OF_RECORD`는 origin/main에
+있는 병합 커밋이어야 하며 후보가 그 직접 부모여야 한다. CDK 컨텍스트를 보존하고
+잠긴 의존성 설치·웹 빌드·CDK diff·IAM·분할 설정·Cognito 검사를 거쳐 기존
+`deploy-app`을 실행한다. diff 명령 자체가 실패해도 멈춘다. 로그는 실행별 임시 폴더에
+남고 시작할 때 경로를 표시한다.
+
+`mise run release:postcheck <name> <version>`은 저장소의 `docs/local/ops/n3.env`가
+있으면 읽는다. 이 파일과 평가 자료는 커밋하지 않는다. 설정은 다음 여섯 변수다:
+
+- `KNORIA_N3_PROJECT`, `KNORIA_N3_GOLD`: 먼저 캐시를 데우는 프로젝트와 정답 경로
+- `KNORIA_N3_CUSTOMER_GOLD`: 같은 프로젝트에서 병렬로 평가하는 두 번째 정답 경로
+- `KNORIA_N3_PARALLEL_PROJECT`, `KNORIA_N3_PARALLEL_GOLD`, `KNORIA_N3_PARALLEL_VERSION`:
+  나란히 세 번 평가하는 프로젝트·정답 경로·지식 버전
+
+평가 트리는 기본으로 저장소 옆 `knoria-evals`이고 `KNORIA_EVAL_TREE`로 바꾼다.
+정답의 상대 경로는 평가 트리 기준이다. 결과는 그 트리의 `docs/local/eval/<name>`에
+기본으로 `primary-1..3`, `customer-1..3`, `parallel-1..3`의 JSON과 로그로 남는다.
+기존 보고서 이름을 유지하려면 `KNORIA_N3_PRIMARY_STEM`, `KNORIA_N3_CUSTOMER_STEM`,
+`KNORIA_N3_PARALLEL_STEM`을 설정한다. 설정 파일에서 `${version}`은 태스크의 버전
+인자다. 각 stem 뒤에 `-1..3`이 붙는다.
+실패는 한 번 재시도하고, 종료 코드와 새 보고서를 모두 확인한다. 자식 하나라도
+실패하면 전체 태스크도 실패한다. 실제 병합·배포·평가 없이 검증하려면
+`mise exec -- uv run pytest -q packages/api/tests/test_release_scripts.py`를 실행한다.
+이 검사는 PATH의 가짜 명령만 실행하며 합성 프로젝트를 사용한다.
