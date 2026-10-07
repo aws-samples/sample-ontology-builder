@@ -1,10 +1,12 @@
-"""Where the local corpus of real questions is (docs/local/golden/live-r2.json, never
-committed: it names a customer's tables; r2 since its expects are the plan's, 2026-10-07,
-live.json phase 1's kept for the checkouts before): this checkout's, else the main checkout's,
-found through the git common dir as precommit finds its identifier list, so a test run
-in any worktree reads it. Missing, a local run fails with the path (a gate that passes
-because it did not run, 2026-10-05: flip-derived's hook skipped its live goldens in a
-worktree); CI, where the corpus never is, skips it by the reason CI_SKIPS names."""
+"""Where the local corpus of real questions is (docs/local/golden/live-r4.json, never
+committed: it names a customer's tables; r2 since its expects are the plan's, 2026-10-07;
+r4 since a bucket note names only the figures it buckets, one case: r3 was a draft never
+committed; live.json phase 1's kept for the checkouts before): this checkout's, else the
+main checkout's, found through the git common dir as precommit finds its identifier list,
+so a test run in any worktree reads it. Missing, a local run fails with the path (a gate
+that passes because it did not run, 2026-10-05: flip-derived's hook skipped its live
+goldens in a worktree); CI, where the corpus never is, skips it by the reason CI_SKIPS
+names."""
 
 import os
 import subprocess
@@ -13,7 +15,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[3]
-RELATIVE = Path("docs/local/golden/live-r2.json")
+RELATIVE = Path("docs/local/golden/live-r4.json")
 LOCAL_ONLY = "the live corpus is local only"
 
 
