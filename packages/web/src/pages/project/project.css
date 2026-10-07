@@ -1157,15 +1157,41 @@
   line-height: 1.6;
 }
 
+/* A reply in words alone is said in the conversation as prose; one on its way, or one that
+   carries data, is a card of glass (AnswerCard's inCard). The glass is drawn behind the
+   reply, so a card whose answer turns out to be words lets it go rather than vanishing. */
 .qa-answer {
+  position: relative;
+  isolation: isolate;
   display: grid;
   gap: 12px;
-  padding: 18px 20px;
+  padding: 2px 2px 0;
+}
+
+.qa-answer::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
   border: 1px solid rgb(var(--shine-rgb) / 12%);
   border-radius: 4px 20px 20px;
   background:
     linear-gradient(145deg, rgb(var(--shine-rgb) / 6%), transparent 60%),
     rgb(var(--surface-rgb) / 55%);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.qa-card {
+  padding: 18px 20px;
+}
+
+.qa-card::before {
+  opacity: 1;
   backdrop-filter: blur(18px);
 }
 

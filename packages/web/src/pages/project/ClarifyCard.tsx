@@ -2,6 +2,7 @@ import { Check, HelpCircle, PenLine } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
+import { RevealWords } from './RevealWords';
 
 /**
  * The system asks back instead of refusing: the options come from the knowledge. The
@@ -13,6 +14,7 @@ export function ClarifyCard({
   canReply,
   busy,
   failed = false,
+  arrived = false,
   onReply,
 }: {
   question: Question;
@@ -20,6 +22,8 @@ export function ClarifyCard({
   busy: boolean;
   /** The reply to this question failed: its choice is given back. */
   failed?: boolean;
+  /** Asked back just now: its words come in as they arrive. */
+  arrived?: boolean;
   onReply: (reply: ClarifyReply) => void;
 }) {
   const { t } = useTranslation('project');
@@ -102,7 +106,9 @@ export function ClarifyCard({
     >
       <p className="clarify-question">
         <HelpCircle size={16} aria-hidden="true" />
-        {clarification.question}
+        <span>
+          <RevealWords text={clarification.question} live={arrived} />
+        </span>
       </p>
       <p className="clarify-term">
         {keepable ? (

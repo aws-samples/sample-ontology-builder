@@ -4,7 +4,7 @@ import { answerTrend } from '../../lib/answer-trend';
 import { trendGeometry } from '../../lib/trend';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
-import { AnswerCard, OntopStep } from './AnswerCard';
+import { AnswerCard, inCard, OntopStep } from './AnswerCard';
 
 const answer: Answer = {
   question: '대상별 소요일 중앙값',
@@ -102,7 +102,7 @@ test('a question no path answered lists each path and why', () => {
   expect(screen.getByText('데이터 없음')).toBeInTheDocument();
 });
 
-test('a reply to a greeting is a plain bubble whose suggestions ask', async () => {
+test('a reply to a greeting is said as prose, not a card, and its suggestions ask', async () => {
   const { default: userEvent } = await import('@testing-library/user-event');
   const asked: string[] = [];
   render(
@@ -122,9 +122,50 @@ test('a reply to a greeting is a plain bubble whose suggestions ask', async () =
     />,
   );
   expect(screen.getByText('안녕하세요')).toBeInTheDocument();
+  expect(screen.getByText('안녕하세요').closest('.qa-answer')).not.toHaveClass('qa-card');
   expect(screen.queryByText(/답하지 못했습니다|답할 수 없/)).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '지난달 매출' }));
   expect(asked).toEqual(['지난달 매출']);
+});
+
+const chat = (message: string): Partial<Question> => ({
+  status: 'chat',
+  answer: { ...answer, status: 'chat', engine: 'queryspec', fallthrough: [], message },
+});
+
+test('only a reply on its way or one carrying data is a card', () => {
+  expect(inCard(question({}))).toBe(true);
+  expect(inCard(question({ status: 'running', answer: null }))).toBe(true);
+  for (const status of ['chat', 'needs_clarification', 'clarified', 'not_answerable', 'failed']) {
+    expect(inCard(question({ status: status as Question['status'] }))).toBe(false);
+  }
+  // Answered with nothing to show is words too.
+  expect(inCard(question({ answer: null }))).toBe(false);
+});
+
+test('a reply seen arriving comes in word by word; one already there does not', () => {
+  const words = '안녕하세요! 무엇을 도와드릴까요? 매출을 물어보세요.';
+  const { container, rerender } = render(
+    <AnswerCard question={question({ status: 'running', answer: null })} />,
+  );
+  expect(container.querySelector('.qa-answer')).toHaveClass('qa-card');
+  rerender(<AnswerCard question={question(chat(words))} />);
+  const reply = container.querySelector('.qa-answer')!;
+  expect(reply).not.toHaveClass('qa-card');
+  expect(reply).toHaveAttribute('data-arrived');
+  // All of it in the page at once, for a screen reader; only its drawing is staggered.
+  expect(reply.querySelector('.answer-chat p')).toHaveTextContent(words);
+  const groups = [...reply.querySelectorAll<HTMLElement>('.reveal-word')].map((w) =>
+    Number(w.style.getPropertyValue('--group')),
+  );
+  expect(groups).toEqual([0, 1, 1, 2, 2]);
+
+  // The same reply opened from the conversation's history is simply there.
+  const history = render(<AnswerCard question={question(chat(words))} />);
+  const opened = history.container.querySelector('.qa-answer')!;
+  expect(opened).not.toHaveAttribute('data-arrived');
+  expect(opened.querySelector('.reveal-word')).toBeNull();
+  expect(opened.querySelector('.answer-chat p')).toHaveTextContent(words);
 });
 
 test('what the documents say about an answer is quoted with the document it is from', () => {
