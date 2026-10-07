@@ -3,6 +3,7 @@ import { useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { WindowBoundary } from '../../components/WindowBoundary';
 import { runProgress } from '../../lib/analyses';
 import { connectionOf, sourceSummary, type Connection, type Source } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
@@ -159,93 +160,104 @@ export function SourcesModal({
       }`}
       style={origin}
     >
-      {sourceId ? (
-        <div className="sources-modal-view" key={`source-${sourceId}`}>
-          <button
-            type="button"
-            className="sources-modal-back"
-            onClick={() => onOpenSource(undefined)}
-          >
-            <ArrowLeft size={15} aria-hidden="true" />
-            {t('modal.backToDatabases')}
-          </button>
-          <SourceDetail projectId={projectId} sourceId={sourceId} canEdit={canEdit} onAsk={onAsk} />
-        </div>
-      ) : knowledge ? (
-        <div className="sources-modal-view" key="knowledge">
-          <p className="sources-modal-intro">{t('modal.knowledgeIntro')}</p>
-          <KnowledgeView
-            projectId={projectId}
-            mode="graph"
-            canEdit={canEdit}
-            initial={knowledgeAt}
-            initialVersion={knowledgeVersion}
-            trace={knowledgeTrace}
-            onOpenDocument={(id) => {
-              setDocument(id);
-              onSelect('documents');
-            }}
-          />
-        </div>
-      ) : chosen ? (
-        <div className="sources-modal-view" key={chosen.kind}>
-          <button type="button" className="sources-modal-back" onClick={() => onSelect(undefined)}>
-            <ArrowLeft size={15} aria-hidden="true" />
-            {t('modal.backToSources')}
-          </button>
-          <p className="sources-modal-intro">{chosen.caption}</p>
-          {chosen.kind === 'databases' ? (
-            <DatabaseView
+      <WindowBoundary key={sourceId ?? selected ?? 'directory'} onClose={onClose}>
+        {sourceId ? (
+          <div className="sources-modal-view" key={`source-${sourceId}`}>
+            <button
+              type="button"
+              className="sources-modal-back"
+              onClick={() => onOpenSource(undefined)}
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              {t('modal.backToDatabases')}
+            </button>
+            <SourceDetail
               projectId={projectId}
-              sources={sources}
+              sourceId={sourceId}
               canEdit={canEdit}
-              onConnect={onConnect}
-              onOpen={onOpenSource}
+              onAsk={onAsk}
             />
-          ) : chosen.kind === 'documents' ? (
-            <DocumentsView
-              projectId={projectId}
-              canEdit={canEdit}
-              initial={document}
-              onOpenedChange={setReading}
-            />
-          ) : (
-            <p className="sources-empty-copy">{COMING[chosen.kind] && t(COMING[chosen.kind]!)}</p>
-          )}
-        </div>
-      ) : (
-        <div className="sources-modal-view" key="directory">
-          <p className="sources-modal-intro">{t('modal.directoryIntro')}</p>
-          <div className="sources-directory">
-            {items.map((item) => (
-              <button
-                key={item.kind}
-                type="button"
-                className={`sources-category sources-category-${item.kind}`}
-                aria-label={t('modal.view', { title: item.title })}
-                onClick={() => onSelect(item.kind)}
-              >
-                <span className="sources-symbol" aria-hidden="true">
-                  <item.icon size={20} />
-                </span>
-                <span className="sources-category-text">
-                  <strong>{item.title}</strong>
-                  <span className="sources-category-caption">
-                    {item.caption} ·{' '}
-                    {item.value === null
-                      ? t('modal.comingSoon')
-                      : item.kind === 'databases' && item.value === 0
-                        ? t('modal.connectToStart')
-                        : t('modal.summary')}
-                  </span>
-                </span>
-                <span className="sources-category-value">{displayValue(item.value)}</span>
-                <ArrowRight size={17} aria-hidden="true" />
-              </button>
-            ))}
           </div>
-        </div>
-      )}
+        ) : knowledge ? (
+          <div className="sources-modal-view" key="knowledge">
+            <p className="sources-modal-intro">{t('modal.knowledgeIntro')}</p>
+            <KnowledgeView
+              projectId={projectId}
+              mode="graph"
+              canEdit={canEdit}
+              initial={knowledgeAt}
+              initialVersion={knowledgeVersion}
+              trace={knowledgeTrace}
+              onOpenDocument={(id) => {
+                setDocument(id);
+                onSelect('documents');
+              }}
+            />
+          </div>
+        ) : chosen ? (
+          <div className="sources-modal-view" key={chosen.kind}>
+            <button
+              type="button"
+              className="sources-modal-back"
+              onClick={() => onSelect(undefined)}
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              {t('modal.backToSources')}
+            </button>
+            <p className="sources-modal-intro">{chosen.caption}</p>
+            {chosen.kind === 'databases' ? (
+              <DatabaseView
+                projectId={projectId}
+                sources={sources}
+                canEdit={canEdit}
+                onConnect={onConnect}
+                onOpen={onOpenSource}
+              />
+            ) : chosen.kind === 'documents' ? (
+              <DocumentsView
+                projectId={projectId}
+                canEdit={canEdit}
+                initial={document}
+                onOpenedChange={setReading}
+              />
+            ) : (
+              <p className="sources-empty-copy">{COMING[chosen.kind] && t(COMING[chosen.kind]!)}</p>
+            )}
+          </div>
+        ) : (
+          <div className="sources-modal-view" key="directory">
+            <p className="sources-modal-intro">{t('modal.directoryIntro')}</p>
+            <div className="sources-directory">
+              {items.map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  className={`sources-category sources-category-${item.kind}`}
+                  aria-label={t('modal.view', { title: item.title })}
+                  onClick={() => onSelect(item.kind)}
+                >
+                  <span className="sources-symbol" aria-hidden="true">
+                    <item.icon size={20} />
+                  </span>
+                  <span className="sources-category-text">
+                    <strong>{item.title}</strong>
+                    <span className="sources-category-caption">
+                      {item.caption} ·{' '}
+                      {item.value === null
+                        ? t('modal.comingSoon')
+                        : item.kind === 'databases' && item.value === 0
+                          ? t('modal.connectToStart')
+                          : t('modal.summary')}
+                    </span>
+                  </span>
+                  <span className="sources-category-value">{displayValue(item.value)}</span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </WindowBoundary>
     </Dialog>
   );
 }

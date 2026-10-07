@@ -181,26 +181,27 @@ export function SourceDetail({
                 when: data.capture ? dateTime(new Date(data.capture.captured_at)) : '',
               })}
         </p>
-        {canEdit &&
-          (isCsv ? (
-            <Button
-              variant="secondary"
-              onClick={() => setAdding(true)}
-              disabled={data.status === 'importing'}
-            >
-              <Plus size={15} aria-hidden="true" />
-              {t('detail.addFile')}
-            </Button>
-          ) : (
-            <Button
-              variant="secondary"
-              onClick={() => recapture.mutate()}
-              disabled={recapture.isPending}
-            >
-              <RefreshCw size={15} aria-hidden="true" />
-              {recapture.isPending ? t('detail.importing') : t('detail.recapture')}
-            </Button>
-          ))}
+        {canEdit && isCsv && (
+          <Button
+            variant="secondary"
+            onClick={() => setAdding(true)}
+            disabled={data.status === 'importing'}
+          >
+            <Plus size={15} aria-hidden="true" />
+            {t('detail.addFile')}
+          </Button>
+        )}
+        {/* A copy is made once; only a connected warehouse is captured again (the API's recapture). */}
+        {canEdit && data.kind === 'athena_glue' && (
+          <Button
+            variant="secondary"
+            onClick={() => recapture.mutate()}
+            disabled={recapture.isPending}
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+            {recapture.isPending ? t('detail.importing') : t('detail.recapture')}
+          </Button>
+        )}
       </header>
 
       {(recapture.isError || data.last_error) && (
