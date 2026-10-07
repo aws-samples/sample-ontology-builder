@@ -31,15 +31,14 @@ const TOKENS = {
 /**
  * The primary button: the brand's light teal, lighter on hover, deeper pressed, the
  * accent while it waits (disabled), its words in the app's own background colour.
- * Managed Login's schema may give the disabled state no text colour (AWS's own example has
- * only its background and border, and Cognito drops what its schema lacks), so that state
- * too is measured on both text colours.
+ * Managed Login's schema has no text colour for the disabled state (Cognito refuses one as
+ * an unknown property), so that state is measured on Managed Login's own text colour.
  */
 export const PRIMARY_BUTTON = {
   defaults: { backgroundColor: TOKENS.brand, textColor: TOKENS.bg },
   hover: { backgroundColor: TOKENS.link, textColor: TOKENS.bg },
   active: { backgroundColor: '86b9c6ff', textColor: TOKENS.bg },
-  disabled: { backgroundColor: TOKENS.accent, borderColor: TOKENS.accent, textColor: TOKENS.bg },
+  disabled: { backgroundColor: TOKENS.accent, borderColor: TOKENS.accent },
 } as const;
 
 /** The words a primary button may be drawn in: ours, and Managed Login's dark-mode default. */
