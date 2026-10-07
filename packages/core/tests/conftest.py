@@ -31,3 +31,10 @@ def _checked(*args, **kwargs):
 
 
 compiler._compile = _checked
+
+
+def pytest_collection_modifyitems(items):
+    # A wrong code, value or explanation is refused by the approval cases without
+    # executing SQL. Mutations try those first; every other test remains selected.
+    if os.environ.get("MUTANT_UNDER_TEST"):
+        items.sort(key=lambda item: item.path.name != "test_plan_approval.py")
