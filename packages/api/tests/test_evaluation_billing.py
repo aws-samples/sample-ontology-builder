@@ -277,10 +277,12 @@ def test_the_pick_s_bill_is_in_the_case_total_and_a_lost_pick_makes_it_unknown(
 ):
     from knoria_api import evaluation
 
-    monkeypatch.setattr(evaluation, "_after_pick", lambda *a: ("answered", True, 17))
+    picked = evaluation.AfterPick(status="answered", match=True, billed_bytes=17)
+    monkeypatch.setattr(evaluation, "_after_pick", lambda *a: picked)
     report = evaluate(runner, project_id, cases(), workers=1)
     assert report.cases[0].billed_bytes == 1017
-    monkeypatch.setattr(evaluation, "_after_pick", lambda *a: ("failed", False, None))
+    lost = evaluation.AfterPick(status="failed", billed_bytes=None)
+    monkeypatch.setattr(evaluation, "_after_pick", lambda *a: lost)
     report = evaluate(runner, project_id, cases(), workers=1)
     assert report.cases[0].billed_bytes is None
 
