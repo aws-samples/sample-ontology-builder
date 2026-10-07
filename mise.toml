@@ -137,8 +137,8 @@ description = "Lint and format-check all packages"
 run = [
   "uv run ruff check .",
   "uv run ruff format --check .",
-  # The plan compiler, link.py and scripts/, strictly typed, and the plans its node types
-  # refuse (pyproject [tool.mypy]).
+  # The plan compiler, link.py and its link_*.py modules and scripts/, strictly typed, and
+  # the plans its node types refuse (pyproject [tool.mypy]).
   "uv run mypy",
   "uv run pytest -q packages/core/tests/test_plan_types.py",
   # The web app's API types are the API's (made from its schema).
