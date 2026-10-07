@@ -205,7 +205,6 @@ def create_app(
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
         split_questions=settings.split_questions,
-        plan=settings.plan,
     )
     if model_client:
         runner.model_client = model_client

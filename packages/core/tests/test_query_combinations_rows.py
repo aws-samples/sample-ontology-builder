@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.compiler import compile_spec
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -23,7 +23,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, join, run, snapshot, table
+from test_query_semantics import column, compiled, join, run, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
@@ -133,7 +133,7 @@ def test_players_back_a_month_later_leave_out_only_the_test_players(newest):
     )
     # u3 is a test player, out of both: u1 and u2 in July, u1 back in August.
     assert run(returns, spec, RETURNS_ROWS) == [(2, 1)]
-    partial = any("2026-08-15까지만" in n.text for n in compile_spec(returns, spec).notes)
+    partial = any("2026-08-15까지만" in n.text for n in compiled(returns, spec).notes)
     assert partial == (newest == "2026-08-15")
 
 
@@ -169,7 +169,7 @@ def test_a_row_without_a_subject_is_neither_with_nor_without_rows_elsewhere(pres
     )
     # u1's login with a purchase, u2's without; the two logins of no one are neither.
     assert run(KEYED, spec, KEYED_ROWS) == [(1,)]
-    said = any("player_id" in n.text and "뺐" in n.text for n in compile_spec(KEYED, spec).notes)
+    said = any("player_id" in n.text and "뺐" in n.text for n in compiled(KEYED, spec).notes)
     assert said == (not present)
 
 
@@ -188,7 +188,7 @@ def test_a_breakdown_by_rows_elsewhere_leaves_out_the_rows_of_no_subject_and_say
         period=JULY,
     )
     assert sorted(run(KEYED, spec, KEYED_ROWS)) == [("없음", 1), ("있음", 1)]
-    assert any("player_id" in n.text and "뺐" in n.text for n in compile_spec(KEYED, spec).notes)
+    assert any("player_id" in n.text and "뺐" in n.text for n in compiled(KEYED, spec).notes)
 
 
 # A daily list of VIPs: u3 was one in June, u1 on 07-10, u2 on the newest day.
@@ -244,7 +244,7 @@ def test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked(
         period=period,
     )
     assert run(LISTED, spec, LISTED_ROWS) == [(players,)]
-    notes = [n.text for n in compile_spec(LISTED, spec).notes if n.text.startswith("vip의 행")]
+    notes = [n.text for n in compiled(LISTED, spec).notes if n.text.startswith("vip의 행")]
     assert [read in n for n in notes] == ([True] if read else [])
 
 
@@ -256,7 +256,7 @@ def test_rows_elsewhere_without_a_date_are_not_said_to_be_the_question_s_period(
         period=JULY,
     )
     assert run(LISTED, spec, LISTED_ROWS) == [(1,)]
-    notes = [n.text for n in compile_spec(LISTED, spec).notes]
+    notes = [n.text for n in compiled(LISTED, spec).notes]
     assert not any("질문 기간" in n for n in notes)
     assert any("blocked" in n and "날짜가 없어" in n for n in notes)
 
@@ -317,14 +317,14 @@ def test_a_condition_and_its_opposite_together_count_every_row(op, value, total)
     assert run(sold, spec, SOLD_ROWS) == [(total,)]
     assert run(sold, _sold(), SOLD_ROWS) == [(370.0,)]
     kept = any(
-        "country_cd" in n.text and "값이 없는 행" in n.text for n in compile_spec(sold, spec).notes
+        "country_cd" in n.text and "값이 없는 행" in n.text for n in compiled(sold, spec).notes
     )
     assert kept == op.startswith(("!", "not"))
 
 
 def test_rows_without_a_value_are_said_to_be_kept_or_left_out_only_if_there_are_any():
     # How many rows have no value is not measured yet: the notes say what happens to any.
-    kept = compile_spec(snapshot([SOLD]), _sold(_on("country_cd", "!=", "KR"))).notes
+    kept = compiled(snapshot([SOLD]), _sold(_on("country_cd", "!=", "KR"))).notes
     assert [n.text for n in kept if n.code == "filter.null_kept"] == [
         "sold.country_cd != KR: sold.country_cd 값이 없는 행이 있다면 그 값이 아니므로 "
         "남겼습니다. 빼려면 sold.country_cd 값이 있는 행만 보라고 해 주세요."
@@ -342,7 +342,7 @@ def test_rows_without_a_value_are_said_to_be_kept_or_left_out_only_if_there_are_
         ],
         period=JULY,
     )
-    left = [n.text for n in compile_spec(KEYED, spec).notes if n.code == "rows_in.no_subject"]
+    left = [n.text for n in compiled(KEYED, spec).notes if n.code == "rows_in.no_subject"]
     assert left and all("비어 있는 행이 있다면" in n for n in left)
 
 
@@ -353,12 +353,22 @@ def test_not_a_value_of_a_rule_column_keeps_the_rows_without_one_as_the_rule_doe
     assert run(sold, _sold(_on("status", "!=", "PAID")), SOLD_ROWS) == [(300.0,)]
 
 
-@pytest.mark.parametrize("op", ["=", "!=", "in", "not in", "like", "not like"])
-def test_a_condition_on_no_values_is_refused_not_run(op):
-    from knoria_core.query.compiler import CompileError
-
-    with pytest.raises(CompileError, match="값이 없습니다"):
-        compile_spec(snapshot([SOLD]), _sold(_on("country_cd", op, [])))
+@pytest.mark.parametrize(
+    "op, code",
+    [
+        ("=", "filter.empty_list"),
+        ("!=", "filter.empty_list"),
+        ("in", "filter.empty_list"),
+        ("not in", "filter.empty_list"),
+        # A pattern is one value: told so, which says how to ask it.
+        ("like", "filter.one_value"),
+        ("not like", "filter.one_value"),
+    ],
+)
+def test_a_condition_on_no_values_is_refused_not_run(op, code):
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(snapshot([SOLD]), _sold(_on("country_cd", op, [])))
+    assert refused.value.code == code
 
 
 # The time since a player's purchase before, counted over the rows the table's rule and
@@ -736,7 +746,7 @@ def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_sa
     }
     shop = snapshot([accounts, bought, visits])
     assert [row[2] for row in run(shop, spec, rows)] == [2, 2, 1]
-    assert any("구매" in n.text and "같은 날" in n.text for n in compile_spec(shop, spec).notes)
+    assert any("구매" in n.text and "같은 날" in n.text for n in compiled(shop, spec).notes)
 
 
 # A sign-up at a time, then purchases and logins of a day only.
@@ -794,7 +804,7 @@ def test_a_day_step_after_a_day_step_is_reached_on_the_day_of_the_one_before():
     }
     spec = _days(("f.paid_on", "paid_on"), ("f.logged_on", "login_on"))
     assert [row[2] for row in run(DAYS, spec, rows)] == [3, 2, 1]
-    said = [n.params["step"] for n in compile_spec(DAYS, spec).notes if n.code == "funnel.same_day"]
+    said = [n.params["step"] for n in compiled(DAYS, spec).notes if n.code == "funnel.same_day"]
     assert said == ["s0", "s1"]
 
 

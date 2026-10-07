@@ -365,6 +365,27 @@ def _picked(q: _Query, p: Pick) -> exp.Expr:
     return exp.Subquery(this=rows.where(kept))
 
 
+def point_check(p: Pick, *, drop_hidden: bool = False) -> exp.Select:
+    """Whether the date `p` picks can be picked for anyone: 1 when a row of the other rows
+    (their rules and conditions) holds it, else 0. A date of no row leaves every counted
+    row without one, so the answer says nothing; asked only then (answer._picked_none),
+    reading no more than the pick did."""
+    inner = _Query(Names(), drop_hidden=drop_hidden)
+    source = _rows(inner, p.other)
+    value = (
+        _moment(p.column, inner.ref(p.column))
+        if p.moment
+        else as_day(p.column, inner.ref(p.column))
+    )
+    one = exp.select(number(1)).from_(source)
+    for join in inner.joins:
+        one = one.join(join)
+    kept = all_of([*inner.where, exp.not_(exp.Is(this=value, expression=exp.Null()))])
+    assert kept is not None
+    one = one.where(kept).limit(1)
+    return exp.select(aliased(fragment("count(*)"), "n")).from_(subquery(one, inner.names("e")))
+
+
 def _point(q: _Query, p: PointAt) -> exp.Expr:
     """A date of each counted row, as a DATE (a TIMESTAMP when read as a time)."""
     if p.picked is not None:
@@ -1096,21 +1117,30 @@ def _calendar(ctx: _Lowering, spine: TimeSpine) -> exp.Query:
 
 
 def _rows_on_calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> _Rel:
-    """A calendar of one group: every bucket, its row of the figures LEFT JOINed."""
+    """A calendar of one group: every bucket, its row of the figures joined. A row outside
+    the calendar (a bucket past the cover the calendar is bounded by: a date other than
+    the one the cover is of, 2026-10-07, oracle 1359) or of no date keeps its own bucket:
+    the calendar adds buckets, it never takes a row away (D9)."""
     periods, r = ctx.names("c"), ctx.names("r")
     axis = spine.axis
-    on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))
+    own = cast(col(r, axis), "DATE")
+    on = exp.EQ(this=own.copy(), expression=col(periods, "d"))
     source = (
         exp.Select()
         .from_(subquery(_calendar(ctx, spine), periods))
-        .join(subquery(rows.query, r), on=on, join_type="LEFT")
+        .join(subquery(rows.query, r), on=on, join_type="FULL OUTER")
     )
-    had = exp.Case(
-        ifs=[exp.If(this=exp.Is(this=col(r, axis), expression=exp.Null()), true=number(0))],
-        default=number(1),
+    # No row: a bucket of the calendar the rows do not hold.
+    none = exp.and_(
+        exp.not_(exp.Is(this=col(periods, "d"), expression=exp.Null())),
+        exp.Is(this=col(r, axis), expression=exp.Null()),
     )
+    had = exp.Case(ifs=[exp.If(this=none, true=number(0))], default=number(1))
     items = [
-        aliased(col(periods, "d"), c) if c == axis else aliased(col(r, c), c) for c in rows.columns
+        aliased(exp.Coalesce(this=col(periods, "d"), expressions=[own.copy()]), c)
+        if c == axis
+        else aliased(col(r, c), c)
+        for c in rows.columns
     ]
     query = source.select(*items, aliased(had, HAD))
     return _Rel(query, (*rows.columns, HAD))

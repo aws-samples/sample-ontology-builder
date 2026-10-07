@@ -28,8 +28,8 @@
     uv run python scripts/knoria_ops.py cost [--days 7]   # read-only: questions' spend by day
     uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
-    uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
-        [--since <iso>] [--gate <shape> --at-least 100]   # exit 1 when the gate is not met
+    uv run python scripts/knoria_ops.py fallthroughs [<project_id>] [--since 7d|24h|<iso>]
+        [--code 'plan.*'] [--merge]   # read-only: why the QuerySpec passed questions on
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
 
@@ -68,8 +68,7 @@ import os
 import subprocess
 import sys
 import time
-from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -450,102 +449,68 @@ def version_line(v: KnowledgeVersion, status: str) -> str:
     )
 
 
-def shadow_entries(lines: list[str]) -> list[dict[str, Any]]:
-    """The plan shadow's log lines (query/plan/shadow.py) as their JSON, others dropped."""
-    found = []
-    for raw in lines:
-        try:
-            message = json.loads(raw).get("message", "")
-        except ValueError:
-            message = raw
-        if isinstance(message, str) and message.startswith("plan.shadow "):
-            found.append(json.loads(message.removeprefix("plan.shadow ")))
-    return found
+def since_ms(value: str, now: float) -> int:
+    """`--since` as epoch milliseconds: N days (7d), N hours (24h), or an ISO time."""
+    if value[:-1].isdigit() and value[-1] in "dh":
+        hours = int(value[:-1]) * (24 if value[-1] == "d" else 1)
+        return int((now - hours * 3600) * 1000)
+    return int(datetime.fromisoformat(value).timestamp() * 1000)
 
 
-def crash_records(entries: list[dict[str, Any]], questions: Iterable[Any]) -> list[str]:
-    """Each plan.crash line's spec_hash beside the stored question whose answer keeps its
-    record (Answer.plan_crash: the spec compiled, the exception, the plan's frames), to
-    reproduce it: ids and hashes only, the spec stays where it is stored."""
-    crashed = sorted({e["spec_hash"] for e in entries if e.get("plan_code") == "plan.crash"})
-    kept: dict[str, list[str]] = {}
-    for q in questions:
-        record = q.answer.plan_crash if q.answer is not None else None
-        if record is not None and record.spec_hash in crashed:
-            kept.setdefault(record.spec_hash, []).append(f"{q.project_id}/{q.id}")
-    return [
-        f"crash {h}: "
-        + (
-            ", ".join(kept[h])
-            if h in kept
-            else "no stored record (answered before records were kept)"
+def fallthroughs_report(args: argparse.Namespace) -> None:
+    """The questions the QuerySpec passed on, gathered by why (knoria_api.fallthroughs):
+    what it should learn next, the plan's refusals and crashes by code (--code plan.*)."""
+    from knoria_api.fallthroughs import report as fallthrough_report
+
+    asked = asked_questions(args.project_id, since_ms(args.since, time.time()))
+    merge = None
+    if args.merge:
+        from model_account import as_profile
+
+        from knoria_api.settings import get_settings as deployed_settings
+        from knoria_core.bedrock import model_client
+        from knoria_core.query.shapes import merge_shapes
+
+        as_profile()
+
+        def merge(shapes: list[str]) -> dict[str, str]:
+            return merge_shapes(shapes, model_client(), deployed_settings().llm_model_id)
+
+    gathered = fallthrough_report(
+        sorted(asked, key=lambda q: q.asked_at, reverse=True), merge=merge, code=args.code
+    )
+    print(f"{gathered.passed_on} of {gathered.asked} questions since {args.since} were passed on")
+    for group in gathered.groups:
+        answered = ", ".join(f"{k or 'none'} {v}" for k, v in group.answered_by.items())
+        print(
+            f"{group.count:>4}  {group.kind:<10} {group.code or '-':<20} {group.name or '-'}"
+            f"  ({answered})"
         )
-        for h in crashed
+        for example in group.examples[:3]:
+            print(f"        {example.question_id}  {example.question}")
+
+
+def asked_questions(project: str | None, since: int) -> list[Any]:
+    """The deployed store's questions asked since `since` (epoch ms): of one project, or
+    of every project (read only)."""
+    from boto3.dynamodb.conditions import Attr
+
+    from knoria_api.artifacts import S3ArtifactStore
+    from knoria_api.question_store import DynamoQuestionRepository
+    from knoria_api.settings import get_settings as deployed_settings
+
+    load_deployed_settings()
+    kept_in = deployed_settings()
+    stored = DynamoQuestionRepository(kept_in.table_name, S3ArtifactStore(kept_in.artifact_bucket))
+    if project:
+        projects = [project]
+    else:
+        table = boto3.resource("dynamodb").Table(kept_in.table_name)
+        metas = scan_all(table, FilterExpression=Attr("SK").eq("META"), ProjectionExpression="PK")
+        projects = [m["PK"].removeprefix("PROJECT#") for m in metas]
+    return [
+        q for p in projects for q in stored.list(p, 5000) if q.asked_at.timestamp() * 1000 >= since
     ]
-
-
-def shadow_summary(entries: list[dict[str, Any]]) -> list[str]:
-    """What the plan did beside phase 1, once per spec (its latest line): by shape, the
-    same SQL or another; and what it did not plan, refused or crashed on."""
-    latest = {e["spec_hash"]: e for e in entries}
-    lines = [f"specs {len(latest)} (lines {len(entries)})"]
-    planned: dict[str, dict[str, int]] = {}
-    missed: dict[str, int] = {}
-    for e in latest.values():
-        code = e.get("plan_code")
-        if code == "plan.unplanned":
-            key = f"unplanned {e.get('plan_field')}"
-        elif code == "plan.crash":
-            key = f"crash {e.get('plan_error')}"
-        elif code:
-            key = f"refused {code}"
-        else:
-            shape = "+".join(e.get("shapes") or ["?"])
-            kind = "same SQL" if e.get("sql_equal") else "other SQL"
-            planned.setdefault(shape, {}).setdefault(kind, 0)
-            planned[shape][kind] += 1
-            continue
-        missed[key] = missed.get(key, 0) + 1
-    for shape, kinds in sorted(planned.items()):
-        lines.append(f"  {shape}: " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())))
-    for key, n in sorted(missed.items(), key=lambda x: -x[1]):
-        lines.append(f"  {key}: {n}")
-    return lines
-
-
-def shadow_gate(entries: list[dict[str, Any]], shape: str, at_least: int) -> tuple[list[str], bool]:
-    """Whether the shadow says a shape may be switched (e5's precondition): at least
-    `at_least` specs the plan planned as the shape alone, and no spec of any shape the plan
-    crashed on (a PlanBug or another exception: its shape is not known, so none may stand).
-    Its refusal codes are listed, for the flip request to say.
-
-    The threshold (d5, 2026-10-03): 100 specs of the shape on the deployed build that
-    carries the plan code to be switched. A shape of fewer than 100 distinct stored specs
-    anywhere (live, pins, post-check reports) has every one of them replayed through the
-    deployed worker instead (knoria_ops replay), and that count is its n. With none
-    failing, the failure rate is below 3/n at 95% (the rule of three), said beside it."""
-    latest = {e["spec_hash"]: e for e in entries}
-    planned = sum(
-        1 for e in latest.values() if not e.get("plan_code") and e.get("shapes") == [shape]
-    )
-    crashed = Counter(
-        e.get("plan_error") or "?" for e in latest.values() if e.get("plan_code") == "plan.crash"
-    )
-    refused = Counter(
-        e["plan_code"]
-        for e in latest.values()
-        if e.get("plan_code") and e.get("plan_code") != "plan.crash"
-    )
-    ok = planned >= at_least and not crashed
-    bound = f"; failure rate below {3 / planned:.1%} at 95%" if planned and not crashed else ""
-    lines = [
-        f"{shape}: {planned} specs planned as it alone (at least {at_least}){bound}",
-        f"crashed (PlanBug or other, any shape): {sum(crashed.values())}"
-        + "".join(f"; {k} {n}" for k, n in sorted(crashed.items())),
-        "refused: " + (", ".join(f"{k} {n}" for k, n in sorted(refused.items())) or "-"),
-        f"gate {shape}: " + ("met" if ok else "not met"),
-    ]
-    return lines, ok
 
 
 def billing_lines(report: dict[str, Any]) -> str:
@@ -828,8 +793,10 @@ def main() -> None:
         "--log", default=time.strftime("docs/local/deletion-log-%Y%m%dT%H%M%S.jsonl")
     )
     passed = commands.add_parser("fallthroughs")
-    passed.add_argument("project_id")
+    passed.add_argument("project_id", nargs="?", help="none: every project")
     passed.add_argument("--merge", action="store_true", help="gather shape names with the model")
+    passed.add_argument("--since", default="7d", help="7d, 24h, or an ISO time")
+    passed.add_argument("--code", default="*", help="refusal codes, a glob: plan.* for the plan's")
     for name in ("promote", "discard"):
         decide = commands.add_parser(name)
         decide.add_argument("project_id")
@@ -921,16 +888,6 @@ def main() -> None:
     differ.add_argument("project_id")
     differ.add_argument("before", type=int)
     differ.add_argument("after", type=int)
-    shadow = commands.add_parser("shadow-report")
-    shadow.add_argument("--hours", type=float, default=24)
-    shadow.add_argument("--since", help="ISO time to read from (a release's deploy), not --hours")
-    shadow.add_argument("--gate", metavar="SHAPE", help="say whether SHAPE may be switched")
-    shadow.add_argument(
-        "--at-least",
-        type=int,
-        default=100,
-        help="specs the gate needs (fewer stored anywhere: every one, replayed)",
-    )
     cost = commands.add_parser("cost")
     cost.add_argument("--days", type=int, default=7)
     index = commands.add_parser("index-pending")
@@ -997,52 +954,9 @@ def main() -> None:
         print(json.dumps(decided, ensure_ascii=False, indent=1))
         return
 
-    if args.command == "shadow-report":
-        # The plan compiler beside phase 1 (KNORIA_PLAN_SHADOW): read only, digests and codes.
-        logs = boto3.client("logs")
-        group = deployed_log_group("AnalysisWorkerLogs")
-        if args.since:
-            since = int(datetime.fromisoformat(args.since).timestamp() * 1000)
-        else:
-            since = int((time.time() - args.hours * 3600) * 1000)
-        raw: list[str] = []
-        for page in logs.get_paginator("filter_log_events").paginate(
-            logGroupName=group, startTime=since, filterPattern='"plan.shadow"'
-        ):
-            raw += [e["message"] for e in page["events"]]
-        entries = shadow_entries(raw)
-        print("\n".join(shadow_summary(entries)))
-        if any(e.get("plan_code") == "plan.crash" for e in entries):
-            # Where each crash's spec is kept (its answer's plan_crash), for its repro.
-            from boto3.dynamodb.conditions import Attr as MetaAttr
-
-            from knoria_api.artifacts import S3ArtifactStore
-            from knoria_api.question_store import DynamoQuestionRepository
-            from knoria_api.settings import get_settings as deployed_settings
-
-            load_deployed_settings()
-            kept_in = deployed_settings()
-            stored = DynamoQuestionRepository(
-                kept_in.table_name, S3ArtifactStore(kept_in.artifact_bucket)
-            )
-            metas = (
-                boto3.resource("dynamodb")
-                .Table(kept_in.table_name)
-                .scan(FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK")[
-                    "Items"
-                ]
-            )
-            asked = [
-                q
-                for item in metas
-                for q in stored.list(item["PK"].removeprefix("PROJECT#"), 5000)
-                if q.asked_at.timestamp() * 1000 >= since
-            ]
-            print("\n".join(crash_records(entries, asked)))
-        if args.gate:
-            gate_lines, ok = shadow_gate(entries, args.gate, args.at_least)
-            print("\n".join(gate_lines))
-            sys.exit(0 if ok else 1)
+    if args.command == "fallthroughs":
+        # Read only: the stored questions the QuerySpec passed on, by why.
+        fallthroughs_report(args)
         return
 
     if args.command == "cost":
@@ -1598,35 +1512,6 @@ def main() -> None:
         )
         changes.put(applied)
         print(f"v{snapshot.version} -> v{applied.applied_version} ({applied.id})")
-        return
-
-    if args.command == "fallthroughs":
-        # The questions the QuerySpec passed on, gathered by why: what it should learn next.
-        from model_account import as_profile
-
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.fallthroughs import report as fallthrough_report
-        from knoria_api.question_store import DynamoQuestionRepository
-        from knoria_core.bedrock import model_client
-        from knoria_core.query.shapes import merge_shapes
-
-        as_profile()
-
-        def merge(shapes: list[str]) -> dict[str, str]:
-            return merge_shapes(shapes, model_client(), settings.llm_model_id)
-
-        fallthroughs = fallthrough_report(
-            DynamoQuestionRepository(
-                settings.table_name, S3ArtifactStore(settings.artifact_bucket)
-            ).list(args.project_id, 500),
-            merge=merge if args.merge else None,
-        )
-        print(f"{fallthroughs.passed_on} of the last {fallthroughs.asked} questions were passed on")
-        for gathered in fallthroughs.groups:
-            answered = ", ".join(f"{k or 'none'} {v}" for k, v in gathered.answered_by.items())
-            print(f"{gathered.count:>4}  {gathered.kind:<14} {gathered.name or '-'}  ({answered})")
-            for example in gathered.examples[:3]:
-                print(f"        {example.question}")
         return
 
     if args.command == "document":

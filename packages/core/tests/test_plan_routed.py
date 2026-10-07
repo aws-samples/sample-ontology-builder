@@ -1,10 +1,8 @@
 """A question over an inner query whose figure is bucketed in time is the plan's from the
-start (shadow.routed, over.inner_calendar; Q1, e5 2026-10-02): its empty buckets count,
-which phase 1 and a later path would leave out. Phase 1 never compiles it, the plan
-answers it whatever KNORIA_PLAN_SHAPES says, and a refusal of the plan is the answer: no
-later path reads it the way ruled wrong."""
+start (over.inner_calendar; Q1, e5 2026-10-02): its empty buckets count, which a later
+path would leave out. A refusal of the plan, or its own mistake, is the answer: no later
+path reads it the way ruled wrong."""
 
-import logging
 import sys
 from datetime import date
 from pathlib import Path
@@ -14,7 +12,6 @@ from knoria_core.query.answer import answer
 from knoria_core.query.engines import ReplayEngine
 from knoria_core.query.path import Path as LaterPath
 from knoria_core.query.plan import Unsupported, compile_plan
-from knoria_core.query.plan.shadow import OFF
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
 
@@ -22,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
 from oracle.generator import RandomChooser, _col, _table, world
 from oracle.interpreter import interpret
+from test_plan_crash import _asked
 from test_plan_resolve import SHOP, T
-from test_plan_shadow import _asked, _lines
 
 PER_DAY = QuerySpec(
     answerable=True,
@@ -43,13 +40,50 @@ def test_an_inner_query_bucketed_in_time_is_routed_to_the_plan():
     assert plan_only(PER_DAY.model_copy(update={"over": None})) is None
 
 
-def test_phase_1_refuses_it_and_the_plan_answers_it_unswitched(caplog):
-    caplog.set_level(logging.INFO, logger="knoria_core.query.plan.shadow")
-    found, ran = _asked(PER_DAY, OFF)
-    assert found.status == "answered"
-    assert ran == [compile_plan(SHOP, PER_DAY, today_is=T).sql]
-    [line] = _lines(caplog)
-    assert (line["ran"], line["phase1_code"]) == ("plan", "spec.plan_only")
+def test_the_plan_answers_it():
+    found, fell, ran = _asked(PER_DAY)
+    assert found.status == "answered" and fell is None
+    assert ran == [compile_plan(SHOP, PER_DAY, today_is=T, question="질문").sql]
+
+
+def test_a_plan_crash_on_it_is_the_answer_its_record_kept_and_no_later_path_reads_it(
+    monkeypatch,
+):
+    from knoria_core.query.plan import check
+
+    monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
+    asked: list[str] = []
+    found = answer(
+        "질문",
+        SHOP,
+        client=None,
+        model_id="m",
+        run_sql=lambda *_: (_ for _ in ()).throw(AssertionError("ran")),
+        today=T,
+        engine=ReplayEngine(PER_DAY),
+        later=_never_later(asked),
+    )
+    assert (found.status, asked) == ("not_answerable", [])
+    assert [f.kind for f in found.fallthrough] == ["plan_refused"]
+    assert found.refusal is not None and found.refusal.code == "plan.crash"
+    assert found.plan_crash is not None and found.message.startswith("이 계산은 지금 만들 수")
+
+
+def test_a_base_table_the_knowledge_does_not_hold_is_a_plan_bug():
+    """The table the answer path runs the SQL in is one of the knowledge, an inner
+    query's for a question over it; one it does not hold is the plan's bug, caught where
+    it compiles, never at the run."""
+    import pytest
+
+    from knoria_core.query.plan import PlanBug, _base_table
+    from knoria_core.query.plan.resolve import resolve
+
+    bound = resolve(SHOP, PER_DAY, today=T)
+    assert _base_table(SHOP, bound) == "dw.orders"
+    held = SHOP.model_copy(update={"tables": [t for t in SHOP.tables if t.id != "dw.orders"]})
+    with pytest.raises(PlanBug) as bug:
+        _base_table(held, bound)
+    assert bug.value.code == "bug.base_table"
 
 
 def test_a_refusal_of_the_plan_is_the_answer_and_no_later_path_reads_it(monkeypatch):
@@ -75,7 +109,7 @@ def test_a_refusal_of_the_plan_is_the_answer_and_no_later_path_reads_it(monkeypa
     )
     assert found.status == "not_answerable" and asked == []
     assert [f.kind for f in found.fallthrough] == ["plan_refused"]
-    assert found.message == str(Unsupported("plan.unplanned", field="over"))
+    assert found.message == Unsupported("plan.unplanned", field="over").text
 
 
 def test_the_inner_calendar_counts_its_empty_buckets_as_the_interpreter_does():

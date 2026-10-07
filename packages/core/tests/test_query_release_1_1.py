@@ -13,6 +13,7 @@ import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -263,7 +264,11 @@ def test_a_group_of_no_date_is_in_no_period_the_data_covers():
     ]
 
 
-def test_a_group_of_no_date_has_no_figure_read_along_time():
+def test_a_total_so_far_along_a_parent_s_date_is_not_computed():
+    """A running total reads along the counted table's own time (D9). A parent's date
+    bucketed (a signup month) is no axis of its rows: the definition leaves it uncovered
+    (the interpreter's running_total.no_time), and the plan does not compute it, for the
+    path to pass on. (Phase 1 answered it, a group of no month a row of no total.)"""
     spec = QuerySpec(
         answerable=True,
         measures=[PAID, Measure(label="누적", derive=Derived(op="running_total", of=0))],
@@ -272,12 +277,9 @@ def test_a_group_of_no_date_has_no_figure_read_along_time():
         ],
         period=JULY,
     )
-    # p3's month is no month: its purchases are a row, and no total so far is of it.
-    assert sorted(run(PAYING, spec, PAYING_ROWS), key=repr) == [
-        (None, 1, None),
-        (date(2026, 6, 1), 1, 1),
-        (date(2026, 7, 1), 2, 3),
-    ]
+    with pytest.raises(PlanRefusal) as refused:
+        run(PAYING, spec, PAYING_ROWS)
+    assert refused.value.code == "plan.unplanned"
 
 
 @pytest.mark.parametrize("fill", [False, True])

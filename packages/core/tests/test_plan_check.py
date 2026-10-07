@@ -1000,7 +1000,7 @@ def _bugs() -> set[str]:
     return {
         "bug.unconsumed",
         "bug.spine_own_time",  # test_plan_derived (a calendar crossed with its own column)
-        "bug.base_table",  # test_plan_shadow (the table a SQL runs in, none of the knowledge)
+        "bug.base_table",  # test_plan_routed (the table a SQL runs in, none of the knowledge)
         "bug.period_column",
         "bug.path",
         "bug.snapshot_days",

@@ -880,7 +880,18 @@ def _gap(c: Chooser, w: World, feats: set[str], *, any_time: bool = False) -> Qu
     period = _period(c, w, table, feats) if c.chance(0.7) else None
     if period:
         feats.add("period")
-    return QuerySpec(answerable=True, measures=[m], dimensions=dims, period=period, **spec)
+    measures = [m]
+    if c.chance(0.3):
+        # A figure beside the gaps (2026-10-07): the gaps' rows are its rows.
+        beside = Measure(table=table, aggregation="count", label="건수")
+        if table == PAY and c.chance(0.5):
+            beside = Measure(table=PAY, aggregation="sum", column="amt", label="매출")
+        if c.chance(0.4):
+            t, col, kind = c.pick(_conditions_for(w, table))
+            beside = beside.model_copy(update={"filters": [_cond(c, t, col, kind)]})
+        measures.insert(c.pick([0, 1]), beside)
+        feats.add("gap.beside")
+    return QuerySpec(answerable=True, measures=measures, dimensions=dims, period=period, **spec)
 
 
 def _funnel(c: Chooser, w: World, feats: set[str], table: str | None = None) -> QuerySpec:
