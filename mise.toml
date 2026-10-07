@@ -44,11 +44,32 @@ description = "Run the web app with a local API and steward over the deployed da
 depends = ["frontend", "backend-live", "steward-live"]
 
 [tasks.test]
-description = "Run all tests; the Python run's results are kept (docs/local/test-runs, gitignored), so a test that fails once is named"
+description = "Run all tests: the Python tests in their three parts, then the web and infra tests; each Python part's results are kept (docs/local/test-runs, gitignored), so a test that fails once is named"
+# The three Python parts together are exactly the root pytest run: core's oracle folder
+# and its top-level test_[a-k] modules, the rest of core, and every test outside core.
+# CI runs each part as its own job (.gitlab-ci.yml).
 run = [
-  "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ).xml",
-  "pnpm -r test",
+  "mise run test-core-a",
+  "mise run test-core-b",
+  "mise run test-others",
+  "mise run test-js",
 ]
+
+[tasks.test-core-a]
+description = "The core package's tests, first part: the oracle folder and the top-level test_[a-k] modules"
+run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-core-a.xml packages/core/tests/oracle packages/core/tests/test_[a-k]*.py"
+
+[tasks.test-core-b]
+description = "The core package's tests, second part: everything test-core-a leaves out"
+run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-core-b.xml packages/core/tests --ignore=packages/core/tests/oracle --ignore-glob='packages/core/tests/test_[a-k]*.py'"
+
+[tasks.test-others]
+description = "Every Python test outside the core package (api, answerer, steward, mcp, ontop, and any package added later)"
+run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-others.xml --ignore=packages/core/tests"
+
+[tasks.test-js]
+description = "The web app's and the infra package's tests (vitest)"
+run = "pnpm -r test"
 
 [tasks.model-smoke]
 description = "Send the configured model every request the code sends it, tool schemas included; a deploy needs it to pass"
@@ -167,22 +188,42 @@ run = "uv run python scripts/precommit.py"
 
 [tasks.ci-setup]
 description = "What CI installs before `mise run ci`: the locked dependencies and the browser the smoke tests drive"
+# CI's jobs each install the parts they need (.gitlab-ci.yml).
+run = ["mise run ci-setup-node", "mise run ci-setup-python", "mise run ci-setup-browser"]
+
+[tasks.ci-setup-node]
+description = "The web and infra packages' locked dependencies"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.ci-setup-python]
+description = "The Python packages' locked dependencies and the link benchmark's TPC-H extension"
 run = [
-  "pnpm install --frozen-lockfile",
   "uv sync --all-packages --locked",
-  "pnpm --filter @knoria/web exec playwright install --with-deps chromium",
   # The link benchmark's TPC-H schemas (skipped without it); DuckDB checks its signature.
   "uv run python -c \"import duckdb; duckdb.connect().execute('INSTALL tpch')\"",
 ]
 
+[tasks.ci-setup-browser]
+description = "The browser the smoke tests drive (after ci-setup-node)"
+run = "pnpm --filter @knoria/web exec playwright install --with-deps chromium"
+
+[tasks.tree-check]
+description = "The checks a commit makes of what it stages, over every tracked file (no binary file)"
+run = "uv run python scripts/precommit.py --tree"
+
+[tasks.rollback-ref-check]
+description = "The rollback read against KNORIA_ROLLBACK_REF when it is set (offline: moto, the ref's own read paths); skipped, and said so, when it is not"
+run = 'if [ -n "${KNORIA_ROLLBACK_REF:-}" ]; then uv run python scripts/rollback_check.py "$KNORIA_ROLLBACK_REF"; else echo "rollback-check skipped: KNORIA_ROLLBACK_REF is not set"; fi'
+
 [tasks.ci]
 description = "The merge gate as CI runs it, with no AWS (the tests' network guard keeps them off it): lint with mypy, the commit checks over every tracked file, every test (web and infra too), the browser smoke tests, and the rollback read against KNORIA_ROLLBACK_REF when it is set (offline: moto, the ref's own read paths)"
+# CI runs these same tasks as parallel jobs (.gitlab-ci.yml); here they run one after another.
 run = [
   "mise run lint",
-  "uv run python scripts/precommit.py --tree",
+  "mise run tree-check",
   "mise run test",
   "mise run e2e",
-  'if [ -n "${KNORIA_ROLLBACK_REF:-}" ]; then uv run python scripts/rollback_check.py "$KNORIA_ROLLBACK_REF"; else echo "rollback-check skipped: KNORIA_ROLLBACK_REF is not set"; fi',
+  "mise run rollback-ref-check",
 ]
 
 [tasks.hooks]
