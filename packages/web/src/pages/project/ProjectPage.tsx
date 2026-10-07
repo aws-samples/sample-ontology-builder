@@ -857,6 +857,7 @@ export function ProjectPage() {
           items={items}
           sources={sources.data?.sources}
           canEdit={role !== 'viewer'}
+          canManage={role === 'owner'}
           onSelect={(selected) => setModal((current) => current && { ...current, selected })}
           onOpenSource={(sourceId) => setModal((current) => current && { ...current, sourceId })}
           onClose={() => setModal(null)}

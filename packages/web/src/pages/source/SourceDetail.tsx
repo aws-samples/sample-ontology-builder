@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -9,6 +9,7 @@ import { CsvUploadDialog } from '../project/CsvUploadDialog';
 import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
+import { SourceSettingsDialog } from './SourceSettingsDialog';
 import './source.css';
 import { TableExplorer } from './TableExplorer';
 import { jobError } from '../../lib/jobs';
@@ -114,11 +115,14 @@ export function SourceDetail({
   projectId,
   sourceId,
   canEdit,
+  canManage = false,
   onAsk,
 }: {
   projectId: string;
   sourceId: string;
   canEdit: boolean;
+  /** The project's owners change the source's settings (what an analysis may scan). */
+  canManage?: boolean;
   /** Asks a question in the project's conversation (from the tables explored here). */
   onAsk?: (question: string) => void;
 }) {
@@ -130,6 +134,7 @@ export function SourceDetail({
   const running = latest?.status === 'running' ? latest : undefined;
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const source = useQuery({
     queryKey: keys.source(projectId, sourceId),
     queryFn: () => sourcesApi.get(projectId, sourceId),
@@ -202,6 +207,16 @@ export function SourceDetail({
             {recapture.isPending ? t('detail.importing') : t('detail.recapture')}
           </Button>
         )}
+        <button
+          type="button"
+          className="source-settings-button"
+          aria-label={t('settings.open')}
+          title={t('settings.open')}
+          aria-haspopup="dialog"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings size={17} aria-hidden="true" />
+        </button>
       </header>
 
       {(recapture.isError || data.last_error) && (
@@ -235,6 +250,7 @@ export function SourceDetail({
               sourceId={sourceId}
               canEdit={canEdit}
               source={data}
+              budget={data.analysis_budget}
             />
             {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}
           </>
@@ -248,6 +264,15 @@ export function SourceDetail({
           />
         )}
       </div>
+
+      <SourceSettingsDialog
+        projectId={projectId}
+        source={data}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        canEdit={canEdit}
+        canManage={canManage}
+      />
 
       {isCsv && (
         <CsvUploadDialog

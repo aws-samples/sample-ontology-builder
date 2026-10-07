@@ -466,7 +466,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Source"
+         "$ref": "#/components/schemas/SourceOut"
         }
        }
       }
@@ -557,7 +557,69 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Source"
+         "$ref": "#/components/schemas/SourceOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/sources/{source_id}/settings": {
+   "patch": {
+    "tags": [
+     "sources"
+    ],
+    "summary": "Change Settings",
+    "description": "The owners decide what an analysis of the source may scan (what it costs); a run\nalready going keeps the budget it started with.",
+    "operationId": "change_settings_projects__project_id__sources__source_id__settings_patch",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SourceSettingsInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SourceOut"
         }
        }
       }
@@ -660,7 +722,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Source"
+         "$ref": "#/components/schemas/SourceOut"
         }
        }
       }
@@ -3367,6 +3429,40 @@
      "snapshot"
     ],
     "title": "ActiveKnowledge"
+   },
+   "AnalysisBudget": {
+    "properties": {
+     "bytes": {
+      "type": "integer",
+      "title": "Bytes"
+     },
+     "is_default": {
+      "type": "boolean",
+      "title": "Is Default"
+     },
+     "default_bytes": {
+      "type": "integer",
+      "title": "Default Bytes"
+     },
+     "min_bytes": {
+      "type": "integer",
+      "title": "Min Bytes",
+      "default": 10737418240
+     },
+     "max_bytes": {
+      "type": "integer",
+      "title": "Max Bytes",
+      "default": 10995116277760
+     }
+    },
+    "type": "object",
+    "required": [
+     "bytes",
+     "is_default",
+     "default_bytes"
+    ],
+    "title": "AnalysisBudget",
+    "description": "What an analysis of a source started now may scan, and what it may be set to."
    },
    "AnalysisList": {
     "properties": {
@@ -12312,6 +12408,39 @@
       "type": "string",
       "title": "Last Error",
       "default": ""
+     },
+     "created_by": {
+      "type": "string",
+      "title": "Created By",
+      "default": ""
+     },
+     "analysis_budget_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Analysis Budget Bytes"
+     },
+     "settings_changed_by": {
+      "type": "string",
+      "title": "Settings Changed By",
+      "default": ""
+     },
+     "settings_changed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Settings Changed At"
      }
     },
     "type": "object",
@@ -12349,7 +12478,7 @@
     "properties": {
      "sources": {
       "items": {
-       "$ref": "#/components/schemas/Source"
+       "$ref": "#/components/schemas/SourceOut"
       },
       "type": "array",
       "title": "Sources"
@@ -12360,6 +12489,150 @@
      "sources"
     ],
     "title": "SourceList"
+   },
+   "SourceOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "athena_glue",
+       "csv_upload",
+       "warehouse_copy"
+      ],
+      "title": "Kind"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "config": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AthenaGlueConfig"
+       },
+       {
+        "$ref": "#/components/schemas/CsvConfig"
+       },
+       {
+        "$ref": "#/components/schemas/WarehouseCopyConfig"
+       }
+      ],
+      "title": "Config"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "importing",
+       "failed"
+      ],
+      "title": "Status",
+      "default": "ready"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "capture": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CaptureSummary"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "last_error": {
+      "type": "string",
+      "title": "Last Error",
+      "default": ""
+     },
+     "created_by": {
+      "type": "string",
+      "title": "Created By",
+      "default": ""
+     },
+     "analysis_budget_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Analysis Budget Bytes"
+     },
+     "settings_changed_by": {
+      "type": "string",
+      "title": "Settings Changed By",
+      "default": ""
+     },
+     "settings_changed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Settings Changed At"
+     },
+     "analysis_budget": {
+      "$ref": "#/components/schemas/AnalysisBudget"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "kind",
+     "name",
+     "config",
+     "created_at",
+     "updated_at",
+     "analysis_budget"
+    ],
+    "title": "SourceOut",
+    "description": "A source as it is read: with its analysis budget as it stands (set, or the default)."
+   },
+   "SourceSettingsInput": {
+    "properties": {
+     "analysis_budget_bytes": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 10995116277760.0,
+        "minimum": 10737418240.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Analysis Budget Bytes"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "SourceSettingsInput",
+    "description": "A source's settings to change; a field left out stays as it is."
    },
    "Step": {
     "properties": {

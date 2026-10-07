@@ -183,6 +183,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/sources/{source_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Settings
+         * @description The owners decide what an analysis of the source may scan (what it costs); a run
+         *     already going keeps the budget it started with.
+         */
+        patch: operations["change_settings_projects__project_id__sources__source_id__settings_patch"];
+        trace?: never;
+    };
     "/projects/{project_id}/sources/{source_id}/catalog": {
         parameters: {
             query?: never;
@@ -1086,6 +1107,28 @@ export interface components {
         ActiveKnowledge: {
             version: components["schemas"]["KnowledgeVersion"];
             snapshot: components["schemas"]["KnowledgeSnapshot"];
+        };
+        /**
+         * AnalysisBudget
+         * @description What an analysis of a source started now may scan, and what it may be set to.
+         */
+        AnalysisBudget: {
+            /** Bytes */
+            bytes: number;
+            /** Is Default */
+            is_default: boolean;
+            /** Default Bytes */
+            default_bytes: number;
+            /**
+             * Min Bytes
+             * @default 10737418240
+             */
+            min_bytes: number;
+            /**
+             * Max Bytes
+             * @default 10995116277760
+             */
+            max_bytes: number;
         };
         /** AnalysisList */
         AnalysisList: {
@@ -5025,6 +5068,20 @@ export interface components {
              * @default
              */
             last_error: string;
+            /**
+             * Created By
+             * @default
+             */
+            created_by: string;
+            /** Analysis Budget Bytes */
+            analysis_budget_bytes?: number | null;
+            /**
+             * Settings Changed By
+             * @default
+             */
+            settings_changed_by: string;
+            /** Settings Changed At */
+            settings_changed_at?: string | null;
         };
         /** SourceInput */
         SourceInput: {
@@ -5035,7 +5092,71 @@ export interface components {
         /** SourceList */
         SourceList: {
             /** Sources */
-            sources: components["schemas"]["Source"][];
+            sources: components["schemas"]["SourceOut"][];
+        };
+        /**
+         * SourceOut
+         * @description A source as it is read: with its analysis budget as it stands (set, or the default).
+         */
+        SourceOut: {
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "athena_glue" | "csv_upload" | "warehouse_copy";
+            /** Name */
+            name: string;
+            /** Config */
+            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["CsvConfig"] | components["schemas"]["WarehouseCopyConfig"];
+            /**
+             * Status
+             * @default ready
+             * @enum {string}
+             */
+            status: "ready" | "importing" | "failed";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            capture?: components["schemas"]["CaptureSummary"] | null;
+            /**
+             * Last Error
+             * @default
+             */
+            last_error: string;
+            /**
+             * Created By
+             * @default
+             */
+            created_by: string;
+            /** Analysis Budget Bytes */
+            analysis_budget_bytes?: number | null;
+            /**
+             * Settings Changed By
+             * @default
+             */
+            settings_changed_by: string;
+            /** Settings Changed At */
+            settings_changed_at?: string | null;
+            analysis_budget: components["schemas"]["AnalysisBudget"];
+        };
+        /**
+         * SourceSettingsInput
+         * @description A source's settings to change; a field left out stays as it is.
+         */
+        SourceSettingsInput: {
+            /** Analysis Budget Bytes */
+            analysis_budget_bytes?: number | null;
         };
         /** Step */
         Step: {
@@ -6208,7 +6329,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Source"];
+                    "application/json": components["schemas"]["SourceOut"];
                 };
             };
             /** @description Validation Error */
@@ -6240,7 +6361,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Source"];
+                    "application/json": components["schemas"]["SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_settings_projects__project_id__sources__source_id__settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceOut"];
                 };
             };
             /** @description Validation Error */
@@ -6304,7 +6461,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Source"];
+                    "application/json": components["schemas"]["SourceOut"];
                 };
             };
             /** @description Validation Error */

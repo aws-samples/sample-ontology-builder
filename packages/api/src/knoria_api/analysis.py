@@ -951,11 +951,13 @@ def start_run(
     runs: AnalysisRepository,
     starter: Starter,
     source: Source,
-    budget_bytes: int,
+    default_budget_bytes: int,
     *,
     candidate: bool = False,
 ) -> AnalysisRun:
-    """`candidate`: the run publishes its knowledge without making it active."""
+    """The run may scan what the source is set to (its analysis budget), or
+    `default_budget_bytes` when it is set to nothing.
+    `candidate`: the run publishes its knowledge without making it active."""
     if source.capture is None:
         raise ValueError(f"source {source.id} has no captured catalog yet")
     if any(r.status == "running" for r in runs.list(source.project_id, source.id)):
@@ -967,7 +969,7 @@ def start_run(
         catalog_key=source.capture.catalog_key,
         status="running",
         stage="queued",
-        budget_bytes=budget_bytes,
+        budget_bytes=source.analysis_budget_or(default_budget_bytes),
         table_count=source.capture.table_count,
         started_at=datetime.now(UTC),
         candidate=candidate,
