@@ -49,6 +49,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_ontop_periods.py",
     "tests/test_over_columns.py",
     "tests/test_plan_adapter.py",
+    "tests/test_plan_approval.py",
     "tests/test_plan_cardinality.py",
     "tests/test_plan_check.py",
     "tests/test_plan_code_set.py",
