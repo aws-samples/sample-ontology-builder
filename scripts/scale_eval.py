@@ -78,8 +78,8 @@ def main() -> None:
     runner.snapshot = lambda project_id, user=None: synthetic  # type: ignore[method-assign]
     made = runner.query_factory
 
-    def factory(source: Any, consume: Any, *asked: Any) -> Any:
-        query = made(source, consume, *asked)
+    def factory(source: Any, consume: Any, *asked: Any, **stop: Any) -> Any:
+        query = made(source, consume, *asked, **stop)
         return lambda sql: query(unclone(sql))
 
     runner.query_factory = factory

@@ -31,6 +31,18 @@ def test_a_deploy_that_would_turn_split_questions_off_is_refused(monkeypatch, ca
     assert deploy_env_check.main() == 0
 
 
+def test_a_deploy_that_would_turn_stopping_questions_off_is_refused(monkeypatch, capsys):
+    monkeypatch.setenv("AWS_PROFILE", "operator")
+    for name in ("KNORIA_STOP_QUESTIONS", "KNORIA_TRUSTED_ROLES", "KNORIA_ALLOW_ENV_CHANGE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(deploy_env_check, "_worker_env", lambda: {"KNORIA_STOP_QUESTIONS": "1"})
+
+    assert deploy_env_check.main() == 1
+    assert "stopping questions is on" in capsys.readouterr().out
+    monkeypatch.setenv("KNORIA_STOP_QUESTIONS", "1")
+    assert deploy_env_check.main() == 0
+
+
 def _plan_env(monkeypatch, deployed, **local):
     monkeypatch.setenv("AWS_PROFILE", "operator")
     for name in (

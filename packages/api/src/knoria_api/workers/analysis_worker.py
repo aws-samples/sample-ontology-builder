@@ -81,6 +81,7 @@ from knoria_core.query.notes import TRUNCATED
 from knoria_core.query.spec import ROWS_SHOWN
 from knoria_core.sources import athena_glue
 from knoria_core.sources.athena_glue import AthenaGlueConfig
+from knoria_core.stopping import Cancelled
 
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -182,7 +183,8 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     `version`: the knowledge to evaluate (default: the active one), a candidate before it
     is promoted. Ontop serves the mapping of the version asked for, a candidate's too.
     `split`: whether compound questions are split in parts for this run (default: the
-    deployed setting)."""
+    deployed setting). `model_id`: the model it is asked with, one of the choices
+    (default: the deployment's); the report says which."""
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
     settings = get_settings()
@@ -191,6 +193,11 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         # The operator's for this run alone (a flag change measured before it is made): a
         # copy, the runner the worker keeps for users' questions as it is.
         runner = replace(runner, split_questions=bool(event["split"]))
+    if event.get("model_id"):
+        if event["model_id"] not in runner.choices:
+            # An operator's typo is said, not measured as the default.
+            raise ValueError(f"model {event['model_id']!r} is not one of {runner.choices}")
+        runner = runner.with_model(event["model_id"])
     # One day for the run, every path's (the operator's `today`, else the run's first day
     # where the users are): two runs asked on different days are not compared as alike.
     day = date.fromisoformat(event["today"]) if event.get("today") else today_here()
@@ -780,19 +787,31 @@ def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
-    """A query the API asked for (an edit's effect measured before it is applied). The API
-    guarded it over its person's scope; here it must still read only that source's
-    tables and columns the active knowledge holds."""
+    """A query the API asked for (an edit's effect measured before it is applied), or
+    the answerer for a question (`question_id`: stopped here when its asker stops it).
+    The caller guarded it over its person's scope; here it must still read only that
+    source's tables and columns the active knowledge holds."""
     runner = _questions()
     project_id, source_id = event["project_id"], event["source_id"]
     source = runner.sources.get(project_id, source_id)
     if source is None:
         return {"failed": f"소스 {source_id}가 없습니다."}
+    asking = event.get("question_id")
     try:
         guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
         result = source_query(
-            source, lambda _: None, event.get("max_scanned_bytes"), policy=event.get("policy")
+            source,
+            lambda _: None,
+            event.get("max_scanned_bytes"),
+            policy=event.get("policy"),
+            stop=runner.stop_of(project_id, asking) if asking else None,
         )(event["sql"])
+    except Cancelled as stopped:
+        return {
+            "failed": "question.cancelled",
+            "cancelled": True,
+            "scanned_bytes": stopped.scanned_bytes,
+        }
     except ScanStopped as error:
         return {
             "failed": str(error)[:1000],

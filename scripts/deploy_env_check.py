@@ -112,6 +112,14 @@ def main() -> int:
         problems.append(
             "split questions are on in the deployed app but local.env does not turn them on"
         )
+    # Stopping questions: turned on in local.env (RUNBOOK), as split questions are.
+    stop_was = deployed.get("KNORIA_STOP_QUESTIONS", "0") == "1"
+    stop_now = os.environ.get("KNORIA_STOP_QUESTIONS", "0") == "1"
+    print(f"KNORIA_STOP_QUESTIONS: deployed {on[stop_was]}, local.env {on[stop_now]}")
+    if stop_was and not stop_now:
+        problems.append(
+            "stopping questions is on in the deployed app but local.env does not turn it on"
+        )
     # The API's origin check, said: enforce unless local.env (or the first deploy) says report.
     print(
         f"KNORIA_ORIGIN_CHECK: deployed {deployed.get('KNORIA_ORIGIN_CHECK', 'none')},"

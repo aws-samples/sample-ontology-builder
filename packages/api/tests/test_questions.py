@@ -453,7 +453,7 @@ def test_every_query_a_question_runs_is_billed_to_its_answer_answered_or_stopped
         "answered", 1_000, 1_000,
     )  # fmt: skip
 
-    def stopped(source, consume, max_scanned_bytes=None):
+    def stopped(source, consume, max_scanned_bytes=None, *, stop=None):
         def query(sql):
             raise ScanStopped("쿼리가 스캔 상한을 넘어 멈췄습니다.", 5_000)
 
@@ -474,7 +474,9 @@ def test_a_query_asked_to_stay_within_fewer_bytes_keeps_the_question_limit_too(m
 
     asked = []
     monkeypatch.setattr(
-        analysis, "source_query", lambda source, consume, limit=None: asked.append(limit)
+        analysis,
+        "source_query",
+        lambda source, consume, limit=None, stop=None: asked.append(limit),
     )
     capped = analysis.capped_query(20)
     capped("source", print)

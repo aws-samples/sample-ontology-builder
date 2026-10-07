@@ -180,7 +180,7 @@ class FakeSourceQueries:
         self.limits: list[int | None] = []
         self.result = QueryResult([], [], 0)
 
-    def __call__(self, source, consume, max_scanned_bytes=None):
+    def __call__(self, source, consume, max_scanned_bytes=None, *, stop=None):
         def query(sql):
             self.sql.append(sql)
             self.limits.append(max_scanned_bytes)

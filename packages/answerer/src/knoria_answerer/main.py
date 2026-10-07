@@ -69,6 +69,7 @@ def services() -> Services:
         questions=runner.questions,
         runner=runner,
         busy=_busy,
+        stop_questions=settings.stop_questions,
     )
 
 

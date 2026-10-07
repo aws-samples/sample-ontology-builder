@@ -4,8 +4,19 @@ from typing import Annotated, Literal
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from knoria_api.question_models import claude_only
 from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
 from knoria_core.query.plan.shadow import PlanUse, named_shapes
+
+# The models a person may pick for a question beside the default (llm_model_id): the
+# deployment lists them (KNORIA_QUESTION_MODELS, from packages/infra main.ts), each granted
+# to the answer path. Claude alone (question_models.py).
+QUESTION_MODELS = (
+    "global.anthropic.claude-sonnet-5",
+    "global.anthropic.claude-sonnet-5-5",
+    "global.anthropic.claude-opus-5-5",
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+)
 
 # The default share of a run's budget its time-semantics measurement may scan.
 SEMANTICS_BUDGET_SHARE = 0.5
@@ -52,6 +63,12 @@ class Settings(BaseSettings):
     # A document larger than this is refused when its upload completes.
     document_max_bytes: int = 200 * 1024**2
     llm_model_id: str = "global.anthropic.claude-sonnet-5"
+    # The models a question may be answered with, comma-separated (model_choices: the
+    # default first, then these).
+    question_models: Annotated[tuple[str, ...], NoDecode] = QUESTION_MODELS
+    # Whether a person may stop a question while it is answered (status cancelled). Off
+    # until the release before it reads a cancelled question, as split_questions.
+    stop_questions: bool = False
     # Who writes the QuerySpec from a question (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
     # Whether a question asking independent computations is answered as its parts
@@ -121,6 +138,23 @@ class Settings(BaseSettings):
                 raise ValueError(f"신뢰 역할은 역할=프로젝트로 적습니다: {pair}")
             roles[role.strip()] = project.strip()
         return roles
+
+    @field_validator("question_models", mode="before")
+    @classmethod
+    def _model_list(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(m.strip() for m in value.split(",") if m.strip())
+        return value
+
+    @model_validator(mode="after")
+    def _claude_models(self) -> Settings:
+        claude_only(self.model_choices)
+        return self
+
+    @property
+    def model_choices(self) -> tuple[str, ...]:
+        """The models a question may be answered with: the default first."""
+        return (self.llm_model_id, *(m for m in self.question_models if m != self.llm_model_id))
 
     @field_validator("plan_shapes", mode="before")
     @classmethod

@@ -46,6 +46,7 @@ def deployed_runner(
         artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
+        models=settings.model_choices,
         changes=DynamoChangeRepository(settings.table_name),
         scopes=DynamoProjectRepository(settings.table_name).scope_of,
         translate=(

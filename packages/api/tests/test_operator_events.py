@@ -53,6 +53,8 @@ def test_every_event_the_api_sends_the_worker_names_its_keys_and_none_is_an_oper
             if key is None:
                 keys += _literal_keys(value, f"{where}:{line}")
         assert "split" not in keys, f"{where}:{line} carries split"
+        # The model an evaluation asks with is an operator's; a question's is its record's.
+        assert "model_id" not in keys, f"{where}:{line} carries model_id"
         action = event.values[keys.index("action")]
         assert isinstance(action, ast.Constant), f"{where}:{line} names its action by a value"
         assert action.value in ACTIONS and action.value not in OPERATOR, f"{where}:{line}"
@@ -62,6 +64,7 @@ def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
     assert set(ACTIONS) >= OPERATOR
     ops = (Path(__file__).parents[3] / "scripts" / "knoria_ops.py").read_text(encoding="utf-8")
     assert '"action": "evaluate"' in ops and 'event["split"]' in ops
+    assert 'event["model_id"]' in ops
 
 
 # What pins a question's data clock (an evaluation's as_of, a replay's kept pins) is an
