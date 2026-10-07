@@ -25,24 +25,18 @@
   pointer-events: none;
 }
 
-/* The field fades toward the edges and quiets under the words in the middle. */
+/* The field darkens toward the edges so the words stay legible over it. */
 .entry::after {
   content: '';
   position: absolute;
   z-index: -1;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(
-      ellipse 34% 30% at 50% 48%,
-      color-mix(in srgb, var(--bg) 32%, transparent),
-      transparent 100%
-    ),
-    radial-gradient(
-      ellipse 62% 54% at 50% 46%,
-      transparent,
-      color-mix(in srgb, var(--bg) 70%, transparent)
-    );
+  background: radial-gradient(
+    ellipse 60% 50% at 50% 45%,
+    transparent,
+    color-mix(in srgb, var(--bg) 72%, transparent)
+  );
 }
 
 .entry-header {

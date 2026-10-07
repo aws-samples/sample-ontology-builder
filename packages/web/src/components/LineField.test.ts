@@ -1,35 +1,38 @@
 import { expect, test } from 'vitest';
-import { FIELD, linkReach, links, nodeAt, nodeCount } from './LineField';
+import { POINTER_REACH, linkReach, links, nodeCount, scatter, step } from './LineField';
 
-// The entry screens' field of joined points: the same on every mount at the same moment,
-// slow, as dense on any screen, and joined only where two points are near.
+// The entry screens' field of joined points: spread over the whole box, turning back at
+// its edges, making way for the pointer, and joined only where two points are near.
 
-test('drawn again at the same moment, the field is the same picture', () => {
-  const t = 1_791_400_000.25;
-  const once = FIELD.map((n) => nodeAt(n, t, 1440, 900));
-  const again = FIELD.map((n) => nodeAt(n, t, 1440, 900));
-  expect(again).toEqual(once);
-});
+const seeded = (seed: number) => () => {
+  seed = (seed * 16807) % 2147483647;
+  return seed / 2147483647;
+};
 
-test('every point drifts slowly around where it rests, never far from it', () => {
-  for (const node of FIELD) {
-    const rest = { x: node.x * 1440, y: node.y * 900 };
-    let fastest = 0;
-    for (let t = 0; t < node.period; t += 0.25) {
-      const a = nodeAt(node, t, 1440, 900);
-      const b = nodeAt(node, t + 0.25, 1440, 900);
-      expect(Math.abs(a.x - rest.x)).toBeLessThanOrEqual(node.ax + 1e-9);
-      expect(Math.abs(a.y - rest.y)).toBeLessThanOrEqual(node.ay + 1e-9);
-      fastest = Math.max(fastest, Math.hypot(b.x - a.x, b.y - a.y) / 0.25);
-    }
-    expect(fastest).toBeLessThan(12);
-  }
-});
-
-test('as dense on a small screen as a wide one, and never more than the field has', () => {
+test('the points cover the whole box, as dense on a small screen as a wide one', () => {
+  const nodes = scatter(1440, 900, seeded(7));
+  expect(nodes).toHaveLength(nodeCount(1440, 900));
+  expect(Math.max(...nodes.map((n) => n.x))).toBeGreaterThan(1440 * 0.8);
+  expect(Math.max(...nodes.map((n) => n.y))).toBeGreaterThan(900 * 0.8);
   expect(nodeCount(1440, 900)).toBe(99);
   expect(nodeCount(390, 844)).toBe(25);
-  expect(nodeCount(3840, 2160)).toBe(FIELD.length);
+  expect(nodeCount(3840, 2160)).toBe(140);
+});
+
+test('a point at the edge turns back into the box', () => {
+  const node = { x: 1441, y: 450, vx: 0.3, vy: 0, size: 1, pearl: false };
+  step([node], 1440, 900, { x: -9999, y: -9999 });
+  expect(node.vx).toBe(-0.3);
+});
+
+test('the pointer pushes near points away, the nearer the harder, and leaves far ones', () => {
+  const near = { x: 110, y: 100, vx: 0, vy: 0, size: 1, pearl: false };
+  const nearer = { x: 100, y: 130, vx: 0, vy: 0, size: 1, pearl: false };
+  const far = { x: 100 + POINTER_REACH + 10, y: 100, vx: 0, vy: 0, size: 1, pearl: false };
+  step([near, nearer, far], 1440, 900, { x: 100, y: 100 });
+  expect(near.x).toBeGreaterThan(110);
+  expect(nearer.y).toBeGreaterThan(130);
+  expect(far.x).toBe(100 + POINTER_REACH + 10);
 });
 
 test('two points are joined only within reach, the nearer the stronger', () => {
