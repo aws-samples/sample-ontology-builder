@@ -15,8 +15,15 @@ class Runner:
 
     def ask(self, project_id, question, snapshot, *, pins, chosen):
         self.asked.append(list(chosen))
-        return Answer(question=question, status="answered", knowledge_version=1,
-                      columns=["n"], rows=self.rows, column_types=["bigint"])  # fmt: skip
+        return Answer(
+            question=question,
+            status="answered",
+            knowledge_version=1,
+            columns=["n"],
+            rows=self.rows,
+            column_types=["bigint"],
+            billed_bytes=17,
+        )
 
 
 class Verdict:
@@ -37,12 +44,14 @@ def test_the_gold_s_table_picked_is_asked_again_and_its_answer_scored():
     assert _after_pick(right, "p", None, case(), ["dw.a", "dw.b"], None, GOLD, judge) == (
         "answered",
         True,
+        17,
     )
     assert right.asked == [["dw.a"]]
     wrong = Runner([["8"]])
     assert _after_pick(wrong, "p", None, case(), ["dw.a", "dw.b"], None, GOLD, judge) == (
         "answered",
         False,
+        17,
     )
 
 
@@ -51,9 +60,10 @@ def test_no_pick_where_it_was_not_offered_or_the_case_names_none():
     assert _after_pick(runner, "p", None, case(), ["dw.b", "dw.c"], None, GOLD, judge) == (
         "",
         False,
+        0,
     )
-    assert _after_pick(runner, "p", None, case(""), ["dw.a"], None, GOLD, judge) == ("", False)
-    assert _after_pick(runner, "p", None, case(), None, None, GOLD, judge) == ("", False)
+    assert _after_pick(runner, "p", None, case(""), ["dw.a"], None, GOLD, judge) == ("", False, 0)
+    assert _after_pick(runner, "p", None, case(), None, None, GOLD, judge) == ("", False, 0)
     assert runner.asked == []
 
 

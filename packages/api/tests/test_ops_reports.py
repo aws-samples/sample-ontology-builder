@@ -72,3 +72,57 @@ def test_an_evaluation_with_no_case_scored_says_so_instead_of_dividing_by_nothin
     knoria_ops.main()
     printed = capsys.readouterr().out
     assert "EX 0/0 = no case scored" in printed and out.exists()
+
+
+def test_an_evaluation_prints_all_billed_paths_and_its_three_costliest_ids(
+    monkeypatch, tmp_path, capsys
+):
+    report = {
+        "cases": [
+            {
+                "id": "large",
+                "billed_bytes": 3_000_000_000,
+                "answer_scanned_bytes": 100_000_000,
+                "direct": {
+                    "billed_bytes": 2_000_000_000,
+                    "scanned_bytes": 200_000_000,
+                    "match": False,
+                },
+            },
+            {"id": "small", "billed_bytes": 1_000_000_000},
+            {"id": "medium", "billed_bytes": 2_000_000_000},
+            {"id": "tiny", "billed_bytes": 0},
+        ],
+        "matched": 0,
+        "scored": 4,
+        "knowledge_version": 1,
+        "key": "synthetic",
+        "scanned_bytes": {"answer": 100_000_000, "gold": 400_000_000},
+    }
+    for case in report["cases"]:
+        case.update(status="failed", match=False)
+    out = evaluate(monkeypatch, tmp_path, FakeLambda(report))
+    knoria_ops.main()
+    printed = capsys.readouterr().out
+    assert "Scanned: answers 0.100 GB, gold 0.400 GB" in printed
+    assert "Billed: total 8.000 GB" in printed
+    assert "queryspec: billed 6.000 GB, scanned 0.100 GB" in printed
+    assert "direct: billed 2.000 GB, scanned 0.200 GB" in printed
+    assert "  large: 5.000 GB\n  medium: 2.000 GB\n  small: 1.000 GB" in printed
+    assert "  tiny:" not in printed
+    assert json.loads(out.read_text())["cases"][0]["billed_bytes"] == 3_000_000_000
+
+
+def test_an_old_report_s_unmetered_runs_are_printed_unknown_and_not_ranked():
+    printed = knoria_ops.billing_lines(
+        {
+            "cases": [
+                {"id": "old", "answer_scanned_bytes": 900_000_000, "direct": {"scanned_bytes": 2}},
+                {"id": "new", "billed_bytes": 1_000_000_000},
+            ]
+        }
+    )
+    assert "Billed: total unknown (known 1.000 GB, 2 unmetered runs)" in printed
+    assert "queryspec: billed unknown (known 1.000 GB, 1 unmetered runs)" in printed
+    assert "  new: 1.000 GB" in printed and "  old:" not in printed
+    assert "1 case(s) with unknown cost left unranked" in printed
