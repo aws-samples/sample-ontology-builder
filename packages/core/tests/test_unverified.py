@@ -199,7 +199,7 @@ def joined():
 def test_a_relationship_turned_away_is_said_on_its_child_table_not_failed():
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.link import Pair, Relationship
+    from knoria_core.analysis.link_relationships import Pair, Relationship
     from knoria_core.knowledge.assemble import assemble
     from knoria_core.sources.catalog import Catalog, Column, Table
 
