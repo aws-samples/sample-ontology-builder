@@ -3,12 +3,20 @@ of every value: a count exactly, a decimal at its scale, a double within the tol
 a sum's order, a day as a day, NULL apart from 0; order only for a top N, and a top N's
 tied last places with any of the tied rows."""
 
+from decimal import Decimal
+
 import duckdb
 import pytest
 import sqlglot
 
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.evaluate import compare_results, fixed_days, same_result, tie_query
+from knoria_core.query.evaluate import (
+    compare_results,
+    fixed_days,
+    range_edges,
+    same_result,
+    tie_query,
+)
 
 
 def result(rows, types=(), columns=None):
@@ -308,3 +316,42 @@ def test_the_days_a_golds_conditions_fix_are_its_one_day_conditions():
     assert fixed_days(week) == set()
     assert fixed_days("SELECT 1 FROM t WHERE d >= '2026-07-28'") == set()
     assert fixed_days("not sql at all (") == set()
+
+
+# A gold bucketing a number by its start (FLOOR(level / 10) * 10) against the compiler's
+# labels of the same ranges (compiler/single.bins): '< 10', '10~20', '≥ 60'.
+BUCKETS = [["2026-06-10", "0", "34"], ["2026-06-10", "10", "529"], ["2026-06-10", "60", "6"]]
+LABELS = [["2026-06-10", "< 10", "34"], ["2026-06-10", "10~20", "529"], ["2026-06-10", "≥ 60", "6"]]
+
+
+def test_a_bucket_start_is_the_range_its_label_names_either_way_round():
+    gold = result(BUCKETS, ["varchar", "bigint", "bigint"])
+    verdict = compare_results(gold, result(LABELS, ["date", "varchar", "bigint"]))
+    assert verdict.match and "int~range" in verdict.mixed
+    assert compare_results(
+        result(LABELS, ["varchar", "varchar", "bigint"]),
+        result(BUCKETS, ["date", "bigint", "bigint"]),
+    ).match
+    other = [[*row[:2], str(int(row[2]) + 1)] if row[1] == "≥ 60" else row for row in LABELS]
+    assert not compare_results(gold, result(other, ["date", "varchar", "bigint"])).match
+
+
+def test_ranges_of_another_width_or_a_number_inside_a_range_are_not_its_range():
+    wide = [["< 20", "34"], ["20~40", "529"], ["≥ 40", "6"]]
+    starts = result([["0", "34"], ["20", "529"], ["40", "6"]], ["bigint"] * 2)
+    assert compare_results(starts, result(wide)).match
+    # Buckets of 10 against ranges of 20: 0 and 10 both below 20, one range for two rows.
+    assert not compare_results(
+        result([["0", "34"], ["10", "529"], ["40", "6"]], ["bigint"] * 2), result(wide)
+    ).match
+    inside = result([["15", "34"]], ["bigint"] * 2)
+    assert not compare_results(inside, result([["10~20", "34"]])).match
+
+
+def test_labels_that_are_no_one_set_of_ranges_are_text():
+    assert range_edges(["< 10", "10~20", "≥ 20", None]) == (Decimal(10), Decimal(20))
+    assert range_edges(["10~30", "20~30"]) is None  # a span over an edge
+    assert range_edges(["< 20", "10~20"]) is None  # '< a' above the lowest edge
+    assert range_edges(["10~20", "≥ 10"]) is None  # '≥ b' below the highest
+    assert range_edges(["10~20", "기타"]) is None
+    assert range_edges([None]) is None

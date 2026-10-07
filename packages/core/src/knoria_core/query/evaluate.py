@@ -24,6 +24,11 @@ from knoria_core.analysis.athena import QueryResult
 # Hyphenated only: an 8-digit number is more often an amount than a date.
 _DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00:00(?:\.0+)?)?")
 _MONTH = re.compile(r"(\d{4})-(\d{2})")
+# A number's range as the compiler labels it (compiler/single.bins, plan/single.bin_labels):
+# '< 10', '10~20', '≥ 100'.
+_BELOW = re.compile(r"<\s*(\S+)")
+_SPAN = re.compile(r"(\S+?)\s*~\s*(\S+)")
+_FROM = re.compile(r"(?:≥|>=)\s*(\S+)")
 
 
 def normalize(value: str | None) -> str | None:
@@ -109,12 +114,14 @@ class Kind:
     """How a column's values compare: int exactly, decimal at its scale, float within the
     tolerance, date as a day, timestamp as an instant, text exactly; day_or_month (a DATE
     against text) as the day, a month read as its first day; day_or_instant (a DATE against
-    a TIMESTAMP) as the day when the time is midnight, else as the instant. `inferred`: from
-    the values, the engine did not say."""
+    a TIMESTAMP) as the day when the time is midnight, else as the instant; range (a
+    number's bucket against the label of its range, cut at `edges`) as the range. `inferred`:
+    from the values, the engine did not say."""
 
     name: str
     scale: int | None = None
     inferred: bool = False
+    edges: tuple[Decimal, ...] = ()
 
 
 def kind_of(engine_type: str) -> Kind | None:
@@ -160,11 +167,62 @@ def _number(text: str) -> Decimal | None:
     return found if found.is_finite() else None
 
 
+def range_edges(values: list[str | None]) -> tuple[Decimal, ...] | None:
+    """The edges a column of range labels ('< 10', '10~20', '≥ 100') is cut at, in order;
+    None when a value is not such a label, or the labels are not the ranges of one set of
+    edges (a span over an edge, '< a' above the lowest, '≥ b' below the highest)."""
+    present = [v.strip() for v in values if v is not None]
+    if not present:
+        return None
+    below, above, spans = set(), set(), []
+    for text in present:
+        if match := _BELOW.fullmatch(text):
+            below.add(_number(match[1]))
+        elif match := _FROM.fullmatch(text):
+            above.add(_number(match[1]))
+        elif match := _SPAN.fullmatch(text):
+            spans.append((_number(match[1]), _number(match[2])))
+        else:
+            return None
+    found = {*below, *above, *(e for span in spans for e in span)}
+    if None in found:
+        return None
+    edges = tuple(sorted(e for e in found if e is not None))
+    at = {e: i for i, e in enumerate(edges)}
+    if any(at[b] != at[a] + 1 for a, b in spans if a is not None and b is not None):
+        return None
+    if below - {edges[0]} or above - {edges[-1]}:
+        return None
+    return edges
+
+
+def _range_key(edges: tuple[Decimal, ...], text: str) -> object:
+    """Which of the ranges cut at `edges` a value is: a label by its range, a number by the
+    range it starts (a bucket's start, as FLOOR(x / w) * w writes it), or below the lowest
+    edge. A number inside a range, not its start, is no range."""
+    at = {e: i for i, e in enumerate(edges)}
+    if match := _BELOW.fullmatch(text):
+        return ("range", 0) if _number(match[1]) == edges[0] else ("text", text)
+    if match := _FROM.fullmatch(text):
+        return ("range", len(edges)) if _number(match[1]) == edges[-1] else ("text", text)
+    if match := _SPAN.fullmatch(text):
+        start = _number(match[1])
+        return ("range", at[start] + 1) if start in at else ("text", text)
+    number = _number(text)
+    if number is None:
+        return ("text", text)
+    if number < edges[0]:
+        return ("range", 0)
+    return ("range", at[number] + 1) if number in at else ("text", text)
+
+
 def _key(kind: Kind, value: str | None) -> object:
     """A value as it compares exactly (floats compare by `_close`, not by key)."""
     if value is None:
         return None
     text = value.strip()
+    if kind.name == "range":
+        return _range_key(kind.edges, text)
     if kind.name in ("int", "decimal"):
         number = _number(text)
         if number is None:
@@ -208,6 +266,19 @@ def _same(kind: Kind, a: str | None, b: str | None) -> bool:
     if kind.name == "float":
         return _close(a, b)
     return _key(kind, a) == _key(kind, b)
+
+
+def _ranged(
+    gold: Kind, gold_values: list[str | None], answer: Kind, answer_values: list[str | None]
+) -> Kind | None:
+    """A column of numbers against one of range labels, either way round: a gold that
+    buckets a number by its start (FLOOR(level / 10) * 10) and an answer that labels the
+    same buckets ('10~20'), compared by range. None: not so."""
+    numbers = {"int", "decimal", "float"}
+    for number, label, labels in ((gold, answer, answer_values), (answer, gold, gold_values)):
+        if number.name in numbers and label.name == "text" and (edges := range_edges(labels)):
+            return Kind("range", inferred=gold.inferred or answer.inferred, edges=edges)
+    return None
 
 
 def _compatible(gold: Kind, answer: Kind) -> Kind | None:
@@ -466,10 +537,10 @@ def _compare(
         column = [row[g] for row in source]
         found = []
         for a, ak in enumerate(answer_kinds):
-            kind = _compatible(gk, ak)
+            other = [row[a] for row in answer.rows]
+            kind = _compatible(gk, ak) or _ranged(gk, column, ak, other)
             if kind is None:
                 continue
-            other = [row[a] for row in answer.rows]
             held = (
                 _contains([(v,) for v in column], [(v,) for v in other], [kind])
                 if within
@@ -492,7 +563,7 @@ def _compare(
         wanted = [tuple(row) for row in gold.rows]
         inferred = tuple(g for g, k in enumerate(kinds) if k.inferred)
         mixed = tuple(
-            f"{gold_kinds[g].name}~{answer_kinds[a].name}"
+            f"{gold_kinds[g].name}~{'range' if kinds[g].name == 'range' else answer_kinds[a].name}"
             for g, a in enumerate(mapping)
             if gold_kinds[g].name != answer_kinds[a].name
         )
