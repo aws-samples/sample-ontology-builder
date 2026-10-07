@@ -75,6 +75,18 @@ run = "uv run python scripts/rollback_check.py"
 description = "Roll the app back to REF (mise run rollback-to REF TREE): every waiting knowledge candidate discarded first, then REF's deploy-app run in TREE, a clean checkout of REF"
 run = "uv run python scripts/rollback_to.py"
 
+[tasks."release:merge"]
+description = "Merge a reviewed commit through the hooks and gates: <sha> <branch>"
+run = "bash scripts/release/merge-one.sh"
+
+[tasks."release:deploy"]
+description = "Deploy a commit with green CI from the clean deploy tree: <sha>"
+run = "bash scripts/release/deploy-release.sh"
+
+[tasks."release:postcheck"]
+description = "Run three evaluation suites three times with local configuration: <name> <version>"
+run = "bash scripts/release/n3-parallel.sh"
+
 [tasks.deploy-app]
 description = "Deploy the app stack alone, the commit the model smoke check passed on"
 depends = ["model-smoke"]
@@ -135,6 +147,7 @@ run = "uv run python scripts/mutation_gate.py"
 [tasks.lint]
 description = "Lint and format-check all packages"
 run = [
+  "if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/release/*.sh scripts/merge_queue.sh; fi",
   "uv run ruff check .",
   "uv run ruff format --check .",
   # The plan compiler, link.py and its link_*.py modules and scripts/, strictly typed, and
