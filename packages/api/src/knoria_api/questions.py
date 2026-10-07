@@ -26,9 +26,11 @@ from knoria_api.question_intake import (
     ClarificationReply,
     QuestionInput,
     asked,
+    cancel_question,
     conversation_or_404,
     replied,
 )
+from knoria_api.question_models import QuestionModel, described
 from knoria_api.question_runner import QuestionRunner
 from knoria_api.question_starters import QuestionStarter, comparing
 from knoria_api.question_store import (
@@ -73,6 +75,13 @@ Questions = Annotated[QuestionRepository, Depends(_questions)]
 Conversations = Annotated[ConversationRepository, Depends(_conversations)]
 
 Starter = Annotated[QuestionStarter, Depends(_starter)]
+
+
+def _runner(request: Request) -> QuestionRunner:
+    return request.app.state.question_runner
+
+
+Runner = Annotated[QuestionRunner, Depends(_runner)]
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 
@@ -128,8 +137,20 @@ def ask(
     questions: Questions,
     conversations: Conversations,
     starter: Starter,
+    runner: Runner,
 ) -> Question:
-    question = asked(projects, knowledge, conversations, questions, project_id, principal.sub, body)
+    """Ask a question, answered by the model its asker picked (`model_id`, one of the
+    choices; another or none: the default)."""
+    question = asked(
+        projects,
+        knowledge,
+        conversations,
+        questions,
+        project_id,
+        principal.sub,
+        body,
+        runner.pick(body.model_id).model_id,
+    )
     if question.status != "running":
         return question  # a greeting or a thanks, replied to
     return _start(questions, starter, question)
@@ -145,6 +166,7 @@ def reply(
     questions: Questions,
     conversations: Conversations,
     starter: Starter,
+    runner: Runner,
 ) -> Question:
     """Answer a clarification: the answer becomes a term, and the question is asked again.
 
@@ -152,17 +174,61 @@ def reply(
     viewer may teach one too.
     """
     again = replied(
-        projects, conversations, questions, project_id, question_id, principal.sub, body
+        projects,
+        conversations,
+        questions,
+        project_id,
+        question_id,
+        principal.sub,
+        body,
+        runner.pick(body.model_id).model_id if body.model_id else "",
     )
     return _start(questions, starter, again)
 
 
+class QuestionOptions(BaseModel):
+    """What the composer offers: the models a question may be answered with (the
+    default first), and whether a running question may be stopped."""
+
+    models: list[QuestionModel]
+    default_model: str
+    stop: bool
+
+
+@router.get("/question-options")
+def question_options(
+    project_id: str,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    runner: Runner,
+) -> QuestionOptions:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    return QuestionOptions(
+        models=described(runner.choices),
+        default_model=runner.model_id,
+        stop=request.app.state.stop_questions,
+    )
+
+
+@router.post("/questions/{question_id}/cancel")
+def cancel(
+    project_id: str,
+    question_id: str,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    questions: Questions,
+) -> Question:
+    """Stop a question while it is answered (cancel_question): its asker, or an owner.
+    Answered or ended already, it is returned as it is."""
+    if not request.app.state.stop_questions:
+        raise HTTPException(409, "질문 중지가 아직 켜지지 않았습니다.")
+    return cancel_question(projects, questions, project_id, question_id, principal.sub)
+
+
 class RememberInput(BaseModel):
     assumption: int
-
-
-def _runner(request: Request) -> QuestionRunner:
-    return request.app.state.question_runner
 
 
 @router.post("/questions/{question_id}/remember")
@@ -173,7 +239,7 @@ def remember(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
-    runner: Annotated[QuestionRunner, Depends(_runner)],
+    runner: Runner,
 ) -> Question:
     """Confirm how an answer read one of the question's words: it becomes a term, for review."""
     require(projects, project_id, principal.sub, Role.VIEWER)
@@ -256,7 +322,7 @@ def verify(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
-    runner: Annotated[QuestionRunner, Depends(_runner)],
+    runner: Runner,
 ) -> Question:
     """An editor confirms an answer is right: its question and SQL become an example that
     questions alike are answered with, when the model writes their SQL."""
@@ -304,7 +370,7 @@ def list_verified(
     project_id: str,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
-    runner: Annotated[QuestionRunner, Depends(_runner)],
+    runner: Runner,
 ) -> VerifiedList:
     require(projects, project_id, principal.sub, Role.EDITOR)
     return VerifiedList(verified=runner.verified.list(project_id))
@@ -316,7 +382,7 @@ def delete_verified(
     verified_id: str,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
-    runner: Annotated[QuestionRunner, Depends(_runner)],
+    runner: Runner,
 ) -> None:
     """An example that no longer holds (the knowledge changed under it) is taken away."""
     require(projects, project_id, principal.sub, Role.EDITOR)
@@ -335,7 +401,7 @@ def fallthroughs(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
-    runner: Annotated[QuestionRunner, Depends(_runner)],
+    runner: Runner,
     merge: bool = False,
 ) -> FallthroughReport:
     """The questions the QuerySpec passed on, gathered by why. Editors: it shows other

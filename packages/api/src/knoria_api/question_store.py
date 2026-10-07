@@ -39,6 +39,7 @@ INLINE_MOST = 350_000
 
 # chat: not a question about the data (a greeting), replied to in words. split: asking
 # independent computations, answered as its parts (Question.parts), each on its own.
+# cancelled: stopped by its asker while it was answered (Question.cancel_requested).
 QuestionStatus = Literal[
     "running",
     "answered",
@@ -48,6 +49,7 @@ QuestionStatus = Literal[
     "failed",
     "chat",
     "split",
+    "cancelled",
 ]
 
 
@@ -159,6 +161,12 @@ class Question(BaseModel):
     # conversation, by its person: it reads that day and that history, and its scope.
     parts: list[str] = []
     parent_id: str = ""
+    # The model it is answered with, picked by its asker among Settings.model_choices
+    # when it was taken in; "": asked before a model was picked, answered by the default.
+    model_id: str = ""
+    # Its asker stopped it while it ran (cancel_question): the answer loop stops at its
+    # next path or query, and the question ends cancelled.
+    cancel_requested: bool = False
     # How many times it was written, as the store holds it: the item's own attribute,
     # never in the stored body nor what makes two questions the same (one owner). A put
     # names the rev it read, and one read before the last write is refused
