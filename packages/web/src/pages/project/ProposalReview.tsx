@@ -11,7 +11,8 @@ import {
   type Proposal,
 } from '../../lib/knowledge';
 import type { View } from '../source/knowledge-focus';
-import { DraftBar, DraftProvider, useDraft } from '../source/KnowledgeEditor';
+import { DraftBar } from '../source/DraftBar';
+import { DraftProvider, useDraft } from '../source/DraftContext';
 import { proposalAnchor, Proposals } from '../source/ProposalList';
 import { GraphGlance } from './GraphGlance';
 import './review.css';

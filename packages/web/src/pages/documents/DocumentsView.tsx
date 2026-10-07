@@ -23,7 +23,7 @@ import {
   documentsApi,
   type DocumentRecord,
 } from '../../lib/documents';
-import { usePendingChanges } from '../source/KnowledgeEditor';
+import { usePendingChanges } from '../source/usePendingReview';
 import { DocumentDetail } from './DocumentDetail';
 import { DocumentUploadDialog } from './DocumentUploadDialog';
 import './documents.css';

@@ -1,0 +1,77 @@
+import { memo } from 'react';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import type { ClarifyReply, Question } from '../../lib/questions';
+import type { AnswerTrace } from '../source/knowledge-search';
+import { AnswerCard } from './AnswerCard';
+
+/** What a card does, through one stable object (Conversation keeps it stable). */
+export type SlotActions = {
+  trace: (question: Question) => void;
+  untrace: () => void;
+  openDesk: (id: string) => void;
+  reply: (id: string, answer: ClarifyReply) => void;
+  remember: (id: string, index: number) => void;
+  compare: (id: string) => void;
+  verify: (id: string) => void;
+  openKnowledge: (trace?: AnswerTrace) => void;
+  ask: (question: string) => void;
+  discuss: (question: Question, seed?: string) => void;
+};
+
+/** One answer in the thread, drawn again only when what it shows changes. */
+export const AnswerSlot = memo(function AnswerSlot({
+  question,
+  picked,
+  replying,
+  replyFailed,
+  canEdit,
+  suggestions,
+  snapshot,
+  act,
+}: {
+  question: Question;
+  picked: boolean;
+  replying: boolean;
+  replyFailed: boolean;
+  canEdit: boolean;
+  suggestions: string[];
+  snapshot: KnowledgeSnapshot | undefined;
+  act: SlotActions;
+}) {
+  const answered = question.status === 'answered' && Boolean(question.answer);
+  return (
+    <div
+      className="answer-slot"
+      data-picked={picked || undefined}
+      // Pointed at or focused, an answer lights what it was counted from in the
+      // knowledge beside it.
+      onPointerEnter={() => act.trace(question)}
+      onPointerLeave={act.untrace}
+      onFocus={() => act.trace(question)}
+      onBlur={act.untrace}
+      onClick={(event) => {
+        // A click on the card, not on what it holds, puts it on the desk.
+        const target = event.target as HTMLElement;
+        if (target.closest('button, a, input, textarea, select, summary, label')) return;
+        if (answered) act.openDesk(question.id);
+      }}
+    >
+      <AnswerCard
+        question={question}
+        canReply
+        replying={replying}
+        replyFailed={replyFailed}
+        onReply={(answer) => act.reply(question.id, answer)}
+        onRemember={(index) => act.remember(question.id, index)}
+        onCompare={() => act.compare(question.id)}
+        onVerify={canEdit ? () => act.verify(question.id) : undefined}
+        onOpenKnowledge={act.openKnowledge}
+        onOpenDesk={answered ? () => act.openDesk(question.id) : undefined}
+        suggestions={suggestions}
+        onAsk={act.ask}
+        snapshot={snapshot}
+        onDiscuss={(seed) => act.discuss(question, seed)}
+      />
+    </div>
+  );
+});
