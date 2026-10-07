@@ -16,9 +16,15 @@ if [ "$record" != "$sha" ]; then
   [ "${#parents[@]}" -ge 3 ] && printf '%s\n' "${parents[@]:1}" | grep -qx "$sha" || {
     echo "CI OF RECORD ${record:0:8} does not merge ${sha:0:8}"; exit 2; }
 fi
-mise exec -- uv run -q python scripts/ci_status.py green "$record" || {
-  echo "NO GREEN CI PIPELINE for ${record:0:8}: not deploying"; exit 2; }
-echo "CI green for ${record:0:8} (GitLab; deploying ${sha:0:8})"
+# KNORIA_CI_SKIP="<the user's words>": deployed before its CI ends, on the user's say
+# (2026-10-07); every other gate holds, and the CI result is read after.
+if [ -n "${KNORIA_CI_SKIP:-}" ]; then
+  echo "CI NOT AWAITED for ${record:0:8}: $KNORIA_CI_SKIP"
+else
+  mise exec -- uv run -q python scripts/ci_status.py green "$record" || {
+    echo "NO GREEN CI PIPELINE for ${record:0:8}: not deploying"; exit 2; }
+  echo "CI green for ${record:0:8} (GitLab; deploying ${sha:0:8})"
+fi
 # Defaults stay beside the calling checkout; paths can be set for another layout.
 deploy_tree=${KNORIA_DEPLOY_TREE:-$root/../knoria-deploy}
 logs=$(mktemp -d "${TMPDIR:-/tmp}/knoria-deploy.XXXXXX")
