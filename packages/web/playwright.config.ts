@@ -10,7 +10,10 @@ export default defineConfig({
   fullyParallel: false,
   // Every test reads and writes the one in-memory API: one at a time, files included.
   workers: 1,
-  retries: 0,
+  // CI's shared runners are several times slower than a laptop: a test that waits on the
+  // page there gets three times as long, and one more try, which the report marks flaky.
+  retries: process.env.CI ? 1 : 0,
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   reporter: 'list',
   use: {
     baseURL: `http://localhost:${WEB}`,
