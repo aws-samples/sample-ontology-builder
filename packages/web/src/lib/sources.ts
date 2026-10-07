@@ -50,12 +50,36 @@ type SourceBase = {
   updated_at: string;
   capture: { captured_at: string; table_count: number; catalog_key: string } | null;
   last_error: string;
+  /** Who connected it (their username); empty when an operator made it. */
+  created_by: string;
+  /** What one analysis of it may scan; null: the deployment's default. */
+  analysis_budget_bytes: number | null;
+  settings_changed_by: string;
+  settings_changed_at: string | null;
+};
+
+/** A source's analysis budget as it stands: set, or the default; and what it may be set to. */
+export type AnalysisBudget = {
+  bytes: number;
+  is_default: boolean;
+  default_bytes: number;
+  min_bytes: number;
+  max_bytes: number;
 };
 
 export type Source =
   | (SourceBase & { kind: 'athena_glue'; config: AthenaGlueConfig })
   | (SourceBase & { kind: 'csv_upload'; config: CsvConfig })
   | (SourceBase & { kind: 'warehouse_copy'; config: WarehouseCopyConfig });
+
+/** A source as the API reads it out (one, or the list): with its analysis budget. */
+export type SourceView = Source & { analysis_budget: AnalysisBudget };
+
+/** A source's settings to change; a field left out stays as it is. */
+export type SourceSettings = {
+  /** null: the deployment's default again. */
+  analysis_budget_bytes?: number | null;
+};
 
 /** How a source is connected: the way chosen in the connect dialog, or a copy made for it. */
 export type Connection = 'glue' | 's3tables' | 'jdbc' | 'connector' | 'csv' | 'copy';
@@ -107,9 +131,15 @@ export type Catalog = { captured_at: string; databases: string[]; tables: Table[
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/sources`;
 
 export const sourcesApi = {
-  list: (projectId: string) => request<{ sources: Source[] }>(base(projectId)),
+  list: (projectId: string) => request<{ sources: SourceView[] }>(base(projectId)),
   get: (projectId: string, sourceId: string) =>
-    request<Source>(`${base(projectId)}/${encodeURIComponent(sourceId)}`),
+    request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}`),
+  /** Owners only. */
+  changeSettings: (projectId: string, sourceId: string, settings: SourceSettings) =>
+    request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    }),
   catalog: (projectId: string, sourceId: string) =>
     request<Catalog>(`${base(projectId)}/${encodeURIComponent(sourceId)}/catalog`),
   trust: (projectId: string) =>
@@ -120,9 +150,12 @@ export const sourcesApi = {
       body: JSON.stringify(access),
     }),
   create: (projectId: string, name: string, config: AthenaGlueConfig) =>
-    request<Source>(base(projectId), { method: 'POST', body: JSON.stringify({ name, config }) }),
+    request<SourceView>(base(projectId), {
+      method: 'POST',
+      body: JSON.stringify({ name, config }),
+    }),
   recapture: (projectId: string, sourceId: string) =>
-    request<Source>(`${base(projectId)}/${encodeURIComponent(sourceId)}/capture`, {
+    request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}/capture`, {
       method: 'POST',
     }),
 };

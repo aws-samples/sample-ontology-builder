@@ -6,7 +6,8 @@ import { Button } from '../../components/Button';
 import i18n, { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
-import { sourcesApi, type Source } from '../../lib/sources';
+import { estimatedUsd, formatBudget, formatUsd } from '../../lib/budget';
+import { sourcesApi, type AnalysisBudget, type Source } from '../../lib/sources';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { AnalysisFlow } from './AnalysisFlow';
@@ -138,12 +139,15 @@ export function AnalysisProgress({
   sourceId,
   canEdit,
   source,
+  budget,
 }: {
   projectId: string;
   sourceId: string;
   canEdit: boolean;
   /** A CSV source's files are imported first: that is the pipeline's first stage. */
   source?: Source;
+  /** What the next run may scan: said beside the button that starts it. */
+  budget?: AnalysisBudget;
 }) {
   const { t } = useTranslation(['sources', 'common']);
   const queryClient = useQueryClient();
@@ -226,14 +230,24 @@ export function AnalysisProgress({
             )}
           </p>
           {canEdit && (
-            <Button
-              variant="secondary"
-              onClick={() => start.mutate()}
-              disabled={start.isPending || running}
-            >
-              <RefreshCw size={15} aria-hidden="true" />
-              {latest.data ? t('analysis.rerun') : t('analysis.start')}
-            </Button>
+            <span className="analysis-start">
+              {budget && (
+                <span className="analysis-budget">
+                  {t('analysis.budgetLine', {
+                    budget: formatBudget(budget.bytes),
+                    cost: formatUsd(estimatedUsd(budget.bytes)),
+                  })}
+                </span>
+              )}
+              <Button
+                variant="secondary"
+                onClick={() => start.mutate()}
+                disabled={start.isPending || running}
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+                {latest.data ? t('analysis.rerun') : t('analysis.start')}
+              </Button>
+            </span>
           )}
         </div>
         {status && (
