@@ -49,15 +49,32 @@ export async function signOutOf(
   go(logout);
 }
 
-/** Where the person was: kept across the hosted sign-in, so a link opens where it points. */
+/** Where the person is: kept across a sign-in a page asked for, so that page opens again. */
 const here = () => window.location.pathname + window.location.search + window.location.hash;
+
+/** Whether this page was opened at its address: a link followed, or an address pasted or typed. */
+function openedAtLink() {
+  const [entry] = performance.getEntriesByType?.('navigation') ?? [];
+  return (entry as PerformanceNavigationTiming | undefined)?.type === 'navigate';
+}
+
+/**
+ * Where a sign-in the person begins themselves (the landing's button, "sign in again")
+ * comes back to: the projects. Only a link into the app that this page was opened at is
+ * kept, as the page it points to asked for the sign-in: a link to a project opens that
+ * project. A page come back to (reloaded, or through the history: a tab restored, back
+ * from the hosted sign-in) is only where the person last was, and is not kept.
+ */
+export function signInDestination(): string {
+  return openedAtLink() ? here() : '/';
+}
 
 /**
  * What a sign-in is begun with: where to come back to, and the app's language for the
  * hosted sign-in (Managed Login reads `lang`), so it speaks as the app does.
  */
-const signinArgs = () => ({
-  state: { returnTo: here() },
+const signinArgs = (returnTo: string) => ({
+  state: { returnTo },
   extraQueryParams: { lang: i18n.resolvedLanguage ?? 'ko' },
 });
 
@@ -128,7 +145,7 @@ export async function signInAgain(auth: SigningIn) {
     if (key.startsWith('oidc.')) sessionStorage.removeItem(key);
   }
   leaveCallback();
-  await auth.signinRedirect(signinArgs());
+  await auth.signinRedirect(signinArgs(signInDestination()));
 }
 
 export const SessionContext = createContext<Session>({ name: '' });
@@ -147,19 +164,20 @@ function CognitoSession({
   setAccessTokenSource(() => auth.user?.access_token);
 
   // Signed out, the landing says what Knoria is; its button begins the hosted sign-in,
-  // back to the address that was opened (a link to a project opens that project).
+  // back to the projects, or to the link the page was opened at (signInDestination).
   const [starting, setStarting] = useState(false);
   const signIn = () => {
     setStarting(true);
-    auth.signinRedirect(signinArgs()).catch(() => setStarting(false));
+    auth.signinRedirect(signinArgs(signInDestination())).catch(() => setStarting(false));
   };
-  // A request refused for its sign-in (expired, revoked): sign in again, back to here.
+  // A request refused for its sign-in (expired, revoked): the page open asked for it, so
+  // the sign-in comes back to it.
   useEffect(() => {
     setUnauthorizedHandler(() => {
       const last = Number(sessionStorage.getItem(AGAIN_KEY) ?? 0);
       if (Date.now() - last < AGAIN_AFTER_MS) return;
       sessionStorage.setItem(AGAIN_KEY, String(Date.now()));
-      void auth.signinRedirect(signinArgs());
+      void auth.signinRedirect(signinArgs(here()));
     });
     return () => setUnauthorizedHandler(() => {});
   }, [auth]);
@@ -174,7 +192,7 @@ function CognitoSession({
     if (!stale) return;
     sessionStorage.setItem(RETRIED_KEY, String(Date.now()));
     leaveCallback();
-    void auth.signinRedirect(signinArgs());
+    void auth.signinRedirect(signinArgs(here()));
   }, [stale, auth]);
   useEffect(() => {
     if (auth.isAuthenticated) sessionStorage.removeItem(RETRIED_KEY);
