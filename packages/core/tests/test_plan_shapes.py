@@ -272,3 +272,37 @@ def test_a_figure_of_the_previous_period_meets_the_question_s_on_its_breakdown()
     assert got == [(None, 1, 0), ("u1", 1, 1)]
     said = {n.code: n.params for n in c.notes}
     assert said["shift.previous"] == {"start": "2026-06-01", "end": "2026-06-30"}
+
+
+def test_a_calendar_of_a_date_past_the_partitions_cover_loses_no_row():
+    """Unit (g), 2026-10-07 (oracle 1359; live too): a day breakdown on a date other than
+    the partition key, with no period. The calendar is bounded by the partitions' cover
+    (to the newest partition), and a row whose own date lies past it kept its bucket in no
+    answer: it was lost. The calendar adds buckets; it never takes a row away (D9)."""
+    from knoria_core.query.plan.nodes import TimeSpine
+
+    first = SHOP.table("dw.orders").model_copy(
+        update={"earliest_partition": {"base_dt": "20260720"}}
+    )
+    known = SHOP.model_copy(
+        update={"tables": [first if t.id == "dw.orders" else t for t in SHOP.tables]}
+    )
+    by_shipped = Dimension(table="dw.orders", column="shipped_on", label="일", time_grain="day")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        dimensions=[by_shipped],
+    )
+    rows = {
+        **ROWS,
+        "dw.orders": [
+            ("20260728", date(2026, 7, 28), date(2026, 7, 28), "u1", "OK", 1.0),
+            # Shipped two weeks after the newest partition (07-29): past the cover.
+            ("20260729", date(2026, 7, 29), date(2026, 8, 12), "u1", "OK", 1.0),
+        ],
+    }
+    c = compile_plan(known, spec, today_is=T)
+    assert [n for n in walk(c.plan) if isinstance(n, TimeSpine)]
+    got = {tuple(_plain(v) for v in r) for r in _ran(loaded(known, rows), c.sql)}
+    assert (date(2026, 8, 12), 1) in got and (date(2026, 7, 28), 1) in got
+    assert (date(2026, 7, 21), 0) in got  # the calendar's own buckets stay
