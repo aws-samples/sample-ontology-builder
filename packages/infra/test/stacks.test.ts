@@ -48,7 +48,7 @@ beforeAll(() => {
     dbAccessRoleName: 'text2sql-api-role',
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5',
-    questionModels: ['global.anthropic.claude-sonnet-5', 'global.anthropic.claude-opus-5-5'],
+    questionModels: ['global.anthropic.claude-sonnet-5', 'global.anthropic.claude-opus-5'],
     graph: {
       vpc: graphStack.vpc,
       clientSecurityGroup: graphStack.clientSecurityGroup,
@@ -277,8 +277,8 @@ describe('app', () => {
     expect(JSON.stringify(picked.Properties.Roles)).toContain('text2sql-api-role');
     expect(picked.Properties.Roles).toHaveLength(1);
     expect(resourcesOf('InvokeQuestionModels')).toEqual([
-      profile('global.anthropic.claude-opus-5-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5-5',
+      profile('global.anthropic.claude-opus-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
     ]);
     // Both, to the answerer, and nothing else of Bedrock's models.
     const answerer = statementsOf('AnswererExecutionRole')
@@ -287,15 +287,14 @@ describe('app', () => {
     expect(answerer).toEqual([
       profile('global.anthropic.claude-sonnet-5'),
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
-      profile('global.anthropic.claude-opus-5-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5-5',
+      profile('global.anthropic.claude-opus-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
     ]);
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.workers.analysis_worker.handler',
       Environment: {
         Variables: Match.objectLike({
-          KNORIA_QUESTION_MODELS:
-            'global.anthropic.claude-sonnet-5,global.anthropic.claude-opus-5-5',
+          KNORIA_QUESTION_MODELS: 'global.anthropic.claude-sonnet-5,global.anthropic.claude-opus-5',
           KNORIA_STOP_QUESTIONS: '0',
         }),
       },

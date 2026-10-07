@@ -59,8 +59,7 @@ new AppStack(app, 'Knoria-App', {
   // knoria_api.settings.QUESTION_MODELS (the local default; test_question_models holds them one).
   questionModels: [
     'global.anthropic.claude-sonnet-5',
-    'global.anthropic.claude-sonnet-5-5',
-    'global.anthropic.claude-opus-5-5',
+    'global.anthropic.claude-opus-5',
     'global.anthropic.claude-haiku-4-5-20251001-v1:0',
   ],
   specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,

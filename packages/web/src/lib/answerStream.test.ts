@@ -197,14 +197,14 @@ test('a question names the model its asker picked', async () => {
         type: 'accepted',
         question_id: 'q1',
         question: running,
-        model_id: 'global.anthropic.claude-opus-5-5',
+        model_id: 'global.anthropic.claude-opus-5',
         model_fell_back: false,
       },
     ]),
   );
   const { follow } = following();
   await askStreamed(
-    { projectId: 'p1', question: '7월 매출', modelId: 'global.anthropic.claude-opus-5-5' },
+    { projectId: 'p1', question: '7월 매출', modelId: 'global.anthropic.claude-opus-5' },
     follow,
   );
   const [, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
@@ -212,7 +212,7 @@ test('a question names the model its asker picked', async () => {
     project_id: 'p1',
     question: '7월 매출',
     conversation_id: null,
-    model_id: 'global.anthropic.claude-opus-5-5',
+    model_id: 'global.anthropic.claude-opus-5',
   });
 });
 

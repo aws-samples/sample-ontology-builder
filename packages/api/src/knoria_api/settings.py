@@ -13,8 +13,7 @@ from knoria_core.query.plan.shadow import PlanUse, named_shapes
 # to the answer path. Claude alone (question_models.py).
 QUESTION_MODELS = (
     "global.anthropic.claude-sonnet-5",
-    "global.anthropic.claude-sonnet-5-5",
-    "global.anthropic.claude-opus-5-5",
+    "global.anthropic.claude-opus-5",
     "global.anthropic.claude-haiku-4-5-20251001-v1:0",
 )
 

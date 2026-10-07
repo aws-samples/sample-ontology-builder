@@ -4260,7 +4260,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "balanced" | "newer" | "deep" | "fast" | "other";
+            kind: "balanced" | "deep" | "fast" | "other";
         };
         /**
          * QuestionOptions
