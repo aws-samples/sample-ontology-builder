@@ -162,8 +162,11 @@ async function greetedLive(page: Page) {
   await expect(box).toBeEnabled();
   await box.fill('안녕');
   await box.press('Enter');
-  // On its way, the reply is a card that says it is being read.
-  await expect(page.locator(".qa-answer.qa-card[data-status='running']")).toBeVisible();
+  // On its way, the reply says it is being read in the conversation, as prose: no card.
+  const onItsWay = page.locator(".qa-answer[data-status='running']");
+  await expect(onItsWay).toBeVisible();
+  await expect(onItsWay).not.toHaveClass(/\bqa-card\b/);
+  await expect(onItsWay.locator('svg.loader-mark')).toBeVisible();
   const reply = page.locator('.qa-answer[data-arrived]');
   await expect(reply).toHaveCount(1, { timeout: 10_000 });
   return reply;
