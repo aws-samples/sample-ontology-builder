@@ -56,8 +56,15 @@ export type ClarifyReply = { option?: number; text?: string; remember?: boolean 
 
 export type Answer = {
   question: string;
-  /** chat: not a question about the data (a greeting), replied to in words. */
-  status: 'answered' | 'needs_clarification' | 'not_answerable' | 'failed' | 'chat';
+  /**
+   * chat: not a question about the data (a greeting), replied to in words. cancelled:
+   * stopped by its asker; what its queries scanned so far is still billed (billed_bytes).
+   */
+  status: 'answered' | 'needs_clarification' | 'not_answerable' | 'failed' | 'chat' | 'cancelled';
+  /** The model its calls were made to; absent on an answer kept before it was said. */
+  model_id?: string;
+  /** What every query it ran was billed, answered or not (a stopped one's too). */
+  billed_bytes?: number;
   spec: {
     measures: Measure[];
     dimensions: Dimension[];
@@ -131,7 +138,12 @@ export type Question = {
     | 'clarified'
     | 'not_answerable'
     | 'failed'
-    | 'chat';
+    | 'chat'
+    | 'cancelled';
+  /** The model it is answered with, picked by its asker; '' or absent: the default. */
+  model_id?: string;
+  /** Its asker stopped it while it ran: the answer loop stops at its next path or query. */
+  cancel_requested?: boolean;
   /** While it runs: the path now trying, and its step (empty while a later path runs). */
   stage?: Engine | '';
   step?: Step | '';
@@ -224,22 +236,61 @@ export function pollEvery(askedAt: string, now: number = Date.now()): number {
 export const isRunning = (question: Question) =>
   question.status === 'running' || question.ontop?.status === 'running';
 
+/**
+ * A question as the screen holds it: one whose stop is recorded is stopped for the person
+ * at once, though its run ends at its next path or query (then kept cancelled). Read so
+ * wherever it is read: the stream, a poll, the conversation.
+ */
+export function asShown(question: Question): Question {
+  return question.status === 'running' && question.cancel_requested
+    ? { ...question, status: 'cancelled', stage: '', step: '', tried: [] }
+    : question;
+}
+
+/** A model a question may be answered with, as the composer offers it. */
+export type QuestionModel = {
+  id: string;
+  label: string;
+  /** What the composer says of it beside its name (project:composer.modelKind.*). */
+  kind: 'balanced' | 'deep' | 'fast' | 'other';
+};
+
+/** What the composer offers: the models (the default first), and whether to stop. */
+export type QuestionOptions = { models: QuestionModel[]; default_model: string; stop: boolean };
+
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
 export const questionsApi = {
   conversations: (projectId: string) =>
     request<{ conversations: Conversation[] }>(`${base(projectId)}/conversations`),
-  inConversation: (projectId: string, conversationId: string) =>
-    request<{ questions: Question[] }>(
+  inConversation: async (projectId: string, conversationId: string) => {
+    const read = await request<{ questions: Question[] }>(
       `${base(projectId)}/conversations/${encodeURIComponent(conversationId)}/questions`,
+    );
+    return { questions: read.questions.map(asShown) };
+  },
+  question: async (projectId: string, questionId: string) =>
+    asShown(
+      await request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}`),
     ),
-  question: (projectId: string, questionId: string) =>
-    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}`),
-  ask: (projectId: string, question: string, conversationId?: string) =>
+  ask: (projectId: string, question: string, conversationId?: string, modelId?: string) =>
     request<Question>(`${base(projectId)}/questions`, {
       method: 'POST',
-      body: JSON.stringify({ question, conversation_id: conversationId ?? null }),
+      body: JSON.stringify({
+        question,
+        conversation_id: conversationId ?? null,
+        model_id: modelId ?? null,
+      }),
     }),
+  /** Stop a question while it runs (its asker, or an owner); one ended is returned as it is. */
+  cancel: async (projectId: string, questionId: string) =>
+    asShown(
+      await request<Question>(
+        `${base(projectId)}/questions/${encodeURIComponent(questionId)}/cancel`,
+        { method: 'POST' },
+      ),
+    ),
+  options: (projectId: string) => request<QuestionOptions>(`${base(projectId)}/question-options`),
   compare: (projectId: string, questionId: string) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/compare`, {
       method: 'POST',
@@ -253,6 +304,7 @@ export const questionsApi = {
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/verify`, {
       method: 'POST',
     }),
+  /** A reply asks its question again, with the model it was asked with. */
   reply: (projectId: string, questionId: string, reply: ClarifyReply) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {
       method: 'POST',

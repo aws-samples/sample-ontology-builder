@@ -48,6 +48,7 @@ beforeAll(() => {
     dbAccessRoleName: 'text2sql-api-role',
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5',
+    questionModels: ['global.anthropic.claude-sonnet-5', 'global.anthropic.claude-opus-5'],
     graph: {
       vpc: graphStack.vpc,
       clientSecurityGroup: graphStack.clientSecurityGroup,
@@ -257,6 +258,49 @@ describe('app', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.workers.analysis_worker.handler',
       Environment: { Variables: Match.objectLike({ KNORIA_ERASE_REDRIVE: 'dry_run' }) },
+    });
+  });
+
+  test('the models a question may be picked to answer with are granted to the worker and the answerer alone', () => {
+    const profile = (model: string) =>
+      `arn:aws:bedrock:ap-northeast-2:123456789012:inference-profile/${model}`;
+    const policies = Object.entries(app.findResources('AWS::IAM::Policy'));
+    const resourcesOf = (id: string) =>
+      policies
+        .filter(([name]) => name.startsWith(id))
+        .flatMap(([, p]) => p.Properties.PolicyDocument.Statement)
+        .flatMap((s: { Resource: unknown }) => [s.Resource].flat());
+    // The default, to the API and the worker, as before.
+    expect(resourcesOf('InvokeModel')).toEqual([
+      profile('global.anthropic.claude-sonnet-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
+    ]);
+    // The other, to the worker alone: the API answers no question itself.
+    const [[, picked]] = policies.filter(([name]) => name.startsWith('InvokeQuestionModels'));
+    expect(JSON.stringify(picked.Properties.Roles)).toContain('text2sql-api-role');
+    expect(picked.Properties.Roles).toHaveLength(1);
+    expect(resourcesOf('InvokeQuestionModels')).toEqual([
+      profile('global.anthropic.claude-opus-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
+    ]);
+    // Both, to the answerer, and nothing else of Bedrock's models.
+    const answerer = statementsOf('AnswererExecutionRole')
+      .filter((s) => [s.Action].flat().includes('bedrock:InvokeModel'))
+      .flatMap((s) => [s.Resource].flat());
+    expect(answerer).toEqual([
+      profile('global.anthropic.claude-sonnet-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
+      profile('global.anthropic.claude-opus-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
+    ]);
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: {
+        Variables: Match.objectLike({
+          KNORIA_QUESTION_MODELS: 'global.anthropic.claude-sonnet-5,global.anthropic.claude-opus-5',
+          KNORIA_STOP_QUESTIONS: '0',
+        }),
+      },
     });
   });
 

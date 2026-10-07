@@ -30,9 +30,16 @@ from knoria_core.query.answer import Answer
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
+# A model's id as a question names it (question_models.py): any other is read as the default.
+ModelId = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
 class QuestionInput(BaseModel):
     question: Text
     conversation_id: str | None = None
+    # The model its asker picked (QuestionRunner.choices); none, or one not listed: the
+    # default.
+    model_id: ModelId | None = None
 
 
 class ClarificationReply(BaseModel):
@@ -42,6 +49,8 @@ class ClarificationReply(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
     # Keep the answer as a term of the knowledge (waiting for review), for everyone.
     remember: bool = False
+    # The model the question asked again is answered with; none: the one it was asked with.
+    model_id: ModelId | None = None
 
 
 def conversation_or_404(
@@ -61,9 +70,12 @@ def asked(
     project_id: str,
     user: str,
     body: QuestionInput,
+    model_id: str = "",
 ) -> Question:
     """The question recorded, running, in its conversation (a new one without it); a
-    greeting or a thanks alone recorded replied to, no worker, no model, no catalog."""
+    greeting or a thanks alone recorded replied to, no worker, no model, no catalog.
+    `model_id`: the model it is answered with, picked among the choices
+    (QuestionRunner.pick) by the caller."""
     require(projects, project_id, user, Role.VIEWER)
     if knowledge.active(project_id) is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
@@ -88,6 +100,7 @@ def asked(
         asked_by=user,
         asked_at=now,
         status="running",
+        model_id=model_id,
     )
     said = small_talk_reply(body.question)
     if said is not None:
@@ -113,9 +126,11 @@ def replied(
     question_id: str,
     user: str,
     body: ClarificationReply,
+    model_id: str = "",
 ) -> Question:
     """A clarification answered: the question asked back marked clarified, and the same
-    question recorded again, running, with the answer it is to be answered with.
+    question recorded again, running, with the answer it is to be answered with: by
+    `model_id` (picked by the caller), else by the model it was asked with.
 
     The term waits for an editor's review before anyone else's questions use it, so a
     viewer may teach one too.
@@ -158,6 +173,36 @@ def replied(
         term_answer=TermAnswer(
             question_id=asked_back.id, option=body.option, text=body.text, remember=body.remember
         ),
+        model_id=model_id or asked_back.model_id,
     )
     questions.put(again)
     return again
+
+
+def cancel_question(
+    projects: ProjectRepository,
+    questions: QuestionRepository,
+    project_id: str,
+    question_id: str,
+    user: str,
+) -> Question:
+    """Stop a question while it is answered: its stop recorded on it (cancel_requested,
+    written only while it runs), which its answer loop reads at its next path or query,
+    stopping a query running then; the question ends cancelled. Asked by its asker, or
+    by an owner of the project (who answers for what its questions scan); to anyone
+    else it is not there. A question no longer running is returned as it is."""
+    _, role = require(projects, project_id, user, Role.VIEWER)
+    found = questions.get(project_id, question_id)
+    if found is None or (found.asked_by != user and not role.allows(Role.OWNER)):
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    stopped = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: (
+            q.model_copy(update={"cancel_requested": True})
+            if q.status == "running" and not q.cancel_requested
+            else None
+        ),
+    )
+    return stopped or questions.get(project_id, question_id) or found

@@ -12,6 +12,8 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from knoria_core.stopping import Cancelled, Stopped
+
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
@@ -189,6 +191,11 @@ def _billed_once_stopped(athena: Any, execution_id: str, seen: int, poll_s: floa
         wait = min(wait * POLL_GROWTH, max(poll_s, POLL_FIRST_S))
 
 
+# How often a running query asks whether its question was stopped (`stopped`, a read of
+# the question's record): a stop waits this long at most before the query is stopped.
+STOP_LOOK_S = 2.0
+
+
 def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
@@ -214,12 +221,15 @@ def run_query(
     poll_s: float = 1.0,
     max_scanned_bytes: int | None = None,
     whole: bool = False,
+    stopped: Stopped | None = None,
 ) -> QueryResult:
     """Looked at while it runs as POLL_FIRST_S says, up to every `poll_s`.
     `max_scanned_bytes`: a query that scans more is stopped while it runs (the
     customer's workgroup may set no cutoff of its own). A result of more than `max_rows`
     rows keeps the first of them and says so (truncated); with `whole`, it raises
-    QueryTruncated instead."""
+    QueryTruncated instead. `stopped`: whether the question it runs for was stopped,
+    asked every STOP_LOOK_S while it runs; stopped, the query is stopped in Athena and
+    Cancelled raised with what it scanned once it ended (billed)."""
     athena = session.client("athena")
     try:
         execution_id = athena.start_query_execution(
@@ -235,7 +245,13 @@ def run_query(
 
     deadline = _now() + timeout_s
     wait = min(POLL_FIRST_S, poll_s)
+    looked = _now()
     while True:
+        if stopped is not None and _now() - looked >= STOP_LOOK_S:
+            looked = _now()
+            if stopped():
+                athena.stop_query_execution(QueryExecutionId=execution_id)
+                raise Cancelled(_billed_once_stopped(athena, execution_id, 0, poll_s))
         try:
             execution = athena.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
         except ClientError as error:

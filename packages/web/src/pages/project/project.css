@@ -529,6 +529,114 @@
   }
 }
 
+/* While a question runs, the send button stops it: the same place, a quieter face. */
+.send-button.stop-button {
+  border: 1px solid rgb(var(--shine-rgb) / 22%);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 4px rgb(var(--teal-rgb) / 10%),
+    inset 0 1px 0 rgb(var(--shine-rgb) / 14%);
+}
+
+.send-button.stop-button:hover:not(:disabled) {
+  border-color: rgb(var(--teal-rgb) / 55%);
+  box-shadow:
+    0 0 0 5px rgb(var(--teal-rgb) / 16%),
+    inset 0 1px 0 rgb(var(--shine-rgb) / 18%);
+}
+
+/* The model a question is answered with: a chip in the composer, a short list above it. */
+.model-picker {
+  position: relative;
+}
+
+.model-picker-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    border-color 160ms ease;
+}
+
+.model-picker-button:hover:not(:disabled),
+.model-picker-button[aria-expanded='true'] {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  color: var(--ink);
+}
+
+.model-picker-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.model-popover {
+  position: absolute;
+  z-index: 40;
+  right: 0;
+  bottom: calc(100% + 10px);
+  display: grid;
+  gap: 2px;
+  width: 248px;
+  padding: 6px;
+  border: 1px solid rgb(var(--shine-rgb) / 16%);
+  border-radius: 14px;
+  background: rgb(var(--surface-rgb) / 96%);
+  box-shadow: 0 24px 60px rgb(var(--shadow-rgb) / 45%);
+  backdrop-filter: blur(18px);
+  animation: model-popover-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.model-popover button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 1px 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  text-align: left;
+}
+
+.model-popover button:hover,
+.model-popover button:focus-visible {
+  background: rgb(var(--shine-rgb) / 7%);
+}
+
+.model-popover button span {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.model-popover button small {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.model-popover button svg {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  color: var(--brand);
+}
+
+@keyframes model-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-popover {
+    animation: none;
+  }
+}
+
 @media (max-width: 720px) {
   .composer-hint {
     display: none;
@@ -1467,6 +1575,27 @@
 
 .qa-answer[data-status='failed'] .answer-problem {
   color: var(--danger-ink);
+}
+
+/* A question its asker stopped: said quietly, not as a failure. */
+.answer-stopped {
+  display: grid;
+  justify-items: start;
+}
+
+.answer-stopped-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.answer-stopped-line strong {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* How an answer was read and counted, behind a button under it, in a window of its own

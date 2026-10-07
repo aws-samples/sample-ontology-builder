@@ -52,6 +52,8 @@ export const keys = {
   conversations: (projectId: string) => [...project(projectId), 'conversations'] as const,
   conversation: (projectId: string, conversationId: string | null) =>
     [...project(projectId), 'conversations', conversationId] as const,
+  /** What the composer offers: the models a question may be answered with, and stopping. */
+  questionOptions: (projectId: string) => [...project(projectId), 'question-options'] as const,
   /** One question of a conversation, read on its own while it runs. */
   question: (projectId: string, conversationId: string, questionId: string) =>
     [...project(projectId), 'conversations', conversationId, 'question', questionId] as const,

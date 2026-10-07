@@ -182,7 +182,13 @@ test('with answerStream on, a question is streamed from the answerer and never p
       url: expect.stringContaining(
         `/answerer/runtimes/${encodeURIComponent(ARN)}/invocations?qualifier=DEFAULT`,
       ),
-      body: { project_id: expect.any(String), question: 'item count', conversation_id: null },
+      body: {
+        project_id: expect.any(String),
+        question: 'item count',
+        conversation_id: null,
+        // The model picked in the composer: none picked, the API's default.
+        model_id: 'global.anthropic.claude-sonnet-5',
+      },
       session: expect.stringMatching(/^knoria-answerer-/),
     },
   ]);

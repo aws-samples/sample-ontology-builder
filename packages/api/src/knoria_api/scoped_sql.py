@@ -10,7 +10,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from knoria_api.analysis import QueryFactory, ScopedQuery
+from knoria_api.analysis import QueryFactory, ScopedQuery, Stop
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.csv_warehouse import project_output
 from knoria_api.settings import get_settings
@@ -30,6 +30,7 @@ from knoria_core.query.row_cap import at_most
 from knoria_core.query.spec import ROWS_SHOWN
 from knoria_core.sources import scope_policy
 from knoria_core.sources.athena_glue import AthenaGlueConfig
+from knoria_core.stopping import Cancelled
 
 log = logging.getLogger(__name__)
 
@@ -102,13 +103,17 @@ class ScopedSql:
     snapshot: Callable[..., KnowledgeSnapshot]
 
     def later_runner(
-        self, project_id: str, scope: DataScope, billed: Billed | None = None
+        self,
+        project_id: str,
+        scope: DataScope,
+        billed: Billed | None = None,
+        stop: Stop | None = None,
     ) -> Callable[[KnowledgeSnapshot], Callable[..., QueryResult]]:
         """The runner of SQL the paths after the QuerySpec write (Ontop, the model): over
         the knowledge given, capped to one row beyond those shown (later_sql)."""
 
         def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
-            run = self.sql_runner(project_id, snapshot, scope, billed)
+            run = self.sql_runner(project_id, snapshot, scope, billed, stop)
 
             def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
                 return run(table, later_sql(sql), *rest, **options)
@@ -123,18 +128,23 @@ class ScopedSql:
         snapshot: KnowledgeSnapshot,
         scope: DataScope = EVERYTHING,
         billed: Billed | None = None,
+        stop: Stop | None = None,
     ) -> Callable[..., QueryResult]:
         """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
         reads that source's tables and what `scope` lets the person see; stopped past
         `max_scanned_bytes` when given, within the question's own limit. A plan
         (`EXPLAIN <query>`) only with `plan`: a verification's, never SQL a model or a
         steward wrote. What each query was billed, answered or not, is added to
-        `billed`."""
+        `billed`. `stop`: the question they run for; stopped by its asker, a query is not
+        begun, and one running is stopped (Cancelled, its scan billed)."""
+        stopping = {"stop": stop} if stop is not None else {}
 
         def run(*asked: Any, **options: Any) -> QueryResult:
+            if stop is not None and stop.requested():
+                raise Cancelled()
             try:
                 result = read(*asked, **options)
-            except QueryFailed as error:
+            except (QueryFailed, Cancelled) as error:
                 if billed is not None:
                     billed.add(error.scanned_bytes)
                 raise
@@ -175,7 +185,7 @@ class ScopedSql:
                     raise Refused(str(error)) from error
                 if policy is not None:
                     try:
-                        return self.scoped_query(source, policy, max_scanned_bytes)(sql)
+                        return self.scoped_query(source, policy, max_scanned_bytes, **stopping)(sql)
                     except QueryFailed as error:
                         # Under the session's policy Athena says a table outside it does
                         # not exist (scope-probe): it is there, and not the person's. One
@@ -190,8 +200,10 @@ class ScopedSql:
                             ) from error
                         raise
             if max_scanned_bytes is not None:
-                return self.query_factory(source, lambda _: None, max_scanned_bytes)(sql)
-            return self.query_factory(source, lambda _: None)(sql)
+                return self.query_factory(source, lambda _: None, max_scanned_bytes, **stopping)(
+                    sql
+                )
+            return self.query_factory(source, lambda _: None, **stopping)(sql)
 
         return run
 

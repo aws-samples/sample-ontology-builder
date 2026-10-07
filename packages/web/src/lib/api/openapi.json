@@ -1635,6 +1635,7 @@
      "questions"
     ],
     "summary": "Ask",
+    "description": "Ask a question, answered by the model its asker picked (`model_id`, one of the\nchoices; another or none: the default).",
     "operationId": "ask_projects__project_id__questions_post",
     "parameters": [
      {
@@ -1721,6 +1722,100 @@
     },
     "responses": {
      "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/question-options": {
+   "get": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Question Options",
+    "operationId": "question_options_projects__project_id__question_options_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QuestionOptions"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/questions/{question_id}/cancel": {
+   "post": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Cancel",
+    "description": "Stop a question while it is answered (cancel_question): its asker, or an owner.\nAnswered or ended already, it is returned as it is.",
+    "operationId": "cancel_projects__project_id__questions__question_id__cancel_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
       "description": "Successful Response",
       "content": {
        "application/json": {
@@ -3559,6 +3654,11 @@
       "title": "Spec Engine",
       "default": ""
      },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id",
+      "default": ""
+     },
      "sql": {
       "type": "string",
       "title": "Sql",
@@ -4881,6 +4981,18 @@
       "type": "boolean",
       "title": "Remember",
       "default": false
+     },
+     "model_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Id"
      }
     },
     "type": "object",
@@ -10608,6 +10720,18 @@
        }
       ],
       "title": "Conversation Id"
+     },
+     "model_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Id"
      }
     },
     "type": "object",
@@ -10631,6 +10755,62 @@
      "questions"
     ],
     "title": "QuestionList"
+   },
+   "QuestionModel": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "balanced",
+       "deep",
+       "fast",
+       "other"
+      ],
+      "title": "Kind"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "label",
+     "kind"
+    ],
+    "title": "QuestionModel"
+   },
+   "QuestionOptions": {
+    "properties": {
+     "models": {
+      "items": {
+       "$ref": "#/components/schemas/QuestionModel"
+      },
+      "type": "array",
+      "title": "Models"
+     },
+     "default_model": {
+      "type": "string",
+      "title": "Default Model"
+     },
+     "stop": {
+      "type": "boolean",
+      "title": "Stop"
+     }
+    },
+    "type": "object",
+    "required": [
+     "models",
+     "default_model",
+     "stop"
+    ],
+    "title": "QuestionOptions",
+    "description": "What the composer offers: the models a question may be answered with (the\ndefault first), and whether a running question may be stopped."
    },
    "Reached": {
     "properties": {
@@ -13659,7 +13839,8 @@
        "not_answerable",
        "failed",
        "chat",
-       "split"
+       "split",
+       "cancelled"
       ],
       "title": "Status"
      },
@@ -13785,6 +13966,16 @@
       "type": "string",
       "title": "Parent Id",
       "default": ""
+     },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id",
+      "default": ""
+     },
+     "cancel_requested": {
+      "type": "boolean",
+      "title": "Cancel Requested",
+      "default": false
      }
     },
     "type": "object",
