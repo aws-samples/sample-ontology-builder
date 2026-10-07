@@ -1,19 +1,57 @@
-# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it.
+# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs its tasks.
+# Each job runs some of them; together they run every task `mise run ci` runs, and the
+# commit hooks over the pushed range, in parallel. A failed job fails the pipeline.
 # No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
 workflow:
-  # A newer push to main cancels the pipeline of the one before it.
-  auto_cancel:
-    on_new_commit: interruptible
+  rules:
+    # A merge request's pipeline is cancelled by a newer push to it: only the newest
+    # commit of a request is merged.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      auto_cancel:
+        on_new_commit: interruptible
+    # main's pipeline runs to its end whatever is pushed after it: a deploy waits on the
+    # verdict of the commit it deploys (scripts/ci_status.py green), not of the newest.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      auto_cancel:
+        on_new_commit: none
 
-gate:
+stages: [gate]
+
+# What a job downloads, kept by the runner between pipelines (the runner keeps only what is
+# under the project folder): uv's cache, pnpm's store and Playwright's browsers, each keyed
+# by the files that fix what is in it. Only e2e, which installs all three, writes them; the
+# other jobs read them (policy pull). A key that misses only costs the download it saves.
+.caches:
+  uv: &uv-cache
+    key:
+      prefix: uv
+      files: [uv.lock, mise.toml]
+    paths: [.ci-cache/uv]
+    policy: pull
+  pnpm: &pnpm-cache
+    key:
+      prefix: pnpm
+      files: [pnpm-lock.yaml, mise.toml]
+    paths: [.ci-cache/pnpm-store]
+    policy: pull
+  playwright: &playwright-cache
+    key:
+      prefix: playwright
+      files: [pnpm-lock.yaml] # the Playwright version, and with it the browsers'
+    paths: [.ci-cache/ms-playwright]
+    policy: pull
+
+.gate:
+  stage: gate
   # mise 2026.1.7 (Debian 13), pinned by digest as supply-pins pins images. Its entrypoint
   # is mise itself: the runner's shell starts only with it cleared.
   image:
     name: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
     entrypoint: [""]
-  timeout: 90m
+  timeout: 60m
+  # Cancellable when the workflow says so: a merge request's pipeline, never main's.
   interruptible: true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -27,16 +65,35 @@ gate:
     # The standard (GIL) build: mise's default pick was the freethreaded one, whose
     # lib/python3.14t layout it then refused ("missing a `lib` directory").
     MISE_PYTHON_PRECOMPILED_FLAVOR: install_only_stripped
+    # The caches above, under the project folder (.gitignore and pytest's norecursedirs
+    # leave .ci-cache out). mise's own data stays the image's: it holds the CPython and
+    # Node the digest pins, which a data folder of ours would download again, maybe newer.
+    UV_CACHE_DIR: $CI_PROJECT_DIR/.ci-cache/uv
+    npm_config_store_dir: $CI_PROJECT_DIR/.ci-cache/pnpm-store
+    PLAYWRIGHT_BROWSERS_PATH: $CI_PROJECT_DIR/.ci-cache/ms-playwright
     # KNORIA_ROLLBACK_REF, a release ref to read this tree's stored objects with (offline),
     # is a project CI variable; unset: skipped.
-  script:
+  before_script:
     - mise install
     # The interpreter has the modules the suite needs: a gap here is the environment's,
     # said as such, not a hundred test errors.
     - >
       mise exec -- python -c "import bz2, lzma, sqlite3, ssl, ctypes, zlib; import sys; print('python', sys.version)"
       || { echo "the CI Python lacks a standard module (bz2/lzma/sqlite3/ssl/ctypes): an environment gap, not the code"; exit 1; }
-    - mise run ci-setup
+
+lint:
+  extends: .gate
+  cache: [*pnpm-cache, *uv-cache]
+  script:
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run lint
+
+hooks:
+  extends: .gate
+  cache: [*uv-cache]
+  script:
+    - mise run ci-setup-python
     # Every commit of the pushed range, as the hooks read it: a commit made past them
     # (--no-verify) turns main red here, which stops merges and deploys. A push whose old
     # tip is not an ancestor of the new one (a first push, a history rewrite) reads the
@@ -50,4 +107,56 @@ gate:
         range="$CI_COMMIT_SHA"
       fi
       mise exec -- uv run python scripts/precommit.py --range "$range"
-    - mise run ci
+    - mise run tree-check
+    - mise run rollback-ref-check
+
+# The Python tests, in the three parts `mise run test` runs one after another.
+test-core-a:
+  extends: .gate
+  cache: [*uv-cache]
+  script:
+    - mise run ci-setup-python
+    - mise run test-core-a
+
+test-core-b:
+  extends: .gate
+  cache: [*uv-cache]
+  script:
+    - mise run ci-setup-python
+    - mise run test-core-b
+
+test-others:
+  extends: .gate
+  cache: [*pnpm-cache, *uv-cache]
+  script:
+    # The web's dependencies as the single job had them: the API's tests are about the web
+    # app's types and formatting, and one that called its tools would fail only here.
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run test-others
+
+test-js:
+  extends: .gate
+  cache: [*pnpm-cache]
+  script:
+    - mise run ci-setup-node
+    - mise run test-js
+
+e2e:
+  extends: .gate
+  # The one job that installs all three writes them, whatever its tests say: what was
+  # downloaded is as good either way.
+  cache:
+    - { <<: *uv-cache, policy: pull-push, when: always }
+    - { <<: *pnpm-cache, policy: pull-push, when: always }
+    - { <<: *playwright-cache, policy: pull-push, when: always }
+  script:
+    # The smoke tests drive the web app over an API of their own (uvicorn).
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run ci-setup-browser
+    - mise run e2e
+  after_script:
+    # uv's advice for CI caches: keep the wheels built here, drop the ones the index serves
+    # (fetched again faster than a larger cache moves).
+    - mise exec -- uv cache prune --ci

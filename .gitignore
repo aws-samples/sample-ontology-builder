@@ -17,6 +17,8 @@ docs/working-doc/
 test-results/
 playwright-report/
 .hypothesis/
+# CI's caches (uv, the pnpm store, Playwright's browsers: .gitlab-ci.yml), under the project folder.
+.ci-cache/
 .model-smoke-ok
 packages/core/mutants/
 # CDK's cache of what it looked up (availability zones), keyed by our account ID: kept

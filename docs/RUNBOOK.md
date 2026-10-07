@@ -94,7 +94,12 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 ## CI: 원격을 만드는 날
 
 - **어디서 돌리나:** GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`이 돈다.
-- **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise run ci-setup`, push된 커밋의 훅 점검, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
+- **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise.toml`의 작업만 부른다. 정의는 `mise.toml` 한 곳에 있다.
+  - 작업들은 병렬 job으로 나뉜다: `lint`, `hooks`(push된 커밋의 훅 점검, `tree-check`, `rollback-ref-check`), `test-core-a`, `test-core-b`, `test-others`, `test-js`, `e2e`. 각 job은 필요한 `ci-setup-*`만 설치한다.
+  - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `packages/api/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
+  - 로컬의 `mise run ci`는 같은 작업을 한 번에 차례로 돈다.
+  - main의 파이프라인은 뒤이은 push로 취소되지 않는다(`workflow:rules`의 `auto_cancel: on_new_commit: none`). 배포가 기다리는 것은 배포할 커밋 자신의 판정이기 때문이다. 머지 리퀘스트의 파이프라인은 새 push가 오면 취소된다.
+  - 캐시: uv 캐시, pnpm store, Playwright 브라우저를 `.ci-cache/` 아래에 두고 lockfile과 `mise.toml`로 키를 잡는다. 셋을 모두 설치하는 `e2e`만 쓰고(`pull-push`) 나머지 job은 읽기만 한다(`pull`). mise 데이터는 이미지의 것을 그대로 쓴다. 이미지가 digest로 고정한 CPython과 Node가 거기 있기 때문이다.
 - **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다. 회사 GitLab API는 사내 로그인 뒤에 있어 Midway 쿠키(`~/.midway/cookie`)가 함께 간다. 읽기가 "no JSON"으로 실패하면 `mwinit` 뒤 다시 한다.
 - **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
   - 배포, model-smoke, 배포된 릴리스를 상대로 한 rollback-check는 AWS가 필요하다. 이 셋은 OIDC(이 저장소를 신뢰하는 역할)를 만든 뒤에 붙인다.
@@ -136,9 +141,10 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## 병합과 CI (2026-10-02부터)
 
-GitLab CI(`.gitlab-ci.yml`의 `mise run ci`)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
+GitLab CI(`.gitlab-ci.yml`, `mise run ci`의 작업을 병렬 job으로)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
 
-- **병합**(`mise run release:merge <sha> <branch>`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 mypy, `mise run lint`, rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
+- **병합**(`mise run release:merge <sha> <branch>`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 `mise run lint`(mypy 포함)와 rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
+- **훅의 테스트 재사용**: 커밋 훅은 같은 테스트 모듈이 같은 내용(git이 보는 작업 트리 전체, uv.lock, 인터프리터, `KNORIA_*` 설정)에서 통과한 기록이 있으면 다시 돌리지 않고 `reused: N module(s) passed for this content at <시각>`이라고 말한다. 기록은 `<git common dir>/knoria/test-cache/`에 있어 모든 작업 트리가 함께 쓰고 git에는 들어가지 않는다. 실패한 실행은 기록하지 않는다. 그래도 돌리려면 `KNORIA_HOOK_NO_CACHE=1`.
 - **main의 CI가 빨갛다면** 새 병합을 받지 않는다. 그 병합의 작성자가 앞으로 고치거나, 그 병합 하나를 되돌린다. 빨간 상태로 조용히 넘어가지 않는다.
 - **배포**: 후보 커밋 자신의 main CI가 초록일 때만 배포한다. 그 위에 rollback-check와 model-smoke가 더해진다.
 - **넘기기 전 로컬 점검**: lint, mypy, 훅, 바뀐 테스트 모듈만 돌린다. 전체 루트 pytest와 `pnpm -r test`는 로컬에서 돌리지 않는다(이 기기 부하가 200을 넘어 웹 테스트가 시간 초과로 실패했다).
