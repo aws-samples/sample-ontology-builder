@@ -2,10 +2,12 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { signInAgain as refusedForSignIn } from '../lib/api';
 import { AuthBoundary } from './auth';
 
 // Signed out, a visitor is shown what Knoria is before the hosted sign-in, never sent
-// there unasked; the button begins it, back to the address that was opened.
+// there unasked; the button begins it, back to the projects, or to the link the page was
+// opened at.
 const auth = {
   isLoading: false,
   isAuthenticated: false,
@@ -48,7 +50,20 @@ beforeEach(() => {
   });
   auth.signinRedirect.mockClear();
 });
-afterEach(() => window.history.replaceState({}, '', '/'));
+afterEach(() => {
+  window.history.replaceState({}, '', '/');
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+});
+
+/** How this page was reached, as the browser's navigation timing says. */
+const reached = (type: NavigationTimingType) =>
+  vi
+    .spyOn(performance, 'getEntriesByType')
+    .mockReturnValue([{ type } as PerformanceNavigationTiming]);
+const signIn = () => userEvent.click(screen.getByRole('button', { name: /로그인하고 시작하기/ }));
+const cameBackTo = () =>
+  (auth.signinRedirect.mock.calls.at(-1)?.[0]?.state as { returnTo: string }).returnTo;
 
 test('signed out, the landing is shown and nothing is begun until it is asked', () => {
   page();
@@ -57,10 +72,11 @@ test('signed out, the landing is shown and nothing is begun until it is asked', 
   expect(auth.signinRedirect).not.toHaveBeenCalled();
 });
 
-test('its button begins the hosted sign-in, back to the address that was opened', async () => {
+test('opened at a link into the app, its button begins the hosted sign-in, back to that link', async () => {
+  reached('navigate');
   window.history.replaceState({}, '', '/projects/p1?open=knowledge#ask');
   page();
-  await userEvent.click(screen.getByRole('button', { name: /로그인하고 시작하기/ }));
+  await signIn();
   expect(auth.signinRedirect).toHaveBeenCalledWith({
     state: { returnTo: '/projects/p1?open=knowledge#ask' },
     // The hosted sign-in in the app's language.
@@ -82,4 +98,38 @@ test('signed in, the app is shown', () => {
   auth.user = { profile: { email: 'a@example.com' } };
   page();
   expect(screen.getByText('the app')).toBeInTheDocument();
+});
+
+test('a fresh sign-in from the landing at the start comes back to the projects', async () => {
+  reached('navigate');
+  page();
+  await signIn();
+  expect(cameBackTo()).toBe('/');
+});
+
+test('a page come back to, not opened at its link, signs in to the projects, not where it was', async () => {
+  window.history.replaceState({}, '', '/projects/p1?open=knowledge');
+  for (const type of ['reload', 'back_forward'] as const) {
+    reached(type);
+    const shown = page();
+    await signIn();
+    expect(cameBackTo()).toBe('/');
+    shown.unmount();
+  }
+  // A browser that does not say how the page was reached: the projects too.
+  vi.spyOn(performance, 'getEntriesByType').mockReturnValue([]);
+  page();
+  await signIn();
+  expect(cameBackTo()).toBe('/');
+});
+
+test('a request refused for its sign-in comes back to the page that asked, however it was reached', () => {
+  reached('reload');
+  window.history.replaceState({}, '', '/projects/p1?open=knowledge');
+  auth.isAuthenticated = true;
+  auth.user = { profile: { email: 'a@example.com' } };
+  page();
+  // What a request refused for its sign-in calls (lib/api.ts).
+  refusedForSignIn();
+  expect(cameBackTo()).toBe('/projects/p1?open=knowledge');
 });

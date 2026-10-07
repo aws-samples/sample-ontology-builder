@@ -14,6 +14,7 @@ import {
   stewardContext,
 } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
+import { BUTTON_TEXT, PRIMARY_BUTTON } from '../src/stacks/login-branding.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
 
@@ -215,6 +216,47 @@ describe('app', () => {
         }),
       }),
     });
+  });
+
+  test("the hosted sign-in's primary button reads at WCAG AA in every state, on either text colour", () => {
+    const [branding] = Object.values(app.findResources('AWS::Cognito::ManagedLoginBranding'));
+    const button = branding.Properties.Settings.components.primaryButton;
+    expect(button.darkMode).toEqual(PRIMARY_BUTTON);
+    expect(button.lightMode).toEqual(PRIMARY_BUTTON);
+    expect(button.darkMode.defaults).toEqual({
+      backgroundColor: '9dc9d4ff',
+      textColor: '0b1216ff',
+    });
+    for (const [state, colours] of Object.entries(PRIMARY_BUTTON)) {
+      for (const text of [colours.textColor, ...BUTTON_TEXT]) {
+        expect(contrast(colours.backgroundColor, text), `${state} ${text}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    }
+  });
+
+  test('the sign-in itself (pool, client, domain) is as it was: only its look may change', async () => {
+    // Every Cognito resource but the branding, as synthesized. A change here is a change to
+    // the users' sign-in (a pool replaced loses every user; the deploy gate refuses that).
+    const identity = Object.fromEntries(
+      Object.entries(app.toJSON().Resources as Record<string, { Type: string }>).filter(
+        ([, r]) =>
+          r.Type.startsWith('AWS::Cognito::') && r.Type !== 'AWS::Cognito::ManagedLoginBranding',
+      ),
+    );
+    expect(
+      Object.values(identity)
+        .map((r) => r.Type)
+        .sort(),
+    ).toEqual([
+      'AWS::Cognito::UserPool',
+      'AWS::Cognito::UserPoolClient',
+      'AWS::Cognito::UserPoolDomain',
+    ]);
+    await expect(JSON.stringify(identity, null, 2) + '\n').toMatchFileSnapshot(
+      './__snapshots__/cognito-identity.snap',
+    );
   });
 
   test('users are created by administrators and sign in with a username or email', () => {
@@ -1248,3 +1290,16 @@ describe('the answerer image context', () => {
     expect(print()).not.toBe(before);
   });
 });
+
+/** WCAG 2 contrast ratio of two RRGGBB(AA) colours, opaque. */
+function contrast(a: string, b: string) {
+  const luminance = (hex: string) => {
+    const [r, g, bl] = [0, 2, 4].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}

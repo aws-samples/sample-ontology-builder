@@ -50,7 +50,7 @@ export function ProjectsPage() {
   // much that guessing one would flash it before the other replaces it.
   if (projects.isPending) {
     return (
-      <div className="projects-loading">
+      <div className="page-loading">
         <KnowledgeLoader label={t('loading')} />
       </div>
     );
