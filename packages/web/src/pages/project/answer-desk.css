@@ -497,15 +497,8 @@
   justify-self: start;
 }
 
-/* The answer on the desk, in the conversation */
 /* The answer on the desk: its card is ringed, not the whole turn */
-.answer-slot .qa-answer {
-  transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease;
-}
-
-.answer-slot[data-picked] .qa-answer {
+.answer-slot[data-picked] .qa-card::before {
   border-color: rgb(var(--teal-rgb) / 55%);
   box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 10%);
 }
