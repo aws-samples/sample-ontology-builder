@@ -65,3 +65,30 @@ def test_a_plan_bug_is_never_recorded_as_a_refusal():
 
     with pytest.raises(plan.PlanBug, match="example"):
         outcome(snapshot, spec, case["options"], broken)
+
+
+def test_mutations_try_approval_first_without_dropping_or_reordering_other_tests(
+    request, monkeypatch
+):
+    from types import SimpleNamespace
+
+    plugin = next(
+        p
+        for p in request.config.pluginmanager.get_plugins()
+        if getattr(p, "__file__", None) == str(HERE / "conftest.py")
+    )
+    a, approval, b = [
+        SimpleNamespace(path=HERE / name)
+        for name in (
+            "test_plan_compile.py",
+            "test_plan_approval.py",
+            "test_query_semantics.py",
+        )
+    ]
+    items = [a, approval, b]
+    monkeypatch.delenv("MUTANT_UNDER_TEST", raising=False)
+    plugin.pytest_collection_modifyitems(items)
+    assert items == [a, approval, b]
+    monkeypatch.setenv("MUTANT_UNDER_TEST", "stats")
+    plugin.pytest_collection_modifyitems(items)
+    assert items == [approval, a, b]
