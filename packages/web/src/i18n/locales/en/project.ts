@@ -61,6 +61,8 @@ export default {
     discussSeed: '“{{term}}” should be read like this: ',
     cannotAnswer: 'The current knowledge cannot answer this.',
     failed: 'Could not make an answer. {{error}}',
+    stopped: 'Stopped',
+    stoppedNote: 'This question was stopped before its answer was made.',
   },
   evidence: {
     button: 'Evidence',
@@ -293,6 +295,17 @@ export default {
     ask: 'Gather them into one with Knoria AI',
     none: 'No waiting proposals overlap.',
   },
+  composer: {
+    model: 'Model: {{model}}',
+    models: 'Model for questions',
+    modelKind: {
+      balanced: 'Default · balanced',
+      newer: 'Newer · balanced',
+      deep: 'Deeper · slower',
+      fast: 'Faster · lighter',
+      other: '',
+    },
+  },
   page: {
     loadingProject: 'Opening the project',
     conversation: 'Conversation',
@@ -313,6 +326,7 @@ export default {
     sendHint: 'Enter to send · Shift+Enter for a new line',
     learnedTerms_one: ' · {{count}} learned term',
     send: 'Send question',
+    stop: 'Stop answering',
     analysisDone: 'The analysis finished; knowledge v{{version}} is applied.',
     analysisFailed: 'The analysis failed. See why in the source’s analysis tab.',
     dismiss: 'Dismiss',

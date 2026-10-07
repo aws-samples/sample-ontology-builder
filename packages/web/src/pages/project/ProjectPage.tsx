@@ -1,6 +1,6 @@
 import { setAnswerTrace } from '../../lib/answer-trace';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, Square } from 'lucide-react';
 import {
   memo,
   useEffect,
@@ -27,6 +27,7 @@ import {
   type Following,
 } from '../../lib/answerStream';
 import { useDraft } from '../../lib/draft';
+import { useModelChoice } from '../../lib/model-choice';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
@@ -49,6 +50,7 @@ import { StewardDock, useSteward } from './StewardDock';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
+import { ModelPicker } from './ModelPicker';
 import { CsvUploadDialog } from './CsvUploadDialog';
 import { FallthroughDialog } from './FallthroughDialog';
 import { StartPath, type StartWith } from './StartPath';
@@ -217,6 +219,14 @@ function Questions({
     box.style.height = `${Math.min(box.scrollHeight, 168)}px`;
   }, [text]);
   const openSteward = useSteward();
+  // The models a question may be answered with, and whether one may be stopped: the API's.
+  const options = useQuery({
+    queryKey: keys.questionOptions(projectId),
+    queryFn: () => questionsApi.options(projectId),
+    enabled,
+    staleTime: Infinity,
+  });
+  const [model, chooseModel] = useModelChoice(options.data);
   const conversations = useQuery({
     queryKey: keys.conversations(projectId),
     queryFn: () => questionsApi.conversations(projectId),
@@ -292,8 +302,8 @@ function Questions({
   const ask = useMutation({
     mutationFn: (question: string) =>
       answersStream()
-        ? askStreamed({ projectId, question, conversationId: current }, following)
-        : questionsApi.ask(projectId, question, current ?? undefined),
+        ? askStreamed({ projectId, question, conversationId: current, modelId: model }, following)
+        : questionsApi.ask(projectId, question, current ?? undefined, model),
     onMutate: (question) => {
       setText('');
       const shown = sending(question, current);
@@ -321,6 +331,26 @@ function Questions({
     onSuccess: (asked) => {
       refresh(asked.conversation_id);
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+    },
+  });
+  // A question stopped: held stopped on the screen at once (asShown), as the API records it;
+  // its run ends at its next path or query. One that ended first comes back as it ended.
+  const held = (id: string, change: (q: Question) => Question) => {
+    const step = (q: Question) => (q.id === id ? change(q) : q);
+    queryClient.setQueriesData<{ questions: Question[] }>(
+      { queryKey: keys.conversations(projectId) },
+      (kept) => (kept && 'questions' in kept ? { questions: kept.questions.map(step) } : kept),
+    );
+    setSent((kept) => kept && step(kept));
+  };
+  const stop = useMutation({
+    mutationFn: (id: string) => questionsApi.cancel(projectId, id),
+    onMutate: (id) =>
+      held(id, (q) => ({ ...q, status: 'cancelled', cancel_requested: true, stage: '', step: '' })),
+    onSuccess: (question) => held(question.id, () => question),
+    onError: (_, id) => {
+      const question = thread.find((q) => q.id === id);
+      if (question) refresh(question.conversation_id);
     },
   });
   const remember = useMutation({
@@ -402,6 +432,11 @@ function Questions({
   const starting = !enabled || (knowledge.isError && isAbsent(knowledge.error));
   // One question at a time: the next waits for this one's answer.
   const answering = ask.isPending || thread.some((q) => q.status === 'running');
+  // The question running now may be stopped once the API has named it (not while it is
+  // being sent), where stopping is turned on.
+  const stoppable = options.data?.stop
+    ? thread.find((q) => q.status === 'running' && !q.id.startsWith('sending-'))
+    : undefined;
   const send = (question: string) => {
     if (question.trim() && !answering) {
       toEnd();
@@ -584,20 +619,39 @@ function Questions({
                 </span>
               )}
             </span>
+            <ModelPicker
+              models={options.data?.models ?? []}
+              chosen={model}
+              onChoose={chooseModel}
+              disabled={!ready}
+            />
             <span className="composer-hint">{t('page.sendHint')}</span>
-            <button
-              type="submit"
-              className="send-button"
-              aria-label={t('page.send')}
-              data-busy={answering || undefined}
-              disabled={!ready || !text.trim() || answering}
-            >
-              {answering ? (
-                <span className="send-spinner" aria-hidden="true" />
-              ) : (
-                <ArrowUp size={18} aria-hidden="true" />
-              )}
-            </button>
+            {stoppable ? (
+              <button
+                type="button"
+                className="send-button stop-button"
+                aria-label={t('page.stop')}
+                title={t('page.stop')}
+                disabled={stop.isPending}
+                onClick={() => stop.mutate(stoppable.id)}
+              >
+                <Square size={14} fill="currentColor" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="send-button"
+                aria-label={t('page.send')}
+                data-busy={answering || undefined}
+                disabled={!ready || !text.trim() || answering}
+              >
+                {answering ? (
+                  <span className="send-spinner" aria-hidden="true" />
+                ) : (
+                  <ArrowUp size={18} aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
         </form>
       </section>

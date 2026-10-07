@@ -59,6 +59,8 @@ export default {
     discussSeed: '「{{term}}」はこう解釈すべきです: ',
     cannotAnswer: '現在のナレッジでは回答できません。',
     failed: '回答を作成できませんでした。{{error}}',
+    stopped: '中止しました',
+    stoppedNote: 'この質問は回答の作成前に中止しました。',
   },
   evidence: {
     button: '根拠',
@@ -280,6 +282,17 @@ export default {
     ask: 'Knoria AI で一つにまとめる',
     none: '重なる保留中の提案はありません。',
   },
+  composer: {
+    model: 'モデル: {{model}}',
+    models: '質問に使うモデル',
+    modelKind: {
+      balanced: '既定 · バランス',
+      newer: '新しい版 · バランス',
+      deep: '深い · 遅い',
+      fast: '速い · 軽い',
+      other: '',
+    },
+  },
   page: {
     loadingProject: 'プロジェクトを読み込み中',
     conversation: '会話',
@@ -298,6 +311,7 @@ export default {
     learnedTerms: '学んだ用語 {{count}}',
     sendHint: 'Enterで送信 · Shift+Enterで改行',
     send: '質問を送信',
+    stop: '回答の作成を中止',
     analysisDone: '分析が終わり、ナレッジ v{{version}} が反映されました。',
     analysisFailed: '分析に失敗しました。ソースの分析タブで理由を確認してください。',
     dismiss: '通知を閉じる',
