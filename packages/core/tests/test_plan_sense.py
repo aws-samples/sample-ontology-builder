@@ -34,7 +34,7 @@ def test_a_sense_settle_read_is_consumed_by_the_measures_it_was_read_for():
 def test_a_sense_no_figure_has_a_time_for_is_refused_coded_before_either_compiler():
     """A figure of a table of neither events nor days' states (the subjects themselves):
     no sense of time is its own. Read as all of it, "over the period" would be answered
-    with everything; refused, coded sense.no_time, before either compiler (d5,
+    with everything; refused, coded sense.no_time, before the compiler (d5,
     2026-10-03, in place of e5's "still trips I1": a question never reaches a PlanBug).
     Not read at all, the stated sense is still a field no plan node took (I1)."""
     from test_plan_resolve import SHOP
@@ -50,8 +50,7 @@ def test_a_sense_no_figure_has_a_time_for_is_refused_coded_before_either_compile
 def test_the_period_asked_of_an_event_table_s_own_figure_is_what_its_aggregation_reads():
     """(e5's ruling of 2026-10-01, in place of "still trips I1" for this case.) An event
     table's figure is of what happened over the period: time_sense=period is read for it
-    and consumed by its aggregation; both compilers answer it as the spec of no sense."""
-    from knoria_core.query.compiler import compile_spec
+    and consumed by its aggregation; answered as the spec of no sense."""
 
     ad_hoc = Measure(table="dw.pay", column="amt", aggregation="sum", label="합")
     reading = by_sense(PAYING, asked(ad_hoc))
@@ -60,7 +59,6 @@ def test_the_period_asked_of_an_event_table_s_own_figure_is_what_its_aggregation
     planned = compile_plan(PAYING, reading.spec, today_is=TODAY, sense_read=reading.read)
     unstated = asked(ad_hoc).model_copy(update={"time_sense": "unstated"})
     assert planned.sql == compile_plan(PAYING, unstated, today_is=TODAY).sql
-    assert compile_spec(PAYING, reading.spec).sql == compile_spec(PAYING, unstated).sql
 
 
 @pytest.mark.parametrize("sense", ["day_state", "to_date"])
@@ -71,9 +69,9 @@ def test_a_day_s_state_or_a_total_asked_of_an_event_table_s_own_figure_is_refuse
     assert "합" in reading.refused
 
 
-def test_a_snapshot_table_of_no_dated_partition_is_planned_as_phase_1_reads_it():
+def test_a_snapshot_table_of_no_dated_partition_is_planned_with_no_snapshot_day():
     """A snapshot without a temporal partition key has no snapshot day to count once
-    (as phase 1's single.py reads it): planned, never an IndexError."""
+    (as phase 1 read it): planned, never an IndexError."""
     from test_query_semantics import column, snapshot, table
 
     from knoria_core.knowledge.model import MetricKnowledge
@@ -179,17 +177,12 @@ def test_a_day_s_state_asked_of_a_snapshot_count_is_what_its_day_selection_reads
     answer it as they answer the count asked with no sense."""
     from test_plan_resolve import SHOP
 
-    from knoria_core.query.compiler import compile_spec
-
     reading = by_sense(SHOP, _snapshot_asked("day_state"))
     assert not reading.refused
     assert reading.read == (0,)
     planned = compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
     unstated = compile_plan(SHOP, _snapshot_asked("unstated"), today_is=TODAY)
     assert planned.sql == unstated.sql
-    assert (
-        compile_spec(SHOP, reading.spec).sql == compile_spec(SHOP, _snapshot_asked("unstated")).sql
-    )
 
 
 @pytest.mark.parametrize("sense", ["period", "to_date"])

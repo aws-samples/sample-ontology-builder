@@ -1,5 +1,5 @@
 """A date or time column read as a DATE, however the table writes it: how the newest-data
-check reads a table's days, and phase 1 too."""
+check reads a table's days."""
 
 import re
 

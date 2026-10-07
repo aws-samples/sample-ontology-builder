@@ -108,7 +108,7 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # (D20), by an inner breakdown (79, 2026-10-07: plan.unplanned until then).
     ("over", "derive.share"): (NUMBER, ("outer",)),
     # An outer column named by its inner position with no table, or another, written beside
-    # it (정의 표 over.inner): read as the inner result's on both compilers.
+    # it (정의 표 over.inner): read as the inner result's.
     ("over", "column.named"): (("none", "other"), ("outer",)),
     # A time bucket beside a breakdown on its own column (its raw value): the rows' groups,
     # no calendar crossed with them (§2.3; oracle 5319, 2026-10-05).

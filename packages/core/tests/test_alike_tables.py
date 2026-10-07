@@ -1,5 +1,5 @@
 """An answer read from a table another shares its label with says so, naming the other,
-from both compilers alike; unless the question's words or a term it used point at the
+whichever it is read from; unless the question's words or a term it used point at the
 table read (query/alike_tables.py). Synthetic tables."""
 
 from datetime import UTC, date, datetime
@@ -11,8 +11,7 @@ from knoria_core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from knoria_core.query import plan as plan_compiler
-from knoria_core.query.compiler import compile_spec
+from knoria_core.query.plan import compile_plan
 from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
 LABEL = "공통 회원 원장"
@@ -53,15 +52,12 @@ def members(of: TableKnowledge, used: tuple[str, ...] = (), by_kind: bool = Fals
 
 
 def said(known: KnowledgeSnapshot, spec: QuerySpec, question: str) -> list[dict]:
-    """The table.alike notes of both compilers, which must be the same."""
-    phase1 = [n for n in compile_spec(known, spec, question).notes if n.code == "table.alike"]
-    planned = plan_compiler.compile_plan(known, spec, today_is=date(2026, 10, 1), question=question)
-    plan = [n for n in planned.notes if n.code == "table.alike"]
-    assert phase1 == plan
-    return [n.params for n in phase1]
+    """The answer's table.alike notes."""
+    planned = compile_plan(known, spec, today_is=date(2026, 10, 1), question=question)
+    return [n.params for n in planned.notes if n.code == "table.alike"]
 
 
-def test_an_answer_from_one_of_two_tables_alike_names_the_other_from_both_compilers():
+def test_an_answer_from_one_of_two_tables_alike_names_the_other():
     assert said(knowing(), members(HOME), "게임 회원 수") == [
         {"table": f"{LABEL} (game_member_mst)", "others": f"{LABEL} (game_region_member_mst)"}
     ]

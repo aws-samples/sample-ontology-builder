@@ -15,7 +15,6 @@ from knoria_core.knowledge.edit import ExclusionSet, recorded, replay
 from knoria_core.knowledge.ontop_rows import rows_view
 from knoria_core.knowledge.sql import row_rules
 from knoria_core.query import direct
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.read import answer_read
 from knoria_core.query.spec import Measure, QuerySpec
@@ -67,19 +66,17 @@ def test_a_rule_s_scope_decides_whether_it_reaches_the_rows_referring_to_it(scop
     sales = known.table("dw.sales")
     reaches = scope == "entity"
     assert bool(row_rules(known, sales).inherited) is reaches
-    # Phase 1 and the plan: the sales counted with, or without, the users' rule.
-    phase1 = compile_spec(known, COUNT)
-    assert _reads_users(phase1.sql) is reaches
-    assert any(n.code == "rows.inherited" for n in phase1.notes) is reaches
+    # The sales counted with, or without, the users' rule.
     planned = compile_plan(known, COUNT, today_is=date(2026, 7, 30))
     assert _reads_users(planned.sql) is reaches
+    assert any(n.code == "rows.inherited" for n in planned.notes) is reaches
     # The Direct path's catalog: the rules shown beside the sales table.
     [shown] = [t for t in direct.catalog(known)["tables"] if t["table"] == "dw.sales"]
     assert any("test_yn" in r for r in shown.get("rules", [])) is reaches
     # Ontop's rows of the sales class.
     assert _reads_users(render(rows_view(known, sales))) is reaches
     # The answer's basis names the rule it inherited and its source table.
-    read = answer_read(known, phase1.sql, phase1.notes)
+    read = answer_read(known, planned.sql, planned.notes)
     inherited = [r for r in read.rules or [] if r.how == "inherited"]
     assert bool(inherited) is reaches
     if reaches:

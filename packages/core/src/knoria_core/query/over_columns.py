@@ -1,7 +1,7 @@
 """The columns of a query over an inner one, named as the inner rows have them: table
 "over", column "d0"… (the inner dimensions, in order), "m0"… (its measures). A column
 written otherwise (the base table's own, "over" with none, the inner's own name) is
-refused before either compiler writes it, with its code and the right form, naming the
+refused before the compiler writes it, with its code and the right form, naming the
 inner column it most likely means, so the second reading fixes it in one step rather
 than guessing again."""
 

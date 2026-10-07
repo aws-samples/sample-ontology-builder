@@ -1,12 +1,11 @@
 """A metric whose own filter keeps only the rows a rule of its table leaves out of every
 figure (a count of the excluded users, on a table whose rule excludes them) is 0 by
 construction. It is said by its code wherever its SQL is written: a publish marks it
-invalid, both compilers refuse it, and the direct catalog leaves it out. Decided on the
+invalid, the compiler refuses it, and the direct catalog leaves it out. Decided on the
 filter and the column's rule alone (knowledge.sql.rule_only), never by names."""
 
 import logging
 import sys
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -16,12 +15,12 @@ from knoria_core.knowledge.model import Filter, MetricKnowledge
 from knoria_core.knowledge.sql import RuleOnly, metric_sql, rule_only
 from knoria_core.knowledge.verify import verify_changed, verify_metrics
 from knoria_core.query import direct
-from knoria_core.query import plan as plan_compiler
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import Condition, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, run, snapshot, table
+from test_query_semantics import column, compiled, run, snapshot, table
+
+from knoria_core.query.plan import PlanRefusal
 
 MEMBERS = table(
     "x.members",
@@ -115,18 +114,13 @@ def test_a_publish_marks_it_invalid_by_the_code_whichever_check_reaches_it():
 SPEC = QuerySpec(answerable=True, measures=[Measure(metric=ONLY_RULED.id, label="센 회원")])
 
 
-def test_both_compilers_refuse_a_published_one_by_the_code():
-    with pytest.raises(CompileError, match=r"^\[metric\.rule_only\].*늘 0"):
-        compile_spec(KNOWN, SPEC)
-    with pytest.raises(plan_compiler.PlanRefusal) as raised:
-        plan_compiler.compile_plan(KNOWN, SPEC, today_is=date(2026, 10, 1))
-    assert raised.value.code == "metric.rule_only"
-    # Both say the same words: why it is 0, and what would count those rows.
-    said = raised.value.text
+def test_the_compiler_refuses_a_published_one_by_the_code():
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(KNOWN, SPEC)
+    assert refused.value.code == "metric.rule_only"
+    # Its words say why it is 0, and what would count those rows.
+    said = refused.value.text
     assert "규칙 아래에서는 늘 0" in said and "규칙의 적용 범위" in said
-    with pytest.raises(CompileError) as phase1:
-        compile_spec(KNOWN, SPEC)
-    assert said in str(phase1.value)
 
 
 def test_the_direct_catalog_leaves_it_out_and_says_so(caplog):

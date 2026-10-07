@@ -6,9 +6,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import _ran, column, join, loaded, snapshot, table
+from test_query_semantics import _ran, column, compiled, join, loaded, snapshot, table
 
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
 PLAYERS = table(
@@ -50,6 +49,6 @@ def test_a_breakdown_of_two_tables_figures_keeps_its_column_s_type():
             ],
             dimensions=[Dimension(table="m.players", column=by, label=by)],
         )
-        rows = _ran(loaded(KNOWN, ROWS), compile_spec(KNOWN, spec).sql)
+        rows = _ran(loaded(KNOWN, ROWS), compiled(KNOWN, spec).sql)
         kinds = {type(r[0]) for r in rows}
         assert kinds == ({int} if by == "level" else {bool}), (by, kinds)

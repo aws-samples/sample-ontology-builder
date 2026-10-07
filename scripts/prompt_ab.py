@@ -16,7 +16,7 @@ counted per answer:
   table or column not in the catalog, SQL reading a dated-partition table on one
   partition equality and no range (its newest partition alone);
 - intent: invalid, refused, asked back, split in parts (on single questions a false
-  split), specs compile_spec refuses; which measures it chose (a published metric, a
+  split), specs the plan compiler refuses; which measures it chose (a published metric, a
   raw aggregate, a derived figure);
 - sparql: invalid, refused, SPARQL that does not parse;
 - review: a right answer doubted, a wrong one passed;
@@ -958,7 +958,6 @@ def _read_intent(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
     from knoria_core.query import intent
-    from knoria_core.query.compiler import compile_spec
 
     try:
         spec, _ = intent.to_spec(
@@ -1016,6 +1015,9 @@ def _read_intent(
         from knoria_core.query.relative_days import resolved, stated_for_relative
     except ImportError:  # a base from before relative periods were found by code
         resolved = stated_for_relative = None  # type: ignore[assignment]
+    from knoria_core.query.plan import compile_plan
+    from knoria_core.query.plan_only import plan_only
+    from knoria_core.query.settle import by_sense
 
     if stated_for_relative is not None and stated_for_relative(case["question"], spec):
         # Days the model wrote for a period the question says relative to now: the answer
@@ -1029,30 +1031,17 @@ def _read_intent(
         else None
     )
     try:
-        from knoria_core.query.plan_only import plan_only
-    except ImportError:  # a base from before plan-only constructs
-
-        def plan_only(spec: QuerySpec) -> str | None:
-            return None
-
-    try:
         if resolved is not None:
             spec, _ = resolved(inputs.snapshot, spec, inputs.today)
         settled = settle(inputs.snapshot, spec)
         if key := plan_only(settled):
-            # A construct only the plan answers is compiled as an answer compiles it
-            # (answer._routed): phase 1 refuses it by its key, by design; each metric read
-            # by the question's sense of time first, as the answer reads it.
-            from knoria_core.query.plan import compile_plan
-            from knoria_core.query.settle import by_sense
-
             out["detail"]["plan_only"] = key
-            sense = by_sense(inputs.snapshot, settled)
-            if sense.refused:
-                raise ValueError(sense.refused)
-            compile_plan(inputs.snapshot, sense.spec, today_is=inputs.today, sense_read=sense.read)
-        else:
-            compile_spec(inputs.snapshot, settled)
+        # Compiled as an answer compiles it: each metric read by the question's sense of
+        # time first.
+        sense = by_sense(inputs.snapshot, settled)
+        if sense.refused:
+            raise ValueError(sense.refused)
+        compile_plan(inputs.snapshot, sense.spec, today_is=inputs.today, sense_read=sense.read)
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]

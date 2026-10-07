@@ -6,11 +6,10 @@ would be one date for every row (sg advanced-011, a window anchored at the first
 the table). Synthetic knowledge (test_tie_counted_subject's club)."""
 
 import pytest
-from test_query_semantics import column, join, snapshot, table
+from test_query_semantics import column, compiled, join, snapshot, table
 from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
 from knoria_core.knowledge.model import SharedAxis
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import ColumnRef, During, Measure, QuerySpec, Window
 
@@ -33,10 +32,10 @@ def _visits(**fields) -> QuerySpec:
     )  # fmt: skip
 
 
-def _phase1_code(known, spec) -> str:
-    with pytest.raises(CompileError) as refused:
-        compile_spec(known, spec)
-    return str(refused.value).split("]")[0].lstrip("[")
+def _refused_code(known, spec) -> str:
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(known, spec)
+    return refused.value.code
 
 
 def test_a_window_s_date_picked_per_member_is_not_tied_through_a_region_code():
@@ -52,7 +51,7 @@ def test_a_window_s_date_picked_per_member_is_not_tied_through_a_region_code():
             )
         ]
     )
-    assert _phase1_code(known, spec) == "point.tie"
+    assert _refused_code(known, spec) == "point.tie"
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec)
     assert refused.value.code == "point.tie"
@@ -87,7 +86,7 @@ def test_periods_of_a_member_are_not_tied_through_a_region_code():
             end="end_dt",
         )
     )
-    assert _phase1_code(known, spec) == "rows_in.tie"
+    assert _refused_code(known, spec) == "rows_in.tie"
     # The plan reads another table's periods since unit (c) (05865385), and refuses the tie
     # as phase 1 does.
     with pytest.raises(PlanRefusal) as refused:
@@ -116,8 +115,8 @@ def test_nor_through_a_column_of_a_table_the_counted_rows_reach():
         shared_domains=[shared],
     )
     # No tie is found through the members at all: refused, never read over every row.
-    with pytest.raises(CompileError):
-        compile_spec(known, _members())
+    with pytest.raises(PlanRefusal):
+        compiled(known, _members())
     with pytest.raises(PlanRefusal):
         compile_plan(known, _members())
 
@@ -138,7 +137,7 @@ def test_a_date_picked_among_the_counted_table_s_own_rows_needs_a_subject():
             )
         ]
     )
-    assert _phase1_code(known, spec) == "point.tie"
+    assert _refused_code(known, spec) == "point.tie"
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec)
     assert refused.value.code == "point.tie"

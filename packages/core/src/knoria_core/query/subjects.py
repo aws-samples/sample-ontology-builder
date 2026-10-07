@@ -1,5 +1,5 @@
 """Whose rows another table's are: the one decision of the counted rows' subject, for
-every compiler (phase 1's elsewhere/points and the plan's rows_in and point.pick; the
+the compiler (the plan's rows_in and point.pick; the
 same graph-sharing as the rule graph, e5's ruling of 2026-10-02). The subject is the
 one the question states, else the one the counted columns name, else the nearest by
 join path; two left equally near are not chosen between."""
@@ -18,7 +18,7 @@ class Untied(ValueError):
     def __init__(self, message: str, entities: list[str], code: str = "") -> None:
         super().__init__(message)
         self.entities = entities
-        # Its code where every compiler refuses it so (rows_in.tie), else "".
+        # Its code where the compiler refuses it so (rows_in.tie), else "".
         self.code = code
 
 

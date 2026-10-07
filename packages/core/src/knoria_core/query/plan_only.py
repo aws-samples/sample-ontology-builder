@@ -3,12 +3,9 @@ the way ruled wrong, or not read at all, and a path after it would read the same
 
 A spec carrying one goes to no later path, whatever stopped the plan's answer (answer.
 _held): a refusal of the plan, or its own mistake, is the answer, never a later path's.
-Phase 1 refuses it with its key (`spec.plan_only`), never reads past it.
 
 Each construct registers its key, the spec fields it is made of (none: a combination of
-fields phase 1 reads, ruled to mean another thing), and how a spec is found to carry it.
-A spec field phase 1 reads nowhere is registered here or is said to carry no figure
-(test_plan_only).
+fields read elsewhere, ruled to mean another thing), and how a spec is found to carry it.
 """
 
 from collections.abc import Callable

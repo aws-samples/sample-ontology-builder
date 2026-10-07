@@ -694,7 +694,7 @@ def test_rows_of_one_subject_at_one_moment_are_in_no_order_for_a_gap():
     assert compare(answer, [("aos", 4.0), ("ios", 4.0)]) is not None
 
 
-def test_two_measures_equal_but_for_their_labels_are_refused_as_phase_1_refuses_them():
+def test_two_measures_equal_but_for_their_labels_are_refused():
     spec = _pay(
         Measure(metric="dw.pay.payers", label="AOS"),
         Measure(metric="dw.pay.payers", label="iOS"),

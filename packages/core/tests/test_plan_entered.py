@@ -8,7 +8,6 @@ import pytest
 from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
 
 from knoria_core.knowledge.model import ValueDynamics
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
@@ -92,9 +91,6 @@ def test_holders_are_everyone_holding_it_that_day_and_say_so():
     rows, compiled = planned(spec(churned("holders")))
     assert rows == [(5,)]
     assert "condition.holders" in [n.code for n in compiled.notes]
-    # Holders are a plain condition: phase 1 reads them too, with the same note.
-    phase1 = compile_spec(KNOWN, spec(churned("holders")))
-    assert "condition.holders" in [n.code for n in phase1.notes]
 
 
 def test_entries_over_a_period_are_each_day_s_and_the_period_s_first_day_reads_the_day_before():
@@ -125,19 +121,12 @@ def test_a_sticky_value_with_no_reading_is_sent_back_with_the_two_readings():
         planned(spec(churned()))
     assert refused.value.code == "condition.sticky_reading"
     assert "entries" in refused.value.text and "holders" in refused.value.text
-    with pytest.raises(CompileError, match=r"\[condition.sticky_reading\]"):
-        compile_spec(KNOWN, spec(churned()))
 
 
 def test_a_reading_of_a_value_that_takes_none_is_refused_too():
     with pytest.raises(ResolveError) as refused:
         planned(spec(churned("entries", value="RETURN")))
     assert refused.value.code == "condition.reading_unneeded"
-
-
-def test_phase_1_never_reads_entries_the_plan_answers_them():
-    with pytest.raises(CompileError, match=r"\[spec.plan_only\] entered"):
-        compile_spec(KNOWN, spec(churned("entries")))
 
 
 @pytest.mark.parametrize(
@@ -159,7 +148,7 @@ def test_the_plan_s_entries_and_holders_are_the_definition_s(asked):
     """정의 표 condition.entries (oracle D21): the plan's answer is the interpreter's."""
     from oracle.engine import differ
 
-    outcome = differ(KNOWN, asked, ROWS, compiler="plan")
+    outcome = differ(KNOWN, asked, ROWS)
     assert outcome.kind == "match", (outcome.kind, outcome.detail)
 
 
@@ -261,7 +250,3 @@ def test_a_metric_counting_a_sticky_value_is_read_by_its_measure_s_reading():
     with pytest.raises(ResolveError) as needless:
         counted(metric_spec("dw.users.users", "holders"))
     assert needless.value.code == "measure.reading_unneeded"
-    # Phase 1 reads holders, refuses entries by their key.
-    assert compile_spec(known, metric_spec("dw.users.churned", "holders")).sql
-    with pytest.raises(CompileError, match=r"\[spec.plan_only\] entered"):
-        compile_spec(known, metric_spec("dw.users.churned", "entries"))

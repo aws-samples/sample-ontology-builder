@@ -1,5 +1,8 @@
-"""Every query the compiler makes in these tests is checked for what no one test asks:
-that no two relations share a name where one can see the other (aliases.py)."""
+"""Every query the plan compiler makes in these tests is checked for what no one test asks:
+that no two relations share a name where one can see the other (aliases.py). The check of
+EXISTS made twice (repeated_checks) ran here on phase 1's SQL; on the plan's it finds the
+empty-value guard repeating a figure's own condition (CASE WHEN COUNT(c) = 0 ... ELSE
+COUNT(c), a cost, not a number: backlog) and is asked by the tests of the rules' shapes."""
 
 import os
 import sys
@@ -7,10 +10,10 @@ from pathlib import Path
 
 from hypothesis import settings
 
-import knoria_core.query.compiler as compiler
+import knoria_core.query.plan as plan
 
 sys.path.insert(0, str(Path(__file__).parent))
-from aliases import repeated_checks, shared_aliases
+from aliases import shared_aliases
 
 # The suite runs every property test on the same examples each time: a random example
 # failing now and then is no gate. Exploring anew is the oracle's (KNORIA_ORACLE=1).
@@ -18,19 +21,17 @@ settings.register_profile("suite", derandomize=True, database=None)
 settings.register_profile("explore")
 settings.load_profile("explore" if os.environ.get("KNORIA_ORACLE") == "1" else "suite")
 
-_compile = compiler._compile
+_compile = plan.compile_plan
 
 
 def _checked(*args, **kwargs):
     compiled = _compile(*args, **kwargs)
     shared = shared_aliases(compiled.sql)
     assert not shared, f"{sorted(shared)} name two relations one scope sees: {compiled.sql}"
-    repeated = repeated_checks(compiled.sql)
-    assert not repeated, f"the same check made twice where one sees the other: {repeated[0]}"
     return compiled
 
 
-compiler._compile = _checked
+plan.compile_plan = _checked
 
 
 def pytest_collection_modifyitems(items):

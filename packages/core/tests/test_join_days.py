@@ -7,12 +7,12 @@ the SQL the model writes over the catalog, the metric check."""
 from datetime import date
 
 import pytest
-from test_query_semantics import column, join, run, snapshot, table
+from test_query_semantics import column, compiled, join, run, snapshot, table
 
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, day_format
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.direct import catalog
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
 
 
@@ -103,8 +103,9 @@ def test_days_written_alike_are_aligned_a_date_and_iso_text_too():
 def test_the_compiler_refuses_a_join_whose_days_differ_rather_than_meeting_no_row():
     """Before: every sale in the NULL country group, the total right, the breakdown
     silently wrong."""
-    with pytest.raises(CompileError, match=r"\[join\.day_form\]"):
-        compile_spec(MISMATCHED, BY_COUNTRY)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(MISMATCHED, BY_COUNTRY)
+    assert refused.value.code == "join.day_form"
 
 
 def test_days_written_alike_still_join_on_each_day():
@@ -136,8 +137,9 @@ def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql(
         period=BY_COUNTRY.period,
         measures=[Measure(metric=AMT.id, label="매출")],
     )
-    with pytest.raises(CompileError, match=r"\[join\.day_form\]"):
-        compile_spec(flagged, total)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(flagged, total)
+    assert refused.value.code == "join.day_form"
     with caplog.at_level("WARNING", logger="knoria_core.query.direct"):
         offered = {t["table"] for t in catalog(flagged)["tables"]}
     assert "dw.sales" not in offered

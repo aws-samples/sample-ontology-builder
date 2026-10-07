@@ -23,7 +23,7 @@ from hypothesis import HealthCheck, Phase, given, settings
 
 from knoria_core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
 from oracle.causes import diagnose
-from oracle.engine import COMPILER, differ, execute
+from oracle.engine import differ, execute
 from oracle.generator import RandomChooser, _col, _join, _table, examples, world
 from oracle.interpreter import interpret
 from oracle.known import known
@@ -126,9 +126,7 @@ def failure_report(s) -> str:
 
 
 def test_every_generated_spec_is_refused_or_answers_as_the_interpreter_counts(surveyed):
-    unknown = [
-        (seed, ex, out) for seed, ex, out in surveyed.failures if not known(ex, out, COMPILER)
-    ]
+    unknown = [(seed, ex, out) for seed, ex, out in surveyed.failures if not known(ex, out)]
     kinds = Counter(out.kind for _, _, out in unknown)
     assert not unknown, f"{len(unknown)} differences: {dict(kinds)}"
 
@@ -158,13 +156,10 @@ def test_hypothesis_finds_and_shrinks_the_first_difference(ex):
 
 
 def _patch_rows_shown(monkeypatch, n: int) -> None:
-    """Every loaded module's ROWS_SHOWN (the contract's and any copy of it), and the rows
-    the SQL reads beyond it (compiler/order.READ, fixed at import)."""
+    """Every loaded module's ROWS_SHOWN (the contract's and any copy of it)."""
     for name, module in list(sys.modules.items()):
         if name.startswith(("knoria_core", "oracle")) and hasattr(module, "ROWS_SHOWN"):
             monkeypatch.setattr(module, "ROWS_SHOWN", n)
-        if name == "knoria_core.query.compiler.order":
-            monkeypatch.setattr(module, "READ", n + 1)
 
 
 def test_a_series_longer_than_the_rows_shown_keeps_its_newest_buckets(monkeypatch):
@@ -235,6 +230,5 @@ def test_a_gap_of_a_partition_key_beside_the_period_s_date_reads_every_partition
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
     assert [r.values for r in interpret(snap, spec, rows).rows] == [(6.0,)]
-    for compiler in ("phase1", "plan"):
-        out = differ(snap, spec, rows, compiler)
-        assert (out.kind, out.actual) == ("match", [(6.0,)]), compiler
+    out = differ(snap, spec, rows)
+    assert (out.kind, out.actual) == ("match", [(6.0,)])

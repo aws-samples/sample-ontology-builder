@@ -28,7 +28,7 @@ The tests a mutant runs are every core test module that imports the plan (knoria
 query.plan or a module of it, as precommit.tests_for reads imports), but those NOT_RUN
 names: test_plan_types, which runs mypy (minutes a mutant, and it judges types, not
 answers); the oracle package, whose surveys run only with KNORIA_ORACLE=1; and the two
-sweeps over every compiler's answers, trino_conformance and figures_metamorphic (13-16 s a
+sweeps over the compiler's answers, trino_conformance and figures_metamorphic (13-16 s a
 run, which each of the thousands of mutants reaching the compilers would run again; the
 normal suite and the oracle hold them), and the golden corpus, the plan's since
 2026-10-07 (310 cases, 2.5 min a run). The list is derived, written to
