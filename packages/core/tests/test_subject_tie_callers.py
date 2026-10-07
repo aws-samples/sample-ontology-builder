@@ -88,7 +88,8 @@ def test_periods_of_a_member_are_not_tied_through_a_region_code():
         )
     )
     assert _phase1_code(known, spec) == "rows_in.tie"
-    # The plan plans another table's periods (2026-10-07) and refuses this tie alike.
+    # The plan reads another table's periods since unit (c) (05865385), and refuses the tie
+    # as phase 1 does.
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec)
     assert refused.value.code == "rows_in.tie"
