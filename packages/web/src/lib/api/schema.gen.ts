@@ -2879,6 +2879,11 @@ export interface components {
             /** Reason */
             reason: string;
             /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
              * Shape
              * @default
              */
@@ -3027,6 +3032,11 @@ export interface components {
             name: string;
             /** Kind */
             kind: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
             /** Count */
             count: number;
             /** Answered By */

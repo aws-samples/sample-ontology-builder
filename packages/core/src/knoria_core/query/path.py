@@ -57,7 +57,11 @@ class Fallthrough(BaseModel):
     # failure, figures that came back empty, a path that said it cannot answer.
     kind: str
     reason: str
-    # The shape the model named when the spec could not say it.
+    # The compiler's refusal code when it is why (plan.unplanned, plan.crash, …): what
+    # `knoria_ops fallthroughs` counts by.
+    code: str = ""
+    # The shape the model named when the spec could not say it; for plan.unplanned, the
+    # place in the spec the plan does not compute yet (unplanned_field, never a value).
     shape: str = ""
     sql: str = ""
     # A doubt's difference (query/review.py), the question's words for it and, for a

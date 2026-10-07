@@ -7529,6 +7529,11 @@
       "type": "string",
       "title": "Reason"
      },
+     "code": {
+      "type": "string",
+      "title": "Code",
+      "default": ""
+     },
      "shape": {
       "type": "string",
       "title": "Shape",
@@ -7825,6 +7830,11 @@
      "kind": {
       "type": "string",
       "title": "Kind"
+     },
+     "code": {
+      "type": "string",
+      "title": "Code",
+      "default": ""
      },
      "count": {
       "type": "integer",

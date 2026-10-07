@@ -255,8 +255,9 @@ def test_the_answer_a_member_reads_names_nothing_the_rule_hides(kept):
         today=date(2026, 7, 30),
     )
     assert given.status == "answered"
-    # The query run applies the rule; what the member reads of it does not name it.
-    assert "NOT EXISTS" in ran[0]
+    # The query run applies the rule (its rows left out); what the member reads of it does
+    # not name it.
+    assert "NOT (EXISTS(" in ran[0] and '"excl_user_yn"' in ran[0]
     shown = given.model_dump_json()
     assert "daily_users" not in shown and "excl_user_yn" not in shown
 

@@ -72,9 +72,7 @@ def _sized(column_bytes: dict[str, int] | None, partition_bytes: int, floor: flo
     )
 
 
-def _asked(snapshot, plan=None):
-    from knoria_core.query.plan.shadow import OFF, SHAPES, PlanUse
-
+def _asked(snapshot):
     spec = by_country(
         period=Period(start=date(2026, 6, 10), end=date(2026, 6, 21), quote=JUNE_10_21)
     )
@@ -93,22 +91,20 @@ def _asked(snapshot, plan=None):
         model_id="m",
         run_sql=run_sql,
         today=date(2026, 9, 24),
-        plan=PlanUse(shadow=True, shapes=SHAPES) if plan else OFF,
     )
     return found, ran
 
 
-def test_a_question_measured_past_its_budget_is_refused_before_it_runs_by_both():
+def test_a_question_measured_past_its_budget_is_refused_before_it_runs():
     # 1 GB a day in each column read (five), 12 days: 60 GB; validated to scan at least
     # 0.9 of that, 54 GB, over 20 GB; fewer days fit.
     columns = {c.name: 1024**3 for c in SNAPSHOT.table("dw.sales").columns}
     measured = _sized(columns, 1, floor=0.9)
-    for plan in (False, True):
-        found, ran = _asked(measured, plan)
-        assert ran == [] and found.status == "not_answerable", plan
-        [said] = [n for n in found.notes if n.code.startswith("cost.estimate")]
-        assert said.code == "cost.estimate_fits" and said.params["n"] < 12
-        assert [f.kind for f in found.fallthrough] == ["cost.estimate"]
+    found, ran = _asked(measured)
+    assert ran == [] and found.status == "not_answerable"
+    [said] = [n for n in found.notes if n.code.startswith("cost.estimate")]
+    assert said.code == "cost.estimate_fits" and said.params["n"] < 12
+    assert [f.kind for f in found.fallthrough] == ["cost.estimate"]
 
 
 def test_a_measured_estimate_refuses_nothing_unvalidated_or_under_its_floor():

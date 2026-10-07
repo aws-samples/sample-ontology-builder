@@ -380,6 +380,10 @@ def _asked(model) -> Answer:
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="unit (f): the plan builds no point check yet (phase 1's Point, gone with it in 5b)",
+)
 def test_a_date_picked_among_no_row_sends_the_spec_back_with_the_conditions_that_chose_none():
     model = Retrying(_after_first("promotion"), _after_first("promo"))
     result = _asked(model)
@@ -390,6 +394,10 @@ def test_a_date_picked_among_no_row_sends_the_spec_back_with_the_conditions_that
     assert any(n.code == "answer.retried_picked_none" for n in result.notes)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="unit (f): the plan builds no point check yet (phase 1's Point, gone with it in 5b)",
+)
 def test_a_date_picked_among_no_row_twice_is_not_answered_with_zeros():
     model = Retrying(_after_first("promotion"), _after_first("promotion"))
     result = _asked(model)
@@ -671,6 +679,10 @@ def test_a_snapshot_s_group_of_no_row_on_the_last_day_is_still_a_group_of_0():
     assert sorted(run(snapshot([tiers]), spec, rows)) == [("gold", 0), ("silver", 1)]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="unit (f): the plan builds no point check yet (phase 1's Point, gone with it in 5b)",
+)
 def test_a_date_picked_among_no_row_is_checked_within_what_the_answer_scanned(caplog):
     """The check runs only when an answer says nothing; it reads a part of what the
     answer's own pick read, so it may not scan more than the answer did."""

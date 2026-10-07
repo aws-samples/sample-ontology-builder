@@ -1,5 +1,5 @@
 """What the oracle's draws reach: each cell a plan shape (read from the plan the plan
-compiler makes, shadow.shapes_of), a spec field, the type of the column it reads and
+compiler makes, shapes.shapes_of), a spec field, the type of the column it reads and
 where it reads it (outer, inner: under `over`, filter, order).
 
 A difference hides in a cell nothing draws (plan A: a text first value under an outer
@@ -16,7 +16,6 @@ from datetime import date
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import TimedMeasure
-from knoria_core.query.plan.shadow import SHAPES, shapes_of
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
 from oracle.generator import (
     SHAPES as FIGURE_SHAPES,
@@ -37,6 +36,7 @@ from oracle.generator import (
     two_subjects_example,
     typed_example,
 )
+from oracle.shapes import SHAPES, shapes_of
 
 Cell = tuple[str, str, str, str]  # (shape, field, type, position)
 

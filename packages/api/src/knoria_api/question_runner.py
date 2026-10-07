@@ -45,7 +45,6 @@ from knoria_core.query.direct import answer_directly
 from knoria_core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from knoria_core.query.firewall import EVERYTHING, DataScope, visible
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
-from knoria_core.query.plan.shadow import OFF, PlanUse
 from knoria_core.sources import scope_policy
 
 log = logging.getLogger(__name__)
@@ -101,9 +100,6 @@ class QuestionRunner(TermLearning, NewestData):
     # How a part is started as a question of its own (the worker invokes itself); None:
     # answered here (local development and tests).
     start_part: Callable[[Question], None] | None = None
-    # The plan compiler beside phase 1: compiled and logged, answering the shapes it
-    # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
-    plan: PlanUse = OFF
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
     # Whether the question's project is not deleted: its answer is not written after it.
@@ -462,7 +458,6 @@ class QuestionRunner(TermLearning, NewestData):
                 on_path=on_path,
                 on_step=on_step,
                 check=self.review,
-                plan=self.plan,
                 start_by=start_by,
                 split=split,
                 part=part,

@@ -5,7 +5,6 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
-from knoria_core.query.plan.shadow import PlanUse, named_shapes
 
 # The default share of a run's budget its time-semantics measurement may scan.
 SEMANTICS_BUDGET_SHARE = 0.5
@@ -62,14 +61,9 @@ class Settings(BaseSettings):
     # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
     # build.
     commit: str = ""
-    # The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled
-    # by it too and the comparison logged (plan_shadow), and the specs of the listed
-    # shapes answered by it (plan_shapes, comma-separated). Off: phase 1 alone.
-    plan_shadow: bool = False
     # Projects left deleting erased again on the worker's schedule (project_deletion.
     # redrive): dry_run says what it would erase, erasing nothing, until it is turned on.
     erase_redrive: Literal["off", "dry_run", "on"] = "dry_run"
-    plan_shapes: Annotated[frozenset[str], NoDecode] = frozenset()
     # Uploaded CSV files and the Parquet tables made from them (our own account).
     datalake_bucket: str = ""
     csv_workgroup: str = "knoria"
@@ -121,15 +115,6 @@ class Settings(BaseSettings):
                 raise ValueError(f"신뢰 역할은 역할=프로젝트로 적습니다: {pair}")
             roles[role.strip()] = project.strip()
         return roles
-
-    @field_validator("plan_shapes", mode="before")
-    @classmethod
-    def _known_shapes(cls, value: object) -> object:
-        return named_shapes(value) if isinstance(value, str) else value
-
-    @property
-    def plan(self) -> PlanUse:
-        return PlanUse(shadow=self.plan_shadow, shapes=self.plan_shapes)
 
     @field_validator("spec_engine")
     @classmethod

@@ -55,11 +55,7 @@ new AppStack(app, 'Knoria-App', {
   trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
   llmModelId: 'global.anthropic.claude-sonnet-5',
   specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
-  // The plan compiler beside phase 1 (local.env; off unless set): compiled and logged for
-  // every spec, and answering the listed shapes (comma-separated).
-  planShadow: process.env.KNORIA_PLAN_SHADOW === '1',
   commit: process.env.KNORIA_COMMIT || undefined,
-  planShapes: process.env.KNORIA_PLAN_SHAPES || undefined,
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   splitQuestions: splitQuestions(process.env.KNORIA_SPLIT_QUESTIONS),
   answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),

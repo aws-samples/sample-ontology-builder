@@ -309,7 +309,7 @@ def _pause(attempt: int) -> None:
 
 def stored_json(question: Question) -> str:
     """The question as it is stored: as served, and its answer's plan_crash record, which
-    is never served (operators read it: shadow-report)."""
+    is never served (operators read it: knoria_ops fallthroughs)."""
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None
     if crash is None:
