@@ -11,7 +11,7 @@ from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
 from knoria_core.knowledge.model import SharedAxis
 from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.plan import PlanRefusal, Unsupported, compile_plan
+from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import ColumnRef, During, Measure, QuerySpec, Window
 
 BY_REGION = [
@@ -88,8 +88,11 @@ def test_periods_of_a_member_are_not_tied_through_a_region_code():
         )
     )
     assert _phase1_code(known, spec) == "rows_in.tie"
-    with pytest.raises(Unsupported):  # the plan plans no periods of another table yet
+    # The plan reads another table's periods since unit (c) (05865385), and refuses the tie
+    # as phase 1 does.
+    with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec)
+    assert refused.value.code == "rows_in.tie"
 
 
 def test_nor_through_a_column_of_a_table_the_counted_rows_reach():
