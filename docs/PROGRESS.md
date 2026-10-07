@@ -865,7 +865,7 @@ Unit A 후속(검토 요청 3건):
 ### 질문을 AgentCore 런타임에서 답하고 흘려 보낸다 (answerer, 2026-10-07)
 | 무엇 | 근거 | 되돌리기 |
 |---|---|---|
-| 데이터 질문을 두 번째 AgentCore Runtime `knoria_answerer`가 답하고, 단계와 답을 SSE로 흘려 보낸다(accepted → stage → text → answer → done). 답 루프는 worker와 하나다(`QuestionRunner.run`, `deployed_runner`). 웹은 `answerStream`이 켜졌을 때만 흘려 받고, 꺼져 있으면 지금의 POST와 조회 그대로다. 첫 배포는 꺼 둔다(`KNORIA_ANSWER_STREAM` 없음). | Lambda 콜드 스타트와 조회 간격이 인사 한 마디에도 17.6 s를 만들었다(2026-10-05 측정). steward가 이미 같은 방식으로 돈다. | `KNORIA_ANSWER_STREAM`을 지우고 deploy-app: config.json만 바뀐다. |
+| 데이터 질문을 두 번째 AgentCore Runtime `knoria_answerer`가 답하고, 단계와 답을 SSE로 흘려 보낸다(accepted → stage → text → answer → done). 답 루프는 worker와 하나다(`QuestionRunner.run`, `deployed_runner`). 웹은 `answerStream`이 켜졌을 때만 흘려 받고, 꺼져 있으면 지금의 POST와 조회 그대로다. 첫 배포는 꺼 두었고(`KNORIA_ANSWER_STREAM` 없음), 2026-10-07 사용자가 켜기로 했다(아래 2026-10-07). | Lambda 콜드 스타트와 조회 간격이 인사 한 마디에도 17.6 s를 만들었다(2026-10-05 측정). steward가 이미 같은 방식으로 돈다. | `KNORIA_ANSWER_STREAM`을 지우고 deploy-app: config.json만 바뀐다. |
 | 보안 diff (Knoria-App, `cdk diff --security-only`). 추가만 있다: 새 역할 `AnswererExecutionRole`(CDK가 만든다, text2sql-api-role 아님). DynamoDB 테이블과 인덱스에 GetItem, BatchGetItem, Query, PutItem, UpdateItem, DeleteItem, ConditionCheckItem(뒤의 둘은 question store의 TransactWriteItems가 요구한다). artifacts S3 GetObject `*`, ListBucket, PutObject는 `projects/*/questions/*`와 `projects/*/knowledge/newest.json`만, DeleteObject는 `projects/*/questions/*`만. Bedrock InvokeModel은 설정한 inference profile과 그 foundation model만. Lambda InvokeFunction은 AnalysisWorker, GraphReader, (있으면) Ontop translator. CDK Runtime 자체 권한(ECR pull, 로그, X-Ray, PutMetricData, GetWorkloadAccessToken*). sts:AssumeRole, Athena, Glue 없음. 고객이 믿는 역할(DbAccessRole)과 그 신뢰는 그대로다. CloudFront `/answerer/*` 동작(origin bedrock-agentcore, 60 s, HTTPS, 캐시 없음, `AnswererRewrite`가 `/answerer`를 뗀다). 인증은 steward와 같은 Cognito 풀과 클라이언트, 코드에서 토큰을 다시 확인한다. | 고객 데이터를 읽는 것은 여전히 worker뿐이다: 런타임의 SQL, scoped SQL, 질문 나누기는 worker를 부른다(테스트가 런타임 안에서 SQL을 돌리면 실패한다). | 위와 같다. 런타임을 지우려면 그 Runtime과 경로를 되돌린 커밋을 배포한다. |
 
 ### 지식을 고객의 컬럼 문서와 대조한다 (knowledge-vs-reference)
@@ -881,8 +881,10 @@ Unit A 후속(검토 요청 3건):
   말한 것을 지식으로 얼마나 옮겼나"를 잰 것이다. 라벨 95%와 제외 규칙 9/9도 그렇게 읽는다. 카탈로그 주석이 없는
   고객에게는 이 점수를 기대할 수 없다. 이 겹침은 스크립트가 첫 줄로 센다.
   이 점수는 카탈로그가 스스로 적은 문서를 지식으로 얼마나 옮겼는지를 잰 것이고, 독립된 정확도가 아니다. 독립된
-  정확도는 고객이 직접 쓴 gold SQL(고객 41문항 gold 세트, gold-customer-rN)에 대한 답의 실행 정확도(EX)이고,
-  매 release의 배포 후 점검이 이것을 돌린다.
+  정확도는 고객이 직접 쓴 gold SQL에 대한 답의 실행 정확도(EX)다. 그런 gold는 아직 없다: 고객 41문항의 질문은
+  고객의 것이지만, 그 gold SQL(gold-customer-rN)은 우리 리뷰 세션이 썼다(r5: 41 중 39와 2). 그래서 매 release의
+  배포 후 점검이 돌리는 customer-41 EX도 이 시스템과 독립이 아니고, 평가 보고가 그 경고를 함께 찍는다. 독립된
+  정확도는 `gold-sheet`의 시트를 고객 데이터팀이 채워 줄 때 처음 잴 수 있다(2026-10-07 정정).
 - 결과(v30. 인스턴스 16을 맞췄고, 문서의 테이블 3은 지식에 없다):
 
 | 점검 | 맞음 | 비고 |
@@ -919,3 +921,43 @@ Unit A 후속(검토 요청 3건):
 - 문서 쪽 오류나 누락(분석기 결함 아님): 파티션 표시 1, 타입 2, 닫힌 목록 밖의 값 1, 라벨 판정 wrong 1(문서 오타).
 - 비용: 라벨 36쌍, Haiku 4.5 2회 호출, $0.004(첫 실행은 판정 전에 같은 글자를 거르지 않아 507쌍 $0.05).
   데이터는 한 바이트도 읽지 않았다(지식과 문서만 읽음).
+
+## 2026-10-07
+
+### plan이 모든 질문에 답하고, phase 1은 지우는 중이다
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 모든 모양을 plan으로 돌렸다(`KNORIA_PLAN_SHAPES=all`). plan이 거절하면 그 거절이 답이다: 코드와 말로 말하고, 모델이 다시 쓸 때 "[code] 말"을 받는다. phase 1은 그 질문에 답하지 않는다(6a030a28, 3d3490a8) | phase 1이 plan이 거절한 spec을 제 방식으로 읽어, `repeat_buyer_ratio`에서 plan이 거절한 나눗셈을 빼고 비율의 이름으로 건수를 냈다(라이브, 2026-10-06) | 돌리는 모양을 줄이면 예전대로 phase 1이 답한다. plan이 죽으면(crash) 아직 phase 1이 답하고 기록한다. 이것은 phase 1과 함께 다음 release에서 빠진다 |
+| phase 1 삭제 2–3단계: 공유 도우미를 옛 컴파일러 밖으로 옮겼고, definitions·impact·steward가 plan으로 컴파일한다(80aeef8c, cd1b83ea, 라이브) | 세 곳이 아직 phase 1을 읽었다. definitions는 지표마다 plan처럼 제 날짜로 센다(`resolve.time_of`) | 커밋 되돌림 |
+| 그 결과로 definitions의 정의 쌍 94 중 44가 달라진다(plan이 맞다: 각 지표를 제 날짜로 센다). 다음 게시에서 쌍 7종의 같음·작음 표시가 바뀐다 | 로컬 비교 docs/local/79/p1del/step3/ | — |
+| phase 1이 답하고 plan이 거절하던 마지막 모양들: 안쪽 결과 위의 날짜 묶음(a), 안쪽 질의의 묶음 위 비율(b, 0cc3881d), 다른 테이블의 기간 안의 행(c, `during.once`/`during.each`, 05865385). 정의는 COMPILER-DESIGN에 행으로 있다 | (b)의 골든 2건, (c)의 골든 7건(커밋 4, 라이브 3)을 phase 1만 답했다 | 커밋 되돌림 |
+| 오라클 해석기 수정(06566df9): 안쪽 결과 위에서는 누적이 그 묶음을 따라 읽을 때(또는 모든 기간을 채울 때)만 달력을 걷는다. 오라클만 바뀌었고 plan은 그대로다 | 05865385 묶음의 10k가 유도 추출 2건(5369, 5773)에서 빨갰다. 둘 다 (a)에서 해석기가 안쪽 날짜를 시간 컬럼으로 읽게 된 탓이고, plan은 정의 행을 따랐다. 수정 뒤 10k 122 통과(plan 6078 일치 0 불일치) | 커밋 되돌림 |
+| 남음: (d) 파티션 키 위 지표의 묶음(779cc3aa, 10k 대기), 그다음 5a–5d. 5b에서 plan crash는 `plan.crash` 코드로 끝나고 Ontop·직접 SQL로 넘어가며, phase 1로는 가지 않는다 | — | — |
+
+### 그 밖에 이번 묶음에 든 것
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| Ontop 답은 SPARQL이 투영한 변수만, 그 이름과 순서로 보인다. 번역기의 head(CONSTRUCT over NATIVE)가 각 변수를 어느 native 컬럼으로 만드는지 읽는다. 상수나 여러 컬럼에서 만든 변수는 `ontop.projection_unread`로 넘기고, 위치로 짐작하지 않는다(2876660a) | 저장된 답 1354건의 오프라인 비교: gold와 맞던 1015건은 모두 그대로 맞고, native 컬럼이 변수보다 많던 158건 중 틀리던 108건은 그대로다 | 커밋 되돌림 |
+| 범위가 제한된 사용자의 세션이 파티션을 값으로 읽는다(`glue:GetPartition` 단수형, 4cb559df) | 파티션 값으로 거르는 질문이 거부됐다(2026-10-06 측정). 스코프 프로브(sample): 범위 안 읽힘, 범위 안 파티션 읽힘, 범위 밖 거부 | 커밋 되돌림 |
+| 리뷰 지적 3건(c2aa41b7): mutation digest가 루트까지의 모든 conftest를 읽는다. API drift 검사가 이름뿐 아니라 타입을 비교한다. metamorphic 성질은 거절이 아닌 모든 예외에서 실패한다. mutation digest는 그 실행의 mutants/에서 읽고 쓴다(7cb16b38) | 루트 conftest.py가 바뀌어도 캐시가 이전 판정을 썼다. drift가 타입 변화를 놓쳤다. 성질이 예외를 삼켰다 | 커밋 되돌림 |
+| 큰 파일 나누기, 정의는 그대로 옮김: api/questions.py(2,013줄 → 라우트와 runner 등 9개 모듈, 745b693a), plan/resolve.py(2,110줄 → tables 413, fields 1,132, resolve 608, ccbdb43a) | 관심사가 한 파일에 섞였다. 정의 122개를 하나도 잃거나 겹치지 않고 옮겼다 | 커밋 되돌림 |
+| 답이 접수를 알리기 전에 답 작업을 먼저 시작한다(answerer, 14b9d6dd) | accepted를 보낸 뒤 작업을 만들었다. 화면이 첫 이벤트에서 닫히면 작업이 만들어지지 않아, 질문이 실행 0회로 running에 남았다. 기존 테스트는 첫 단계까지 받은 뒤 닫아 이 경계를 놓쳤다. 새 테스트는 accepted 직후 닫는다(옛 코드에서 실패 확인) | 커밋 되돌림 |
+| 데이터 질문을 모두 answerer 런타임에서 흘려 받는다(`KNORIA_ANSWER_STREAM=1`, 사용자 결정 2026-10-07) | 위 2026-10-01 아래 answerer 항목 | 플래그를 지우고 deploy-app |
+
+### 복사본 작업그룹은 출력 위치를 강제하지 않는다 (보안 설정 변경, 2026-10-07)
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| `knoria-copy` 작업그룹의 `enforceWorkGroupConfiguration`을 false로 한다(CSV 작업그룹 `knoria`와 같다, 6f91d383). 쿼리마다 제 프로젝트 폴더(`athena-results/<project>/`, `project_output`)를 이름으로 준다. 버킷 기본 암호화(SSE-S3), 쿼리당 스캔 상한(100 GB), 엔진 버전은 그대로 걸린다. 사용자 승인으로 진행했다 | 강제하면 Athena가 쿼리의 출력 위치를 무시하고 작업그룹 루트에 썼다. 범위가 제한된 사용자의 세션은 제 프로젝트 폴더에만 쓸 수 있어, 복사본에 대한 질문이 "Access denied when writing output"으로 거부됐다(스코프 프로브, 2026-10-07). 프로젝트를 지워도 결과가 루트에 남았다. 대안 둘은 버렸다: 세션 정책을 루트로 넓히면 다른 프로젝트의 결과를 읽게 된다. 프로젝트마다 작업그룹을 두면 바꿀 것이 많다 | 커밋 되돌림 + deploy-app |
+| 남음: 배포 뒤 스코프 프로브를 다시 돈다(범위 밖 테이블은 실제로 있는 것으로). 강제하던 동안 루트에 쌓인 결과는 지우지 않았다(지우려면 사용자 확인) | — | — |
+
+### 복사본 후보 재분석 (v3, 2026-10-06)
+- 시간 컬럼 오류 46 → 0, 유효 지표 120/157, 조인 55. 행 식별자가 2 → 1로 줄어 후보로 남긴다(조사 대기).
+- 청구 248.7 GB(예산 100 GB, 측정 읽기는 상한을 기록만 하므로 넘었다). 정의 쌍 1건은 스캔 상한(7 GB)에서 멈췄다.
+
+### 배포 후 점검 (N=3, 정답은 우리가 쓴 것)
+| release | sample /30 | csv /34 | customer-41 /41 |
+|---|---|---|---|
+| r85 (514834dc, answerer 런타임) | 26, 26, 27 | 32, 32, 32 | 12, 14, 14 |
+| r86 (cd1b83ea, phase 1 이동) | 27, 26, 27 | 31, 32, 32 | 14, 13, 15 |
+
+세 번 중 두 번 넘게 떨어진 문항은 없다. throttle 0.
