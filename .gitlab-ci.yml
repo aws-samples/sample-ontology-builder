@@ -73,8 +73,19 @@ stages: [gate]
     PLAYWRIGHT_BROWSERS_PATH: $CI_PROJECT_DIR/.ci-cache/ms-playwright
     # KNORIA_ROLLBACK_REF, a release ref to read this tree's stored objects with (offline),
     # is a project CI variable; unset: skipped.
+    # uv and pnpm come from PyPI and npm, not mise: mise asks GitHub's API where their
+    # releases are, and seven jobs at once from shared runners met its rate limit (403),
+    # failing before any test ran. Their versions are still mise.toml's.
+    MISE_DISABLE_TOOLS: uv,pnpm
   before_script:
     - mise install
+    - >
+      mise exec -- python -m pip install --quiet --disable-pip-version-check
+      "uv==$(sed -n 's/^uv = "\([^"]*\)".*/\1/p' mise.toml)"
+    - >
+      mise exec -- npm install --global --silent
+      "pnpm@$(sed -n 's/^pnpm = "\([^"]*\)".*/\1/p' mise.toml)"
+    - mise exec -- uv --version && mise exec -- pnpm --version
     # The interpreter has the modules the suite needs: a gap here is the environment's,
     # said as such, not a hundred test errors.
     - >
