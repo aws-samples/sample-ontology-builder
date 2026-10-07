@@ -21,7 +21,7 @@ from knoria_api.question_runner import QuestionRunner
 from knoria_api.scoped_sql import Billed
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.answer import Refusal, failure_of, goes_on
+from knoria_core.query.answer import Answer, Refusal, failure_of, goes_on
 from knoria_core.query.evaluate import (
     NotReadOnly,
     Verdict,
@@ -211,6 +211,16 @@ class PartResult(BaseModel):
     # The gold part (its index in the case's parts) this answer was, by the comparison
     # by type; None: none.
     matched_part: int | None = None
+    refusal: Refusal | None = None
+    # Asked back, as a whole question's ask-back is read (CaseResult): the tables its
+    # options name, whether the case allows them, and the part asked again with the
+    # case's clarify_answer picked. Then `sql` and the answer fields above are the
+    # answer after the pick, the one scored.
+    clarify_tables: list[str] | None = None
+    clarify_correct: bool = False
+    after_pick_status: str = ""
+    after_pick_message: str = ""
+    after_pick_refusal: Refusal | None = None
 
 
 class CaseResult(BaseModel):
@@ -290,6 +300,11 @@ class CaseResult(BaseModel):
     # person does: conversation_state.chosen_of): that answer's status and whether it matched.
     after_pick_status: str = ""
     after_pick_match: bool = False
+    # Why the answer after the pick is no answer (its words and its code), and its SQL:
+    # what a pick that ends not_answerable is read from.
+    after_pick_message: str = ""
+    after_pick_refusal: Refusal | None = None
+    after_pick_sql: str = ""
     # The reviewer's other answer the answer matched, by its note ("" the gold itself).
     matched_alternative: str = ""
 
@@ -663,11 +678,7 @@ def _case(
             if same_result(alt, got) or alt_judge(got).match:
                 which, matched, verdict = note, same_result(alt, got), alt_judge(got)
                 break
-    asked = (
-        sorted({r.table for o in answer.clarification.options for r in o.refers if r.table})
-        if answer.status == "needs_clarification" and answer.clarification
-        else None
-    )
+    asked = offered(answer)
     picked = _after_pick(runner, project_id, snapshot, case, asked, pins, gold, judge)
     engines = {
         name: _engine_case(
@@ -711,19 +722,97 @@ def _case(
             "gold_sample": gold.rows[:SAMPLE_ROWS],
             "answer_sample": rows[:SAMPLE_ROWS],
             "answer_scanned_bytes": answer.scanned_bytes,
-            "billed_bytes": answer.billed_bytes + picked[2] if picked[2] is not None else None,
+            "billed_bytes": (
+                answer.billed_bytes + picked.billed_bytes
+                if picked.billed_bytes is not None
+                else None
+            ),
             "gold_scanned_bytes": gold.scanned_bytes,
             "elapsed_ms": answer.elapsed_ms,
             "gold_rerun": rerun,
             "clarify_tables": asked,
             "clarify_correct": clarified(case, asked),
-            "after_pick_status": picked[0],
-            "after_pick_match": picked[1],
+            "after_pick_status": picked.status,
+            "after_pick_match": picked.match,
+            "after_pick_message": picked.message,
+            "after_pick_refusal": picked.refusal,
+            "after_pick_sql": picked.sql,
             "matched_alternative": which,
             "parts_asked": answer.parts if answer.status == "split" else [],
             "false_split": answer.status == "split",
         }
     )
+
+
+def offered(answer: Answer) -> list[str] | None:
+    """An answer asking back: the tables its options name. None: not asked back."""
+    if answer.status != "needs_clarification" or not answer.clarification:
+        return None
+    return sorted({r.table for o in answer.clarification.options for r in o.refers if r.table})
+
+
+class AfterPick(BaseModel):
+    """The answer after the case's clarify_answer is picked, as the report keeps it:
+    its status, whether it is the gold's, its billed bytes (None: lost before its meter
+    returned), and what it said when it is no answer."""
+
+    status: str = ""
+    match: bool = False
+    billed_bytes: int | None = 0
+    message: str = ""
+    refusal: Refusal | None = None
+    sql: str = ""
+
+
+def _pick(
+    runner: QuestionRunner,
+    project_id: str,
+    snapshot: KnowledgeSnapshot,
+    case: EvalCase,
+    text: str,
+    asked: list[str] | None,
+    pins: Pins,
+    *,
+    part: bool = False,
+) -> AfterPick | Answer:
+    """`text` asked back offering the case's clarify_answer, asked again with it picked,
+    as the conversation passes a pick on (chosen); a part as a part (not split again).
+    AfterPick() where it was not asked back so, and AfterPick("failed") where the model
+    call failed: a throttled call fails this pick, not the case."""
+    if not case.clarify_answer or not asked or case.clarify_answer not in asked:
+        return AfterPick()
+    try:
+        if part:
+            return runner.ask(
+                project_id,
+                text,
+                snapshot,
+                pins=pins,
+                split=False,
+                part=True,
+                chosen=[case.clarify_answer],
+            )
+        return runner.ask(project_id, text, snapshot, pins=pins, chosen=[case.clarify_answer])
+    except Exception as error:
+        log.warning("eval.after_pick_failed %s", type(error).__name__)
+        return AfterPick(
+            status="failed", billed_bytes=None, message=f"{type(error).__name__}: {error}"[:500]
+        )
+
+
+def _kept(after: Answer) -> AfterPick:
+    return AfterPick(
+        status=after.status,
+        billed_bytes=after.billed_bytes,
+        message=after.message,
+        refusal=after.refusal,
+        sql=after.sql,
+    )
+
+
+def _typed(answer: Answer) -> QueryResult:
+    """An answer's rows with the engine's types for its columns: compared by them."""
+    return QueryResult(answer.columns, answer.rows, 0, types=tuple(answer.column_types))
 
 
 def _after_pick(
@@ -735,25 +824,18 @@ def _after_pick(
     pins: Pins,
     gold: QueryResult,
     judge: Callable[[QueryResult], Verdict],
-) -> tuple[str, bool, int | None]:
+) -> AfterPick:
     """Asked back offering the case's clarify_answer: the question asked again with it
-    picked, as the conversation passes a pick on (chosen), and whether that answer is the
-    gold's, and its billed bytes. ("", False, 0) where it was not asked back so.
-    A lost answer has an unknown meter, not zero."""
-    if not case.clarify_answer or not asked or case.clarify_answer not in asked:
-        return "", False, 0
-    try:
-        after = runner.ask(
-            project_id, case.question, snapshot, pins=pins, chosen=[case.clarify_answer]
-        )
-    except Exception as error:  # a throttled model call fails this pick, not the case
-        log.warning("eval.after_pick_failed %s", type(error).__name__)
-        return "failed", False, None
+    picked, and whether that answer is the gold's. AfterPick() where it was not asked
+    back so."""
+    after = _pick(runner, project_id, snapshot, case, case.question, asked, pins)
+    if isinstance(after, AfterPick):
+        return after
+    kept = _kept(after)
     if after.status != "answered":
-        return after.status, False, after.billed_bytes
-    got = QueryResult(after.columns, after.rows, 0, types=tuple(after.column_types))
-    found = judge(got)
-    return "answered", same_result(gold, got) or found.match, after.billed_bytes
+        return kept
+    got = _typed(after)
+    return kept.model_copy(update={"match": same_result(gold, got) or judge(got).match})
 
 
 def verdict(result: CaseResult | EngineResult | None) -> bool:
@@ -800,7 +882,10 @@ def _compound(
 ) -> CaseResult:
     """A compound case: its question asked; split, each part asked as the question it is
     (the same pins, not split again) and each gold read against the parts' answers, each
-    part used once. Not split: not matched, as whatever it was answered as."""
+    part used once. Not split: not matched, as whatever it was answered as. A part asked
+    back is scored as a whole question's ask-back is: clarify_correct when every part
+    asking back offers tables the case allows, and after_pick_match when, those parts
+    asked again with the case's clarify_answer picked, every gold is one part's answer."""
     try:
         read = [
             gold_of(
@@ -839,49 +924,111 @@ def _compound(
         ]
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
-    got = {
-        i: QueryResult(a.columns, a.rows, 0, types=tuple(a.column_types))
-        for i, a in enumerate(asked)
-        if a.status == "answered"
+    # A part asked back is read as a whole question's ask-back is: right where the case
+    # allows its tables, and asked again with the case's clarify_answer picked.
+    picks = [
+        _pick(runner, project_id, snapshot, case, text, offered(a), pins, part=True)
+        for text, a in zip(answer.parts, asked, strict=True)
+    ]
+    picked = {i: p if isinstance(p, AfterPick) else _kept(p) for i, p in enumerate(picks)}
+    repicked = [i for i, p in picked.items() if p.status]
+    judges = [
+        _judge(runner, project_id, snapshot, p.gold_sql, g, p.key_alternatives)
+        for p, g in zip(case.parts, golds, strict=True)
+    ]
+    first = {i: _typed(a) for i, a in enumerate(asked) if a.status == "answered"}
+    matched_v1, which = _parts_matched(golds, judges, first)
+    after = {
+        **first,
+        **{
+            i: _typed(p)
+            for i, p in enumerate(picks)
+            if isinstance(p, Answer) and p.status == "answered"
+        },
     }
-    left, matched_v1, which = list(got), 0, {}
-    for n, (part, gold) in enumerate(zip(case.parts, golds, strict=True)):
-        judge = _judge(runner, project_id, snapshot, part.gold_sql, gold, part.key_alternatives)
-        at = next((i for i in left if judge(got[i]).match), None)
-        if at is not None:
-            left.remove(at)
-            which[at] = n
-        matched_v1 += any(same_result(gold, g) for g in got.values())
-    matched_v2 = len(which)
-    parts = [
-        PartResult(
+    which_after = _parts_matched(golds, judges, after)[1] if repicked else which
+    tables = [offered(a) for a in asked]
+    asked_back = [i for i, a in enumerate(asked) if a.status == "needs_clarification"]
+    clarify_correct = bool(asked_back) and all(clarified(case, tables[i]) for i in asked_back)
+    whole = len(answer.parts) == len(case.parts)
+
+    def part_result(i: int, text: str, a: Answer) -> PartResult:
+        pick = picks[i]
+        scored = pick if isinstance(pick, Answer) else a
+        ok = scored.status == "answered"
+        return PartResult(
             question=text,
             status=a.status,
-            sql=a.sql,
+            sql=scored.sql,
             message=a.message,
-            answer_rows=len(a.rows) if a.status == "answered" else 0,
-            answer_digest=result_digest(a.rows) if a.status == "answered" else "",
-            answer_sample=a.rows[:SAMPLE_ROWS] if a.status == "answered" else [],
-            matched_part=which.get(i),
+            refusal=a.refusal,
+            answer_rows=len(scored.rows) if ok else 0,
+            answer_digest=result_digest(scored.rows) if ok else "",
+            answer_sample=scored.rows[:SAMPLE_ROWS] if ok else [],
+            matched_part=which_after.get(i),
+            clarify_tables=tables[i],
+            clarify_correct=clarified(case, tables[i]),
+            after_pick_status=picked[i].status,
+            after_pick_message=picked[i].message,
+            after_pick_refusal=picked[i].refusal,
         )
-        for i, (text, a) in enumerate(zip(answer.parts, asked, strict=True))
+
+    parts = [
+        part_result(i, text, a) for i, (text, a) in enumerate(zip(answer.parts, asked, strict=True))
     ]
-    whole = len(answer.parts) == len(case.parts)
+    pick_bills = [picked[i].billed_bytes for i in repicked]
     return result.model_copy(
         update={
             "status": "split",
             "gold_sql": " ;\n".join(p.gold_sql for p in case.parts),
             "match": whole and matched_v1 == len(case.parts),
-            "match_v2": whole and matched_v2 == len(case.parts),
+            "match_v2": whole and len(which) == len(case.parts),
             "parts_asked": answer.parts,
-            "parts_matched": matched_v2,
-            "billed_bytes": answer.billed_bytes + sum(a.billed_bytes for a in asked),
-            "answer_scanned_bytes": answer.scanned_bytes + sum(a.scanned_bytes for a in asked),
+            "parts_matched": len(which),
+            "billed_bytes": (
+                answer.billed_bytes
+                + sum(a.billed_bytes for a in asked)
+                + sum(n for n in pick_bills if n is not None)
+                if None not in pick_bills
+                else None
+            ),
+            "answer_scanned_bytes": answer.scanned_bytes
+            + sum(a.scanned_bytes for a in asked)
+            + sum(p.scanned_bytes for p in picks if isinstance(p, Answer)),
             "gold_scanned_bytes": sum(g.scanned_bytes for g in golds),
             "parts": parts,
             "message": answer.message,
+            "clarify_tables": (
+                sorted({t for i in asked_back for t in tables[i] or []}) if asked_back else None
+            ),
+            "clarify_correct": clarify_correct,
+            "after_pick_status": next(
+                (picked[i].status for i in repicked if picked[i].status != "answered"),
+                "answered" if repicked else "",
+            ),
+            "after_pick_match": (
+                whole and clarify_correct and bool(repicked) and len(which_after) == len(case.parts)
+            ),
         }
     )
+
+
+def _parts_matched(
+    golds: Sequence[QueryResult],
+    judges: Sequence[Callable[[QueryResult], Verdict]],
+    got: dict[int, QueryResult],
+) -> tuple[int, dict[int, int]]:
+    """Each gold read against the parts' answers (`got`, by the part's index), each answer
+    used once: how many golds some answer is by the six-digit reading, and by type which
+    gold each answer was (answer index -> gold index)."""
+    left, matched_v1, which = list(got), 0, {}
+    for n, (gold, judge) in enumerate(zip(golds, judges, strict=True)):
+        at = next((i for i in left if judge(got[i]).match), None)
+        if at is not None:
+            left.remove(at)
+            which[at] = n
+        matched_v1 += any(same_result(gold, g) for g in got.values())
+    return matched_v1, which
 
 
 def cascade_by_type(
