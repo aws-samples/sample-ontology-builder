@@ -46,7 +46,7 @@ depends = ["frontend", "backend-live", "steward-live"]
 [tasks.test]
 description = "Run all tests: the Python tests in their three parts, then the web and infra tests; each Python part's results are kept (docs/local/test-runs, gitignored), so a test that fails once is named"
 # The three Python parts together are exactly the root pytest run: core's oracle folder
-# and its top-level test_[a-k] modules, the rest of core, and every test outside core.
+# and its top-level test_[a-l] modules, the rest of core, and every test outside core.
 # CI runs each part as its own job (.gitlab-ci.yml).
 run = [
   "mise run test-core-a",
@@ -56,12 +56,12 @@ run = [
 ]
 
 [tasks.test-core-a]
-description = "The core package's tests, first part: the oracle folder and the top-level test_[a-k] modules"
-run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-core-a.xml packages/core/tests/oracle packages/core/tests/test_[a-k]*.py"
+description = "The core package's tests, first part: the oracle folder and the top-level test_[a-l] modules (test_link_benchmark among them, the slowest of the rest)"
+run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-core-a.xml packages/core/tests/oracle packages/core/tests/test_[a-l]*.py --durations=15"
 
 [tasks.test-core-b]
 description = "The core package's tests, second part: everything test-core-a leaves out"
-run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-core-b.xml packages/core/tests --ignore=packages/core/tests/oracle --ignore-glob='packages/core/tests/test_[a-k]*.py'"
+run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-core-b.xml packages/core/tests --ignore=packages/core/tests/oracle --ignore-glob='packages/core/tests/test_[a-l]*.py' --durations=15"
 
 [tasks.test-others]
 description = "Every Python test outside the core package (api, answerer, steward, mcp, ontop, and any package added later)"
