@@ -256,10 +256,13 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     """Profiling is counted, never stopped: a run whose profiles used its whole budget
     still measures, within its own cap, and the run says each part and the cap."""
     from knoria_api import analysis
+    from knoria_api.settings import Settings
     from knoria_core.analysis.athena import QueryResult
     from knoria_core.knowledge.semantics import MovementRead
 
-    profiler.scanned = 100 * 1024**3  # a table's profile: the whole default budget
+    profiler.scanned = Settings.model_fields[
+        "analysis_budget_bytes"
+    ].default  # a table's profile: the whole default budget
     caps = []
 
     def measured(snapshot, query_within, budget):

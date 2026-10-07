@@ -51,7 +51,8 @@ class Settings(BaseSettings):
     artifact_bucket: str = ""
     # Empty means stages run inline in the API process (local development).
     analysis_state_machine_arn: str = ""
-    analysis_budget_bytes: int = 100 * 1024**3
+    # A source's analysis scans this much, its profiles counted (about $5 at Athena's price).
+    analysis_budget_bytes: int = 1024 * 1024**3
     # The share of a run's budget its metrics' time-semantics measurement may scan, a cap
     # of its own: profiling is counted against the budget, never stopped, so a run's total
     # can go past analysis_budget_bytes by up to this share.
