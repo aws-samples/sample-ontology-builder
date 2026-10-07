@@ -106,7 +106,8 @@ class CsvImportPipeline:
     warehouse: CsvWarehouse
     artifacts: ArtifactStore
     runs: AnalysisRepository
-    budget_bytes: int
+    # What an analysis may scan when its source is set to nothing (start_run).
+    default_budget_bytes: int
 
     def _source(self, event: dict[str, Any]) -> Source:
         source = self.sources.get(event["project_id"], event["source_id"])
@@ -235,7 +236,7 @@ class CsvImportPipeline:
         self.sources.put(updated)
         if not catalog.tables:
             return {"analysis": None}
-        run = start_run(self.runs, _Deferred(), updated, self.budget_bytes)
+        run = start_run(self.runs, _Deferred(), updated, self.default_budget_bytes)
         return {"analysis": {"project_id": run.project_id, "run_id": run.id}}
 
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
