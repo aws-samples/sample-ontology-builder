@@ -19,7 +19,7 @@ import sqlglot
 sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 
-from knoria_core.analysis import link
+from knoria_core.analysis import link, link_relationships
 
 N = 600
 
@@ -78,16 +78,16 @@ def warehouse(case: str, variant: str, convention: str) -> duckdb.DuckDBPyConnec
     return db
 
 
-def between_a_and_b(db) -> list[link.Relationship]:
+def between_a_and_b(db) -> list[link_relationships.Relationship]:
     result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
     pair = {"tpch.a", "tpch.b"}
     return [r for r in result.relationships if {r.child_table, r.parent_table} == pair]
 
 
-def published(rel: link.Relationship) -> bool:
+def published(rel: link_relationships.Relationship) -> bool:
     """As the knowledge is assembled from it: a join, or a single pair of shared values."""
     return rel.status == "join" or (
-        rel.status == "shared_domain" and len(rel.pairs) == 1 and link.confirmed(rel)
+        rel.status == "shared_domain" and len(rel.pairs) == 1 and link_relationships.confirmed(rel)
     )
 
 
@@ -100,7 +100,7 @@ def test_two_tables_numbering_their_own_rows_are_not_tied_by_it(case, convention
     # Not a candidate at all where their names say they are not one another's (a_no,
     # b_no); measured and left unconfirmed where the names say nothing (id).
     assert not any(published(r) for r in rels)
-    assert {r.why for r in rels} <= {link.DENSE_KEYS}
+    assert {r.why for r in rels} <= {link_relationships.DENSE_KEYS}
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
@@ -117,7 +117,7 @@ def test_a_detail_table_keyed_by_a_bare_row_number_waits_for_a_confirmation(conv
     rels = between_a_and_b(warehouse("extension", "bigint", convention))
 
     assert rels and not any(published(r) for r in rels)
-    assert {r.why for r in rels} == {link.DENSE_KEYS}
+    assert {r.why for r in rels} == {link_relationships.DENSE_KEYS}
 
 
 def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number():
@@ -190,11 +190,13 @@ def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number(
         update={
             "shared_domains": [],
             "unconfirmed_pairs": [
-                UnconfirmedPair(id="x", shared=51, overlap=1.0, reason=link.DENSE_KEYS, **pair)
+                UnconfirmedPair(
+                    id="x", shared=51, overlap=1.0, reason=link_relationships.DENSE_KEYS, **pair
+                )
             ],
         }
     )
-    with pytest.raises(CompileError, match=link.DENSE_KEYS):
+    with pytest.raises(CompileError, match=link_relationships.DENSE_KEYS):
         compile_spec(now, spec)
 
 
@@ -252,7 +254,7 @@ def test_a_star_of_tables_numbering_their_rows_gets_only_true_joins_and_no_false
     axes = {
         pair(r)
         for r in result.relationships
-        if r.status == "shared_domain" and len(r.pairs) == 1 and link.confirmed(r)
+        if r.status == "shared_domain" and len(r.pairs) == 1 and link_relationships.confirmed(r)
     }
     # Precision 1.0 on joins and axes: every published tie is a foreign key, or the
     # extension's.
@@ -302,7 +304,7 @@ def test_the_knowledge_keeps_an_unconfirmed_pair_with_why_and_shows_it_only_wher
     assert not any({j.child_table, j.parent_table} == ab for j in snapshot.joins)
     assert not any({d.table, d.other_table} == ab for d in snapshot.shared_domains)
     held = [p for p in snapshot.unconfirmed_pairs if {p.table, p.other_table} == ab]
-    assert held and {p.reason for p in held} == {link.DENSE_KEYS}
+    assert held and {p.reason for p in held} == {link_relationships.DENSE_KEYS}
     # A member kept from b sees no pair naming it.
     kept = visible(snapshot, DataScope(tables=frozenset({"tpch.a", "tpch.c", "tpch.d"})))
     assert all("tpch.b" not in (p.table, p.other_table) for p in kept.unconfirmed_pairs)

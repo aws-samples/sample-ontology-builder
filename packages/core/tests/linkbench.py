@@ -19,7 +19,7 @@ import threading
 import duckdb
 import sqlglot
 
-from knoria_core.analysis import link
+from knoria_core.analysis import link, link_sketches
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.analysis.profile import (
     MAX_VALUE_LENGTH,
@@ -207,11 +207,11 @@ def querier(db: duckdb.DuckDBPyConnection):
                         f"SELECT DISTINCT CAST({column} AS VARCHAR) FROM tpch.{table} "
                         f"WHERE {column} IS NOT NULL"
                     ).fetchall():
-                        if 1 <= len(v) <= 100 and link.hash64(v) <= int(limit):
+                        if 1 <= len(v) <= 100 and link_sketches.hash64(v) <= int(limit):
                             rows.append([column, v])
                 return QueryResult(["k", "v"], rows, 0)
             if "UNNEST(MAP" in sql and " IN (" in sql:
-                # A lookup of values in a table's columns (link.lookup_sql).
+                # A lookup of values in a table's columns (link_sketches.lookup_sql).
                 table = re.search(r'FROM "tpch"\."(\w+)"', sql).group(1)
                 keys = re.findall(r"'(\w+)'", re.search(r"ARRAY\[([^\]]*)\]", sql).group(1))
                 asked = set(re.findall(r"'([^']*)'", sql.rsplit(" IN (", 1)[1]))

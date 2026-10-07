@@ -587,7 +587,24 @@ def _write() -> dict[str, Any]:
         Issue,
         TableInterpretation,
     )
-    from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
+
+    # Likewise from before link.py was split (2026-10-07).
+    try:
+        from knoria_core.analysis.link_axes import Axis
+        from knoria_core.analysis.link_relationships import (
+            Evidence,
+            Measurement,
+            Pair,
+            Relationship,
+        )
+    except ModuleNotFoundError:
+        from knoria_core.analysis.link import (  # type: ignore[attr-defined,no-redef]
+            Axis,
+            Evidence,
+            Measurement,
+            Pair,
+            Relationship,
+        )
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from knoria_core.documents.model import Document
     from knoria_core.knowledge.edit import (
@@ -1135,7 +1152,12 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     from knoria_api.source_store import DynamoSourceRepository, load_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository
     from knoria_core.analysis.interpret import InterpretationResult
-    from knoria_core.analysis.link import Axis, Relationship
+
+    try:  # the deployed release's tree, from before link.py was split (see above)
+        from knoria_core.analysis.link_axes import Axis
+        from knoria_core.analysis.link_relationships import Relationship
+    except ModuleNotFoundError:
+        from knoria_core.analysis.link import Axis, Relationship  # type: ignore[attr-defined]
     from knoria_core.analysis.profile import TableProfile
     from knoria_core.knowledge.edit import replay
     from knoria_core.query.notes import CODES

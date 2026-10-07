@@ -31,7 +31,8 @@ import re
 from collections import Counter, defaultdict
 from datetime import date
 
-from knoria_core.analysis.link import DATE_SHARE, dated_share, short_numbers
+from knoria_core.analysis.link_columns import DATE_SHARE, dated_share
+from knoria_core.analysis.link_dictionaries import short_numbers
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import CodeDomain, CodeSet, KnowledgeSnapshot
 

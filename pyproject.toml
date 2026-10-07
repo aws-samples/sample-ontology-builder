@@ -33,13 +33,21 @@ norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "doc
 
 [tool.mypy]
 # The plan compiler is typed strictly: its invariants are types (query/plan/nodes.py).
-# link.py and scripts/ too: a name rebound to another type fails here, not when it runs.
+# link.py, the link_*.py modules it is split into, and scripts/ too: a name rebound to
+# another type fails here, not when it runs.
 # The answerer, and what it shares with the worker and the steward, as written strictly.
 python_version = "3.14"
 strict = true
 files = [
     "packages/core/src/knoria_core/query/plan",
     "packages/core/src/knoria_core/analysis/link.py",
+    "packages/core/src/knoria_core/analysis/link_axes.py",
+    "packages/core/src/knoria_core/analysis/link_columns.py",
+    "packages/core/src/knoria_core/analysis/link_dates.py",
+    "packages/core/src/knoria_core/analysis/link_dictionaries.py",
+    "packages/core/src/knoria_core/analysis/link_keys.py",
+    "packages/core/src/knoria_core/analysis/link_relationships.py",
+    "packages/core/src/knoria_core/analysis/link_sketches.py",
     "packages/answerer/src/knoria_answerer",
     "packages/api/src/knoria_api/question_intake.py",
     "packages/api/src/knoria_api/deployed_runner.py",
