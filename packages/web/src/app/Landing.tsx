@@ -4,14 +4,15 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuroraField } from '../components/AuroraField';
 import { KnowledgeMark } from '../components/KnowledgeMark';
+import { LineField } from '../components/LineField';
 import { spring } from '../components/motion';
 import { LanguageMenu } from './LanguageMenu';
 import './landing.css';
 
 /**
- * The frame a visitor sees before they are signed in: the backdrop, the brand, the
- * language. The landing, the sign-in being checked, and a sign-in that failed are each
- * shown in it, so nothing jumps between them.
+ * The frame a visitor sees before they are signed in: the backdrop with its field of
+ * joined points, the brand, the language. The landing, the sign-in being checked, and a
+ * sign-in that failed are each shown in it, so nothing jumps between them.
  */
 export function EntryFrame({
   children,
@@ -24,6 +25,7 @@ export function EntryFrame({
   return (
     <div className="entry">
       <AuroraField />
+      <LineField />
       <header className="entry-header">
         <span className="brand">
           <img src="/brand-mark.svg" alt="" />
