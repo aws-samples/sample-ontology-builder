@@ -588,14 +588,17 @@ def _during(spec: BoundSpec, rows: Plan, keys: list[GrainKey]) -> Plan:
 
 
 def _gap_of(spec: BoundSpec) -> BoundMeasure | None:
-    """The figure of gaps, when there is one: alone (its rows are its own), nothing made
-    after it yet."""
+    """The figure of gaps, when there is one, nothing made after it yet. Its own
+    conditions come before its gaps (a row they leave out is no row before), so it is
+    alone, or beside other figures only where it has none: then its rows are theirs."""
     gaps = [m for m in spec.measures if m.gap is not None]
     if not gaps:
         return None
-    if len(spec.measures) > 1 or spec.derived or spec.parts:
-        raise Unsupported("plan.unplanned", field=f"{gaps[0].source}.gap")
-    return gaps[0]
+    [m, *more] = gaps
+    own = m.metric_filters or m.filters or m.rows_in or m.window is not None
+    if more or spec.derived or spec.parts or (len(spec.measures) > 1 and own):
+        raise Unsupported("plan.unplanned", field=f"{m.source}.gap")
+    return m
 
 
 def _gaps(

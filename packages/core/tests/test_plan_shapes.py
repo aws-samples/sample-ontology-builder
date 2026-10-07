@@ -6,11 +6,14 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query.plan import compile_plan
+import pytest
+
+from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, Meet, Pick, walk
 from knoria_core.query.spec import (
     Between,
     ColumnRef,
+    Condition,
     DatePoint,
     Dimension,
     Gap,
@@ -62,6 +65,19 @@ def test_the_time_since_the_row_before_reads_every_partition_and_reports_the_per
     # has no gap.
     assert rows == [(20.0,)]
     assert "measure.gap" in [n.code for n in c.notes]
+    # Beside another figure (2026-10-07): the gaps' rows are its rows, every partition
+    # read, the period's reported. 7/10's order and the one of no user are July's.
+    count = Measure(table="dw.orders", aggregation="count", label="건수")
+    both = QuerySpec(answerable=True, measures=[count, gap], period=july)
+    c = compile_plan(SHOP, both, today_is=T)
+    assert [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, ROWS), c.sql)] == [(2, 20.0)]
+    # Its own condition comes before its gaps (a row it leaves out is no row before), so
+    # beside a figure whose rows those are not, it is not planned.
+    ok = Condition(table="dw.orders", column="status", op="=", value="OK")
+    own = both.model_copy(update={"measures": [count, gap.model_copy(update={"filters": [ok]})]})
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(SHOP, own, today_is=T)
+    assert refused.value.code == "plan.unplanned"
 
 
 def test_the_first_value_is_the_one_on_the_earliest_row_even_when_it_is_empty():

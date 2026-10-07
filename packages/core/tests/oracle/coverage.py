@@ -71,7 +71,12 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         "measure.by": (ORDERED, ("order",)),
     },
     "bins": {"dimension.bins": (NUMBER, ("outer",))},
-    "gap": {"gap.by": (TIMES, ("order",))},
+    "gap": {
+        "gap.by": (TIMES, ("order",)),
+        # Alone, or beside other figures (79, 2026-10-07: plan.unplanned until then while
+        # phase 1 answered).
+        "gap.beside": (("alone", "beside"), ("outer",)),
+    },
     "between": {"between.start": (TIMES, ("outer",)), "between.end": (TIMES, ("outer",))},
     "window": {"window.column": (TIMES, ("filter",)), "window.anchor": (TIMES, ("filter",))},
     "rows_in": {
@@ -227,6 +232,7 @@ def _fields(
                 ]
         if m.gap is not None:
             yield "gap.by", scope.kind(table, m.gap.by), "order"
+            yield "gap.beside", "beside" if len(measures) > 1 else "alone", "outer"
         elif m.between is not None:
             for end, point in (("start", m.between.start), ("end", m.between.end)):
                 yield f"between.{end}", scope.kind(point.table, point.column), where
