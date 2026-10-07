@@ -566,9 +566,12 @@ def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_w
         measures=[size, orders.model_copy(update={"window": window})],
         dimensions=by_month,
     )
-    # Both members joined in June; m1's order of 7/20 is 49 days after: outside.
+    # Both members joined in June; m1's order of 7/20 is 49 days after: outside. The
+    # orders are counted by their own month (D12: a time bucket over figures of two
+    # tables buckets each by its own date), the interpreter's: June's members, July's
+    # orders. (Phase 1 counted the orders by their member's month.)
     found = [(str(m)[:10], *rest) for m, *rest in run(MEMBERS_SHOP, own, MEMBER_ROWS)]
-    assert found == [("2026-06-01", 2, 2)]
+    assert found == [("2026-06-01", 2, 0), ("2026-07-01", 0, 2)]
 
 
 def test_a_group_no_figure_counts_is_a_row_of_0_however_many_figures_are_asked():

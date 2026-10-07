@@ -1,3 +1,6 @@
+import sys
+from pathlib import Path
+
 import pytest
 
 from knoria_api.access import Role
@@ -912,6 +915,95 @@ def test_ontop_is_asked_about_the_questions_own_project(
         "ontop",
         "SELECT ?x WHERE { ?x a ?c }",
     )
+
+
+def test_a_plan_crash_is_kept_counted_and_ontop_asked_after_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    """5b (d5, 2026-10-07): the plan alone compiles; its crash ends the QuerySpec path,
+    coded plan.crash, the record stored with the question, and Ontop asked after it. A
+    later path answering well must not hide the crash: it is counted in the fall-throughs."""
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.plan import check
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
+    asked = []
+    app.state.question_runner.translate = lambda *args: (
+        asked.append(args) or {"sql": f'SELECT count(*) AS "건수" FROM {table}'}
+    )
+    by_tool(
+        model,
+        record_query={"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]},
+        record_sparql={"answerable": True, "sparql": "SELECT ?x WHERE { ?x a ?c }"},
+        record_sql={"answerable": True, "sql": "SELECT 1"},
+    )
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    answered = ask(client, project_id, as_user("alice")).json()
+    assert asked and answered["answer"]["engine"] == "ontop"
+    [crashed, *_] = answered["answer"]["fallthrough"]
+    assert (crashed["engine"], crashed["kind"], crashed["code"]) == (
+        "queryspec",
+        "compile",
+        "plan.crash",
+    )
+    # The record is stored with the question, never served.
+    assert "plan_crash" not in answered["answer"]
+    kept = app.state.question_runner.questions.get(project_id, answered["id"])
+    assert kept.answer.plan_crash is not None
+    assert kept.answer.plan_crash.error.startswith("PlanBug")
+    found = client.get(f"/projects/{project_id}/fallthroughs", headers=as_user("alice")).json()
+    [group] = found["groups"]
+    assert (group["code"], group["answered_by"]) == ("plan.crash", {"ontop": 1})
+
+
+def test_a_date_picked_among_no_row_sends_the_spec_back_through_ask(
+    app, client, project_id, as_user, model, monkeypatch
+):
+    """Unit (f), 2026-10-07 (d5: since the flip live answered 0s where the date picked
+    matched no row): the plan's point check runs when the answer says nothing, and a date
+    of no row sends the spec back once with the conditions that chose none."""
+    sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+    try:
+        from test_query_release_1_2 import MEMBER_ROWS, MEMBERS_SHOP, _after_first
+        from test_query_semantics import on_duck
+    finally:
+        sys.path.pop(0)
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    [source] = runner.sources.list(project_id)
+    known = MEMBERS_SHOP.model_copy(
+        update={
+            "project_id": project_id,
+            "tables": [t.model_copy(update={"source_id": source.id}) for t in MEMBERS_SHOP.tables],
+        }
+    )
+    monkeypatch.setattr(runner, "snapshot", lambda *_a, **_k: known)
+    duck = on_duck(known, MEMBER_ROWS)
+    ran: list[str] = []
+
+    def queries(source, consume, max_scanned_bytes=None):
+        return lambda sql: ran.append(sql) or duck("", sql)
+
+    runner.query_factory = queries
+    written = [_after_first("promotion"), _after_first("promo")]
+    plain = type(model).converse.__get__(model)
+
+    def converse(**request):
+        if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_query":
+            model.spec = written.pop(0) if len(written) > 1 else written[0]
+        return plain(**request)
+
+    model.converse = converse
+    answered = ask(client, project_id, as_user("alice"), "이벤트 뒤 7일 안의 주문").json()
+    assert answered["status"] == "answered" and answered["answer"]["rows"] == [["2"]]
+    assert "answer.retried_picked_none" in [n["code"] for n in answered["answer"]["notes"]]
+    # The retry was told why: the conditions the date was picked by chose no row.
+    assert any("kind = promotion인 행이 없어" in q for q in model.questions)
+    # The check ran between the two answers' queries, counting the rows that hold it.
+    assert any("count(*)" in sql.lower() and "LIMIT 1" in sql for sql in ran)
 
 
 def test_a_greeting_is_replied_to_not_failed(client, project_id, as_user, model):

@@ -178,9 +178,9 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_
     interpreter's own definition beside it; one read along time stays unplanned."""
     from oracle.engine import differ
     from oracle.generator import RandomChooser, over_example
+    from oracle.shapes import shapes_of
 
     from knoria_core.query.plan import PlanRefusal
-    from knoria_core.query.plan.shadow import shapes_of
     from knoria_core.query.spec import Derived
 
     # The first draw of the shape: a figure of two outer ones, by a group (the draws move

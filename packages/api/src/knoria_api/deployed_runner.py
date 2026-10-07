@@ -57,7 +57,6 @@ def deployed_runner(
         spec_engine=settings.spec_engine,
         split_questions=settings.split_questions,
         start_part=start_part,
-        plan=settings.plan,
         query_factory=query_factory,
         scoped_query=scoped_query,
         evidence=with_evidence(

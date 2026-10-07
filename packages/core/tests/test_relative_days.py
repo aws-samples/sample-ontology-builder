@@ -342,10 +342,7 @@ def test_a_month_by_name_past_the_data_is_its_whole_month_said_to_be_of_the_days
     ]
 
 
-@pytest.mark.parametrize("planned", [False, True])
-def test_either_compiler_s_answer_says_the_part_held_once(planned):
-    from knoria_core.query.plan.shadow import SHAPES, PlanUse
-
+def test_the_answer_says_the_part_held_once():
     july = by_country(period_relative=RelativePeriod(relative="named", month=7))
     found = answer(
         "7월 국가별 매출",
@@ -354,7 +351,6 @@ def test_either_compiler_s_answer_says_the_part_held_once(planned):
         model_id="m",
         run_sql=lambda *a: result_rows(),
         today=D(2026, 10, 5),
-        plan=PlanUse(shapes=SHAPES) if planned else PlanUse(),
     )
     assert found.status == "answered"
     assert [n.code for n in found.notes].count("period.covered_until") == 1

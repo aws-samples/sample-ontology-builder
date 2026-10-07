@@ -38,7 +38,7 @@ QUESTION = "q-20260920-000001"
 # A question too large for one DynamoDB item: its body kept in S3.
 LARGE_QUESTION = "q-20260920-000002"
 LARGE_ROWS = 6_000
-# A question the plan compiler answered (a shape switched, KNORIA_PLAN_SHAPES).
+# A question the plan compiler answered, on the answer path as a question is answered.
 PLAN_QUESTION = "q-20260920-000003"
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
@@ -474,16 +474,12 @@ def _answer(notes: list[Any]) -> Any:
     )
 
 
-def _plan_answered() -> tuple[Any, Any]:
-    """One spec answered on the answer path twice over the same rows: by the plan
-    compiler, every shape switched, and by phase 1. A switch is turned off by a deploy
-    (or a rollback): what the plan stored must be read as what phase 1 stores."""
-    import logging
-
+def _plan_answered() -> Any:
+    """One spec answered on the answer path, by the plan compiler (the only one since
+    phase 1 went, 2026-10-07): what it stored must be read back as it was stored."""
     from knoria_core.analysis.athena import QueryResult
     from knoria_core.query.answer import answer
     from knoria_core.query.engines import ReplayEngine
-    from knoria_core.query.plan.shadow import OFF, SHAPES, PlanUse
     from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
 
     spec = QuerySpec(
@@ -498,37 +494,18 @@ def _plan_answered() -> tuple[Any, Any]:
         scanned_bytes=1024,
         types=("varchar", "varchar", "double"),
     )
-    lines: list[str] = []
-
-    class Heard(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            lines.append(record.getMessage())
-
-    shadow = logging.getLogger("knoria_core.query.plan.shadow")
-    heard, level = Heard(), shadow.level
-    shadow.addHandler(heard)
-    shadow.setLevel(logging.INFO)
-    try:
-        said = [
-            answer(
-                "7월 국가별 매출",
-                _snapshot(),
-                client=None,
-                model_id="rollback",
-                run_sql=lambda *_: rows,
-                today=date(2026, 9, 20),
-                engine=ReplayEngine(spec),
-                plan=use,
-            )
-            for use in (PlanUse(shadow=True, shapes=SHAPES), OFF)
-        ]
-    finally:
-        shadow.removeHandler(heard)
-        shadow.setLevel(level)
-    ran = [json.loads(line.split(" ", 1)[1]).get("ran") for line in lines]
-    if ran != ["plan"] or said[0].status != "answered":
-        raise SystemExit(f"rollback-check: the plan did not answer its question ({ran})")
-    return said[0], said[1]
+    said = answer(
+        "7월 국가별 매출",
+        _snapshot(),
+        client=None,
+        model_id="rollback",
+        run_sql=lambda *_: rows,
+        today=date(2026, 9, 20),
+        engine=ReplayEngine(spec),
+    )
+    if said.status != "answered":
+        raise SystemExit(f"rollback-check: the plan did not answer its question ({said.message})")
+    return said
 
 
 def _write() -> dict[str, Any]:
@@ -715,7 +692,7 @@ def _write() -> dict[str, Any]:
             ),
         )
     )
-    planned, phase1 = _plan_answered()
+    planned = _plan_answered()
     questions.put(
         Question(
             id=PLAN_QUESTION,
@@ -1052,12 +1029,7 @@ def _write() -> dict[str, Any]:
         "note_codes": [n.code for n in notes],
         "newest": newest_dates,
         "evaluation": evaluation,
-        "plan": {
-            "columns": planned.columns,
-            "note_codes": [n.code for n in planned.notes],
-            "phase1_columns": phase1.columns,
-            "phase1_note_codes": [n.code for n in phase1.notes],
-        },
+        "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
     }
 
 
@@ -1205,17 +1177,12 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         got = questions().get(PROJECT, PLAN_QUESTION)
         assert got is not None and got.status == "answered" and got.answer is not None
         plan = written["plan"]
-        # Its columns as phase 1 names them: turning the switch off changes no column.
-        assert plan["columns"] == plan["phase1_columns"], "the plan names its columns otherwise"
         assert got.answer.columns == plan["columns"]
         assert [n.code for n in got.answer.notes] == plan["note_codes"]
         lost = _lost(_stored(f"QUESTION#{PLAN_QUESTION}", "question"), got, beside="answer.notes.")
-        ours, theirs = set(plan["note_codes"]), set(plan["phase1_note_codes"])
-        unknown = sorted(ours - CODES)
+        unknown = sorted(set(plan["note_codes"]) - CODES)
         return (
-            f"{len(got.answer.columns)} columns as phase 1's; notes the plan says, not phase"
-            f" 1: {', '.join(sorted(ours - theirs)) or '-'}; phase 1 says, not the plan:"
-            f" {', '.join(sorted(theirs - ours)) or '-'}"
+            f"{len(got.answer.columns)} columns, {len(plan['note_codes'])} notes as stored"
             + (f"; codes this release lacks: {', '.join(unknown)}" if unknown else "")
             + lost
         )

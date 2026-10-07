@@ -330,7 +330,7 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
             where = {
                 "table": m.table.id,
                 "table_label": m.table.label or m.table.name,
-                "hint": " 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.",
+                "hint": f" {_one_day_ways(spec, m.table, day, d.op)}",
             }
             sums = (d.op == "running_total" and axis is not None and axis in day_keys) or (
                 d.op == "share" and any(k.dimension != d.within for k in day_keys)
@@ -338,6 +338,27 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
             one_day = _one_day_each(bound, day_keys)
             if readds_snapshot_days(m.agg, one_day_each=one_day, sums_its_day=sums):
                 raise Unsupported("derive.snapshot_days", **where, **said)
+
+
+def _one_day_ways(spec: BoundSpec, table: BoundTable, day: str | None, op: str) -> str:
+    """How a snapshot's figure is asked of one day at a time, said to the retry: a running
+    total of subjects from each one's first day (over); a share of the period's last day,
+    or of each day within it; a sum, of one day."""
+    if op == "running_total":
+        return "지금까지의 대상 수는 대상마다 첫 날을 구한 뒤(over) 그 날로 세세요."
+    if op != "share":
+        return "하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요."
+    by = [x.label for x in spec.dimensions if x.grain is None]
+    last = (
+        f"기간의 마지막 날({spec.period.end}) 하루로" if spec.period else "기간 없이 최신일 하루로"
+    )
+    named = next(
+        (c.label or c.name for c in table.knowledge.columns if c.name == day), day or "기준일"
+    )
+    return (
+        f"대신 (1) {last} 물어 그날의 {', '.join(by) or '전체'}별 비중을 구하거나, "
+        f"(2) {named}을(를) 일 단위 기준으로도 넣어 날마다 그날 안의 비중(within)을 구하세요."
+    )
 
 
 # ======================================================================================

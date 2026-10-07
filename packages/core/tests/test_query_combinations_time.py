@@ -12,10 +12,8 @@ import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import answer
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.notes import texts
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.shadow import OFF, PlanUse, shapes_of
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import (
     ROWS_SHOWN,
     Condition,
@@ -31,7 +29,7 @@ from knoria_core.query.spec import (
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel, stated
-from test_query_semantics import DAILY_USERS, column, on_duck, run, snapshot, table
+from test_query_semantics import DAILY_USERS, column, compiled, on_duck, run, snapshot, table
 
 SALES = table(
     "x.sales",
@@ -96,7 +94,7 @@ def test_a_table_s_measured_days_are_the_months_of_its_calendar_and_its_cover():
         (date(2026, 3, 1), 0.0),
         (date(2026, 4, 1), 30.0),
     ]
-    assert [n.code for n in compile_spec(MEASURED, whole).notes] == []
+    assert [n.code for n in compiled(MEASURED, whole).notes] == []
     scores = spec([AVERAGE], [by("month")], period=None)
     assert run(MEASURED, scores, MEASURED_ROWS) == [
         (date(2026, 2, 1), 4.0),
@@ -113,7 +111,7 @@ def test_a_table_s_measured_days_are_the_months_of_its_calendar_and_its_cover():
         (date(2026, 4, 1), 30.0),
         (date(2026, 5, 1), None),
     ]
-    codes = {n.code for n in compile_spec(MEASURED, wider).notes}
+    codes = {n.code for n in compiled(MEASURED, wider).notes}
     assert {"empty.before_earliest", "empty.after_newest"} <= codes
 
 
@@ -319,7 +317,7 @@ def test_a_month_after_the_newest_day_the_data_holds_is_empty_not_0():
         (date(2026, 2, 1), 0.0, 10.0),
         (date(2026, 3, 1), None, 0.0),
     ]
-    said = texts(compile_spec(held, filled).notes)
+    said = texts(compiled(held, filled).notes)
     assert any("2026-02-10" in n and "빈칸" in n for n in said)
 
 
@@ -369,7 +367,7 @@ def test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s
     ]
     if lookback:
         assert [row[3] for row in found] == [0, 1, 0]
-    said = [n for n in compile_spec(held, asked).notes if n.code == "empty.after_newest"]
+    said = [n for n in compiled(held, asked).notes if n.code == "empty.after_newest"]
     assert [n.text for n in said] == [
         "visits의 데이터는 2026-02-10까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
     ]
@@ -419,14 +417,14 @@ def taken(measures, dimensions, period=THREE_DAYS) -> QuerySpec:
     ],
 )
 def test_a_snapshot_s_users_are_not_added_up_across_its_days(asked):
-    with pytest.raises(CompileError, match="스냅샷"):
-        compile_spec(TAKEN, asked)
+    with pytest.raises(PlanRefusal, match="스냅샷"):
+        compiled(TAKEN, asked)
 
 
 def test_a_snapshot_s_share_refused_across_days_says_the_two_ways_to_ask_it():
     asked = taken([USERS, derived("share", "비중")], [GRADE])
-    with pytest.raises(CompileError) as refused:
-        compile_spec(TAKEN, asked)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(TAKEN, asked)
     said = str(refused.value)
     assert "(1) 기간의 마지막 날(2026-07-03) 하루로" in said and "등급별 비중" in said
     assert "(2) base_dt을(를) 일 단위 기준으로도 넣어" in said
@@ -582,8 +580,7 @@ def test_groups_of_the_lookback_alone_are_left_out_and_named():
     assert not [n for n in none.notes if n.code.startswith("groups.lookback_only")]
 
 
-@pytest.mark.parametrize("planned", [False, True])
-def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_them(planned):
+def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_them():
     asked = spec([REV, derived("previous", "직전")], [by("month"), COUNTRY])
     on_rows = on_duck(SHOPPED, LEFT)
     told: list[tuple[str, ...]] = []
@@ -594,11 +591,7 @@ def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_the
         return replace(found, types=told[-1])
 
     today = date(2026, 9, 27)
-    use = OFF
     asked, question = stated(asked)
-    if planned:
-        shapes = shapes_of(compile_plan(SHOPPED, asked, today_is=today, question=question))
-        use = PlanUse(shapes=shapes)
     said = answer(
         question,
         SHOPPED,
@@ -606,7 +599,6 @@ def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_the
         model_id="m",
         run_sql=run_sql,
         today=today,
-        plan=use,
     )
     assert any(n.code.startswith("groups.lookback_only") for n in said.notes)
     # The SQL returned the groups only the lookback holds after the answer's own columns:

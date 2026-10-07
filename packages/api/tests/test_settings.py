@@ -38,16 +38,11 @@ def test_the_estimate_refuses_a_question_over_the_scan_limit_athena_stops_it_at(
     assert Settings(auth_mode="dev").question_scan_limit_bytes == QUESTION_SCAN_BUDGET_BYTES
 
 
-def test_the_plan_compiler_beside_phase_1_is_off_unless_set_and_names_known_shapes(monkeypatch):
+def test_the_plan_switch_left_in_an_environment_is_read_as_nothing(monkeypatch):
+    """Phase 1 is gone (5b, 2026-10-07): a worker still given KNORIA_PLAN_SHADOW or
+    KNORIA_PLAN_SHAPES (a value no release reads now) starts as any other."""
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
-    for name in ("KNORIA_PLAN_SHADOW", "KNORIA_PLAN_SHAPES"):
-        monkeypatch.delenv(name, raising=False)
-    off = Settings().plan
-    assert not off.shadow and off.shapes == frozenset() and not off.on
     monkeypatch.setenv("KNORIA_PLAN_SHADOW", "1")
-    monkeypatch.setenv("KNORIA_PLAN_SHAPES", " over, window,bins ")
-    on = Settings().plan
-    assert on.shadow and on.shapes == frozenset({"over", "window", "bins"})
     monkeypatch.setenv("KNORIA_PLAN_SHAPES", "over,everything")
-    with pytest.raises(ValidationError, match="everything"):
-        Settings()
+    settings = Settings()
+    assert not hasattr(settings, "plan") and not hasattr(settings, "plan_shapes")

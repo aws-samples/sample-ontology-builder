@@ -1,5 +1,5 @@
 """What the oracle's draws reach: each cell a plan shape (read from the plan the plan
-compiler makes, shadow.shapes_of), a spec field, the type of the column it reads and
+compiler makes, shapes.shapes_of), a spec field, the type of the column it reads and
 where it reads it (outer, inner: under `over`, filter, order).
 
 A difference hides in a cell nothing draws (plan A: a text first value under an outer
@@ -16,7 +16,6 @@ from datetime import date
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import TimedMeasure
-from knoria_core.query.plan.shadow import SHAPES, shapes_of
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
 from oracle.generator import (
     SHAPES as FIGURE_SHAPES,
@@ -37,6 +36,7 @@ from oracle.generator import (
     two_subjects_example,
     typed_example,
 )
+from oracle.shapes import SHAPES, shapes_of
 
 Cell = tuple[str, str, str, str]  # (shape, field, type, position)
 
@@ -71,7 +71,12 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         "measure.by": (ORDERED, ("order",)),
     },
     "bins": {"dimension.bins": (NUMBER, ("outer",))},
-    "gap": {"gap.by": (TIMES, ("order",))},
+    "gap": {
+        "gap.by": (TIMES, ("order",)),
+        # Alone, or beside other figures (79, 2026-10-07: plan.unplanned until then while
+        # phase 1 answered).
+        "gap.beside": (("alone", "beside"), ("outer",)),
+    },
     "between": {"between.start": (TIMES, ("outer",)), "between.end": (TIMES, ("outer",))},
     "window": {"window.column": (TIMES, ("filter",)), "window.anchor": (TIMES, ("filter",))},
     "rows_in": {
@@ -227,6 +232,7 @@ def _fields(
                 ]
         if m.gap is not None:
             yield "gap.by", scope.kind(table, m.gap.by), "order"
+            yield "gap.beside", "beside" if len(measures) > 1 else "alone", "outer"
         elif m.between is not None:
             for end, point in (("start", m.between.start), ("end", m.between.end)):
                 yield f"between.{end}", scope.kind(point.table, point.column), where

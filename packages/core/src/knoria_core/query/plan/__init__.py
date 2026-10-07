@@ -22,7 +22,7 @@ from knoria_core.query.key_days import CODE as KEY_CONDITION
 from knoria_core.query.key_days import KeyConditionRefused, as_period
 from knoria_core.query.notes import Note, compared_unknown, note
 from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
-from knoria_core.query.plan.bound import BoundMeasure, BoundSpec
+from knoria_core.query.plan.bound import BoundMeasure, BoundPredicate, BoundSpec
 from knoria_core.query.plan.check import (
     check_i11,
     check_i12,
@@ -34,8 +34,17 @@ from knoria_core.query.plan.check import (
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
-from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY, lower
-from knoria_core.query.plan.nodes import Filter, Part, Plan, Project, Sort, TimeSpine, walk
+from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY, lower, point_check
+from knoria_core.query.plan.nodes import (
+    Filter,
+    Part,
+    Pick,
+    Plan,
+    Project,
+    Sort,
+    TimeSpine,
+    walk,
+)
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
@@ -51,11 +60,25 @@ __all__ = [
     "PlanBug",
     "PlanCompiled",
     "PlanRefusal",
+    "PointCheck",
     "ResolveError",
     "Unsupported",
     "answer_rows",
     "compile_plan",
 ]
+
+
+@dataclass(frozen=True)
+class PointCheck:
+    """A date picked among another table's rows (a window's anchor, an end of a between):
+    `sql` counts whether any row its conditions and rules keep holds it (0 or 1), run on
+    `table`'s source; `said` is why the answer cannot be computed when none does
+    (point.none). `checked_sql`: the same without the rules the person may not see."""
+
+    table: str
+    sql: str
+    said: Note
+    checked_sql: str = ""
 
 
 @dataclass(frozen=True)
@@ -89,6 +112,8 @@ class PlanCompiled:
     # The snapshots read along their days over the calendar: how many buckets each was
     # taken in is carried after the answer's columns (snapshot_taken).
     taken: tuple[Taken, ...] = ()
+    # The dates the answer picks among other rows, each checked when it says nothing.
+    points: tuple[PointCheck, ...] = ()
     plan: Plan | None = field(default=None, compare=False, repr=False)
     bound: BoundSpec | None = field(default=None, compare=False, repr=False)
 
@@ -224,9 +249,43 @@ def compile_plan(
             else ""
         ),
         taken=_taken(snapshot, bound, shown, spine),
+        points=_points(plan),
         plan=plan,
         bound=bound,
     )
+
+
+def _points(plan: Plan) -> tuple[PointCheck, ...]:
+    """Each date the plan picks among another table's rows, once (a pick shared by two
+    figures is one check), with what is said when no row holds it: the conditions it was
+    picked by, the person's words for them."""
+    found: dict[str, PointCheck] = {}
+    for p in walk(plan):
+        if not isinstance(p, Pick):
+            continue
+        sql = render(point_check(p))
+        hidden = any(f.hidden for f in _filters(p.other))
+        conditions = ", ".join(
+            f"{f.predicate.column.label or f.predicate.column.name} {f.predicate.op}"
+            + (f" {', '.join(f.predicate.values)}" if f.predicate.values else "")
+            for f in walk(p.other)
+            if isinstance(f, Filter)
+            and f.scope == "row"
+            and isinstance(f.predicate, BoundPredicate)
+        )
+        where = {"table": p.table.label or p.table.name, "column": p.column.label or p.column.name}
+        found.setdefault(
+            sql,
+            PointCheck(
+                table=p.table.id,
+                sql=sql,
+                said=note("point.none", conditions=conditions, **where)
+                if conditions
+                else note("point.none_any", **where),
+                checked_sql=render(point_check(p, drop_hidden=True)) if hidden else "",
+            ),
+        )
+    return tuple(found.values())
 
 
 def _taken(

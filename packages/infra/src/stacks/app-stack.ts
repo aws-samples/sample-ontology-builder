@@ -103,15 +103,8 @@ export interface AppStackProps extends StackProps {
   trustedRoles?: Record<string, string>;
   /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
   specEngine?: string;
-  /**
-   * The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled by
-   * it too and the comparison logged; default off.
-   */
-  planShadow?: boolean;
   /** The commit deployed (deploy-app sets it): what rollback-check and rollback-to read as the release running. */
   commit?: string;
-  /** The shapes the plan compiler answers, comma-separated; default none (phase 1 alone). */
-  planShapes?: string;
   /** What the erasure sweep does: says what it would erase (dry_run, the default), erases (on), or nothing (off). */
   eraseRedrive?: 'off' | 'dry_run' | 'on';
   /** Whether a question of independent computations is answered in parts (RUNBOOK: two steps); off by default. */
@@ -1029,8 +1022,6 @@ export class AppStack extends Stack {
       KNORIA_COPY_SCOPED_READER_ROLE_ARN: copyScopedReader.roleArn,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
-      KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
-      KNORIA_PLAN_SHAPES: props.planShapes ?? '',
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
