@@ -33,7 +33,7 @@ one() { # <project> <gold> <version> <out-stem>
   for try in 1 2; do
     # A previous release or failed attempt's report must not count as this attempt's success.
     rm -f "$out"
-    if mise exec -- uv run python scripts/knoria_ops.py evaluate "$1" "$2" --version "$3" --out "$out" >"$log" 2>&1 && [ -s "$out" ]; then
+    if mise exec -- uv run python scripts/release/ops_deployed.py evaluate "$1" "$2" --version "$3" --out "$out" >"$log" 2>&1 && [ -s "$out" ]; then
       echo "$4: $(grep -E 'v2 QuerySpec' "$log" | tail -1 | cut -d'(' -f1) | throttles=$(grep -ciE 'Throttl|TooManyRequests|QUEUED.*reject' "$log" || true)"
       return 0
     fi

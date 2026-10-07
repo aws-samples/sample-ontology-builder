@@ -70,7 +70,7 @@ elif command == "uv":
             done("object read", settings.get("rollback", 0))
         if args[:2] == ["python", "scripts/release/progress_union.py"]:
             child([sys.executable, *args[1:]])
-        if args[:3] == ["python", "scripts/knoria_ops.py", "evaluate"]:
+        if args[:3] == ["python", "scripts/release/ops_deployed.py", "evaluate"]:
             out = Path(args[args.index("--out") + 1])
             failed = settings.get("eval_fail") in ("all", out.stem)
             if settings.get("retry") == out.stem and not out.with_suffix(".attempt").exists():

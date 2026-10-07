@@ -54,15 +54,15 @@ mise run deploy-app
 
 ## n3-parallel.sh
 ```text
-uv run python scripts/knoria_ops.py evaluate synthetic-parallel fixture-parallel.jsonl --version 7 --out docs/local/eval/t1-dry-run/parallel-1.json
-uv run python scripts/knoria_ops.py evaluate synthetic-parallel fixture-parallel.jsonl --version 7 --out docs/local/eval/t1-dry-run/parallel-2.json
-uv run python scripts/knoria_ops.py evaluate synthetic-parallel fixture-parallel.jsonl --version 7 --out docs/local/eval/t1-dry-run/parallel-3.json
-uv run python scripts/knoria_ops.py evaluate synthetic-primary fixture-primary.jsonl --version 12 --out docs/local/eval/t1-dry-run/primary-1.json
-uv run python scripts/knoria_ops.py evaluate synthetic-primary fixture-primary.jsonl --version 12 --out docs/local/eval/t1-dry-run/primary-2.json
-uv run python scripts/knoria_ops.py evaluate synthetic-primary fixture-primary.jsonl --version 12 --out docs/local/eval/t1-dry-run/primary-3.json
-uv run python scripts/knoria_ops.py evaluate synthetic-primary fixture-second.jsonl --version 12 --out docs/local/eval/t1-dry-run/customer-1.json
-uv run python scripts/knoria_ops.py evaluate synthetic-primary fixture-second.jsonl --version 12 --out docs/local/eval/t1-dry-run/customer-2.json
-uv run python scripts/knoria_ops.py evaluate synthetic-primary fixture-second.jsonl --version 12 --out docs/local/eval/t1-dry-run/customer-3.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-parallel fixture-parallel.jsonl --version 7 --out docs/local/eval/t1-dry-run/parallel-1.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-parallel fixture-parallel.jsonl --version 7 --out docs/local/eval/t1-dry-run/parallel-2.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-parallel fixture-parallel.jsonl --version 7 --out docs/local/eval/t1-dry-run/parallel-3.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-primary fixture-primary.jsonl --version 12 --out docs/local/eval/t1-dry-run/primary-1.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-primary fixture-primary.jsonl --version 12 --out docs/local/eval/t1-dry-run/primary-2.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-primary fixture-primary.jsonl --version 12 --out docs/local/eval/t1-dry-run/primary-3.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-primary fixture-second.jsonl --version 12 --out docs/local/eval/t1-dry-run/customer-1.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-primary fixture-second.jsonl --version 12 --out docs/local/eval/t1-dry-run/customer-2.json
+uv run python scripts/release/ops_deployed.py evaluate synthetic-primary fixture-second.jsonl --version 12 --out docs/local/eval/t1-dry-run/customer-3.json
 ```
 ```diff
 (no command differences)
