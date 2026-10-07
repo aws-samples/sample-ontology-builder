@@ -67,15 +67,16 @@ if ! git diff --quiet HEAD^1 HEAD -- uv.lock; then
   mise exec -- uv sync --frozen -q >"$logs/uv.log" 2>&1 || {
     echo "UV SYNC FAILED"; exit 1; }
 fi
-mise exec -- uv run mypy >"$logs/mypy.log" 2>&1 || {
-  echo "MYPY FAILED"; tail -3 "$logs/mypy.log"; exit 1; }
+# Lint runs mypy among its steps (mise.toml [tasks.lint]); a failure names the step that
+# failed, the last one mise printed, and the end of its output.
 mise run lint >"$logs/lint.log" 2>&1 || {
-  echo "LINT FAILED"; tail -5 "$logs/lint.log"; exit 1; }
+  step=$(grep -E '^\[lint\] \$ ' "$logs/lint.log" | tail -1 | sed -E 's/^\[lint\] \$ //') || true
+  echo "LINT FAILED at: ${step:-an unnamed step} ($logs/lint.log)"; tail -15 "$logs/lint.log"; exit 1; }
 mise exec -- uv run python scripts/rollback_check.py >"$logs/rollback.log" 2>&1 || {
   echo "ROLLBACK-CHECK FAILED"; tail -4 "$logs/rollback.log"; exit 1; }
 grep -E ' read$' "$logs/rollback.log" | tail -1 || true
 [ "$(git rev-parse HEAD)" = "$head" ] || { echo "MAIN MOVED during the gates"; exit 3; }
-echo "GREEN $branch ${head:0:8} (local: hooks, mypy, lint, rollback-check; CI runs the suite)"
+echo "GREEN $branch ${head:0:8} (local: hooks, lint with mypy, rollback-check; CI runs the suite)"
 git push -q origin main >"$logs/push.log" 2>&1 || {
   echo "PUSH FAILED $branch"; tail -3 "$logs/push.log"; exit 5; }
 echo "pushed main ${head:0:8}"

@@ -47,6 +47,8 @@ if command == "mise":
     if args[0] == "run" and args[1] in ("lint", "deploy-app"):
         if args[1] == "lint" and settings.get("move_head"):
             (cwd / ".fake-head").write_text(c)
+        if args[1] == "lint" and settings.get("lint_log"):
+            print(settings["lint_log"])
         done(code=settings.get(args[1], 0))
 elif command == "lockf":
     child(args[2:])
@@ -246,11 +248,20 @@ def test_range_and_queue_refuse_before_merge(world, settings, code):
 
 
 @pytest.mark.parametrize(
-    "settings", [{"mypy": 1}, {"lint": 1}, {"rollback": 1}, {"move_head": True}, {"commit_fail": 1}]
+    "settings", [{"lint": 1}, {"rollback": 1}, {"move_head": True}, {"commit_fail": 1}]
 )
 def test_local_failure_never_pushes(world, settings):
     done = world.run("merge-one.sh", "candidate", "feature", settings=settings)
     assert done.returncode != 0
+    assert not any(call[0] == "push" for call in world.calls("git"))
+
+
+def test_lint_failure_names_the_failed_step(world):
+    log = "[lint] $ uv run ruff check .\nAll checks passed!\n[lint] $ uv run mypy\nerror: x\n"
+    done = world.run("merge-one.sh", "candidate", "feature", settings={"lint": 1, "lint_log": log})
+    assert done.returncode == 1
+    assert "LINT FAILED at: uv run mypy" in done.stdout
+    assert "error: x" in done.stdout
     assert not any(call[0] == "push" for call in world.calls("git"))
 
 
@@ -276,7 +287,7 @@ def test_merge_keeps_gate_order_hooks_and_exact_commit(world):
         ],
         ["exec", "--", "pnpm", "install", "--frozen-lockfile"],
         ["exec", "--", "uv", "sync", "--frozen", "-q"],
-        ["exec", "--", "uv", "run", "mypy"],
+        # mypy once, as a step of lint (mise.toml), not again before it.
         ["run", "lint"],
         ["exec", "--", "uv", "run", "python", "scripts/rollback_check.py"],
     ]

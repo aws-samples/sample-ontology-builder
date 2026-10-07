@@ -138,7 +138,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 GitLab CI(`.gitlab-ci.yml`의 `mise run ci`)가 전체 테스트의 기록 게이트다. 이 기기의 전체 테스트 잠금은 더 이상 병합 경로에 있지 않다.
 
-- **병합**(`mise run release:merge <sha> <branch>`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 mypy, `mise run lint`, rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
+- **병합**(`mise run release:merge <sha> <branch>`): main에서 `--no-commit`으로 병합한 뒤 커밋해 훅을 거친다(식별자, 작성 도구 표시, 바뀐 모듈의 테스트). 이어서 `mise run lint`(mypy 포함)와 rollback-check를 돌리고 main을 fast-forward로만 push한 다음 다음 단위로 넘어간다. 이전 병합의 CI를 기다리지 않는다.
 - **main의 CI가 빨갛다면** 새 병합을 받지 않는다. 그 병합의 작성자가 앞으로 고치거나, 그 병합 하나를 되돌린다. 빨간 상태로 조용히 넘어가지 않는다.
 - **배포**: 후보 커밋 자신의 main CI가 초록일 때만 배포한다. 그 위에 rollback-check와 model-smoke가 더해진다.
 - **넘기기 전 로컬 점검**: lint, mypy, 훅, 바뀐 테스트 모듈만 돌린다. 전체 루트 pytest와 `pnpm -r test`는 로컬에서 돌리지 않는다(이 기기 부하가 200을 넘어 웹 테스트가 시간 초과로 실패했다).
