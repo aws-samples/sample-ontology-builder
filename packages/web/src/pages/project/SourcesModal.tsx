@@ -109,6 +109,7 @@ export function SourcesModal({
   items,
   sources,
   canEdit,
+  canManage = false,
   onSelect,
   onOpenSource,
   onClose,
@@ -130,6 +131,8 @@ export function SourcesModal({
   items: SourceSummary[];
   sources: Source[] | undefined;
   canEdit: boolean;
+  /** The project's owners: they change a source's settings. */
+  canManage?: boolean;
   onSelect: (kind: ModalView | undefined) => void;
   onOpenSource: (sourceId: string | undefined) => void;
   onClose: () => void;
@@ -175,6 +178,7 @@ export function SourcesModal({
               projectId={projectId}
               sourceId={sourceId}
               canEdit={canEdit}
+              canManage={canManage}
               onAsk={onAsk}
             />
           </div>

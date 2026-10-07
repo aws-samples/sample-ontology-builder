@@ -39,6 +39,10 @@ const csv = (status: Source['status'], files: ('importing' | 'ready' | 'failed')
   updated_at: new Date().toISOString(),
   capture: null,
   last_error: '',
+  created_by: '',
+  analysis_budget_bytes: null,
+  settings_changed_by: '',
+  settings_changed_at: null,
   config: {
     glue_database: 'knoria_x',
     tables: files.map((state, i) => ({
@@ -139,4 +143,25 @@ test('a table the analysis could not read says so in words and a mark, not by it
   expect(failed).toHaveTextContent('실패');
   expect(failed.querySelector('svg')).not.toBeNull();
   expect(failed.tabIndex).toBe(0);
+});
+
+test('before an analysis starts, its budget and what it may cost are said beside the button', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ analyses: [] })),
+  );
+  const budget = {
+    bytes: 2 * 1024 ** 4,
+    is_default: false,
+    default_bytes: 1024 ** 4,
+    min_bytes: 10 * 1024 ** 3,
+    max_bytes: 10 * 1024 ** 4,
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnalysisProgress projectId="p1" sourceId="s1" canEdit budget={budget} />
+    </QueryClientProvider>,
+  );
+  const button = await screen.findByRole('button', { name: '분석 시작' });
+  expect(button.parentElement).toHaveTextContent('예산 2 TiB · 약 $10');
 });

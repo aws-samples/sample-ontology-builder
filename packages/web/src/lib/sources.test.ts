@@ -9,6 +9,10 @@ const base = {
   updated_at: '',
   capture: null,
   last_error: '',
+  created_by: '',
+  analysis_budget_bytes: null,
+  settings_changed_by: '',
+  settings_changed_at: null,
 };
 const glue = (config: Partial<Extract<Source, { kind: 'athena_glue' }>['config']>): Source => ({
   ...base,

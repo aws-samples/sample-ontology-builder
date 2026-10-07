@@ -56,6 +56,7 @@ import type {
   TermRef,
 } from '../questions';
 import type {
+  AnalysisBudget,
   AthenaGlueAccess,
   AthenaGlueConfig,
   Catalog,
@@ -65,6 +66,7 @@ import type {
   CsvTable,
   CsvTableSpec,
   Source,
+  SourceSettings,
   Table,
   WarehouseCopyConfig,
 } from '../sources';
@@ -119,6 +121,7 @@ export const checked = {
   QuestionModel: fieldsOf<QuestionModel, S['QuestionModel']>(true),
   QuestionOptions: fieldsOf<QuestionOptions, S['QuestionOptions']>(true),
   TermRef: fieldsOf<TermRef, S['TermRef']>(true),
+  AnalysisBudget: fieldsOf<AnalysisBudget, S['AnalysisBudget']>(true),
   AthenaGlueAccess: fieldsOf<AthenaGlueAccess, S['AthenaGlueAccess']>(true),
   AthenaGlueConfig: fieldsOf<AthenaGlueConfig, S['AthenaGlueConfig']>(true),
   Catalog: fieldsOf<Catalog, S['Catalog']>(true),
@@ -127,6 +130,7 @@ export const checked = {
   CsvConfig: fieldsOf<CsvConfig, S['CsvConfig']>(true),
   CsvTable: fieldsOf<CsvTable, S['CsvTable']>(true),
   CsvTableSpec: fieldsOf<CsvTableSpec, S['CsvTableSpec']>(true),
+  SourceSettings: fieldsOf<SourceSettings, S['SourceSettingsInput']>(true),
   Table: fieldsOf<Table, S['Table']>(true),
   WarehouseCopyConfig: fieldsOf<WarehouseCopyConfig, S['WarehouseCopyConfig']>(true),
 };
