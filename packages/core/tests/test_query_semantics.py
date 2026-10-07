@@ -22,8 +22,7 @@ from knoria_core.knowledge.model import (
     SharedAxis,
     TableKnowledge,
 )
-from knoria_core.query.compiler import compile_spec
-from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -38,10 +37,20 @@ from knoria_core.query.spec import (
 _TYPES = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "date": "DATE"}
 
 
+# The day the plan compiler takes as today: past every row here, so "the newest
+# partition" and "so far" are the data's, not the calendar's.
+TODAY = date(2026, 9, 27)
+
+
+def compiled(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> PlanCompiled:
+    """The spec compiled as the answer path compiles it (PlanRefusal: refused)."""
+    return compile_plan(snapshot, spec, today_is=TODAY)
+
+
 def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> list:
     """The spec's answer over `rows` (table id -> rows in column order), as DuckDB gives it."""
-    compiled = compile_spec(snapshot, spec)
-    own, _ = answer_rows(compiled, _ran(loaded(snapshot, rows), compiled.sql))
+    plan = compiled(snapshot, spec)
+    own, _ = answer_rows(plan, [list(r) for r in _ran(loaded(snapshot, rows), plan.sql)])
     return [tuple(_plain(v) for v in row) for row in own]
 
 
@@ -295,7 +304,7 @@ def test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_w
     # Trino truncates a DATE to a DATE and a TIMESTAMP to a TIMESTAMP, whose text differ
     # ("2026-07-01" and "2026-07-01 00:00:00.000"); DuckDB truncates both to a TIMESTAMP,
     # so the SQL is read for that and the rows for the figures.
-    sql = compile_spec(MARKET, spec).sql
+    sql = compiled(MARKET, spec).sql
     assert '"started_at" as date))' in sql.lower() and "date_trunc('month', cast(" in sql.lower()
     found = [(str(month)[:10], ratio) for month, ratio in run(MARKET, spec, MARKET_ROWS)]
     assert found == [("2026-07-01", 2.0), ("2026-08-01", 0.5)]
@@ -647,7 +656,6 @@ def test_two_figures_of_one_table_are_each_counted_by_their_own_date():
 
 
 def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_said():
-    from knoria_core.query.compiler import CompileError
     from knoria_core.query.spec import ColumnRef
 
     count = QuerySpec(
@@ -655,8 +663,8 @@ def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_sa
         measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
         period=JULY,
     )
-    with pytest.raises(CompileError, match="shipped_on"):
-        compile_spec(TRADE, count)
+    with pytest.raises(PlanRefusal, match="shipped_on"):
+        compiled(TRADE, count)
     said = count.model_copy(
         update={
             "period": JULY.model_copy(
@@ -869,10 +877,9 @@ def _pay(*measures, dimensions=(PAY_BY_DAY,)):
     ],
 )
 def test_a_figure_that_does_not_add_up_is_not_added_up_again(spec):
-    from knoria_core.query.compiler import CompileError
 
-    with pytest.raises(CompileError, match="더할 수 없는"):
-        compile_spec(PAYING, spec)
+    with pytest.raises(PlanRefusal, match="더할 수 없는"):
+        compiled(PAYING, spec)
 
 
 def test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_for_counts():
@@ -1209,22 +1216,24 @@ def test_a_step_repeating_the_one_before_is_another_row_after_it():
 
 
 def test_a_funnel_refuses_what_it_would_leave_out():
-    from knoria_core.query.compiler import CompileError
     from knoria_core.query.spec import RowsIn
 
     spec = _funnel("signup", "purchase")
-    with pytest.raises(CompileError):
-        compile_spec(
+    with pytest.raises(PlanRefusal):
+        compiled(
             EVENTED,
             spec.model_copy(
                 update={"filters": [Condition(table="dw.sales", column="amt", op=">", value="0")]}
             ),
         )
-    with pytest.raises(CompileError):
-        compile_spec(EVENTED, spec.model_copy(update={"rows_in": [RowsIn(table="f.events")]}))
+    with pytest.raises(PlanRefusal):
+        compiled(EVENTED, spec.model_copy(update={"rows_in": [RowsIn(table="f.events")]}))
 
 
 def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
+    """A table's own rows of the month after (D8): its subject is itself, by its verified
+    key less its day. (Unkeyed and with no parent it has none: refused, rows_in.tie, as the
+    definition leaves it undefined; phase 1 tied it by the counted column.)"""
     from knoria_core.query.spec import ColumnRef, RowsIn
 
     logins = table(
@@ -1235,6 +1244,8 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
         ],
         temporal_partition_keys=["base_dt"],
         latest_partition={"base_dt": "2026-08-02"},
+        key_columns=["base_dt", "player_id"],
+        key_verified=True,
     )
     back = RowsIn(
         table="g.logins",
@@ -1259,8 +1270,11 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
         ],
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
-    said = [n.code for n in compile_spec(snapshot([logins]), spec).notes]
+    said = [n.code for n in compiled(snapshot([logins]), spec).notes]
     assert "rows_in.partial" in said
+    unkeyed = logins.model_copy(update={"key_columns": [], "key_verified": False})
+    with pytest.raises(PlanRefusal, match=r"rows_in\.tie"):
+        compiled(snapshot([unkeyed]), spec)
 
 
 @pytest.mark.parametrize(
@@ -1295,7 +1309,6 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     ],
 )
 def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, reason):
-    from knoria_core.query.compiler import CompileError
 
     spec = QuerySpec(
         answerable=True,
@@ -1303,12 +1316,11 @@ def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, reason):
         dimensions=[BY_MONTH],
         period=FEB_TO_APR,
     )
-    with pytest.raises(CompileError, match=reason):
-        compile_spec(PAYING, spec)
+    with pytest.raises(PlanRefusal, match=reason):
+        compiled(PAYING, spec)
 
 
 def test_a_breakdown_both_binned_and_timed_is_refused():
-    from knoria_core.query.compiler import CompileError
 
     spec = QuerySpec(
         answerable=True,
@@ -1317,8 +1329,8 @@ def test_a_breakdown_both_binned_and_timed_is_refused():
             Dimension(table="dw.pay", column="amt", label="금액대", bins=[0, 100], time_grain="day")
         ],
     )
-    with pytest.raises(CompileError):
-        compile_spec(PAYING, spec)
+    with pytest.raises(PlanRefusal):
+        compiled(PAYING, spec)
 
 
 def test_equals_a_list_keeps_every_value_listed():
@@ -1380,8 +1392,7 @@ def test_new_subjects_by_their_first_day_are_0_on_the_days_between_and_so_many_s
         (date(2026, 7, 3), 0, 2),
         (date(2026, 7, 4), 1, 3),
     ]
-    compiled = compile_spec(PAYING, spec)
-    assert "period.spine_from_rows" not in [n.code for n in compiled.notes]
+    assert "period.spine_from_rows" not in [n.code for n in compiled(PAYING, spec).notes]
 
 
 # Revenue beside refunds, met on the month: the drill-across shape with the rest.
@@ -1562,12 +1573,12 @@ def test_figures_each_on_a_partition_key_read_only_their_partitions_and_say_so()
     )
     # Only aos paid on April 10th: ios (April 11th) is outside what is read.
     assert run(knowing, spec, MONTHLY) == [("aos", 300.0)]
-    assert "measure.partition_range" in [n.code for n in compile_spec(knowing, spec).notes]
+    assert "measure.partition_range" in [n.code for n in compiled(knowing, spec).notes]
     every = spec.model_copy(
         update={"measures": [on_day, Measure(table="dw.pay", aggregation="count", label="건")]}
     )
     assert sorted(run(knowing, every, MONTHLY)) == [("aos", 300.0, 2), ("ios", 0.0, 1)]
-    assert "measure.partition_range" not in [n.code for n in compile_spec(knowing, every).notes]
+    assert "measure.partition_range" not in [n.code for n in compiled(knowing, every).notes]
 
 
 def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as_rows():
@@ -1576,7 +1587,6 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
     month, none of whose rows the filter keeps, are each 0, as with the filter inside the
     aggregate beside another figure; on phase 1 and the plan alike."""
     from knoria_core.query.compiler.post import prefilter_keeps_groups
-    from knoria_core.query.plan import answer_rows, compile_plan
 
     large = MetricKnowledge(
         id="dw.pay.large",
@@ -1610,7 +1620,7 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
         period=feb_to_jun,
     )
     assert prefilter_keeps_groups(knowing, alone)
-    assert '"amt" >= 100' in compile_spec(knowing, alone).sql.split("GROUP BY")[0].split("WHERE")[1]
+    assert '"amt" >= 100' in compiled(knowing, alone).sql.split("GROUP BY")[0].split("WHERE")[1]
     expected = [
         (date(2026, m, 1), v) for m, v in [(2, 0.0), (3, 150.0), (4, 0.0), (5, 200.0), (6, 0.0)]
     ]
@@ -1621,10 +1631,6 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
         }
     )
     assert sorted((r[0], r[1]) for r in run(knowing, beside, rows)) == expected
-    compiled = compile_plan(knowing, alone, today_is=date(2026, 9, 27))
-    ran = [list(r) for r in _ran(loaded(knowing, rows), compiled.sql)]
-    planned, _ = answer_rows(compiled, ran)
-    assert sorted(tuple(_plain(v) for v in r) for r in planned) == expected
     # No period and no measured cover: the rows bound the calendar, so the filter stays
     # inside the aggregate (a filtered-out edge month would leave the calendar).
     unmeasured = snapshot([PAY], metrics=[*PAY_METRICS, large])
@@ -1667,7 +1673,7 @@ def test_a_statistic_over_an_inner_query_counts_the_subjects_its_figure_counts_a
     )
     # u1 paid 100 and 300 (400); u2 paid 30 alone, none of it 100 or more: not a subject.
     assert run(knowing, spec, MONTHLY) == [(1, 400.0)]
-    said = [n.text for n in compile_spec(knowing, spec).notes]
+    said = [n.text for n in compiled(knowing, spec).notes]
     assert "대상은 결제자별 큰 결제이(가) 있는 결제자만입니다." in said
 
 

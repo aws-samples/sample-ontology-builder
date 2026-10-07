@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -33,6 +33,7 @@ from test_query_semantics import (
     TRADE,
     TRADE_ROWS,
     column,
+    compiled,
     join,
     run,
     snapshot,
@@ -61,7 +62,7 @@ def test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date(a
     spec = QuerySpec(answerable=True, measures=BOTH, period=JULY, dimensions=[by_month(along)])
     # July: ordered o2 + o3 = 60; shipped o1, o2, o4 = 3. Nothing outside July.
     assert monthly(TRADE, spec, TRADE_ROWS) == [("2026-07-01", 60.0, 3)]
-    notes = [n.code for n in compile_spec(TRADE, spec).notes]
+    notes = [n.code for n in compiled(TRADE, spec).notes]
     assert "measure.bucket_on" in notes
 
 
@@ -218,8 +219,8 @@ def test_two_tables_by_month_ask_which_date_a_table_of_several_is_read_along():
         period=JULY,
         dimensions=[by_month("returned_on", "dw.returns")],
     )
-    with pytest.raises(CompileError, match="shipped_on"):
-        compile_spec(RETURNED, spec)
+    with pytest.raises(PlanRefusal, match="shipped_on"):
+        compiled(RETURNED, spec)
 
 
 def test_a_ratio_of_two_tables_by_month_divides_the_figures_of_their_own_dates():
@@ -239,8 +240,8 @@ def test_a_period_named_on_a_column_that_is_not_a_date_is_refused():
         measures=[COUNTS[0]],
         period=JULY.model_copy(update={"column": ColumnRef(table="dw.orders", column="amt")}),
     )
-    with pytest.raises(CompileError, match="ordered_on"):
-        compile_spec(TRADE, spec)
+    with pytest.raises(PlanRefusal, match="ordered_on"):
+        compiled(TRADE, spec)
 
 
 def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
@@ -273,8 +274,8 @@ def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
         measures=[amount],
         period=JULY.model_copy(update={"column": ColumnRef(table="dw.users", column="signup_on")}),
     )
-    with pytest.raises(CompileError, match="between"):
-        compile_spec(snap, named)
+    with pytest.raises(PlanRefusal, match="between"):
+        compiled(snap, named)
     # What it asks, as the condition the refusal names: u1's orders, o1 + o3.
     signed_up = QuerySpec(
         answerable=True,
@@ -306,8 +307,8 @@ AMOUNT = Measure(metric="dw.orders.ordered", label="주문액")
 )
 def test_a_period_named_on_a_date_a_metric_does_not_count_by_is_refused(knowledge, measures):
     spec = QuerySpec(answerable=True, measures=measures, period=ON_SHIPPED)
-    with pytest.raises(CompileError) as refused:
-        compile_spec(knowledge, spec)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(knowledge, spec)
     said = str(refused.value)
     assert "주문액" in said and "ordered_on" in said and "shipped_on" in said
     # Either way it names is answered: by the metric's own date, or by the one named.
