@@ -48,8 +48,8 @@ const CHIPS = [
 
 /**
  * What Knoria is, in a sentence or two, and the one thing to do: sign in. The button
- * begins the hosted sign-in (`onSignIn`), which comes back to the address the visitor
- * opened.
+ * begins the hosted sign-in (`onSignIn`), which comes back to the projects, or to the link
+ * the visitor opened (auth.tsx signInDestination).
  */
 export function Landing({ busy, onSignIn }: { busy: boolean; onSignIn: () => void }) {
   const { t } = useTranslation();
