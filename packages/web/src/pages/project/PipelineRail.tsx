@@ -41,21 +41,17 @@ export function reached(
  * A question on its way to an answer, once its path is known (pathKnown), as a rail
  * (StageRail) of what it has reached: on the QuerySpec its steps (reading it, querying the
  * data, checking the result), the path riding at the front; on a later path the paths it
- * passed by, then the one now trying.
+ * passed by, then the one now trying. What it is doing, in words, is said above it
+ * (QuestionProgress).
  */
 export function PipelineRail({
   step,
   stage,
   tried,
-  said,
-  seconds,
 }: {
   step: Question['step'];
   stage: Engine;
   tried?: Engine[];
-  /** What it is doing, in words. */
-  said: string;
-  seconds: number;
 }) {
   const { t } = useTranslation('project');
   const stations = reached(stage, step, tried);
@@ -69,8 +65,6 @@ export function PipelineRail({
           ? { label: t('answer.rail.path.queryspec'), kind: 'queryspec' }
           : undefined
       }
-      said={said}
-      seconds={t('answer.seconds', { value: seconds })}
     />
   );
 }

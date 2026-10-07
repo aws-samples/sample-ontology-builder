@@ -12,7 +12,7 @@ import {
   Sparkles,
   FileText,
 } from 'lucide-react';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
@@ -33,7 +33,7 @@ import type {
 import { ClarifyCard } from './ClarifyCard';
 import { RevealWords } from './RevealWords';
 import { revealedAfterMs } from '../../lib/reveal-words';
-import { PipelineRail, pathKnown } from './PipelineRail';
+import { QuestionProgress } from './QuestionProgress';
 import { ResultTable } from './ResultTable';
 import { TrendChart } from './TrendChart';
 import './trend.css';
@@ -435,73 +435,6 @@ export function OntopStep({ question, onCompare }: { question: Question; onCompa
   );
 }
 
-/** A step held this long is said with what makes it long. */
-const SLOW_STEP_SECONDS = 15;
-
-function Waiting({
-  since,
-  label,
-  stage,
-  step,
-  tried,
-}: {
-  since: string;
-  label?: string;
-  stage?: Question['stage'];
-  step?: Question['step'];
-  tried?: Question['tried'];
-}) {
-  const { t } = useTranslation('project');
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  // When the step now said began, as this screen saw it change.
-  const current = `${stage ?? ''}/${step ?? ''}`;
-  const [seen, setSeen] = useState({ step: current, at: now });
-  if (seen.step !== current) setSeen({ step: current, at: now });
-  const elapsed = Math.max(0, Math.round((now - new Date(since).getTime()) / 1000));
-  const slow = (now - seen.at) / 1000 >= SLOW_STEP_SECONDS;
-  // Until the path is known it may be a greeting as well as a data question: only that
-  // it is being read, no path and no steps it may never take.
-  if (!stage || !pathKnown(stage, step)) {
-    return (
-      <p className="answer-reading">
-        <span className="activity-dot" aria-hidden="true" />
-        <span role="status">{label ?? t(slow ? 'answer.readingSlow' : 'answer.reading')}</span>
-        <span className="rail-seconds" aria-hidden="true">
-          {t('answer.seconds', { value: elapsed })}
-        </span>
-      </p>
-    );
-  }
-  return (
-    <PipelineRail
-      step={step}
-      stage={stage}
-      tried={tried}
-      said={sayStep(t, stage, step, slow)}
-      seconds={elapsed}
-    />
-  );
-}
-
-/** What the question is doing now, from the path and step the answer reported. */
-function sayStep(
-  t: (key: never) => string,
-  stage: Question['stage'],
-  step: Question['step'],
-  slow: boolean,
-): string {
-  const say = (key: string) => t(key as never);
-  if (step === 'review') return say('answer.step.review');
-  if (stage === 'ontop') return say('paths.tryingOntop');
-  if (stage === 'direct') return say('paths.tryingDirect');
-  if (step === 'query') return say(slow ? 'answer.step.querySlow' : 'answer.step.query');
-  return say('answer.step.retry');
-}
-
 /** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
 function AnsweredBy({ answer }: { answer: Answer }) {
   const { t } = useTranslation('project');
@@ -627,14 +560,13 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
 }
 
 /**
- * Whether a reply is a card. One on its way, or one that carries data and what it was
- * counted from, is; one in words alone (a greeting's or a chat's reply, a question asked
- * back, a refusal, a failure) is said in the conversation as prose, as a person would.
+ * Whether a reply is a card. One that carries data and what it was counted from is; one on
+ * its way (it may yet be words alone), or one in words alone (a greeting's or a chat's
+ * reply, a question asked back, a refusal, a failure), is said in the conversation as
+ * prose, as a person would.
  */
 export function inCard(question: Question): boolean {
-  return (
-    question.status === 'running' || (question.status === 'answered' && Boolean(question.answer))
-  );
+  return question.status === 'answered' && Boolean(question.answer);
 }
 
 export function AnswerCard({
@@ -739,7 +671,7 @@ export function AnswerCard({
         }
       >
         {question.status === 'running' ? (
-          <Waiting
+          <QuestionProgress
             since={question.asked_at}
             label={repeated ? t('answer.relearning') : undefined}
             stage={question.stage}

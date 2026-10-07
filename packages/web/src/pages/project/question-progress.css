@@ -1,0 +1,87 @@
+/* A question on its way (QuestionProgress.tsx): in the conversation as prose is, no card. */
+.question-progress {
+  display: grid;
+  gap: 10px;
+}
+
+/* One line, as high as a line of the reply that takes its place, so nothing moves. */
+.question-progress-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.question-progress-words {
+  position: relative;
+  display: inline-block;
+}
+
+.question-progress-now {
+  display: inline-block;
+  animation: progress-words-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* The words before, drawn from their attribute so they are never read twice. */
+.question-progress-was {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: progress-words-out 320ms ease-out both;
+}
+
+.question-progress-was::before {
+  content: attr(data-words);
+}
+
+@keyframes progress-words-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(0.3em);
+  }
+}
+
+@keyframes progress-words-out {
+  to {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(-0.3em);
+  }
+}
+
+.question-progress-seconds {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The stations, once the path is known, come in under the words. */
+.question-progress .rail {
+  padding-left: 0;
+  animation: progress-rail-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes progress-rail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .question-progress-now,
+  .question-progress .rail {
+    animation: none;
+  }
+
+  .question-progress-was {
+    display: none;
+  }
+}
