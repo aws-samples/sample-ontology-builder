@@ -6,6 +6,11 @@ request on the prompt A/B's fixture, built with no model call) is warned about u
 prompt A/B report measured that request; the warning never fails the commit. A staged
 binary file (compressed, archived, or holding a NUL byte) is refused: no scanner reads
 one, ours or Code Defender, so a fixture is kept as text.
+A run of test modules that passed is remembered for the content it ran on (the whole
+working tree git sees, uv.lock with it, the interpreter, the KNORIA_* settings), in git's
+own folder like prompt-ab's reports: the same modules over the same content are not run
+again (a retried or amended commit, a merge whose tree a branch commit already had). A
+failed run is never remembered; KNORIA_HOOK_NO_CACHE=1 runs them whatever is remembered.
 A staged line naming an identifier of the local list (a customer's names: identifier_list,
 kept in git's own folder, so no commit holds it and every worktree shares it) fails it,
 said by where alone; with no list, nothing is checked. So does a commit message naming
@@ -16,11 +21,14 @@ one (the commit-msg hook, `--message`): history keeps a message as it keeps a fi
     uv run python scripts/precommit.py --range A..B    (each commit of a range: CI, merge-one)
 """
 
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,8 +52,8 @@ def staged() -> list[str]:
     return [p for p in out.splitlines() if p.endswith(".py")]
 
 
-def identifier_list(root: Path = ROOT) -> Path:
-    """<git common dir>/knoria/identifiers.txt: one identifier a line, `#` a comment."""
+def _shared(root: Path) -> Path:
+    """<git common dir>/knoria: every worktree's, never in git."""
     common = subprocess.run(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=root,
@@ -53,7 +61,85 @@ def identifier_list(root: Path = ROOT) -> Path:
         text=True,
         check=True,
     ).stdout.strip()
-    return Path(common) / "knoria" / "identifiers.txt"
+    return Path(common) / "knoria"
+
+
+def identifier_list(root: Path = ROOT) -> Path:
+    """<git common dir>/knoria/identifiers.txt: one identifier a line, `#` a comment."""
+    return _shared(root) / "identifiers.txt"
+
+
+def passed_runs(root: Path = ROOT) -> Path:
+    """<git common dir>/knoria/test-cache: the passed runs every worktree reuses."""
+    return _shared(root) / "test-cache"
+
+
+NO_CACHE = "KNORIA_HOOK_NO_CACHE"
+
+
+def content_key(
+    tests: list[str],
+    root: Path = ROOT,
+    env: Mapping[str, str] = os.environ,
+    python: str = sys.version,
+) -> str:
+    """What a passed run of `tests` stands for: the modules, the interpreter, the
+    settings a test reads (KNORIA_*, CI), and every file of the working tree git sees,
+    tracked or not yet (uv.lock among them), as the tests read it, not as staged."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout.split(b"\0")
+    digest = hashlib.sha256(f"python {python}\n".encode())
+    for test in sorted(set(tests)):
+        digest.update(f"test {test}\n".encode())
+    for name in sorted(env):
+        if (name.startswith("KNORIA_") and name != NO_CACHE) or name == "CI":
+            digest.update(f"env {name}={env[name]}\n".encode())
+    for raw in sorted(set(listed) - {b""}):
+        file = root / os.fsdecode(raw)
+        if file.is_symlink():
+            data = b"link " + os.fsencode(os.readlink(file))
+        elif file.is_file():
+            data = file.read_bytes()
+        else:
+            data = b"absent"  # deleted from the working tree, or a folder (a submodule)
+        digest.update(b"%d:%s:%d:" % (len(raw), raw, len(data)) + data)
+    return digest.hexdigest()
+
+
+def run_tests(
+    tests: list[str],
+    root: Path = ROOT,
+    cache: Path | None = None,
+    env: Mapping[str, str] = os.environ,
+    run: Callable[..., Any] = subprocess.run,
+) -> int:
+    """pytest over `tests`, unless the same modules passed over this same content."""
+    cache = passed_runs(root) if cache is None else cache
+    key = content_key(tests, root, env)
+    record = cache / f"{key}.json"
+    if env.get(NO_CACHE, "") in ("", "0") and record.is_file():
+        try:
+            passed = json.loads(record.read_text(encoding="utf-8"))["passed_at"]
+        except ValueError, KeyError, TypeError:
+            passed = None
+        if passed:
+            print(f"precommit: reused: {len(tests)} module(s) passed for this content at {passed}")
+            return 0
+    print(f"precommit: {len(tests)} test module(s) of the staged change", flush=True)
+    code = int(run(["uv", "run", "pytest", "-q", "-x", *tests], cwd=root).returncode)
+    # Remembered only when it passed over what is still there: a file changed while the
+    # tests ran was maybe not what they read.
+    if code == 0 and content_key(tests, root, env) == key:
+        cache.mkdir(parents=True, exist_ok=True)
+        when = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        written = record.with_suffix(f".{os.getpid()}.tmp")
+        written.write_text(json.dumps({"passed_at": when, "tests": sorted(tests)}), "utf-8")
+        written.replace(record)
+    return code
 
 
 # A subresource integrity hash (a lockfile's sha512-<base64>): base64's + / = break its
@@ -426,8 +512,7 @@ def main(argv: list[str]) -> int:
     tests = tests_for(paths)
     if not tests:
         return 0
-    print(f"precommit: {len(tests)} test module(s) of the staged change")
-    return subprocess.run(["uv", "run", "pytest", "-q", "-x", *tests], cwd=ROOT).returncode
+    return run_tests(tests)
 
 
 if __name__ == "__main__":

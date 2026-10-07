@@ -28,8 +28,8 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
 # cdk.out holds copies of the sources inside build assets, mutants/ the mutation gate's
-# (packages/core): they are not the tests.
-norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "docs", "mutants"]
+# (packages/core), .ci-cache CI's downloaded packages: they are not the tests.
+norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "docs", "mutants", ".ci-cache"]
 
 [tool.mypy]
 # The plan compiler is typed strictly: its invariants are types (query/plan/nodes.py).
