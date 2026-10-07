@@ -86,6 +86,7 @@ from knoria_core.knowledge.verify import (
     verify_metrics,
 )
 from knoria_core.sources.catalog import Catalog, Table
+from knoria_core.stopping import Cancelled, Stopped
 
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -102,9 +103,21 @@ InterpretFn = Callable[
 ]
 
 
+@dataclass(frozen=True)
+class Stop:
+    """The question a query runs for, and whether its asker stopped it (`requested`, a read
+    of the question's record): a query running when it is stopped is stopped in Athena.
+    Run in the worker, the worker reads the question's record itself, by its id."""
+
+    project_id: str
+    question_id: str
+    requested: Stopped
+
+
 class QueryFactory(Protocol):
     """Runs SQL where the source lives; returns the result and bills the scan to the run.
-    `max_scanned_bytes`: a query is stopped past it (within a factory's own limit)."""
+    `max_scanned_bytes`: a query is stopped past it (within a factory's own limit).
+    `stop`: the question it runs for; stopped by its asker, Cancelled is raised."""
 
     def __call__(
         self,
@@ -112,6 +125,8 @@ class QueryFactory(Protocol):
         consume: Callable[[int], None],
         max_scanned_bytes: int | None = None,
         /,
+        *,
+        stop: Stop | None = None,
     ) -> Callable[[str], QueryResult]: ...
 
 
@@ -152,19 +167,26 @@ def source_query(
     max_scanned_bytes: int | None = None,
     *,
     policy: str | None = None,
+    stop: Stop | None = None,
 ) -> Callable[[str], QueryResult]:
     """`policy`: the session policy a scoped person's queries are held to by the engine
-    (knoria_core.sources.scope_policy)."""
+    (knoria_core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
     session = session_for(source, policy)
     target = target_for(source, get_settings())
 
     def query(sql: str) -> QueryResult:
         try:
             result = run_query(
-                session, target, sql, max_rows=50_000, max_scanned_bytes=max_scanned_bytes
+                session,
+                target,
+                sql,
+                max_rows=50_000,
+                max_scanned_bytes=max_scanned_bytes,
+                stopped=stop.requested if stop is not None else None,
             )
-        except QueryFailed as error:
-            # Billed though it answered nothing: stopped at its cap or its time, or failed.
+        except (QueryFailed, Cancelled) as error:
+            # Billed though it answered nothing: stopped at its cap, its time or by its
+            # asker, or failed.
             consume(error.scanned_bytes)
             raise
         consume(result.scanned_bytes)
@@ -178,9 +200,14 @@ def capped_query(max_scanned_bytes: int) -> QueryFactory:
     written at question time (an answer, SQL the model wrote, a measurement)."""
 
     def factory(
-        source: Source, consume: Callable[[int], None], asked: int | None = None, /
+        source: Source,
+        consume: Callable[[int], None],
+        asked: int | None = None,
+        /,
+        *,
+        stop: Stop | None = None,
     ) -> Callable[[str], QueryResult]:
-        return source_query(source, consume, _within(max_scanned_bytes, asked))
+        return source_query(source, consume, _within(max_scanned_bytes, asked), stop=stop)
 
     return factory
 
@@ -189,7 +216,13 @@ class ScopedQuery(Protocol):
     """source_query held to a scoped person's session policy."""
 
     def __call__(
-        self, source: Source, policy: str, max_scanned_bytes: int | None = None, /
+        self,
+        source: Source,
+        policy: str,
+        max_scanned_bytes: int | None = None,
+        /,
+        *,
+        stop: Stop | None = None,
     ) -> Callable[[str], QueryResult]: ...
 
 
@@ -197,10 +230,10 @@ def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
     """capped_query's, held to `policy`."""
 
     def factory(
-        source: Source, policy: str, asked: int | None = None, /
+        source: Source, policy: str, asked: int | None = None, /, *, stop: Stop | None = None
     ) -> Callable[[str], QueryResult]:
         return source_query(
-            source, lambda _: None, _within(max_scanned_bytes, asked), policy=policy
+            source, lambda _: None, _within(max_scanned_bytes, asked), policy=policy, stop=stop
         )
 
     return factory
@@ -211,15 +244,16 @@ def worker_scoped_query(function_name: str, max_scanned_bytes: int | None = None
     run = worker_query(function_name, max_scanned_bytes)
 
     def factory(
-        source: Source, policy: str, asked: int | None = None, /
+        source: Source, policy: str, asked: int | None = None, /, *, stop: Stop | None = None
     ) -> Callable[[str], QueryResult]:
-        return run(source, lambda _: None, asked, policy)
+        return run(source, lambda _: None, asked, policy, stop=stop)
 
     return factory
 
 
 def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> QueryFactory:
-    """source_query, run in the worker: the API's own role cannot reach customer accounts."""
+    """source_query, run in the worker: the API's own role cannot reach customer accounts.
+    A query for a question (`stop`) names it: the worker reads whether it was stopped."""
 
     def factory(
         source: Source,
@@ -227,6 +261,8 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
         asked: int | None = None,
         policy: str | None = None,
         /,
+        *,
+        stop: Stop | None = None,
     ) -> Callable[[str], QueryResult]:
         def query(sql: str) -> QueryResult:
             body = lambdas.call(
@@ -238,9 +274,13 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                     "sql": sql,
                     "max_scanned_bytes": _within(max_scanned_bytes, asked),
                     **({"policy": policy} if policy else {}),
+                    **({"question_id": stop.question_id} if stop is not None else {}),
                 },
                 read_timeout=300,
             )
+            if body.get("cancelled"):  # its question stopped: billed though it answered nothing
+                consume(body.get("scanned_bytes", 0))
+                raise Cancelled(body.get("scanned_bytes", 0))
             if "failed" in body:
                 if "stopped_bytes" in body:  # stopped at its cap: billed though it answered nothing
                     consume(body["stopped_bytes"])

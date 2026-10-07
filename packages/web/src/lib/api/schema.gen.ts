@@ -532,7 +532,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask */
+        /**
+         * Ask
+         * @description Ask a question, answered by the model its asker picked (`model_id`, one of the
+         *     choices; another or none: the default).
+         */
         post: operations["ask_projects__project_id__questions_post"];
         delete?: never;
         options?: never;
@@ -557,6 +561,44 @@ export interface paths {
          *     viewer may teach one too.
          */
         post: operations["reply_projects__project_id__questions__question_id__reply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/question-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Question Options */
+        get: operations["question_options_projects__project_id__question_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/questions/{question_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel
+         * @description Stop a question while it is answered (cancel_question): its asker, or an owner.
+         *     Answered or ended already, it is returned as it is.
+         */
+        post: operations["cancel_projects__project_id__questions__question_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1216,6 +1258,11 @@ export interface components {
              */
             spec_engine: string;
             /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
              * Sql
              * @default
              */
@@ -1678,6 +1725,8 @@ export interface components {
              * @default false
              */
             remember: boolean;
+            /** Model Id */
+            model_id?: string | null;
         };
         /** ClassProposal */
         ClassProposal: {
@@ -4203,11 +4252,38 @@ export interface components {
             question: string;
             /** Conversation Id */
             conversation_id?: string | null;
+            /** Model Id */
+            model_id?: string | null;
         };
         /** QuestionList */
         QuestionList: {
             /** Questions */
             questions: components["schemas"]["knoria_api__question_store__Question"][];
+        };
+        /** QuestionModel */
+        QuestionModel: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "balanced" | "deep" | "fast" | "other";
+        };
+        /**
+         * QuestionOptions
+         * @description What the composer offers: the models a question may be answered with (the
+         *     default first), and whether a running question may be stopped.
+         */
+        QuestionOptions: {
+            /** Models */
+            models: components["schemas"]["QuestionModel"][];
+            /** Default Model */
+            default_model: string;
+            /** Stop */
+            stop: boolean;
         };
         /** Reached */
         Reached: {
@@ -5676,7 +5752,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "answered" | "needs_clarification" | "clarified" | "not_answerable" | "failed" | "chat" | "split";
+            status: "running" | "answered" | "needs_clarification" | "clarified" | "not_answerable" | "failed" | "chat" | "split" | "cancelled";
             /**
              * Stage
              * @default
@@ -5726,6 +5802,16 @@ export interface components {
              * @default
              */
             parent_id: string;
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
+             * Cancel Requested
+             * @default false
+             */
+            cancel_requested: boolean;
         };
         /**
          * Question
@@ -6874,6 +6960,69 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["knoria_api__question_store__Question"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    question_options_projects__project_id__question_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionOptions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_projects__project_id__questions__question_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

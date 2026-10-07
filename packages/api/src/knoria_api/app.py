@@ -202,6 +202,7 @@ def create_app(
         app.state.artifacts,
         app.state.sources,
         settings.llm_model_id,
+        models=settings.model_choices,
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
         split_questions=settings.split_questions,
@@ -222,6 +223,8 @@ def create_app(
     runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
+    # Whether a person may stop a question while it runs (Settings.stop_questions).
+    app.state.stop_questions = settings.stop_questions
     app.state.question_starter = (
         question_starters.LambdaQuestionStarter(settings.question_function_name)
         if settings.question_function_name

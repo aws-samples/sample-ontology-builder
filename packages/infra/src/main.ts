@@ -54,11 +54,20 @@ new AppStack(app, 'Knoria-App', {
   // (local.env: role-arn=project-id, comma-separated).
   trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
   llmModelId: 'global.anthropic.claude-sonnet-5',
+  // The models a person may pick for a data question beside it: Claude alone (customer data
+  // goes to no other family); each granted to the worker and the answerer. As
+  // knoria_api.settings.QUESTION_MODELS (the local default; test_question_models holds them one).
+  questionModels: [
+    'global.anthropic.claude-sonnet-5',
+    'global.anthropic.claude-opus-5',
+    'global.anthropic.claude-haiku-4-5-20251001-v1:0',
+  ],
   specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
   commit: process.env.KNORIA_COMMIT || undefined,
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   splitQuestions: splitQuestions(process.env.KNORIA_SPLIT_QUESTIONS),
   answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),
+  stopQuestions: stopQuestions(process.env.KNORIA_STOP_QUESTIONS),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
   originSecretVersion: process.env.KNORIA_ORIGIN_SECRET_VERSION || undefined,
@@ -108,6 +117,13 @@ function splitQuestions(value: string | undefined): boolean {
   if (value === '1') return true;
   // A misspelt value would deploy split questions off, not as it was meant.
   throw new Error(`KNORIA_SPLIT_QUESTIONS is 0 or 1, not ${value}`);
+}
+
+function stopQuestions(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  // A misspelt value would deploy stopping off, not as it was meant.
+  throw new Error(`KNORIA_STOP_QUESTIONS is 0 or 1, not ${value}`);
 }
 
 function answerStream(value: string | undefined): boolean {

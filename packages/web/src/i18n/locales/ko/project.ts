@@ -56,6 +56,8 @@ export default {
     discussSeed: "'{{term}}'은(는) 이렇게 봐야 해요: ",
     cannotAnswer: '지금 지식으로는 답할 수 없습니다.',
     failed: '답을 만들지 못했습니다. {{error}}',
+    stopped: '중지됨',
+    stoppedNote: '이 질문은 답을 만들기 전에 중지했습니다.',
   },
   evidence: {
     button: '근거',
@@ -277,6 +279,16 @@ export default {
     ask: 'Knoria AI와 하나로 합치기',
     none: '겹치는 검토 대기 제안이 없습니다.',
   },
+  composer: {
+    model: '모델: {{model}}',
+    models: '질문에 쓸 모델',
+    modelKind: {
+      balanced: '기본 · 균형',
+      deep: '깊이 · 느림',
+      fast: '빠름 · 가벼움',
+      other: '',
+    },
+  },
   page: {
     loadingProject: '프로젝트를 불러오는 중',
     conversation: '대화',
@@ -295,6 +307,7 @@ export default {
     learnedTerms: '배운 용어 {{count}}',
     sendHint: 'Enter 보내기 · Shift+Enter 줄바꿈',
     send: '질문 보내기',
+    stop: '답 만들기 중지',
     analysisDone: '분석이 끝나 지식 v{{version}}이 적용됐습니다.',
     analysisFailed: '분석이 실패했습니다. 소스의 분석 탭에서 이유를 확인하세요.',
     dismiss: '알림 닫기',

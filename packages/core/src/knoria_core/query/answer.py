@@ -53,6 +53,8 @@ from knoria_core.query.shown_reason import shown_reason
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
+from knoria_core.stopping import Stopped
+from knoria_core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
 
@@ -88,12 +90,16 @@ class PlanCrash(BaseModel):
 
 class Answer(BaseModel):
     question: str
-    status: str  # answered | needs_clarification | not_answerable | failed | chat | split
+    # answered | needs_clarification | not_answerable | failed | chat | split | cancelled
+    status: str
     spec: QuerySpec | None = None
     # The path that wrote the SQL: the QuerySpec, compiled to SQL here; or a later path.
     engine: str = "queryspec"
     # The spec engine that wrote the QuerySpec (engines.py).
     spec_engine: str = ""
+    # The model its calls were made to (QuestionRunner.ask); "": an answer kept before it
+    # was said, or made by no model (a greeting replied to).
+    model_id: str = ""
     sql: str = ""
     # The same SQL laid out for reading.
     sql_pretty: str = ""
@@ -1041,6 +1047,7 @@ def _cascade(
     part: bool = False,
     chosen: Sequence[str] = (),
     fresh: Fresh | None = None,
+    stopped: Stopped | None = None,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -1061,9 +1068,11 @@ def _cascade(
     computations is split (status split, `parts`), each asked on its own by the runner;
     `split` false (a part being answered) does not split it again. `fresh`: the
     knowledge with the newest data measured beside the model's reading (_by_spec): every
-    step after it reads that.
+    step after it reads that. `stopped`: whether the question's asker stopped it, asked
+    before each path (a query its run_sql runs asks it too): Cancelled is raised.
     """
     step = on_step or (lambda _: None)
+    check_stopped(stopped)
     if on_path:
         on_path("queryspec")
     first, fell = _by_spec(
@@ -1119,6 +1128,7 @@ def _cascade(
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
     seen = fresh(snapshot) if fresh is not None else snapshot
     for path in later:
+        check_stopped(stopped)
         if start_by is not None and time.monotonic() > start_by:
             reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
             passed.append(Fallthrough(engine=path.engine, kind=OUT_OF_TIME, reason=reason))

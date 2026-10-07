@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   BookPlus,
   Check,
+  CircleStop,
   ListTree,
   Loader2,
   MessageSquareReply,
@@ -695,9 +696,11 @@ export function AnswerCard({
   const words =
     question.status === 'chat'
       ? (answer?.message ?? '')
-      : asking
-        ? (answer?.clarification?.question ?? '')
-        : problem;
+      : question.status === 'cancelled'
+        ? t('answer.stoppedNote')
+        : asking
+          ? (answer?.clarification?.question ?? '')
+          : problem;
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && <p className="qa-question">{question.question}</p>}
@@ -819,6 +822,25 @@ export function AnswerCard({
               </div>
             )}
           </>
+        ) : question.status === 'cancelled' ? (
+          // Stopped by its asker: said so, and it may be asked again.
+          <div className="answer-stopped">
+            <p className="answer-stopped-line">
+              <CircleStop size={15} aria-hidden="true" />
+              <strong>{t('answer.stopped')}</strong>
+              <span>{t('answer.stoppedNote')}</span>
+            </p>
+            {onAsk && (
+              <button
+                type="button"
+                className="answer-ask-again"
+                onClick={() => onAsk(question.question)}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                {t('answer.askAgain')}
+              </button>
+            )}
+          </div>
         ) : question.status === 'chat' ? (
           // Not a question about the data: a reply, and what it could ask instead.
           <div className="answer-chat">
@@ -861,6 +883,7 @@ export function AnswerCard({
         {onDiscuss &&
           question.status !== 'answered' &&
           question.status !== 'chat' &&
+          question.status !== 'cancelled' &&
           !asking &&
           question.status !== 'running' && <DiscussButton onDiscuss={onDiscuss} />}
       </div>

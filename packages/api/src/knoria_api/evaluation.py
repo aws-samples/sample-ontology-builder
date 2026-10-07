@@ -325,6 +325,9 @@ class EvaluationReport(BaseModel):
     # answer otherwise, so two compare only as runs of one (compare_reports). "": kept
     # before this was, or a build deployed without one.
     commit: str = ""
+    # The model its questions were asked with (QuestionRunner.model_id); "": kept before
+    # this was said.
+    model_id: str = ""
 
     @property
     def scored(self) -> int:
@@ -517,6 +520,7 @@ def evaluate(
         split_questions=runner.split_questions,
         today=day,
         commit=commit,
+        model_id=runner.model_id,
     )
 
 

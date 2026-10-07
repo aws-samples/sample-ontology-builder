@@ -8,7 +8,14 @@ import type { Answer, ClarifyReply, Engine, Question, Step } from './questions';
 // the API and polled (questions.ts).
 
 export type AnswerEvent =
-  | { type: 'accepted'; question_id: string; question: Question }
+  | {
+      type: 'accepted';
+      question_id: string;
+      question: Question;
+      /** The model it is answered with; fell back: the one asked for is not a choice. */
+      model_id: string;
+      model_fell_back: boolean;
+    }
   | { type: 'stage'; stage: Engine | ''; step: Step | ''; tried: Engine[] }
   | { type: 'working' }
   | { type: 'text'; text: string }
@@ -16,10 +23,13 @@ export type AnswerEvent =
   | { type: 'done'; question_id: string }
   | { type: 'error'; code: string; message: string; status?: number; question_id?: string };
 
-/** A question asked, in a conversation or a new one; or a question asked back, answered. */
+/**
+ * A question asked, in a conversation or a new one; or a question asked back, answered.
+ * `modelId`: the model its asker picked (none: the default; a reply: its question's).
+ */
 export type AskInput =
-  | { projectId: string; question: string; conversationId?: string | null }
-  | { projectId: string; replyTo: string; reply: ClarifyReply };
+  | { projectId: string; question: string; conversationId?: string | null; modelId?: string }
+  | { projectId: string; replyTo: string; reply: ClarifyReply; modelId?: string };
 
 let invocations: string | null = null;
 
@@ -34,19 +44,23 @@ export function setAnswerer(arn: string | undefined, on: boolean | undefined) {
 export const answersStream = () => invocations !== null;
 
 function payload(input: AskInput) {
+  const model = input.modelId ? { model_id: input.modelId } : {};
   if ('replyTo' in input) {
-    return { project_id: input.projectId, reply_to: input.replyTo, reply: input.reply };
+    return { project_id: input.projectId, reply_to: input.replyTo, reply: input.reply, ...model };
   }
   return {
     project_id: input.projectId,
     question: input.question,
     conversation_id: input.conversationId ?? null,
+    ...model,
   };
 }
 
-/** The question as an event leaves it: its step while it runs, then as stored. */
+/** The question as an event leaves it: its step while it runs, then as stored. A question
+ * stopped meanwhile stays stopped on the screen until its stored answer comes. */
 export function streamed(question: Question, event: AnswerEvent): Question {
   if (event.type === 'stage') {
+    if (question.status !== 'running') return question;
     return { ...question, stage: event.stage, step: event.step, tried: event.tried };
   }
   if (event.type === 'answer') return event.question;

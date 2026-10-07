@@ -158,7 +158,7 @@ def test_a_question_asked_back_says_its_question_and_its_reply_is_answered(
 def test_what_the_api_refuses_is_refused_coded_and_nothing_is_recorded(
     services, project_id, connected
 ):
-    [stranger] = streamed(services, {"project_id": connected, "question": "결제"}, user="mallory")
+    [stranger] = streamed(services, {"project_id": connected, "question": "결제"}, user="outsider")
     assert (stranger["type"], stranger["code"], stranger["status"]) == ("error", REFUSED, 404)
     [unread] = streamed(services, {"project_id": connected})
     assert (unread["code"], unread["status"]) == (INVALID, 422)
@@ -177,7 +177,7 @@ def test_an_answer_that_fails_is_stored_failed_and_streamed_as_the_answer(
 ):
     model.spec = COUNTED
 
-    def broken(source, consume, max_scanned_bytes=None):
+    def broken(source, consume, max_scanned_bytes=None, *, stop=None):
         def query(sql):
             raise RuntimeError("athena is down")
 
@@ -196,7 +196,7 @@ def test_a_silent_answer_is_filled_with_working_beats(services, connected, model
     services.heartbeat = 0.01
     run = source_queries.__call__
 
-    def slow(source, consume, max_scanned_bytes=None):
+    def slow(source, consume, max_scanned_bytes=None, *, stop=None):
         query = run(source, consume, max_scanned_bytes)
 
         def waited(sql):
@@ -374,3 +374,121 @@ def test_deployed_the_answerer_reads_customer_data_only_through_the_worker(monke
     ]
     assert json.loads(calls[1][1]["policy"]) == {"Version": "2012-10-17"}
     assert started == ["knoria-worker"]
+
+
+OTHER_MODEL = "global.anthropic.claude-opus-5"
+
+
+def test_a_question_is_answered_with_the_model_its_asker_picked(client, services, connected, model):
+    model.spec = COUNTED
+    model.calls.clear()
+    events = streamed(
+        services, {"project_id": connected, "question": "결제 건수", "model_id": OTHER_MODEL}
+    )
+    accepted = events[0]
+    assert (accepted["model_id"], accepted["model_fell_back"]) == (OTHER_MODEL, False)
+    assert model.calls and {c["modelId"] for c in model.calls} == {OTHER_MODEL}
+    # Kept on the question and on its answer: visible later, and in an evaluation.
+    kept = stored(client, connected, accepted["question_id"])
+    assert (kept["model_id"], kept["answer"]["model_id"]) == (OTHER_MODEL, OTHER_MODEL)
+
+
+def test_a_model_not_among_the_choices_falls_back_to_the_default_and_says_so(
+    client, services, connected, model
+):
+    model.spec = COUNTED
+    model.calls.clear()
+    default = services.runner.model_id
+    events = streamed(
+        services, {"project_id": connected, "question": "결제 건수", "model_id": "vendor.other-1"}
+    )
+    accepted = events[0]
+    assert (accepted["model_id"], accepted["model_fell_back"]) == (default, True)
+    assert {c["modelId"] for c in model.calls} == {default}
+    assert stored(client, connected, accepted["question_id"])["model_id"] == default
+
+
+def test_a_question_stopped_mid_answer_ends_cancelled_its_query_stopped_and_billed(
+    client, services, connected, model
+):
+    from knoria_core.stopping import Cancelled
+
+    model.spec = COUNTED
+    services.stop_questions = True
+    running = asyncio.Event()
+    seen: dict[str, object] = {}
+    loop: asyncio.AbstractEventLoop | None = None
+
+    def held(source, consume, max_scanned_bytes=None, *, stop=None):
+        """Athena with a query that runs until its question is stopped."""
+
+        def query(sql):
+            assert stop is not None  # a question's query names its question
+            assert loop is not None
+            loop.call_soon_threadsafe(running.set)
+            while not stop.requested():
+                time.sleep(0.01)
+            seen["stopped"] = stop.question_id
+            raise Cancelled(4_096)
+
+        return query
+
+    services.runner.query_factory = held
+
+    async def run():
+        nonlocal loop
+        loop = asyncio.get_running_loop()
+        events = ask(services, "alice", {"project_id": connected, "question": "결제 건수"})
+        accepted = await anext(events)
+        reading = asyncio.ensure_future(_rest(events))
+        await asyncio.wait_for(running.wait(), 5)
+        stop = [
+            e
+            async for e in ask(
+                services,
+                "alice",
+                {
+                    "action": "cancel",
+                    "project_id": connected,
+                    "question_id": accepted["question_id"],
+                },
+            )
+        ]
+        return accepted, stop, await asyncio.wait_for(reading, 10)
+
+    accepted, stop, rest = asyncio.run(run())
+    question_id = accepted["question_id"]
+    assert kinds(stop) == ["cancelled", "done"]
+    assert stop[0]["question"]["cancel_requested"] is True
+    # The query running then was stopped, and the answer loop went no further.
+    assert seen["stopped"] == question_id
+    assert kinds(rest)[-2:] == ["answer", "done"]
+    kept = stored(client, connected, question_id)
+    assert rest[-2]["question"] == kept
+    assert kept["status"] == "cancelled"
+    assert kept["answer"]["status"] == "cancelled"
+    assert kept["answer"]["billed_bytes"] == 4_096  # what it scanned before it stopped
+
+
+async def _rest(events):
+    return [e async for e in events]
+
+
+def test_a_stop_is_refused_while_stopping_is_off_and_to_anyone_but_the_asker(
+    client, services, connected, model, as_user
+):
+    model.spec = COUNTED
+    [accepted, *_] = streamed(services, {"project_id": connected, "question": "결제 건수"})
+    cancel = {"action": "cancel", "project_id": connected, "question_id": accepted["question_id"]}
+    [refused] = streamed(services, cancel)
+    assert (refused["type"], refused["code"], refused["status"]) == ("error", REFUSED, 409)
+    services.stop_questions = True
+    [elsewhere] = streamed(services, cancel, user="outsider")
+    assert (elsewhere["code"], elsewhere["status"]) == (REFUSED, 404)
+    [unread] = streamed(services, {"action": "cancel", "project_id": connected})
+    assert (unread["code"], unread["status"]) == (INVALID, 422)
+    # Answered already: said as it is, nothing written.
+    ended = streamed(services, cancel)
+    assert kinds(ended) == ["cancelled", "done"]
+    assert ended[0]["question"]["status"] == "answered"
+    assert ended[0]["question"]["cancel_requested"] is False

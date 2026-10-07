@@ -961,3 +961,10 @@ Unit A 후속(검토 요청 3건):
 | r86 (cd1b83ea, phase 1 이동) | 27, 26, 27 | 31, 32, 32 | 14, 13, 15 |
 
 세 번 중 두 번 넘게 떨어진 문항은 없다. throttle 0.
+
+### 질문의 모델을 고르고, 도는 질문을 멈춘다 (2026-10-07)
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 입력창에서 질문의 모델을 고른다(Claude Sonnet 5 기본, Claude Opus 5, Claude Haiku 4.5). 목록은 설정(`KNORIA_QUESTION_MODELS`)에 있고, Claude가 아닌 id는 설정에서 거절된다. 목록 밖의 id는 기본 모델로 답하고 그렇게 말한다. 쓴 모델은 질문과 답, 평가 보고서에 남는다 | 사용자 요청(2026-10-07). 목록은 질문 경로의 요청을 실호출로 확인한 것만: Sonnet 5.5·Opus 5.5는 tool_choice tool/any를 받지 않고, Fable 5.1은 data retention 오류로 받지 않는다(합성 픽스처) | 커밋 되돌림 + deploy-app |
+| 보안 diff (Knoria-App, IAM 추가만): Answerer 역할의 `bedrock:InvokeModel`이 Sonnet 5 하나에서 Sonnet 5·Opus 5·Haiku 4.5의 inference profile(이 계정·리전)과 그 foundation model로 넓어진다. worker(`text2sql-api-role`)에 새 정책 `InvokeQuestionModels`로 Opus 5·Haiku 4.5. API 역할과 steward는 그대로 기본 모델만. 사용자 승인(2026-10-07) | 고른 모델로 답하려면 그 모델을 부를 수 있어야 한다. 모델 밖으로는 넓어지지 않는다 | 커밋 되돌림 + deploy-app |
+| 도는 질문을 멈춘다: 전송 버튼이 중지가 되고, 질문한 사람이나 소유자가 `POST /questions/{id}/cancel`로 멈춘다. 답 루프는 경로마다·쿼리마다 확인하고, 도는 Athena 쿼리는 StopQueryExecution으로 멈추며 그때까지의 청구 바이트를 남긴다. 질문은 `cancelled`로 끝난다. 런타임 세션은 끊지 않는다(StopRuntimeSession 없음: 다음 질문이 데워진 세션을 쓴다) | 사용자 요청(2026-10-07) | 두 단계로 켠다: `KNORIA_STOP_QUESTIONS` 없이 먼저 배포(이전 릴리스가 `cancelled`를 읽지 못하므로), 그 뒤 1로 켠다. 끄려면 플래그를 지운다 |

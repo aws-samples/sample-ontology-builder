@@ -59,6 +59,7 @@ type Question = {
   status: string;
   answer: unknown;
   error: string;
+  cancel_requested?: boolean;
 };
 
 /** The page with the top bar's slot around it, as the app shell gives it. */
@@ -90,6 +91,15 @@ function renderPage(
       if (url.endsWith('/sources')) {
         if (holdSources) await holdSources;
         return Response.json({ sources });
+      }
+      if (url.endsWith('/question-options')) return Response.json(questionOptions);
+      if (url.endsWith('/cancel') && init?.method === 'POST') {
+        const id = /\/questions\/([\w-]+)\/cancel$/.exec(url)![1];
+        cancels.push(id);
+        // Recorded on the question, as the API records it while it runs.
+        const at = questions.findIndex((q) => q.id === id);
+        questions[at] = { ...questions[at], cancel_requested: true };
+        return Response.json(questions[at]);
       }
       if (url.endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/sources/source-1'))
@@ -125,7 +135,9 @@ function renderPage(
       if (one && !init?.method) return Response.json(questions.find((q) => q.id === one[1]));
       if (url.endsWith('/questions') && init?.method === 'POST') {
         if (holdAsk) await holdAsk;
-        const asked = JSON.parse(String(init.body)).question;
+        const body = JSON.parse(String(init.body));
+        asks.push(body);
+        const asked = body.question;
         questions.unshift({
           id: 'q1',
           question: asked,
@@ -153,6 +165,20 @@ function renderPage(
 }
 
 const replies: unknown[] = [];
+// What each question asked of the API and each stop sent.
+const asks: unknown[] = [];
+const cancels: string[] = [];
+const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5';
+const DEEP_MODEL = 'global.anthropic.claude-opus-5';
+// What the composer is offered (GET question-options).
+let questionOptions = {
+  models: [
+    { id: DEFAULT_MODEL, label: 'Claude Sonnet 5', kind: 'balanced' },
+    { id: DEEP_MODEL, label: 'Claude Opus 5', kind: 'deep' },
+  ],
+  default_model: DEFAULT_MODEL,
+  stop: false,
+};
 // A question sent waits here before the API takes it, when set.
 let holdAsk: Promise<void> | null = null;
 // The sources' read waits here, when set.
@@ -163,6 +189,10 @@ let failing = false;
 afterEach(() => {
   vi.unstubAllGlobals();
   replies.length = 0;
+  asks.length = 0;
+  cancels.length = 0;
+  questionOptions = { ...questionOptions, stop: false };
+  localStorage.removeItem('knoria-question-model');
   holdAsk = null;
   holdSources = null;
   failing = false;
@@ -210,7 +240,7 @@ test('with the answerer on, a question streams its steps and its answer, and is 
   await userEvent.type(box, '7월 매출{Enter}');
   await waitUntil(() =>
     expect(stream.sent).toEqual([
-      { project_id: 'p1', question: '7월 매출', conversation_id: null },
+      { project_id: 'p1', question: '7월 매출', conversation_id: null, model_id: DEFAULT_MODEL },
     ]),
   );
   // Taken and recorded by the answerer, as the API would have.
@@ -618,3 +648,57 @@ test('a running question alone is read again until it settles, not its whole con
   await new Promise((wait) => setTimeout(wait, 2500));
   expect(read('/questions/q1')).toBe(settled);
 }, 15_000);
+
+test('the model picked in the composer is sent with each question and kept for this browser', async () => {
+  renderPage([source]);
+  const box = await screen.findByLabelText('질문');
+  await waitUntil(() => expect(box).toBeEnabled());
+  await userEvent.click(await screen.findByRole('button', { name: '모델: Claude Sonnet 5' }));
+  const menu = screen.getByRole('menu', { name: '질문에 쓸 모델' });
+  expect(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 5/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  expect(within(menu).getByText('깊이 · 느림')).toBeInTheDocument();
+  await userEvent.click(within(menu).getByRole('menuitemradio', { name: /Claude Opus 5/ }));
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(screen.getByRole('button', { name: '모델: Claude Opus 5' })).toBeInTheDocument();
+  expect(localStorage.getItem('knoria-question-model')).toBe(DEEP_MODEL);
+  await userEvent.type(box, '7월 매출{Enter}');
+  await waitUntil(() =>
+    expect(asks).toEqual([{ question: '7월 매출', conversation_id: null, model_id: DEEP_MODEL }]),
+  );
+});
+
+test('a model the server no longer offers is read as its default', async () => {
+  localStorage.setItem('knoria-question-model', 'global.anthropic.claude-gone');
+  renderPage([source]);
+  expect(await screen.findByRole('button', { name: '모델: Claude Sonnet 5' })).toBeInTheDocument();
+});
+
+test('while a question runs the send button stops it, and its card says it stopped', async () => {
+  questionOptions = { ...questionOptions, stop: true };
+  const questions: Question[] = [];
+  renderPage([source], 'owner', questions);
+  const box = await screen.findByLabelText('질문');
+  await waitUntil(() => expect(box).toBeEnabled());
+  expect(screen.queryByRole('button', { name: '답 만들기 중지' })).toBeNull();
+  await userEvent.type(box, '7월 매출{Enter}');
+  const card = await screen.findByRole('article', { name: '7월 매출' });
+  await userEvent.click(await screen.findByRole('button', { name: '답 만들기 중지' }));
+  await waitUntil(() => expect(cancels).toEqual(['q1']));
+  expect(await within(card).findByText('중지됨')).toBeInTheDocument();
+  // Over for the person: the next question may be sent, and the stopped one asked again.
+  expect(screen.queryByRole('button', { name: '답 만들기 중지' })).toBeNull();
+  expect(within(card).getByRole('button', { name: '다시 묻기' })).toBeInTheDocument();
+});
+
+test('with stopping off, a running question shows no stop button', async () => {
+  renderPage([source], 'owner', []);
+  const box = await screen.findByLabelText('질문');
+  await waitUntil(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+  await screen.findByRole('article', { name: '7월 매출' });
+  expect(screen.queryByRole('button', { name: '답 만들기 중지' })).toBeNull();
+  expect(screen.getByRole('button', { name: '질문 보내기' })).toBeDisabled();
+});

@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from knoria_api import cost_metrics
-from knoria_api.analysis import QueryFactory, ScopedQuery, source_query
+from knoria_api.analysis import QueryFactory, ScopedQuery, Stop, source_query
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.change_store import ChangeRepository, InMemoryChangeRepository
 from knoria_api.conversation_state import chosen_of, history_of
@@ -22,6 +22,7 @@ from knoria_api.local_time import LOCAL_ZONE
 from knoria_api.newest_data import NewestData, _with_newest, _with_unmeasured
 from knoria_api.paths import Translate, sparql_path
 from knoria_api.pins import Pins, pinned
+from knoria_api.question_models import Picked, picked
 from knoria_api.question_store import (
     KnowledgeAdded,
     Question,
@@ -46,6 +47,8 @@ from knoria_core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from knoria_core.query.firewall import EVERYTHING, DataScope, visible
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from knoria_core.sources import scope_policy
+from knoria_core.stopping import Cancelled
+from knoria_core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
 # An answer's write, read again as often as others write between: the paths it took
@@ -58,6 +61,9 @@ LATER_PATHS_BY = 480
 
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
+
+# What a stopped question says (its error, its answer's message), in the person's words.
+CANCELLED = "질문을 중지했습니다."
 
 # Who watches a question being answered: told the path now trying, its step and the
 # paths tried before it (stage, step, tried), each time they change, as the question's
@@ -73,6 +79,9 @@ class QuestionRunner(TermLearning, NewestData):
     sources: SourceRepository
     model_id: str
     model_client: Callable[[], Any] = question_client
+    # The models a person may pick for a question beside model_id, the default
+    # (Settings.model_choices); a question names its own (Question.model_id).
+    models: tuple[str, ...] = ()
     query_factory: QueryFactory = source_query
     # A scoped person's SQL is run in a session held to their tables by the engine
     # (knoria_core.sources.scope_policy): our firewall's check, and AWS's beside it.
@@ -111,6 +120,30 @@ class QuestionRunner(TermLearning, NewestData):
     def at(self, version: int | None) -> QuestionRunner:
         """This runner over knowledge version `version` (None: the active one)."""
         return replace(self, version=version)
+
+    @property
+    def choices(self) -> tuple[str, ...]:
+        """The models a question may be answered with: the default first."""
+        return (self.model_id, *(m for m in self.models if m != self.model_id))
+
+    def pick(self, asked: str | None) -> Picked:
+        """The model a question asking for `asked` is answered with (question_models)."""
+        return picked(self.choices, asked)
+
+    def with_model(self, model_id: str) -> QuestionRunner:
+        """This runner making its model calls to `model_id`, when it is one of its
+        choices; else to its default."""
+        chosen = self.pick(model_id).model_id
+        return self if chosen == self.model_id else replace(self, model_id=chosen)
+
+    def stop_of(self, project_id: str, question_id: str) -> Stop:
+        """The question's stop: whether its asker stopped it, read from its record."""
+
+        def requested() -> bool:
+            found = self.questions.get(project_id, question_id)
+            return found is not None and found.cancel_requested
+
+        return Stop(project_id, question_id, requested)
 
     def run(self, event: dict[str, Any], watch: Watch | None = None) -> dict[str, Any]:
         """Answer the question `event` names and keep its answer: the one answer loop, the
@@ -158,11 +191,18 @@ class QuestionRunner(TermLearning, NewestData):
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}
+        if (
+            finished["status"] == "split"
+            and self.stop_of(question.project_id, question.id).requested()
+        ):
+            # Stopped after its last path, before its parts are written: none is asked. (A
+            # stop that comes later still is kept by _finish.)
+            finished = _stopped(question, finished)
         parts = self._parts(question, said) if finished["status"] == "split" and said else []
         if parts:
             finished["parts"] = [p.id for p in parts]
         try:
-            self._finish(question, finished)
+            kept = self._finish(question, finished)
         except QuestionChanged:
             self._drop_parts(parts, "question.finish_lost")
             return {"status": "lost"}  # said by _finish: question.finish_lost
@@ -177,9 +217,15 @@ class QuestionRunner(TermLearning, NewestData):
                 "step": "",
                 "tried": [],
             }
-            self._finish(question, finished)
+            kept = self._finish(question, finished)
             self._drop_parts(parts, finished["error"])
             parts = []
+        if kept is not None and kept.status == "cancelled" and parts:
+            # Stopped between its parts' writes and its own: the parts are not asked.
+            self._drop_parts(parts, CANCELLED)
+            parts = []
+        if kept is not None:
+            finished["status"] = kept.status
         # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
         for part in parts[:PARTS_AT_ONCE]:
             self._start_part(part)
@@ -200,6 +246,7 @@ class QuestionRunner(TermLearning, NewestData):
                 asked_at=question.asked_at,
                 status="running",
                 parent_id=question.id,
+                model_id=question.model_id,
             )
             self.questions.put(part)
             found.append(part)
@@ -264,16 +311,21 @@ class QuestionRunner(TermLearning, NewestData):
             self._drop_parts([claimed], START_FAILED)
             self._next_part(claimed)  # the line goes on past it
 
-    def _finish(self, question: Question, finished: dict[str, Any]) -> None:
+    def _finish(self, question: Question, finished: dict[str, Any]) -> Question | None:
         """The answer's own fields written over the question as it is now: read again as
         often as others write between (FINISH_TRIES), for an answer costs its paths to
-        compute again. Not written in the end: said, never dropped in silence."""
+        compute again. Not written in the end: said, never dropped in silence. A question
+        its asker stopped meanwhile is kept stopped (_stopped). The question as kept."""
         try:
-            update(
+            return update(
                 self.questions,
                 question.project_id,
                 question.id,
-                lambda q: q.model_copy(update=finished),
+                lambda q: q.model_copy(
+                    update=_stopped(q, finished)
+                    if q.cancel_requested and finished["status"] != "cancelled"
+                    else finished
+                ),
                 tries=FINISH_TRIES,
             )
         except QuestionChanged:
@@ -281,7 +333,35 @@ class QuestionRunner(TermLearning, NewestData):
             raise
 
     def _answer(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
-        """The fields the answer sets, computed for `question`."""
+        """The fields the answer sets, computed for `question`, with the model it names
+        (one of the choices; else the default). Stopped by its asker, it is cancelled:
+        what its queries were billed so far is kept on its answer."""
+        runner = self.with_model(question.model_id) if question.model_id else self
+        stop = self.stop_of(question.project_id, question.id)
+        # Every query the question runs, on every path, billed to its answer.
+        billed = Billed()
+        try:
+            return runner._answered(question, watch, stop, billed)
+        except Cancelled:
+            # What a query it stopped scanned is billed already (sql_runner).
+            log.info("question.cancelled question=%s", question.id)
+            return {
+                "status": "cancelled",
+                "answer": Answer(
+                    question=question.question,
+                    status="cancelled",
+                    message=CANCELLED,
+                    knowledge_version=0,
+                    model_id=runner.model_id,
+                    billed_bytes=billed.bytes,
+                ),
+                "error": CANCELLED,
+            }
+
+    def _answered(
+        self, question: Question, watch: Watch | None, stop: Stop, billed: Billed
+    ) -> dict[str, Any]:
+        check_stopped(stop.requested)  # stopped before it began (waiting in the queue)
         snapshot = self.snapshot(question.project_id, question.asked_by)
         added = applied = None
         answered: list[TermKnowledge] = []
@@ -336,8 +416,6 @@ class QuestionRunner(TermLearning, NewestData):
             live["step"] = step
             shown()
 
-        # Every query the question runs, on every path, billed to its answer.
-        billed = Billed()
         result = self.ask(
             question.project_id,
             question.question,
@@ -345,7 +423,7 @@ class QuestionRunner(TermLearning, NewestData):
             earlier,
             scope,
             answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
-            later=self.later(question.project_id, scope, earlier, billed=billed),
+            later=self.later(question.project_id, scope, earlier, billed=billed, stop=stop),
             on_path=on_path,
             on_step=on_step,
             # A part reads the day its question was asked on, and is not split again.
@@ -354,6 +432,7 @@ class QuestionRunner(TermLearning, NewestData):
             part=bool(question.parent_id),
             chosen=chosen,
             billed=billed,
+            stop=stop,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -419,14 +498,17 @@ class QuestionRunner(TermLearning, NewestData):
         part: bool = False,
         chosen: Sequence[str] = (),
         billed: Billed | None = None,
+        stop: Stop | None = None,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
         `pins`: the day and each table's newest data to read with, as they were (`pin`):
         nothing is measured, so a spec compiles as it did then. `billed`: where the
         queries are billed, the later paths' too when they are given it; the answer says
-        the sum (billed_bytes)."""
+        the sum (billed_bytes). `stop`: the question it answers; stopped by its asker,
+        Cancelled is raised at the next path or query, a running query stopped."""
         billed = billed if billed is not None else Billed()
+        stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
         if pins is None:
             # The model reads the newest data as kept; what is due is measured beside it,
@@ -450,7 +532,7 @@ class QuestionRunner(TermLearning, NewestData):
                 model_id=self.model_id,
                 engine=engine
                 or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
-                run_sql=self.sql_runner(project_id, snapshot, scope, billed),
+                run_sql=self.sql_runner(project_id, snapshot, scope, billed, stop),
                 today=today or datetime.now(LOCAL_ZONE).date(),
                 history=history,
                 answered=answered,
@@ -463,10 +545,13 @@ class QuestionRunner(TermLearning, NewestData):
                 part=part,
                 chosen=chosen,
                 fresh=fresh,
+                stopped=stopped,
             )
 
         def unmeasured(found: Answer) -> Answer:
-            found = found.model_copy(update={"billed_bytes": billed.bytes})
+            found = found.model_copy(
+                update={"billed_bytes": billed.bytes, "model_id": self.model_id}
+            )
             # An answer that read no data (a reply in words, one asked back, a refusal)
             # says nothing of the newest data: it never waits for it to be measured.
             if not found.sql:
@@ -486,6 +571,7 @@ class QuestionRunner(TermLearning, NewestData):
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [chosen.tokens, found.tokens]
         if found.status in _LINKING_MISSES:
+            check_stopped(stopped)
             wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
             found = asked(linking.linked(snapshot, wider))
             spent += [wider.tokens, found.tokens]
@@ -509,13 +595,14 @@ class QuestionRunner(TermLearning, NewestData):
         history: list[dict[str, str]] | None = None,
         today: date | None = None,
         billed: Billed | None = None,
+        stop: Stop | None = None,
     ) -> list[Path]:
         """The paths after the QuerySpec, each over the person's scope: Ontop where it is
         deployed, then SQL the model writes. `today`: the day relative dates count from
         (an evaluation's run day); None: today where the users are. `billed`: where their
-        queries are billed (the question's)."""
+        queries are billed (the question's). `stop`: the question they answer."""
         today = today or datetime.now(LOCAL_ZONE).date()
-        run_sql = self.later_runner(project_id, scope, billed)
+        run_sql = self.later_runner(project_id, scope, billed, stop)
 
         def shown(run: PathRun) -> PathRun:
             """The path, its answer showing the SQL as it ran: capped."""
@@ -565,3 +652,25 @@ class QuestionRunner(TermLearning, NewestData):
 
             paths.append(Path("direct", shown(direct)))
         return paths
+
+
+def _stopped(question: Question, finished: dict[str, Any]) -> dict[str, Any]:
+    """`finished`, an answer its asker stopped before it was kept, kept cancelled: what its
+    queries were billed and its model's calls spent stay on its answer; nothing else of
+    it is shown."""
+    found = finished.get("answer")
+    said = found if isinstance(found, Answer) else None
+    return finished | {
+        "status": "cancelled",
+        "answer": Answer(
+            question=question.question,
+            status="cancelled",
+            message=CANCELLED,
+            knowledge_version=said.knowledge_version if said else 0,
+            model_id=said.model_id if said else question.model_id,
+            tokens=said.tokens if said else {},
+            billed_bytes=said.billed_bytes if said else 0,
+        ),
+        "error": CANCELLED,
+        "parts": [],
+    }

@@ -762,6 +762,9 @@ def main() -> None:
         choices=["on", "off"],
         help="split compound questions in parts for this run (default: the deployed setting)",
     )
+    evaluate.add_argument(
+        "--model", help="the model the questions are asked with, one of the choices (default)"
+    )
     probing = commands.add_parser("probe")
     probing.add_argument("project_id")
     probing.add_argument("--out")
@@ -1126,10 +1129,13 @@ def main() -> None:
             event["version"] = args.version
         if args.split is not None:
             event["split"] = args.split == "on"
+        if args.model:
+            event["model_id"] = args.model
         report = invoke_async(deployed_function("AnalysisWorker"), event)
         if args.out:
             write_report(args.out, report, "evaluate")
         print(f"split questions: {report.get('split_questions')}")
+        print(f"model: {report.get('model_id') or 'not said'}")
 
         # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
         def mark(found: dict[str, Any] | None) -> str:
