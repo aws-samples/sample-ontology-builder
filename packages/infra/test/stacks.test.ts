@@ -227,8 +227,11 @@ describe('app', () => {
       backgroundColor: '9dc9d4ff',
       textColor: '0b1216ff',
     });
+    // Cognito refuses a text colour for the disabled state (UnknownProperty).
+    expect(button.darkMode.disabled).not.toHaveProperty('textColor');
     for (const [state, colours] of Object.entries(PRIMARY_BUTTON)) {
-      for (const text of [colours.textColor, ...BUTTON_TEXT]) {
+      const texts = 'textColor' in colours ? [colours.textColor, ...BUTTON_TEXT] : BUTTON_TEXT;
+      for (const text of texts) {
         expect(contrast(colours.backgroundColor, text), `${state} ${text}`).toBeGreaterThanOrEqual(
           4.5,
         );
