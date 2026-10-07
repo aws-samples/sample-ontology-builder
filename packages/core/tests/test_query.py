@@ -99,10 +99,6 @@ UNIT_H = "unit (h): a refusal hint phase 1 gave and the plan does not yet"
 OVER_NAMES = "backlog: an outer breakdown over an inner query gets no name column (the plan's)"
 UNIT_I = "unit (i): an event table's own later rows tied by the counted identifier (D8: snapshots)"
 UNIT_J = "unit (j): rows elsewhere tied through a measured shared domain, no join (undefined yet)"
-SHIFT_OVER = (
-    "wrong number: a figure moved in time (period_shift) over an inner query is counted "
-    "unmoved, on the plan and the interpreter alike; phase 1 refused it"
-)
 
 
 def metric(name: str, aggregation: str, target: str | None, **extra) -> MetricKnowledge:
@@ -2129,10 +2125,9 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
     plan_compiled(SNAPSHOT, share)
 
 
-@pytest.mark.xfail(strict=True, reason=SHIFT_OVER)
 def test_a_figure_moved_in_time_over_an_inner_query_is_refused_not_read_unmoved():
-    # Phase 1 refused it (shift.over_unsupported). The plan and the oracle's interpreter
-    # both count the moved figure over the inner query's own period, as the unmoved one.
+    # The inner result has no period to move: read over the inner query's own period, the
+    # moved figure was the unmoved one (live since phase 1, which refused it, went).
     moved = _median_over_users().model_copy(
         update={
             "period": JULY,
@@ -2142,8 +2137,9 @@ def test_a_figure_moved_in_time_over_an_inner_query_is_refused_not_read_unmoved(
             ],
         }
     )
-    with pytest.raises(PlanRefusal):
+    with pytest.raises(PlanRefusal) as refused:
         plan_compiled(SNAPSHOT, moved)
+    assert refused.value.code == "shift.over_unsupported"
 
 
 def test_a_key_pointing_at_a_parent_is_that_parents_axis_for_another_table():

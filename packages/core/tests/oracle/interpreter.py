@@ -2106,6 +2106,12 @@ def over_answer(ctx: Context) -> Answer:
     assert over is not None
     if not over.measures or any(m.derive for m in over.measures):
         raise Undefined("over.measures", "an inner query of aggregates only")
+    if not spec.measures:
+        # The inner rows are only counted again, never shown (정의 표 over.inner).
+        raise Undefined("measures.none", "no figure over the inner rows")
+    if any(m.period_shift for m in spec.measures):
+        # The inner result has no period to move (정의 표 shift.period's exception).
+        raise Undefined("shift.over_unsupported", "an outer figure moved in time")
     if spec.rows_in or spec.windows or any(d.rows_in for d in spec.dimensions):
         raise uncovered("over.outer_rows_in")
     if any(m.rows_in or m.gap or m.between or m.window for m in spec.measures):
@@ -2320,6 +2326,8 @@ def _refuse_unread(spec: QuerySpec) -> None:
     """Fields this M0 interpreter does not read yet: not covered, never guessed."""
     if not spec.answerable:
         raise Undefined("unanswerable")
+    if spec.clarify is not None:
+        raise Undefined("spec.clarify_answerable", "asked back and answered at once")
 
 
 def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
