@@ -1,0 +1,194 @@
+import type { ConceptKnowledge, TableKnowledge, TermKnowledge } from '../../lib/knowledge';
+import {
+  blankFilter,
+  blankMetric,
+  columnChanges,
+  conceptAdd,
+  conceptBind,
+  conceptChanges,
+  exclusionChoices,
+  filterValue,
+  metricAdd,
+  metricOfForm,
+  metricUpdate,
+  newConceptCheck,
+  tableUpdate,
+  termUpdate,
+  toggleColumn,
+  words,
+} from './knowledge-edits';
+
+const table = {
+  id: 'dw.orders',
+  name: 'orders',
+  label: 'Orders',
+  description: 'one row per order',
+  columns: [
+    {
+      name: 'status',
+      label: 'Status',
+      description: '',
+      synonyms: ['state'],
+      values: ['A', 'B'],
+      excludes_rows_when: null,
+      role: 'dimension',
+    },
+    {
+      name: 'ordered_at',
+      label: '',
+      description: '',
+      synonyms: [],
+      values: [],
+      excludes_rows_when: 'X',
+      role: 'time',
+    },
+  ],
+} as unknown as TableKnowledge;
+
+const concept = {
+  name: 'customer',
+  label: 'Customer',
+  synonyms: ['buyer'],
+  key_size: 1,
+} as unknown as ConceptKnowledge;
+
+test('words are the commas between them, trimmed, none empty', () => {
+  expect(words(' a, b ,, c ,')).toEqual(['a', 'b', 'c']);
+  expect(words('')).toEqual([]);
+});
+
+test('a table edit carries only what was changed', () => {
+  expect(tableUpdate(table, { label: 'Orders', description: 'one row per order' })).toEqual({
+    kind: 'table.update',
+    table: 'dw.orders',
+  });
+  expect(tableUpdate(table, { label: 'All orders', description: 'one row per order' })).toEqual({
+    kind: 'table.update',
+    table: 'dw.orders',
+    label: 'All orders',
+  });
+});
+
+test('a column edit is its words, then its exclusion, each only when changed', () => {
+  const same = { label: 'Status', description: '', synonyms: 'state', exclusion: '' };
+  expect(columnChanges(table, 'status', same)).toEqual([]);
+  expect(
+    columnChanges(table, 'status', { ...same, synonyms: 'state, phase', exclusion: 'B' }),
+  ).toEqual([
+    { kind: 'column.update', table: 'dw.orders', column: 'status', synonyms: ['state', 'phase'] },
+    { kind: 'exclusion.set', table: 'dw.orders', column: 'status', value: 'B' },
+  ]);
+  // An exclusion taken away is cleared, as null.
+  expect(
+    columnChanges(table, 'ordered_at', { label: '', description: '', synonyms: '', exclusion: '' }),
+  ).toEqual([{ kind: 'exclusion.set', table: 'dw.orders', column: 'ordered_at', value: null }]);
+});
+
+test('an exclusion set by hand and not seen by the analysis is still a choice, first', () => {
+  expect(exclusionChoices('', ['A', 'B'])).toEqual(['A', 'B']);
+  expect(exclusionChoices('A', ['A', 'B'])).toEqual(['A', 'B']);
+  expect(exclusionChoices('Z', ['A', 'B'])).toEqual(['Z', 'A', 'B']);
+});
+
+test('a metric form with no target counts rows; a list operator takes words', () => {
+  expect(
+    metricOfForm({
+      label: 'Orders',
+      description: '',
+      synonyms: 'count, n',
+      aggregation: 'count',
+      target: '',
+      filters: [],
+      time: 'ordered_at',
+    }),
+  ).toEqual({
+    label: 'Orders',
+    description: '',
+    synonyms: ['count', 'n'],
+    aggregation: 'count',
+    target_column: null,
+    filters: [],
+    time_column: 'ordered_at',
+  });
+  expect(filterValue('in', 'A, B')).toEqual(['A', 'B']);
+  expect(filterValue('not in', 'A')).toEqual(['A']);
+  expect(filterValue('=', 'A, B')).toBe('A, B');
+  expect(blankFilter(table)).toEqual({ column: 'status', op: '=', value: '' });
+});
+
+test('a metric edited says a target or time column taken away is cleared', () => {
+  const edited = { ...blankMetric(table), label: 'Orders', time_column: null };
+  expect(metricUpdate('m1', edited)).toEqual({
+    kind: 'metric.update',
+    metric: 'm1',
+    label: 'Orders',
+    description: '',
+    synonyms: [],
+    aggregation: 'count',
+    filters: [],
+    clear_target: true,
+    clear_time: true,
+  });
+  expect(
+    metricUpdate('m1', { ...edited, target_column: 'status', time_column: 'ordered_at' }),
+  ).toMatchObject({ target_column: 'status', time_column: 'ordered_at' });
+});
+
+test('a new metric counts over the table time column and is named for when it was added', () => {
+  const metric = blankMetric(table);
+  expect(metric.time_column).toBe('ordered_at');
+  expect(metricAdd(table, metric, 36)).toEqual({
+    kind: 'metric.add',
+    table: 'dw.orders',
+    name: 'user_10',
+    definition: metric,
+  });
+});
+
+test('a term edit carries its meaning and its other words', () => {
+  const term = { term: 'gmv', meaning: '', synonyms: [] } as unknown as TermKnowledge;
+  expect(termUpdate(term, { meaning: 'gross value', synonyms: 'sales, volume' })).toEqual({
+    kind: 'term.update',
+    term: 'gmv',
+    meaning: 'gross value',
+    synonyms: ['sales', 'volume'],
+  });
+});
+
+test('a concept edit is its names when changed, then its merge when chosen', () => {
+  expect(conceptChanges(concept, { label: 'Customer', synonyms: 'buyer', into: '' })).toEqual([]);
+  expect(conceptChanges(concept, { label: 'Client', synonyms: 'buyer', into: 'account' })).toEqual([
+    { kind: 'concept.update', concept: 'customer', label: 'Client', synonyms: ['buyer'] },
+    { kind: 'concept.merge', concept: 'customer', into: 'account' },
+  ]);
+});
+
+test('columns bind once a table and a column are chosen', () => {
+  expect(toggleColumn(['a'], 'b')).toEqual(['a', 'b']);
+  expect(toggleColumn(['a', 'b'], 'a')).toEqual(['b']);
+  expect(conceptBind('customer', '', ['a'])).toEqual([]);
+  expect(conceptBind('customer', 'dw.orders', [])).toEqual([]);
+  expect(conceptBind('customer', 'dw.orders', ['a'])).toEqual([
+    { kind: 'concept.bind', concept: 'customer', table: 'dw.orders', columns: ['a'] },
+  ]);
+});
+
+test('a new concept needs a free identifier and a name, then binds its first columns', () => {
+  expect(newConceptCheck('customer', 'Customer', [concept])).toEqual({ taken: true, valid: false });
+  expect(newConceptCheck('Store', 'Store', [concept]).valid).toBe(false);
+  expect(newConceptCheck('s', 'Store', [concept]).valid).toBe(false);
+  expect(newConceptCheck('store', ' ', [concept]).valid).toBe(false);
+  expect(newConceptCheck('store_1', 'Store', [concept])).toEqual({ taken: false, valid: true });
+  expect(
+    conceptAdd({
+      name: 'store',
+      label: ' Store ',
+      synonyms: 'shop',
+      table: 'dw.orders',
+      columns: ['a'],
+    }),
+  ).toEqual([
+    { kind: 'concept.add', name: 'store', label: 'Store', synonyms: ['shop'] },
+    { kind: 'concept.bind', concept: 'store', table: 'dw.orders', columns: ['a'] },
+  ]);
+});

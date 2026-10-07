@@ -13,7 +13,8 @@ import {
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
 import { ImpactView } from '../source/ImpactView';
-import { usePendingReview, waitedSince } from '../source/KnowledgeEditor';
+import { waitedSince } from '../source/pending-changes';
+import { usePendingReview } from '../source/usePendingReview';
 import { GraphGlance } from './GraphGlance';
 import './review.css';
 

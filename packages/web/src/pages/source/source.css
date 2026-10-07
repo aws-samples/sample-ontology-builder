@@ -2408,7 +2408,7 @@
   border-color: var(--brand);
 }
 
-/* Leaving a value's rows out (KnowledgeEditor ExclusionPick): a switch, then the column's
+/* Leaving a value's rows out (edit-parts ExclusionPick): a switch, then the column's
    own values to pick from. */
 .exclusion-pick {
   gap: 10px;

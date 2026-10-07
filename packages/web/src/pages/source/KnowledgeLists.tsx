@@ -13,7 +13,8 @@ import {
 import { LANES, laneOf } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
-import { ConceptAddButton, PendingChanges, TermEdit } from './KnowledgeEditor';
+import { ConceptAddButton, TermEdit } from './KnowledgeEditor';
+import { PendingChanges } from './PendingChanges';
 import { Proposals } from './ProposalList';
 
 export type Go = (focus: Focus, replace?: boolean) => void;

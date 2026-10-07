@@ -15,7 +15,8 @@ import {
   type Proposal,
 } from '../../lib/knowledge';
 import { ProposalDiff, ProposalOrigin } from './inspector-parts';
-import { DraftButton, useDraft } from './KnowledgeEditor';
+import { useDraft } from './DraftContext';
+import { DraftButton } from './KnowledgeEditor';
 import type { Go } from './KnowledgeLists';
 
 /** The id a proposal's card carries, for a map of them to point at. */
