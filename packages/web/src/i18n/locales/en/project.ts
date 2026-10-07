@@ -300,7 +300,6 @@ export default {
     models: 'Model for questions',
     modelKind: {
       balanced: 'Default · balanced',
-      newer: 'Newer · balanced',
       deep: 'Deeper · slower',
       fast: 'Faster · lighter',
       other: '',

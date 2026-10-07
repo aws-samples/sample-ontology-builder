@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 const NAME = 'e2e model and stop';
 const shots = process.env.MODEL_STOP_SHOTS;
 const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5';
-const DEEP_MODEL = 'global.anthropic.claude-opus-5-5';
+const DEEP_MODEL = 'global.anthropic.claude-opus-5';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -49,8 +49,7 @@ const source = {
 const options = {
   models: [
     { id: DEFAULT_MODEL, label: 'Claude Sonnet 5', kind: 'balanced' },
-    { id: 'global.anthropic.claude-sonnet-5-5', label: 'Claude Sonnet 5.5', kind: 'newer' },
-    { id: DEEP_MODEL, label: 'Claude Opus 5.5', kind: 'deep' },
+    { id: DEEP_MODEL, label: 'Claude Opus 5', kind: 'deep' },
     {
       id: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
       label: 'Claude Haiku 4.5',
@@ -160,16 +159,16 @@ test('the model picked is sent with the question, and a running question is stop
   // The picker: the default named, the models offered each with a word on it.
   await page.getByRole('button', { name: '모델: Claude Sonnet 5' }).click();
   const menu = page.getByRole('menu', { name: '질문에 쓸 모델' });
-  await expect(menu.getByRole('menuitemradio')).toHaveCount(4);
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(3);
   await expect(menu.getByRole('menuitemradio', { name: /Claude Sonnet 5 / })).toHaveAttribute(
     'aria-checked',
     'true',
   );
   if (shots)
     await page.screenshot({ path: `${shots}/1-composer-picker-open.png`, animations: 'disabled' });
-  await menu.getByRole('menuitemradio', { name: /Claude Opus 5\.5/ }).click();
+  await menu.getByRole('menuitemradio', { name: /Claude Opus 5/ }).click();
   await expect(menu).toBeHidden();
-  await expect(page.getByRole('button', { name: '모델: Claude Opus 5.5' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeVisible();
 
   await box.fill('item count');
   await box.press('Enter');
@@ -197,6 +196,6 @@ test('the model picked is sent with the question, and a running question is stop
 
   // Kept for this browser: read again, the picked model is the one named.
   await page.reload();
-  await expect(page.getByRole('button', { name: '모델: Claude Opus 5.5' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'item count' }).getByText('중지됨')).toBeVisible();
 });

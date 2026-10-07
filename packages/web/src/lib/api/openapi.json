@@ -10760,7 +10760,6 @@
       "type": "string",
       "enum": [
        "balanced",
-       "newer",
        "deep",
        "fast",
        "other"

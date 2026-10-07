@@ -284,7 +284,6 @@ export default {
     models: '질문에 쓸 모델',
     modelKind: {
       balanced: '기본 · 균형',
-      newer: '새 버전 · 균형',
       deep: '깊이 · 느림',
       fast: '빠름 · 가벼움',
       other: '',

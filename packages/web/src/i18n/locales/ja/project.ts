@@ -287,7 +287,6 @@ export default {
     models: '質問に使うモデル',
     modelKind: {
       balanced: '既定 · バランス',
-      newer: '新しい版 · バランス',
       deep: '深い · 遅い',
       fast: '速い · 軽い',
       other: '',

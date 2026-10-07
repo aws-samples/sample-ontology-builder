@@ -376,7 +376,7 @@ def test_deployed_the_answerer_reads_customer_data_only_through_the_worker(monke
     assert started == ["knoria-worker"]
 
 
-OTHER_MODEL = "global.anthropic.claude-opus-5-5"
+OTHER_MODEL = "global.anthropic.claude-opus-5"
 
 
 def test_a_question_is_answered_with_the_model_its_asker_picked(client, services, connected, model):

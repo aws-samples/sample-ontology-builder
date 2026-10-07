@@ -252,7 +252,7 @@ export type QuestionModel = {
   id: string;
   label: string;
   /** What the composer says of it beside its name (project:composer.modelKind.*). */
-  kind: 'balanced' | 'newer' | 'deep' | 'fast' | 'other';
+  kind: 'balanced' | 'deep' | 'fast' | 'other';
 };
 
 /** What the composer offers: the models (the default first), and whether to stop. */
