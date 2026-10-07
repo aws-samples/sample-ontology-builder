@@ -1,7 +1,7 @@
 """A period said relative to now is found by code, never written by the model (BRIEF; e5
 2026-10-02, customer-004/-007: "지난주" a week early, "최근 2주" a day late): the model
 names its kind (period_relative), relative_days.resolved finds the days from the data
-clock (the newest day of the measure's table), before either compiler. A spec writing
+clock (the newest day of the measure's table), before the compiler. A spec writing
 days for a question that says a relative period is read once more, to name the kind."""
 
 import json
@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.path import Path as LaterPath
 from knoria_core.query.path import PathAnswer, StatedPeriod
 from knoria_core.query.plan.periods import relative_days
@@ -27,6 +26,9 @@ from knoria_core.query.spec import Period, RelativePeriod
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country, result_rows
+from test_query_semantics import compiled
+
+from knoria_core.query.plan import PlanRefusal
 
 WED, MON, JUL_END, FEB_END = (
     date(2026, 7, 29),
@@ -88,8 +90,9 @@ def test_a_spec_writing_days_for_a_relative_phrase_is_read_once_more():
 
 
 def test_neither_compiler_reads_a_relative_period_it_was_not_given_the_days_of():
-    with pytest.raises(CompileError, match=r"^\[period\.relative_unresolved\]"):
-        compile_spec(SNAPSHOT, by_country(period_relative=rel("last_week")))
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SNAPSHOT, by_country(period_relative=rel("last_week")))
+    assert refused.value.code == "period.relative_unresolved"
 
 
 class Readings(FakeModel):
@@ -129,25 +132,6 @@ def test_the_answer_path_asks_for_the_kind_then_finds_its_days_in_code():
     asked_again = json.dumps(model.calls[1]["messages"], ensure_ascii=False)
     assert "period_relative" in asked_again
     assert "2026-07-20" in ran[-1] or "20260720" in ran[-1]
-
-
-@pytest.mark.parametrize(
-    "relative",
-    [
-        RelativePeriod(relative="named", month=2, day=30),
-        RelativePeriod(relative="last_n_days"),
-    ],
-)
-def test_phase_1_refuses_a_relative_period_it_was_given_as_the_period_coded(relative):
-    """4f, refusal-codes (2026-10-03): the plan's coverage specs (period.no_such_day,
-    period.relative_fields) hold a RelativePeriod as their period; phase 1 read its start
-    and raised AttributeError. No live path gives it one (QuerySpec's period is days); it
-    refuses one, coded, as it refuses period_relative unresolved."""
-    from knoria_core.query.spec import PlanSpec
-
-    spec = PlanSpec(**by_country().model_dump(exclude={"period"}), period=relative)
-    with pytest.raises(CompileError, match=r"^\[period\.relative_unresolved\]"):
-        compile_spec(SNAPSHOT, spec)
 
 
 def _later_after(question: str, spec, run_sql):

@@ -1,7 +1,7 @@
 """Adding a figure leaves the other figures' rows as they were (COMPILER-DESIGN §2.3 rule
 1, ruled 2026-10-01): a breakdown's groups are the question's rows', never those of the
 figures asked, so a figure with its own condition shows the same groups and values alone
-and beside an unconditioned one. Held for phase 1 and the plan compiler, on DuckDB.
+and beside an unconditioned one. Held for the plan compiler, on DuckDB.
 
 A condition on a partition key is the figure's period, the one defined exception (a
 figure without one widens what is read): the generator leaves the partition key out by
@@ -14,7 +14,6 @@ from pathlib import Path
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.spec import Condition, Measure, QuerySpec
 
@@ -54,14 +53,6 @@ def _plan(snapshot, spec, rows):
     return [tuple(S._plain(v) for v in r) for r in own]
 
 
-def _phase1(snapshot, spec, rows):
-    try:
-        compile_spec(snapshot, spec)
-    except CompileError:
-        return None
-    return S.run(snapshot, spec, rows)
-
-
 @settings(max_examples=60, deadline=None)
 @given(
     on=st.sampled_from(CONDITIONS),
@@ -88,9 +79,6 @@ def test_adding_an_unconditioned_figure_leaves_the_conditioned_figure_s_rows(
     )
     width = len(breakdown)
     at = width if first else width + 1  # the conditioned figure's column beside the other
-    for run in (_phase1, _plan):
-        one, both = run(S.PAYING, alone, ROWS), run(S.PAYING, beside, ROWS)
-        assume(one is not None and both is not None)
-        assert sorted(one, key=repr) == sorted([(*r[:width], r[at]) for r in both], key=repr), (
-            run.__name__
-        )
+    one, both = _plan(S.PAYING, alone, ROWS), _plan(S.PAYING, beside, ROWS)
+    assume(one is not None and both is not None)
+    assert sorted(one, key=repr) == sorted([(*r[:width], r[at]) for r in both], key=repr)

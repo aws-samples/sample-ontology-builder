@@ -8,7 +8,7 @@ asks is in its language, so the model writing the spec says it (`Condition.readi
 says it every time: a condition on a sticky value with no reading is refused here, by its
 code, the retry told the two readings; a reading on any other value is refused too, as
 no reading of anything. The answer says which was read (notes `condition.entries`,
-`condition.holders`). One check, before either compiler reads the spec.
+`condition.holders`). One check, before the compiler reads the spec.
 """
 
 from collections.abc import Iterator

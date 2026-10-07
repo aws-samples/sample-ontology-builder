@@ -15,6 +15,7 @@ import duckdb
 import pytest
 import sqlglot
 from sqlglot import exp
+from test_query_semantics import compiled
 from trino_duckdb import to_duckdb
 
 HERE = Path(__file__).parent
@@ -64,11 +65,10 @@ def test_the_executor_answers_each_probe_as_athena_did(name):
 
 def test_every_division_the_compilers_write_has_a_double_operand():
     """Trino divides integers into an integer, DuckDB into a fraction: not closed by the
-    executor, so never written. Over generated questions on both compilers."""
+    executor, so never written. Over generated questions."""
     sys.path.insert(0, str(HERE))
     from oracle.generator import SHAPES, RandomChooser, example, over_example, shaped_example
 
-    from knoria_core.query.compiler import compile_spec
     from knoria_core.query.plan import compile_plan
 
     def doubled(e: exp.Expression) -> bool:
@@ -79,7 +79,7 @@ def test_every_division_the_compilers_write_has_a_double_operand():
     def written(ex) -> list[str]:
         found = []
         for compile_it in (
-            lambda: compile_spec(ex.world.snapshot, ex.spec).sql,
+            lambda: compiled(ex.world.snapshot, ex.spec).sql,
             lambda: compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27)).sql,
         ):
             try:

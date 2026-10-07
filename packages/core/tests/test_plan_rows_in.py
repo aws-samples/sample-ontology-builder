@@ -45,6 +45,7 @@ VISITS = table(
     ],
     newest_date="2026-07-31",
 )
+
 KNOWN = snapshot([SUBJECTS, VISITS], [join("x.visits", "x.subjects", ("subject_id", "subject_id"))])
 ROWS = {
     "x.subjects": [
@@ -180,7 +181,6 @@ def test_the_subject_of_rows_elsewhere_is_the_one_the_counted_columns_name_on_bo
     import pytest
     from test_query_semantics import column, join, run, snapshot, table
 
-    from knoria_core.query.compiler import CompileError, compile_spec
     from knoria_core.query.plan import PlanRefusal
     from knoria_core.query.spec import Measure, QuerySpec, RowsIn
 
@@ -239,8 +239,6 @@ def test_the_subject_of_rows_elsewhere_is_the_one_the_counted_columns_name_on_bo
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, any_row, today_is=T)
     assert refused.value.code == "rows_in.subject"
-    with pytest.raises(CompileError):
-        compile_spec(known, any_row)
 
 
 def test_a_table_whose_label_is_its_description_is_named_by_its_name():

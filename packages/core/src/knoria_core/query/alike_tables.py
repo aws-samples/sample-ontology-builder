@@ -5,8 +5,8 @@ Two tables under one label (knowledge/labels.py: a game's user master and its re
 are both what a question naming the game by itself may mean, and the knowledge does not
 say which. A model asked about it asks back at times and takes one at others, as its
 sampling goes; an answer it took one for is right of that one and silent about the
-other. Here the answer says it (table.alike), decided after the spec is settled, the
-same for both compilers, so that it is said every time, never left to the sampling.
+other. Here the answer says it (table.alike), decided after the spec is settled, so
+that it is said every time, never left to the sampling.
 
 The question tells them apart when its words name the table read (its name, or a word
 of its name the others' lack) or a term the spec used points at it: then the answer is

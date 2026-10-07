@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.contradiction import contradiction
 from knoria_core.query.plan import Unsupported, compile_plan
 from knoria_core.query.plan.check import check_i17
@@ -23,6 +22,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
 from oracle.generator import RandomChooser, world
 from oracle.interpreter import interpret
+from test_query_semantics import compiled
+
+from knoria_core.query.plan import PlanRefusal
 
 WORLD = world(RandomChooser(0))
 SNAPSHOT, ROWS = WORLD.snapshot, WORLD.rows
@@ -46,9 +48,8 @@ def counted(*filters: Condition) -> Measure:
 
 def _same_on_all(spec: QuerySpec, want: int) -> None:
     assert [r.values for r in interpret(SNAPSHOT, spec, ROWS).rows] == [(want,)]
-    for compiler in ("phase1", "plan"):
-        out = differ(SNAPSHOT, spec, ROWS, compiler)
-        assert out.kind == "match", (compiler, out.kind, out.detail)
+    out = differ(SNAPSHOT, spec, ROWS)
+    assert out.kind == "match", (out.kind, out.detail)
 
 
 def test_a_figure_s_own_day_before_the_newest_is_that_day_not_zero():
@@ -79,8 +80,9 @@ def test_a_question_s_day_or_range_on_the_key_is_its_period():
     ],
 )
 def test_a_key_condition_no_period_can_say_is_refused_by_both_coded(spec):
-    with pytest.raises(CompileError, match=r"^\[period\.key_condition\]"):
-        compile_spec(SNAPSHOT, spec)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SNAPSHOT, spec)
+    assert refused.value.code == "period.key_condition"
     with pytest.raises(Unsupported) as refused:
         compile_plan(SNAPSHOT, spec, today_is=TODAY)
     assert refused.value.code == "period.key_condition"
@@ -93,8 +95,7 @@ def test_a_snapshot_s_day_beside_a_period_is_refused_by_both():
         measures=[counted(on_key("=", BEFORE_NEWEST))],
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
-    for compiler in ("phase1", "plan"):
-        assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
+    assert differ(SNAPSHOT, spec, ROWS).kind == "refused_both"
 
 
 def test_an_event_table_s_partition_key_day_is_its_period_too():
@@ -124,9 +125,8 @@ def test_an_event_table_s_partition_key_day_is_its_period_too():
     want = sum(1 for r in w.rows["o.pay"] if str(r[0]) == str(day))
     assert want > 0
     assert [r.values for r in interpret(snapshot, spec, w.rows).rows] == [(want,)]
-    for compiler in ("phase1", "plan"):
-        out = differ(snapshot, spec, w.rows, compiler)
-        assert out.kind == "match", (compiler, out.kind, out.detail)
+    out = differ(snapshot, spec, w.rows)
+    assert out.kind == "match", (out.kind, out.detail)
 
 
 def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
@@ -144,7 +144,7 @@ def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
         check_i17(pinned)
     assert bug.value.code == "bug.contradiction"
     # The question's condition and a figure's own on one column, two values; or `in` one
-    # value beside `=` another: refused by both compilers and the interpreter alike.
+    # value beside `=` another: refused by the compiler and the interpreter alike.
     both = QuerySpec(
         answerable=True,
         measures=[
@@ -157,8 +157,7 @@ def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
         ],
         filters=[Condition(table="o.pay", column="platform", op="=", value="ios")],
     )
-    for compiler in ("phase1", "plan"):
-        assert differ(SNAPSHOT, both, ROWS, compiler).kind == "refused_both"
+    assert differ(SNAPSHOT, both, ROWS).kind == "refused_both"
     listed = both.model_copy(
         update={
             "measures": [Measure(table="o.pay", aggregation="count", label="n")],
@@ -168,8 +167,7 @@ def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
             ],
         }
     )
-    for compiler in ("phase1", "plan"):
-        assert differ(SNAPSHOT, listed, ROWS, compiler).kind == "refused_both"
+    assert differ(SNAPSHOT, listed, ROWS).kind == "refused_both"
 
 
 def test_a_question_s_condition_against_its_metric_s_own_is_refused_by_both():
@@ -180,8 +178,7 @@ def test_a_question_s_condition_against_its_metric_s_own_is_refused_by_both():
     spec = QuerySpec(
         answerable=True, measures=[Measure(metric=metric.id, label="m")], filters=[other]
     )
-    for compiler in ("phase1", "plan"):
-        assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
+    assert differ(SNAPSHOT, spec, ROWS).kind == "refused_both"
 
 
 def test_one_figure_s_own_conditions_asking_one_column_two_values_are_refused_by_both():
@@ -201,8 +198,7 @@ def test_one_figure_s_own_conditions_asking_one_column_two_values_are_refused_by
             Measure(table=pay, aggregation="count", label="all"),
         ],
     )
-    for compiler in ("phase1", "plan"):
-        assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
+    assert differ(SNAPSHOT, spec, ROWS).kind == "refused_both"
     with pytest.raises(Unsupported) as refused:
         compile_plan(SNAPSHOT, spec, today_is=TODAY)
     assert refused.value.code == "spec.contradiction"

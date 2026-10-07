@@ -138,7 +138,7 @@ def test_the_inner_calendar_counts_its_empty_buckets_as_the_interpreter_does():
         measures=[Measure(table="over", aggregation="avg", column="m0", label="일평균")],
     )
     assert [r.values for r in interpret(snapshot, spec, rows).rows] == [(2.0,)]
-    out = differ(snapshot, spec, rows, "plan")
+    out = differ(snapshot, spec, rows)
     assert out.kind == "match", (out.kind, out.detail)
 
 

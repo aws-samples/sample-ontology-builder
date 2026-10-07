@@ -1,13 +1,11 @@
 """§5.2 item 2 for the plan compiler, on the shapes it plans (M1: one table and its
 parents; M2: the figures made from its aggregated ones): every generated spec of those
-shapes is a coded refusal or answers as the interpreter counts, and the phase 1 compiler
-is run on the same examples beside it.
+shapes is a coded refusal or answers as the interpreter counts.
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=10000 mise exec -- uv run pytest \\
         packages/core/tests/oracle/test_plan_differential.py -m oracle -s
 
-The whole survey runs on the plan compiler with KNORIA_ORACLE_COMPILER=plan (a shape it
-does not plan yet is then `unplanned`, neither a refusal nor a difference).
+A shape it does not plan yet is `unplanned`, neither a refusal nor a difference.
 
 KNOWN: the differences left are the interpreter's, not the plan's, each named with why.
 """
@@ -17,7 +15,6 @@ from collections import Counter
 
 import pytest
 
-from oracle.causes import diagnose
 from oracle.engine import differ
 from oracle.generator import (
     SHAPES,
@@ -45,7 +42,7 @@ pytestmark = [
 def _known(ex, out) -> str | None:
     """A difference whose cause is the interpreter's reading, not the plan's, or a class
     ruled and scheduled (oracle/known.py)."""
-    named = known(ex, out, "plan")
+    named = known(ex, out)
     if named:
         return named
     if out.kind == "compiled_undefined" and out.undefined == "time.ambiguous":
@@ -66,12 +63,10 @@ def surveyed():
     print()
     print(s.report())
     causes: Counter = Counter()
-    for _, ex, plan, old in s.failures:
+    for _, ex, plan in s.failures:
         if plan.kind in ("mismatch", "compiled_undefined", "crash"):
             said = _known(ex, plan) or plan.kind + " " + plan.detail[:70]
             causes[f"plan: {said}"] += 1
-        if old.kind in ("mismatch", "compiled_undefined", "crash"):
-            causes[f"phase1: {diagnose(ex, old)}"] += 1
     print("differences by cause:")
     for cause, n in causes.most_common():
         print(f"  {n:>5}  {cause}")
@@ -81,24 +76,19 @@ def surveyed():
 def test_every_single_table_spec_is_refused_or_answers_as_the_interpreter_counts(surveyed):
     unknown = [
         (seed, plan.kind, plan.detail)
-        for seed, ex, plan, _ in surveyed.failures
+        for seed, ex, plan in surveyed.failures
         if plan.kind in ("mismatch", "compiled_undefined", "crash") and not _known(ex, plan)
     ]
     assert not unknown, unknown[:5]
 
 
-def test_the_plan_refuses_nothing_phase_1_answers_as_the_interpreter_counts(surveyed):
-    assert not surveyed.pairs[("unsupported", "match")]
-    assert not surveyed.pairs[("refused_both", "match")]
-
-
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
-    """정의 표 rows_in.range, on the plan compiler (phase 1 does not read the range)."""
+    """정의 표 rows_in.range."""
     kinds: Counter = Counter()
     wrong = []
     for i in range(max(200, N // 5)):
         ex = ranged_example(RandomChooser(SEED * 1_000_003 + i))
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
@@ -108,13 +98,13 @@ def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
 
 
 def test_a_condition_on_a_code_set_answers_as_the_interpreter_counts():
-    """정의 표 cond.code_set, on the plan compiler alone (phase 1 refuses it: plan_only)."""
+    """정의 표 cond.code_set."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 5)
     for i in range(n):
         ex = code_set_example(RandomChooser(SEED * 1_000_003 + i))
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
@@ -123,74 +113,66 @@ def test_a_condition_on_a_code_set_answers_as_the_interpreter_counts():
     assert not wrong, wrong[:5]
 
 
-def test_who_each_row_is_answers_as_the_interpreter_counts_on_both_compilers():
-    """정의 표 id.per_group, on the plan compiler and phase 1 (a fix: both read it)."""
+def test_who_each_row_is_answers_as_the_interpreter_counts():
+    """정의 표 id.per_group."""
+    kinds: Counter = Counter()
     wrong = []
-    for compiler in ("plan", "phase1"):
-        kinds: Counter = Counter()
-        n = max(200, N // 5)
-        for i in range(n):
-            ex = identity_example(RandomChooser(SEED * 1_000_003 + i))
-            out = differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler)
-            kinds[out.kind] += 1
-            if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
-                wrong.append((compiler, i, out.kind, out.detail[:200]))
-        print("row identity", compiler, dict(kinds))
-        assert kinds["match"] >= n // 2, (compiler, dict(kinds))
+    n = max(200, N // 5)
+    for i in range(n):
+        ex = identity_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("row identity", dict(kinds))
+    assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]
 
 
 def test_a_question_over_an_inner_one_answers_as_the_interpreter_counts():
-    """정의 표 over.inner, on both compilers: the plan's differences are its own."""
+    """정의 표 over.inner."""
     kinds: Counter = Counter()
-    old: Counter = Counter()
     wrong = []
     for i in range(max(200, N // 5)):
         ex = over_example(RandomChooser(SEED * 1_000_003 + i))
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
-        old[differ(ex.world.snapshot, ex.spec, ex.world.rows, "phase1").kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
-    print("over: plan", dict(kinds), "phase1", dict(old))
+    print("over:", dict(kinds))
     assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
     assert not wrong, wrong[:5]
 
 
 @pytest.mark.parametrize("kind", SHAPES)
 def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
-    """정의 표 dim.bins, agg.first_last, between, window, shift.period on the plan compiler,
-    phase 1 run beside them."""
+    """정의 표 dim.bins, agg.first_last, between, window, shift.period."""
     kinds: Counter = Counter()
-    old: Counter = Counter()
     wrong = []
     n = max(200, N // 10)
     for i in range(n):
         ex = shaped_example(RandomChooser(SEED * 1_000_003 + i), kind)
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
-        old[differ(ex.world.snapshot, ex.spec, ex.world.rows, "phase1").kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
-    print(kind, "plan", dict(kinds), "phase1", dict(old))
+    print(kind, dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
     assert not wrong, wrong[:5]
 
 
 def test_subjects_counted_by_a_first_text_value_answer_as_the_interpreter_counts():
-    """A text first/last under an outer breakdown (the live csv question's shape), on the
-    plan compiler, phase 1 beside it: run on the executor that answers as Trino does."""
+    """A text first/last under an outer breakdown (the live csv question's shape), run on
+    the executor that answers as Trino does."""
     kinds: Counter = Counter()
-    old: Counter = Counter()
     wrong = []
     n = max(100, N // 20)
     for i in range(n):
         ex = first_value_over_example(RandomChooser(SEED * 1_000_003 + i))
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
-        old[differ(ex.world.snapshot, ex.spec, ex.world.rows, "phase1").kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
-    print("first_last over: plan", dict(kinds), "phase1", dict(old))
+    print("first_last over:", dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
     assert not wrong, wrong[:5]

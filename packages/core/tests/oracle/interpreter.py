@@ -7,7 +7,7 @@ calendar is walked bucket by bucket, gaps are taken per subject by sorting, funn
 are followed per subject, snapshot days are chosen per definition and N:1 parents are
 looked up in dictionaries.
 
-Independence: pure standard library. Nothing from knoria_core.query.compiler, from
+Independence: pure standard library. Nothing from knoria_core.query's compiler, from
 knoria_core.knowledge.sql or from any other helper that computes rules, paths or dates is
 imported; only the pydantic models are. Where the doc defines a meaning (`!=` keeps NULL
 rows, rules before gaps) this module follows the doc even where the compiler differs.

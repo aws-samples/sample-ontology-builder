@@ -2,7 +2,7 @@
 tied in time are ordered by what the steps read of their table (its subject, time and
 the steps' conditions' columns), in the table's column order, each by its type, NULL
 last: never by a column the question does not read, a verified key included. On the
-interpreter and both compilers alike; part of the normal suite.
+interpreter and the compiler alike; part of the normal suite.
 
 Drawn by the base-world oracle (seed 7944): an unread platform column, NULL on one of
 two rows of a day, decided which the middle step took."""
@@ -81,14 +81,13 @@ ROWS = [
 def _reached(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: list[tuple]) -> dict:
     data = {PAY: rows}
     got = {"interpreter": [r.values[2] for r in interpret(snapshot, spec, data).rows]}
-    for compiler in ("phase1", "plan"):
-        answer, _, _ = execute(snapshot, spec, data, compiler)
-        got[compiler] = [r[2] for r in answer]
+    answer, _, _ = execute(snapshot, spec, data)
+    got["plan"] = [r[2] for r in answer]
     return got
 
 
 def _all(reached: list[int]) -> dict:
-    return {"interpreter": reached, "phase1": reached, "plan": reached}
+    return {"interpreter": reached, "plan": reached}
 
 
 def test_rows_of_one_moment_are_ordered_by_what_the_steps_read():

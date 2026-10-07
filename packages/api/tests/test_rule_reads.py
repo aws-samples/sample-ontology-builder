@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 
 from knoria_api.scoped_sql import _with_rules
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+from test_query_semantics import compiled as plan_compiled
 from test_scope_rules import KEPT, REVENUE, WHOLE
 
 
@@ -17,7 +17,7 @@ from test_scope_rules import KEPT, REVENUE, WHOLE
 def test_the_rules_are_read_and_nothing_else_the_person_may_not_see(kept):
     scope = KEPT[kept]
     seen = visible(WHOLE, scope)
-    compiled = compile_spec(seen, REVENUE)
+    compiled = plan_compiled(seen, REVENUE)
     columns = source_columns(seen, "s")
     guard_sql(compiled.checked_sql, columns, scope)
     widened = _with_rules(seen, "s", columns, scope)
@@ -66,7 +66,7 @@ def test_sql_written_for_a_member_does_not_run_over_a_table_whose_rule_is_hidden
     with pytest.raises(Refused, match="규칙"):
         run("dw.sales", "SELECT sum(amt) FROM dw.sales")
     # Compiled, with the query the member asked for beside it: runs with the rule.
-    compiled = compile_spec(seen, REVENUE)
+    compiled = plan_compiled(seen, REVENUE)
     run("dw.sales", compiled.sql, compiled.checked_sql)
     assert ran == [compiled.sql]
 

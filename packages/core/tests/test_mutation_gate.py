@@ -210,7 +210,7 @@ def test_a_new_test_importing_the_plan_is_selected_by_its_import_whatever_its_na
         "test_new.py": "from knoria_core.query.plan import compile_plan\n",
         "test_nodes.py": "from knoria_core.query.plan.nodes import Scan\n",
         "test_by_name.py": "from knoria_core.query import (\n    notes,\n    plan,\n)\n",
-        "test_other.py": "from knoria_core.query.compiler import compile_spec\n",
+        "test_other.py": "from knoria_core.query.direct import catalog\n",
         "test_plan_types.py": "from knoria_core.query.plan import compile_plan\n",
         "test_trino_conformance.py": "from knoria_core.query.plan import compile_plan\n",
         "oracle/test_survey.py": "from knoria_core.query.plan import compile_plan\n",

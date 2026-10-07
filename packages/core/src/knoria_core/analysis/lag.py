@@ -90,7 +90,7 @@ def measure_lags(
 ) -> KnowledgeSnapshot:
     """Every partitioned table's date lags, one query each (a snapshot's own dates are
     not events of its day: not measured). A query that fails leaves the table without
-    them: its periods are read as phase 1 reads them, and said so. One the engine turned
+    them: its periods read the same partitions as the period, and said so. One the engine turned
     away says so (unverified), for the previous version's lags to be held for it."""
     tables = []
     for table in snapshot.tables:

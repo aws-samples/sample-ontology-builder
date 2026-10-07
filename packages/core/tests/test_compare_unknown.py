@@ -1,12 +1,12 @@
 """A compare is over values known (ruled 2026-10-03): an additive figure of a group with no
 rows is 0 (D6's empty cell) and compared as 0; a figure whose value is unknown (a sum of
-values all NULL) is compared with nothing, so no compare keeps it, on both compilers. Phase
-1 compared with IS [NOT] DISTINCT FROM: an unknown stored count against 6 was kept as
-"different" (live golden, csv guilds), two unknowns kept as "equal"."""
+values all NULL) is compared with nothing, so no compare keeps it. Phase 1 compared with IS
+[NOT] DISTINCT FROM: an unknown stored count against 6 was kept as "different" (live
+golden, csv guilds), two unknowns kept as "equal"."""
 
 from datetime import date
 
-from test_query_semantics import _plain, _ran, column, join, loaded, run, snapshot, table
+from test_query_semantics import _ran, column, join, loaded, run, snapshot, table
 
 from knoria_core.query.plan import answer_rows, compile_plan
 from knoria_core.query.spec import Dimension, Measure, MeasureCompare, QuerySpec
@@ -45,27 +45,20 @@ COUNTED = Measure(
 BY_CLUB = Dimension(table="x.clubs", column="club_id", label="클럽")
 
 
-def _plan_rows(spec: QuerySpec) -> list:
-    c = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27))
-    own, _ = answer_rows(c, _ran(loaded(KNOWN, ROWS), c.sql))
-    return sorted(tuple(_plain(v) for v in r) for r in own)
-
-
-def _both(op: str) -> tuple[list, list]:
+def _compared(op: str) -> list:
     spec = QuerySpec(
         answerable=True,
         measures=[STORED, COUNTED],
         dimensions=[BY_CLUB],
         compare=[MeasureCompare(measure=0, op=op, other=1)],
     )
-    return sorted(run(KNOWN, spec, ROWS)), _plan_rows(spec)
+    return sorted(run(KNOWN, spec, ROWS))
 
 
 def test_a_figure_not_known_is_not_different_from_a_number():
     # c3's count is 0 (no members: D6), compared as 0 against 3: different. c2 and c4,
     # stored unknown, are compared with nothing.
-    phase1, plan = _both("!=")
-    assert phase1 == plan == [("c3", 3, 0)]
+    assert _compared("!=") == [("c3", 3, 0)]
 
 
 def test_two_figures_not_known_are_not_equal():
@@ -77,20 +70,15 @@ def test_two_figures_not_known_are_not_equal():
         dimensions=[BY_CLUB],
         compare=[MeasureCompare(measure=0, op="=", other=1)],
     )
-    assert sorted(run(KNOWN, spec, ROWS)) == _plan_rows(spec) == [("c1", 2, 2)]
+    assert sorted(run(KNOWN, spec, ROWS)) == [("c1", 2, 2)]
 
 
-def _notes(spec: QuerySpec) -> tuple[list, list]:
-    """What each compiler's answer says, read off its rows (answer_rows)."""
-    from knoria_core.query.compiler import compile_spec
-    from knoria_core.query.compiler.result import answer_rows as phase1_rows
-
+def _notes(spec: QuerySpec) -> list[str]:
+    """What the answer says, read off its rows (answer_rows)."""
     db = loaded(KNOWN, ROWS)
-    old = compile_spec(KNOWN, spec)
-    _, said_old = phase1_rows(old, _ran(db, old.sql))
-    new = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27))
-    _, said_new = answer_rows(new, _ran(db, new.sql))
-    return [n.text for n in said_old], [n.text for n in said_new]
+    planned = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27))
+    _, said = answer_rows(planned, _ran(db, planned.sql))
+    return [n.text for n in said]
 
 
 def test_the_answer_says_how_many_groups_were_not_compared_and_so_when_none_is_kept():
@@ -100,9 +88,9 @@ def test_the_answer_says_how_many_groups_were_not_compared_and_so_when_none_is_k
         dimensions=[BY_CLUB],
         compare=[MeasureCompare(measure=0, op="!=", other=1)],
     )
-    old, new = _notes(different)
-    assert old == new == ["2개 그룹은 저장된 수, 센 수 값이 없어 비교하지 않았습니다."]
+    assert _notes(different) == ["2개 그룹은 저장된 수, 센 수 값이 없어 비교하지 않았습니다."]
     # No group kept: no row carries a count, said without one.
     none = different.model_copy(update={"compare": [MeasureCompare(measure=0, op=">", value=100)]})
-    old, new = _notes(none)
-    assert old == new == ["조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다."]
+    assert _notes(none) == [
+        "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다."
+    ]

@@ -14,12 +14,13 @@ from pathlib import Path
 
 import duckdb
 import pytest
-import sqlglot
 
 sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
+from test_query_semantics import compiled
 
 from knoria_core.analysis import link, link_relationships
+from knoria_core.query.plan import PlanRefusal
 
 N = 600
 
@@ -132,7 +133,6 @@ def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number(
         TableKnowledge,
         UnconfirmedPair,
     )
-    from knoria_core.query.compiler import CompileError, compile_spec
     from knoria_core.query.spec import Measure, QuerySpec, RowsIn
 
     db = duckdb.connect()
@@ -181,9 +181,12 @@ def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number(
         measures=[Measure(aggregation="count", table="g.daily", label="건수")],
         rows_in=[RowsIn(table="g.members", present=True)],
     )
-    wrong = compile_spec(before, spec).sql
-    got = db.execute(sqlglot.transpile(wrong, read="trino", write="duckdb")[0]).fetchone()[0]
-    assert (got, truth) == (1500, 4087)
+    # Phase 1 compiled it on that axis and counted 1,500 where the truth is 4,087; the
+    # plan ties a count of rows only through an identifier, never two row numberings.
+    assert truth == 4087
+    with pytest.raises(PlanRefusal) as tied:
+        compiled(before, spec)
+    assert tied.value.code == "rows_in.tie"
 
     # As assembled now: not an axis, an unconfirmed pair; the refusal says why, by code.
     now = before.model_copy(
@@ -196,8 +199,26 @@ def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number(
             ],
         }
     )
-    with pytest.raises(CompileError, match=link_relationships.DENSE_KEYS):
-        compile_spec(now, spec)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(now, spec)
+    assert refused.value.code == "rows_in.subject"
+    # The refusal says why the pair is no tie (unit h: phase 1 named it, the plan does not
+    # yet): test_an_unconfirmed_pair_is_named_as_why_no_tie_is_made.
+    UNCONFIRMED.append((now, spec))
+
+
+UNCONFIRMED: list = []
+
+
+@pytest.mark.xfail(
+    strict=True, reason="unit (h): the plan's refusal does not name an unconfirmed pair's reason"
+)
+def test_an_unconfirmed_pair_is_named_as_why_no_tie_is_made():
+    if not UNCONFIRMED:
+        test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number()
+    now, spec = UNCONFIRMED[0]
+    with pytest.raises(PlanRefusal, match=link_relationships.DENSE_KEYS):
+        compiled(now, spec)
 
 
 def star(n: int, convention: str) -> tuple[duckdb.DuckDBPyConnection, set, set]:

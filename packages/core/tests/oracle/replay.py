@@ -1,6 +1,6 @@
 """Replay a metamorphic failure written by test_metamorphic.recorded: each spec it asked,
-counted by the interpreter and answered by the plan compiler and by phase 1 on the rows
-it ran on, so the cause is classified interpreter first.
+counted by the interpreter and answered by the plan compiler on the rows it ran on, so
+the cause is classified interpreter first.
 
     mise exec -- uv run python packages/core/tests/oracle/replay.py FAILURE.json
 """
@@ -44,7 +44,9 @@ def world(failure: dict, recorded: dict | None = None) -> tuple[KnowledgeSnapsho
 
 def replay(path: str) -> None:
     failure = json.loads(Path(path).read_text(encoding="utf-8"))
-    print(f"{failure['test']} seed {failure['seed']} ({failure['compiler']})")
+    # Recorded before phase 1 went, a failure names the compiler it was found on.
+    found_on = f" ({failure['compiler']})" if "compiler" in failure else ""
+    print(f"{failure['test']} seed {failure['seed']}{found_on}")
     print(failure["failure"][:600])
     for asked in failure["asked"]:
         knowledge, rows = world(failure, asked.get("rows"))
@@ -56,13 +58,12 @@ def replay(path: str) -> None:
         except Undefined as error:
             expected = None
             print("  interpreter undefined", error.code)
-        for compiler in ("plan", "phase1"):
-            try:
-                got, _, _ = execute(knowledge, spec, rows, compiler)
-                verdict = compare(expected, got) if expected is not None else "-"
-                print(f"  {compiler:<6} {got}  vs interpreter: {verdict or 'match'}")
-            except (Refused, Unplanned) as error:
-                print(f"  {compiler:<6} refused {str(error)[:100]}")
+        try:
+            got, _, _ = execute(knowledge, spec, rows)
+            verdict = compare(expected, got) if expected is not None else "-"
+            print(f"  plan   {got}  vs interpreter: {verdict or 'match'}")
+        except (Refused, Unplanned) as error:
+            print(f"  plan   refused {str(error)[:100]}")
 
 
 if __name__ == "__main__":

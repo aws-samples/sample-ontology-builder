@@ -1,7 +1,7 @@
 """A ratio metric's denominator stays in the knowledge through a merge: one folded into a
 published metric of the same definition leaves the ratio divided by the published one.
 One missing all the same is said by its code everywhere its SQL is written: a publish
-marks the metric invalid, both compilers refuse it, and the direct catalog says it left
+marks the metric invalid, the compiler refuses it, and the direct catalog says it left
 it out; never a StopIteration, never the numerator alone."""
 
 import logging
@@ -9,6 +9,7 @@ from datetime import date
 
 import pytest
 from test_merge import SALES, snapshot
+from test_query_semantics import compiled
 
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.merge import replace_source
@@ -17,7 +18,7 @@ from knoria_core.knowledge.sql import DenominatorMissing, metric_sql
 from knoria_core.knowledge.verify import verify_changed, verify_metrics
 from knoria_core.query import direct
 from knoria_core.query import plan as plan_compiler
-from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import QuerySpec
 
 SALES = SALES.model_copy(
@@ -102,8 +103,9 @@ SPEC = QuerySpec.model_validate(
 
 
 def test_both_compilers_refuse_it_by_the_code():
-    with pytest.raises(CompileError, match=r"^\[metric\.denominator_missing\]"):
-        compile_spec(GONE, SPEC)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(GONE, SPEC)
+    assert refused.value.code == "metric.denominator_missing"
     with pytest.raises(plan_compiler.PlanRefusal) as raised:
         plan_compiler.compile_plan(GONE, SPEC, today_is=date(2026, 9, 29))
     assert raised.value.code == "metric.denominator_missing"

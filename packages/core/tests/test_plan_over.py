@@ -110,7 +110,6 @@ def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar(
     bucket is of a value of the inner rows, not any figure's own time, so it groups those
     rows like bins and walks no calendar: no day of 0 between or around them. Phase 1
     reads it the same way."""
-    from knoria_core.query.compiler import compile_spec
 
     last_day = InnerQuery(
         measures=[
@@ -128,17 +127,13 @@ def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar(
     # u2 last paid on 7/1, u1 on 7/3; 7/2 is no one's last day, and no row of 0.
     rows, _ = answer(spec)
     assert sorted(rows) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]
-    phase1 = compile_spec(PAYING, spec)
-    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
-    assert sorted(got) == [(date(2026, 7, 1), 1), (date(2026, 7, 3), 1)]
 
 
 def test_a_figure_of_two_outer_ones_by_a_bucket_of_an_inner_value_walks_no_calendar_either():
     """Oracle 7994 (2026-10-05): with a figure of two outer ones beside them, the outer
-    counts by the month of an inner date walked a calendar on both compilers, a row of 0
+    counts by the month of an inner date walked a calendar on both compilers then, a row of 0
     for a day no inner row was of. An inner query's result has no dated columns (D9): the
     bucket groups its rows, as without the figure."""
-    from knoria_core.query.compiler import compile_spec
     from knoria_core.query.spec import Derived
 
     last_day = InnerQuery(
@@ -166,12 +161,9 @@ def test_a_figure_of_two_outer_ones_by_a_bucket_of_an_inner_value_walks_no_calen
     want = [(date(2026, 7, 1), 0, 1, 0.0), (date(2026, 7, 3), 1, 1, 1.0)]
     rows, _ = answer(spec)
     assert sorted(rows) == want
-    phase1 = compile_spec(PAYING, spec)
-    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql)]
-    assert sorted(got) == want
 
 
-def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_the_definition():
+def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_the_definition():
     """over step 1 (b1, 2026-10-03; the repeat buyers' shape, 15 stored specs): the share
     of the inner rows whose figure is at least k was plan.unplanned while phase 1 answered.
     A figure of two outer ones in a group is planned as a table's (D20), with the
@@ -190,8 +182,7 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_
         for e in (over_example(RandomChooser(seed)) for seed in range(500))
         if any(m.derive for m in e.spec.measures) and e.spec.dimensions
     )
-    for compiler in ("phase1", "plan"):
-        assert differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler).kind == "match"
+    assert differ(ex.world.snapshot, ex.spec, ex.world.rows).kind == "match"
     planned = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27))
     assert shapes_of(planned) == {"derived", "over"}
     along = ex.spec.model_copy(
@@ -209,10 +200,9 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_phase_1_and_
 
 def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written():
     """정의 표 over.inner: d1 with no table, or with the inner one's written beside it, is
-    the inner result's d1, as phase 1 reads it (over_columns); a table written is said
-    not read (over.table_ignored), the same note on both compilers. The plan refused it
-    (over.column) where phase 1 answered right (csv player_total_bins, 6.2)."""
-    from knoria_core.query.compiler import compile_spec
+    the inner result's d1, as phase 1 read it (over_columns); a table written is said not
+    read (over.table_ignored). The plan refused it (over.column) where phase 1 answered
+    right (csv player_total_bins, 6.2)."""
 
     expected = [("aos", 1), ("ios", 2)]
     for written in (None, "dw.pay"):
@@ -224,17 +214,8 @@ def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written
         )
         rows, c = answer(spec)
         assert sorted(rows) == expected
-        phase1 = compile_spec(PAYING, spec)
-        assert (
-            sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), phase1.sql))
-            == expected
-        )
         ignored = "over.table_ignored" in [n.code for n in c.notes]
-        assert (
-            ignored
-            == (written is not None)
-            == ("over.table_ignored" in [n.code for n in phase1.notes])
-        )
+        assert ignored == (written is not None)
 
 
 def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_bound():
