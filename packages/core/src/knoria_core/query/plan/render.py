@@ -40,6 +40,7 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InnerRows,
     InPeriod,
+    InRanges,
     InWindow,
     JoinN1,
     JoinPeriods,
@@ -433,6 +434,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         if isinstance(n, JoinPeriods):
             _during_notes(said, n, n.inside, n.subject, "during.each")
             _quiet(said, n.other)
+            continue
+        if isinstance(n, Filter) and isinstance(n.predicate, InRanges):
+            # The question reads only what the figures' partition ranges hold (§2.3).
+            said.add(n, note("measure.partition_range"))
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, InWindow):
             # A window not over yet for the latest rows counts what has passed of it.

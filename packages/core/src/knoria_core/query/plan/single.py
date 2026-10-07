@@ -51,6 +51,7 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InnerRows,
     InPeriod,
+    InRanges,
     InWindow,
     JoinN1,
     JoinPeriods,
@@ -348,21 +349,22 @@ def _prefilter_keeps_groups(spec: BoundSpec) -> bool:
     return bounded.start is not None and bounded.end is not None
 
 
-def _ranged_by_partitions(spec: BoundSpec) -> BoundMeasure | None:
-    """A figure of a breakdown whose every figure holds a condition on a partition key
-    (§2.3 rule 1's exception: phase 1 reads only their union): not planned yet."""
+def _partition_ranges(spec: BoundSpec) -> tuple[tuple[BoundPredicate, ...], ...]:
+    """§2.3 rule 1's exception, by a breakdown: when every figure holds a condition on a
+    partition key (and none is a ratio), each figure's such conditions, its period; none
+    otherwise (and where no group can be lost by reading the figures' rows alone)."""
     if _prefilter_keeps_groups(spec) or not spec.measures:
-        return None
+        return ()
     keys = {(t.id, k) for t in spec.tables for k in t.partition_keys}
-
-    def ranged(m: BoundMeasure) -> bool:
-        return any(
-            (p.column.table.id, p.column.name) in keys for p in (*m.metric_filters, *m.filters)
+    ranges = tuple(
+        tuple(
+            p for p in (*m.metric_filters, *m.filters) if (p.column.table.id, p.column.name) in keys
         )
-
-    if all(m.divided_by is None and ranged(m) for m in spec.measures):
-        return spec.measures[0]
-    return None
+        for m in spec.measures
+    )
+    if all(ranges) and all(m.divided_by is None for m in spec.measures):
+        return ranges
+    return ()
 
 
 def _agg(
@@ -773,12 +775,20 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
     """The measures aggregated by the grain over the spec's period, typed: every figure
     made after aggregating is made from this. `inner`: an inner query's (over), whose
     one figure's conditions keep the rows read (_inner_part)."""
-    if (by_partitions := _ranged_by_partitions(spec)) is not None:
-        raise Unsupported("plan.unplanned", field=f"{by_partitions.source}.filters")
+    ranges = _partition_ranges(spec)
     keys = grain_keys(spec)
     axis = axis_of(spec, keys)
     gap = _gap_of(spec)
     plan, days, times, partition_period = rows_of(spec, keys, gap=gap is not None)
+    if ranges:
+        # Every figure's condition on a partition key is its period: the rows inside any
+        # of them, and the groups of those rows (§2.3 rule 1, phase 1's and prune.read's).
+        plan = Filter(
+            input=plan,
+            predicate=InRanges(ranges),
+            scope="row",
+            source=frozenset(m.source for m in spec.measures),
+        )
     for r in spec.rows_in:
         found = semi_join(spec, r, "rows", "", keys)
         plan = Filter(input=plan, predicate=found, scope="row", source=frozenset({r.source}))

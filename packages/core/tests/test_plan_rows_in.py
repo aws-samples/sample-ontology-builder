@@ -372,3 +372,41 @@ def test_a_figure_of_the_periods_themselves_is_not_planned():
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(D_KNOWN, QuerySpec(answerable=True, measures=[events], during=DURING))
     assert refused.value.code == "plan.unplanned"
+
+
+def test_figures_each_on_a_partition_key_read_only_their_partitions_by_a_breakdown():
+    """§2.3 rule 1's exception (2026-10-07, the adapter's last unplanned case): when every
+    figure's own condition is on a partition key, that is its period. The question reads
+    the rows inside any of them, and its groups are those rows' (a group of none of them is
+    no row), said; a figure without one reads the whole period again."""
+    from test_query_semantics import FEB_TO_APR, MONTHLY, PAY, PAY_BY_PLATFORM, PAY_METRICS
+
+    from knoria_core.query.plan.nodes import InRanges
+
+    partitioned = PAY.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": "2026-04-30"},
+        }
+    )
+    knowing = snapshot([partitioned], metrics=PAY_METRICS)
+    on_day = Measure(
+        metric="dw.pay.revenue",
+        label="4월 10일",
+        filters=[Condition(table="dw.pay", column="paid_on", op="=", value="2026-04-10")],
+    )
+    spec = QuerySpec(
+        answerable=True, measures=[on_day], dimensions=[PAY_BY_PLATFORM], period=FEB_TO_APR
+    )
+    c = compile_plan(knowing, spec, today_is=date(2026, 9, 27))
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(knowing, MONTHLY), c.sql)]
+    assert got == [("aos", 300.0)]
+    assert [n for n in walk(c.plan) if isinstance(n, Filter) and isinstance(n.predicate, InRanges)]
+    assert "measure.partition_range" in [n.code for n in c.notes]
+    every = spec.model_copy(
+        update={"measures": [on_day, Measure(table="dw.pay", aggregation="count", label="건")]}
+    )
+    c = compile_plan(knowing, every, today_is=date(2026, 9, 27))
+    got = sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(knowing, MONTHLY), c.sql))
+    assert got == [("aos", 300.0, 2), ("ios", 0.0, 1)]
+    assert "measure.partition_range" not in [n.code for n in c.notes]
