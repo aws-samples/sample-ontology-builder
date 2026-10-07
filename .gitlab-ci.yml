@@ -1,4 +1,6 @@
-# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it.
+# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs its tasks.
+# Each job runs some of them; together they run every task `mise run ci` runs, and the
+# commit hooks over the pushed range, in parallel. A failed job fails the pipeline.
 # No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
@@ -7,13 +9,16 @@ workflow:
   auto_cancel:
     on_new_commit: interruptible
 
-gate:
+stages: [gate]
+
+.gate:
+  stage: gate
   # mise 2026.1.7 (Debian 13), pinned by digest as supply-pins pins images. Its entrypoint
   # is mise itself: the runner's shell starts only with it cleared.
   image:
     name: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
     entrypoint: [""]
-  timeout: 90m
+  timeout: 60m
   interruptible: true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -29,14 +34,25 @@ gate:
     MISE_PYTHON_PRECOMPILED_FLAVOR: install_only_stripped
     # KNORIA_ROLLBACK_REF, a release ref to read this tree's stored objects with (offline),
     # is a project CI variable; unset: skipped.
-  script:
+  before_script:
     - mise install
     # The interpreter has the modules the suite needs: a gap here is the environment's,
     # said as such, not a hundred test errors.
     - >
       mise exec -- python -c "import bz2, lzma, sqlite3, ssl, ctypes, zlib; import sys; print('python', sys.version)"
       || { echo "the CI Python lacks a standard module (bz2/lzma/sqlite3/ssl/ctypes): an environment gap, not the code"; exit 1; }
-    - mise run ci-setup
+
+lint:
+  extends: .gate
+  script:
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run lint
+
+hooks:
+  extends: .gate
+  script:
+    - mise run ci-setup-python
     # Every commit of the pushed range, as the hooks read it: a commit made past them
     # (--no-verify) turns main red here, which stops merges and deploys. A push whose old
     # tip is not an ancestor of the new one (a first push, a history rewrite) reads the
@@ -50,4 +66,42 @@ gate:
         range="$CI_COMMIT_SHA"
       fi
       mise exec -- uv run python scripts/precommit.py --range "$range"
-    - mise run ci
+    - mise run tree-check
+    - mise run rollback-ref-check
+
+# The Python tests, in the three parts `mise run test` runs one after another.
+test-core-a:
+  extends: .gate
+  script:
+    - mise run ci-setup-python
+    - mise run test-core-a
+
+test-core-b:
+  extends: .gate
+  script:
+    - mise run ci-setup-python
+    - mise run test-core-b
+
+test-others:
+  extends: .gate
+  script:
+    # The web's dependencies as the single job had them: the API's tests are about the web
+    # app's types and formatting, and one that called its tools would fail only here.
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run test-others
+
+test-js:
+  extends: .gate
+  script:
+    - mise run ci-setup-node
+    - mise run test-js
+
+e2e:
+  extends: .gate
+  script:
+    # The smoke tests drive the web app over an API of their own (uvicorn).
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run ci-setup-browser
+    - mise run e2e
