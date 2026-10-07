@@ -74,6 +74,19 @@ button:disabled {
   font-size: 13px;
 }
 
+/* A whole page waiting for what it shows: the indicator in the middle of the space it
+   will fill, below the header inside the app, of the window before the app has come. */
+.page-loading {
+  display: grid;
+  place-content: center;
+  place-items: center;
+  min-height: 100dvh;
+}
+
+#main-content .page-loading {
+  min-height: calc(100dvh - var(--header-height));
+}
+
 .page-status {
   padding: 48px 0;
   color: var(--muted);

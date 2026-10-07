@@ -129,14 +129,6 @@
   font-size: 13px;
 }
 
-.projects-loading {
-  display: grid;
-  place-items: center;
-  min-height: 300px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .projects-error {
   display: flex;
   align-items: flex-start;
