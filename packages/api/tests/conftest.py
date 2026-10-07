@@ -249,7 +249,8 @@ def warehouse() -> FakeWarehouse:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(auth_mode="dev")
+    # A release flag the operator's local.env sets (mise loads it) is not the tests' default.
+    return Settings(auth_mode="dev", stop_questions=False)
 
 
 @pytest.fixture
