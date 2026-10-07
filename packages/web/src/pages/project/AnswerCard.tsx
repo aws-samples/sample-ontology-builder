@@ -11,7 +11,7 @@ import {
   Sparkles,
   FileText,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
@@ -30,6 +30,8 @@ import type {
   Question,
 } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
+import { RevealWords } from './RevealWords';
+import { revealedAfterMs } from '../../lib/reveal-words';
 import { PipelineRail, pathKnown } from './PipelineRail';
 import { ResultTable } from './ResultTable';
 import { TrendChart } from './TrendChart';
@@ -623,6 +625,17 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
   );
 }
 
+/**
+ * Whether a reply is a card. One on its way, or one that carries data and what it was
+ * counted from, is; one in words alone (a greeting's or a chat's reply, a question asked
+ * back, a refusal, a failure) is said in the conversation as prose, as a person would.
+ */
+export function inCard(question: Question): boolean {
+  return (
+    question.status === 'running' || (question.status === 'answered' && Boolean(question.answer))
+  );
+}
+
 export function AnswerCard({
   question,
   canReply = false,
@@ -668,6 +681,23 @@ export function AnswerCard({
   const asking = question.status === 'needs_clarification' || question.status === 'clarified';
   // A question asked again after a reply shows once: the reply above already holds it.
   const repeated = Boolean(question.term_answer);
+  // A reply seen on its way comes in as it arrives; one already in the conversation when
+  // it is opened, or switched to, is simply there.
+  const [seenRunning, setSeenRunning] = useState(question.status === 'running');
+  if (question.status === 'running' && !seenRunning) setSeenRunning(true);
+  const arrived = seenRunning && question.status !== 'running';
+  const card = inCard(question);
+  const problem =
+    question.status === 'not_answerable'
+      ? jobError(question.error) || t('answer.cannotAnswer')
+      : t('answer.failed', { error: jobError(question.error) });
+  // The words a reply in words alone says: what follows them comes in once they have.
+  const words =
+    question.status === 'chat'
+      ? (answer?.message ?? '')
+      : asking
+        ? (answer?.clarification?.question ?? '')
+        : problem;
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && <p className="qa-question">{question.question}</p>}
@@ -695,7 +725,16 @@ export function AnswerCard({
           <small>{t('answer.appliedAnswerNote')}</small>
         </p>
       )}
-      <div className="qa-answer" data-status={question.status}>
+      <div
+        className={card ? 'qa-answer qa-card' : 'qa-answer'}
+        data-status={question.status}
+        data-arrived={arrived || undefined}
+        style={
+          arrived && !card
+            ? ({ '--revealed-after': `${revealedAfterMs(words)}ms` } as CSSProperties)
+            : undefined
+        }
+      >
         {question.status === 'running' ? (
           <Waiting
             since={question.asked_at}
@@ -710,6 +749,7 @@ export function AnswerCard({
             canReply={canReply}
             busy={replying}
             failed={replyFailed}
+            arrived={arrived}
             onReply={(reply) => onReply?.(reply)}
           />
         ) : question.status === 'answered' && answer ? (
@@ -782,7 +822,9 @@ export function AnswerCard({
         ) : question.status === 'chat' ? (
           // Not a question about the data: a reply, and what it could ask instead.
           <div className="answer-chat">
-            <p>{answer?.message}</p>
+            <p>
+              <RevealWords text={words} live={arrived} />
+            </p>
             {suggestions.length > 0 && onAsk && (
               <div className="answer-suggestions">
                 {suggestions.map((suggestion) => (
@@ -797,9 +839,9 @@ export function AnswerCard({
           <>
             <p className="answer-problem">
               <AlertTriangle size={15} aria-hidden="true" />
-              {question.status === 'not_answerable'
-                ? jobError(question.error) || t('answer.cannotAnswer')
-                : t('answer.failed', { error: jobError(question.error) })}
+              <span>
+                <RevealWords text={problem} live={arrived} />
+              </span>
             </p>
             {question.status === 'failed' && onAsk && (
               <button

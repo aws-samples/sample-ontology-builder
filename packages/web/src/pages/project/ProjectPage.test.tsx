@@ -10,6 +10,12 @@ import { ProjectPage } from './ProjectPage';
 import { sideKnowledge } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
 
+/** A reply's words as said, though a reply arriving now draws them a group at a time. */
+const saying =
+  (words: string) =>
+  (_: string, element: Element | null): boolean =>
+    element?.matches('.reveal-words') === true && element.textContent === words;
+
 const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner' };
 const source = {
   id: 'source-1',
@@ -239,7 +245,7 @@ test('with the answerer on, a question streams its steps and its answer, and is 
     stream.push({ type: 'done', question_id: 'q1' });
     stream.close();
   });
-  expect(await screen.findByText('모르는 표입니다.')).toBeInTheDocument();
+  expect(await screen.findByText(saying('모르는 표입니다.'))).toBeInTheDocument();
   // Never asked of the API, never read again while it streamed.
   expect(calls().filter(([url, init]) => url.endsWith('/questions') && init?.method)).toEqual([]);
   expect(calls().filter(([url]) => url.endsWith('/questions/q1'))).toEqual([]);
@@ -603,7 +609,9 @@ test('a running question alone is read again until it settles, not its whole con
   await userEvent.click(await screen.findByText('지난달 매출'));
   await vi.waitUntil(() => read('/questions/q1') > 0, { timeout: 5000 });
   questions[0] = { ...running, status: 'not_answerable', error: '모르는 표입니다.' } as Question;
-  expect(await screen.findByText('모르는 표입니다.', {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(
+    await screen.findByText(saying('모르는 표입니다.'), {}, { timeout: 5000 }),
+  ).toBeInTheDocument();
   // The conversation was read once, as it was opened; settled, the question is read no more.
   expect(read('/conversations/c1/questions')).toBe(1);
   const settled = read('/questions/q1');

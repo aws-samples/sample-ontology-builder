@@ -27,3 +27,82 @@
   border-color: rgb(var(--shine-rgb) / 30%);
   background: var(--hover);
 }
+
+/* A reply arriving now (AnswerCard's data-arrived): its words come in a short group at a
+   time, each rising out of a soft blur (RevealWords, lib/reveal-words.ts); what follows
+   them comes once they have. A reply already in the conversation is simply there. */
+.reveal-word {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  animation: reveal-word-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--group, 0) * 35ms);
+}
+
+@keyframes reveal-word-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(0.35em);
+  }
+}
+
+.qa-answer[data-arrived]:not(.qa-card)
+  :is(
+    .answer-suggestions,
+    .clarify-term,
+    .clarify-options,
+    .clarify-actions,
+    .answer-ask-again,
+    .answer-fallthrough,
+    .answer-discuss
+  ) {
+  animation: reply-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--revealed-after, 0ms);
+}
+
+.qa-answer[data-arrived] :is(.clarify-question, .answer-problem) > svg {
+  animation: reply-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* An answer with data comes into its card once, part after part. */
+.qa-card[data-arrived] > * {
+  animation: reply-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.qa-card[data-arrived] > :nth-child(2) {
+  animation-delay: 60ms;
+}
+
+.qa-card[data-arrived] > :nth-child(3) {
+  animation-delay: 120ms;
+}
+
+.qa-card[data-arrived] > :nth-child(n + 4) {
+  animation-delay: 180ms;
+}
+
+@keyframes reply-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-word,
+  .qa-answer[data-arrived]:not(.qa-card)
+    :is(
+      .answer-suggestions,
+      .clarify-term,
+      .clarify-options,
+      .clarify-actions,
+      .answer-ask-again,
+      .answer-fallthrough,
+      .answer-discuss
+    ),
+  .qa-answer[data-arrived] :is(.clarify-question, .answer-problem) > svg,
+  .qa-card[data-arrived] > * {
+    animation: none;
+  }
+}
