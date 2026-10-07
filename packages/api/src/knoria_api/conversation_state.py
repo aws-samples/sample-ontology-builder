@@ -8,12 +8,12 @@ from knoria_core.query.alike_tables import EACH
 
 def history_of(turns: list[Question], question: Question) -> list[dict[str, str]]:
     """The conversation's turns before `question` it is read in the light of, the last
-    four answered or clarified: a turn that says nothing is left out, since the model
-    refuses a request holding an empty text block."""
+    four answered, clarified or chatted: a turn that says nothing is left out, since the
+    model refuses a request holding an empty text block."""
     return [
         turn
         for q in turns
-        if q.asked_at < question.asked_at and q.status in {"answered", "clarified"}
+        if q.asked_at < question.asked_at and q.status in {"answered", "clarified", "chat"}
         for turn in [{"question": q.question, "summary": _summary(q)}]
         if turn["summary"].strip() and turn["question"].strip()
     ][-4:]
@@ -49,6 +49,9 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
 def _summary(question: Question) -> str:
     """What an earlier turn answered, for reading the next question in its light."""
     found = question.answer
+    if question.status == "chat":
+        # A reply in words: what it said, never the spec it was written in.
+        return found.message.strip() if found else ""
     if found is None or found.spec is None:
         # A turn with no spec (a later path's answer, a clarified one): its words, else what
         # it showed; "" when it said nothing, and the turn is left out (_earlier).
