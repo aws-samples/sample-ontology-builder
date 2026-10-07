@@ -24,7 +24,7 @@ from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.deployed_runner import deployed_runner
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
-from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate
+from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate, metered_engine
 from knoria_api.knowledge_store import (
     DecisionRefused,
     DynamoKnowledgeRepository,
@@ -199,12 +199,18 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         """The later paths as a case of `asked` is asked them (its `as_of`, its today)."""
         paths: dict[str, Any] = {}
         if runner.translate is not None:
-            paths["ontop"] = ontop_engine(
-                runner, project_id, settings.ontop_function_name, today=asked
+            paths["ontop"] = metered_engine(
+                lambda billed: ontop_engine(
+                    runner, project_id, settings.ontop_function_name, today=asked, billed=billed
+                )
             )
-        [paths["direct"]] = [
-            p.run for p in runner.later(project_id, EVERYTHING, today=asked) if p.engine == "direct"
-        ]
+        paths["direct"] = metered_engine(
+            lambda billed: next(
+                p.run
+                for p in runner.later(project_id, EVERYTHING, today=asked, billed=billed)
+                if p.engine == "direct"
+            )
+        )
         return paths
 
     report = evaluate(
