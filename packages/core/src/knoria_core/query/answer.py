@@ -170,6 +170,7 @@ class _Ready:
     # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
     labels: list[str] = field(default_factory=list)
     newest_kept: bool = False
+    points: tuple[plan_compiler.PointCheck, ...] = ()
     # How it was computed (the plan's basis notes): said in the answer's read, not its notes.
     basis: list[Note] = field(default_factory=list)
 
@@ -189,6 +190,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         code_columns=compiled.code_columns,
         labels=list(compiled.labels) if funnel else [],
         newest_kept=compiled.newest_kept,
+        points=compiled.points,
     )
 
 
@@ -543,6 +545,12 @@ def _spec_path(
         # The types of the columns `rows` kept: those of the carried ones taken off.
         typed = len(rows.types) - compiled.carried
         rows = replace(rows, rows=own, types=rows.types[:typed] if typed > 0 else ())
+        none = _picked_none(compiled, rows, len(spec.measures), run_sql)
+        if none:
+            # A date picked among no row leaves every row without one: not an answer of
+            # empty values, but a spec to read again with the conditions that chose none.
+            failed, why = (spec, none), "picked_none"
+            continue
         if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
@@ -902,6 +910,50 @@ def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str,
         if own and len(values) == 1 and nothing:
             return m.label, str(next(iter(values)))
     return None
+
+
+def _picked_none(
+    compiled: _Ready,
+    ran: QueryResult,
+    measures: int,
+    run_sql: Callable[..., QueryResult],
+) -> str | None:
+    """Why no date could be picked, when the answer's rows say nothing of some figure (no
+    rows, or it is empty or 0 in all of them) and a date it picks among another table's
+    rows has no row to be picked from (compiled.points); None otherwise. A check that
+    fails to run is no reason.
+
+    A check reads the rows the answer's own pick read (the same table, conditions and
+    rules, fewer columns): it scans no more than the answer did, and is stopped past it."""
+    if not compiled.points or not _says_nothing(ran.rows, measures):
+        return None
+    limit = {"max_scanned_bytes": ran.scanned_bytes} if ran.scanned_bytes else {}
+    for point in compiled.points:
+        checked = [point.checked_sql] if point.checked_sql else []
+        try:
+            found = run_sql(point.table, point.sql, *checked, **limit)
+        except QueryFailed:
+            log.warning("point check failed: %s", point.table)
+            continue
+        log.info(
+            "point check %s scanned %d bytes (answer %d)",
+            point.table,
+            found.scanned_bytes,
+            ran.scanned_bytes,
+        )
+        if not found.rows or found.rows[0][0] in (None, "0"):
+            return point.said.text
+    return None
+
+
+def _says_nothing(rows: Sequence[Sequence[str | None]], measures: int) -> bool:
+    """No rows, or a figure empty or 0 in every row."""
+    if not rows:
+        return True
+    return any(
+        all(row[-measures + j] is None or _zero(row[-measures + j]) for row in rows)
+        for j in range(measures)
+    )
 
 
 def _all_empty(rows: list[list[str | None]], measures: int) -> bool:

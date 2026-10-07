@@ -365,6 +365,27 @@ def _picked(q: _Query, p: Pick) -> exp.Expr:
     return exp.Subquery(this=rows.where(kept))
 
 
+def point_check(p: Pick, *, drop_hidden: bool = False) -> exp.Select:
+    """Whether the date `p` picks can be picked for anyone: 1 when a row of the other rows
+    (their rules and conditions) holds it, else 0. A date of no row leaves every counted
+    row without one, so the answer says nothing; asked only then (answer._picked_none),
+    reading no more than the pick did."""
+    inner = _Query(Names(), drop_hidden=drop_hidden)
+    source = _rows(inner, p.other)
+    value = (
+        _moment(p.column, inner.ref(p.column))
+        if p.moment
+        else as_day(p.column, inner.ref(p.column))
+    )
+    one = exp.select(number(1)).from_(source)
+    for join in inner.joins:
+        one = one.join(join)
+    kept = all_of([*inner.where, exp.not_(exp.Is(this=value, expression=exp.Null()))])
+    assert kept is not None
+    one = one.where(kept).limit(1)
+    return exp.select(aliased(fragment("count(*)"), "n")).from_(subquery(one, inner.names("e")))
+
+
 def _point(q: _Query, p: PointAt) -> exp.Expr:
     """A date of each counted row, as a DATE (a TIMESTAMP when read as a time)."""
     if p.picked is not None:

@@ -175,6 +175,46 @@ def test_the_days_between_two_dates_pick_the_first_row_the_rules_keep():
     # u1: 6/1 to 7/5 (the cancelled 6/25 is no order) 34 days; u2: 7/1 to 7/11, 10.
     assert rows == [(22.0,)]
     assert "measure.between" in [n.code for n in c.notes]
+    # The date it picks is checked to be held by some row (unit f, 2026-10-07): 1 here.
+    [point] = c.points
+    assert point.table == "dw.orders" and point.said.code == "point.none_any"
+    assert [tuple(r) for r in _ran(loaded(SHOP, SIGNUPS), point.sql)] == [(1,)]
+    # None the rules keep holds one: 0, the reason the answer is sent back.
+    cancelled = {**SIGNUPS, "dw.orders": [r for r in SIGNUPS["dw.orders"] if "CANCEL" in r]}
+    assert [tuple(r) for r in _ran(loaded(SHOP, cancelled), point.sql)] == [(0,)]
+    # Its own condition is said by the person's words for it.
+    kept = between.model_copy(
+        update={
+            "end": between.end.model_copy(
+                update={
+                    "filters": [Condition(table="dw.orders", column="status", op="=", value="OK")]
+                }
+            )
+        }
+    )
+    named = spec.model_copy(
+        update={"measures": [spec.measures[0].model_copy(update={"between": kept})]}
+    )
+    [point] = compile_plan(SHOP, named, today_is=T).points
+    assert point.said.code == "point.none" and "= OK" in point.said.text
+    assert point.checked_sql == ""
+    # A rule the person may not see among the rows picked from: checked without it too.
+    from dataclasses import fields, replace
+
+    from knoria_core.query.plan import _points
+    from knoria_core.query.plan.nodes import Part
+
+    def hide(node):
+        if isinstance(node, Filter) and node.scope == "rule":
+            return replace(node, hidden=True, input=hide(node.input))
+        if not isinstance(node, Part):
+            return node
+        moved = {f.name: hide(getattr(node, f.name)) for f in fields(node)}
+        return replace(node, **{k: v for k, v in moved.items() if isinstance(v, Part)})
+
+    [hidden] = _points(replace(pick, other=hide(pick.other)))
+    assert hidden.checked_sql and hidden.checked_sql != hidden.sql
+    assert '"status"' in hidden.sql and '"status"' not in hidden.checked_sql
 
 
 def test_rows_within_days_of_a_picked_date_are_the_rows_counted():
