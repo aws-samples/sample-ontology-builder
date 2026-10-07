@@ -22,8 +22,8 @@ PROJECT = os.environ.get("KNORIA_GITLAB_PROJECT", "kr-prototyping/knoria")
 TOKEN_FILE = Path.home() / ".config" / "knoria" / "gitlab.env"
 COOKIE = Path(os.environ.get("KNORIA_MIDWAY_COOKIE", Path.home() / ".midway" / "cookie"))
 # A pipeline that said something of its commit. Running, pending and created ones are still
-# to come; a canceled one (a newer push to main cancels the one before it) or a skipped one
-# said nothing, so the one before it is read.
+# to come; a canceled one (by hand: a newer push no longer cancels main's, .gitlab-ci.yml)
+# or a skipped one said nothing, so the one before it is read.
 VERDICTS = frozenset({"success", "failed"})
 
 

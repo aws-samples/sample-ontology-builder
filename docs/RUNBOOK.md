@@ -98,6 +98,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
   - 작업들은 병렬 job으로 나뉜다: `lint`, `hooks`(push된 커밋의 훅 점검, `tree-check`, `rollback-ref-check`), `test-core-a`, `test-core-b`, `test-others`, `test-js`, `e2e`. 각 job은 필요한 `ci-setup-*`만 설치한다.
   - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `packages/api/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
   - 로컬의 `mise run ci`는 같은 작업을 한 번에 차례로 돈다.
+  - main의 파이프라인은 뒤이은 push로 취소되지 않는다(`workflow:rules`의 `auto_cancel: on_new_commit: none`). 배포가 기다리는 것은 배포할 커밋 자신의 판정이기 때문이다. 머지 리퀘스트의 파이프라인은 새 push가 오면 취소된다.
   - 캐시: uv 캐시, pnpm store, Playwright 브라우저를 `.ci-cache/` 아래에 두고 lockfile과 `mise.toml`로 키를 잡는다. 셋을 모두 설치하는 `e2e`만 쓰고(`pull-push`) 나머지 job은 읽기만 한다(`pull`). mise 데이터는 이미지의 것을 그대로 쓴다. 이미지가 digest로 고정한 CPython과 Node가 거기 있기 때문이다.
 - **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다. 회사 GitLab API는 사내 로그인 뒤에 있어 Midway 쿠키(`~/.midway/cookie`)가 함께 간다. 읽기가 "no JSON"으로 실패하면 `mwinit` 뒤 다시 한다.
 - **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.

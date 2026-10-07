@@ -5,9 +5,17 @@
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
 workflow:
-  # A newer push to main cancels the pipeline of the one before it.
-  auto_cancel:
-    on_new_commit: interruptible
+  rules:
+    # A merge request's pipeline is cancelled by a newer push to it: only the newest
+    # commit of a request is merged.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      auto_cancel:
+        on_new_commit: interruptible
+    # main's pipeline runs to its end whatever is pushed after it: a deploy waits on the
+    # verdict of the commit it deploys (scripts/ci_status.py green), not of the newest.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      auto_cancel:
+        on_new_commit: none
 
 stages: [gate]
 
@@ -43,6 +51,7 @@ stages: [gate]
     name: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
     entrypoint: [""]
   timeout: 60m
+  # Cancellable when the workflow says so: a merge request's pipeline, never main's.
   interruptible: true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
