@@ -11,7 +11,8 @@ export type StationState = 'passed' | 'done' | 'now' | 'next';
  * what is said to be under way is what was reported. A station lights as the light arrives
  * at it. `states` say each station's own (a path passed by) where the order alone does
  * not. What rides at the front (`badge`) and what it is doing (`said`, said once per stage
- * as a status) are the caller's; `seconds` are for the eye only.
+ * as a status) are the caller's, `said` left out where the caller says it itself;
+ * `seconds` are for the eye only.
  */
 export function StageRail({
   stations,
@@ -27,7 +28,7 @@ export function StageRail({
   at: number;
   states?: StationState[];
   badge?: { label: string; kind: string };
-  said: ReactNode;
+  said?: ReactNode;
   seconds?: string;
 }) {
   const still = useReducedMotion();
@@ -64,14 +65,16 @@ export function StageRail({
           ))}
         </ol>
       </div>
-      <p className="rail-said">
-        <span role="status">{said}</span>
-        {seconds && (
-          <span className="rail-seconds" aria-hidden="true">
-            {seconds}
-          </span>
-        )}
-      </p>
+      {said !== undefined && (
+        <p className="rail-said">
+          <span role="status">{said}</span>
+          {seconds && (
+            <span className="rail-seconds" aria-hidden="true">
+              {seconds}
+            </span>
+          )}
+        </p>
+      )}
     </div>
   );
 }

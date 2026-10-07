@@ -133,10 +133,16 @@ const chat = (message: string): Partial<Question> => ({
   answer: { ...answer, status: 'chat', engine: 'queryspec', fallthrough: [], message },
 });
 
-test('only a reply on its way or one carrying data is a card', () => {
+test('only a reply carrying data is a card; one on its way is not', () => {
   expect(inCard(question({}))).toBe(true);
-  expect(inCard(question({ status: 'running', answer: null }))).toBe(true);
-  for (const status of ['chat', 'needs_clarification', 'clarified', 'not_answerable', 'failed']) {
+  for (const status of [
+    'running',
+    'chat',
+    'needs_clarification',
+    'clarified',
+    'not_answerable',
+    'failed',
+  ]) {
     expect(inCard(question({ status: status as Question['status'] }))).toBe(false);
   }
   // Answered with nothing to show is words too.
@@ -148,7 +154,7 @@ test('a reply seen arriving comes in word by word; one already there does not', 
   const { container, rerender } = render(
     <AnswerCard question={question({ status: 'running', answer: null })} />,
   );
-  expect(container.querySelector('.qa-answer')).toHaveClass('qa-card');
+  expect(container.querySelector('.qa-answer')).not.toHaveClass('qa-card');
   rerender(<AnswerCard question={question(chat(words))} />);
   const reply = container.querySelector('.qa-answer')!;
   expect(reply).not.toHaveClass('qa-card');
@@ -166,6 +172,20 @@ test('a reply seen arriving comes in word by word; one already there does not', 
   expect(opened).not.toHaveAttribute('data-arrived');
   expect(opened.querySelector('.reveal-word')).toBeNull();
   expect(opened.querySelector('.answer-chat p')).toHaveTextContent(words);
+});
+
+test('an answer with data seen arriving takes its card as it comes; on its way there is none', () => {
+  const { container, rerender } = render(
+    <AnswerCard question={question({ status: 'running', answer: null })} />,
+  );
+  const reply = container.querySelector('.qa-answer')!;
+  expect(reply).not.toHaveClass('qa-card');
+  expect(reply.querySelector('.question-progress svg.loader-mark')).not.toBeNull();
+  rerender(<AnswerCard question={question({})} />);
+  expect(container.querySelector('.qa-answer')).toBe(reply);
+  expect(reply).toHaveClass('qa-card');
+  expect(reply).toHaveAttribute('data-arrived');
+  expect(reply.querySelector('.question-progress')).toBeNull();
 });
 
 test('what the documents say about an answer is quoted with the document it is from', () => {
