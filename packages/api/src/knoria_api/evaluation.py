@@ -11,12 +11,14 @@ import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
+from typing import Any
 
 from pydantic import BaseModel, computed_field
 
 from knoria_api.local_time import today_here
 from knoria_api.pins import Pins, tables_read
 from knoria_api.question_runner import QuestionRunner
+from knoria_api.scoped_sql import Billed
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import Refusal, failure_of, goes_on
@@ -30,7 +32,7 @@ from knoria_core.query.evaluate import (
     same_result,
     tie_query,
 )
-from knoria_core.query.path import Fallthrough, PathRun, StatedPeriod
+from knoria_core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
 from knoria_core.query.sparql import construct_refusal
 from knoria_core.query.spec import QuerySpec, spec_hash
 
@@ -124,12 +126,75 @@ class EngineResult(BaseModel):
     answer_rows: int = 0
     answer_sample: list[list[str | None]] = []
     scanned_bytes: int = 0
+    # Every query this path ran, even one that failed; None: not metered.
+    billed_bytes: int | None = None
     # What decided match_v2, as the QuerySpec's verdict_v2 says it.
     verdict_v2: str = ""
 
 
 # A path after the QuerySpec, scored on its own: (question, snapshot) -> its answer.
 Engine = PathRun
+
+
+class BilledPathAnswer(PathAnswer):
+    """An evaluation path's answer with every query it ran billed, even if it failed."""
+
+    billed_bytes: int
+
+
+def metered_engine(build: Callable[[Billed], Engine]) -> Engine:
+    """A separate meter per invocation, never shared by the cases evaluated in parallel."""
+
+    def run(
+        text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
+    ) -> PathAnswer:
+        billed = Billed()
+        try:
+            found = build(billed)(text, snapshot, periods)
+        except Exception as error:
+            found = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+        return BilledPathAnswer(**found.model_dump(), billed_bytes=billed.bytes)
+
+    return run
+
+
+def billing_summary(cases: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The answer paths' billed bytes: every independent evaluation run, not a simulated
+    cascade's cost. QuerySpec includes its split parts and its answer after a pick. Gold
+    and pin measurements are separate from answers and are not included. A missing meter
+    is unknown, never zero; only complete case totals can rank among the costliest."""
+    paths: dict[str, list[int | None]] = {p: [] for p in ("queryspec", "ontop", "direct")}
+    complete = []
+    incomplete = 0
+    for case in cases:
+        amounts = [case.get("billed_bytes")]
+        paths["queryspec"].append(amounts[0])
+        for path in ("ontop", "direct"):
+            found = case.get(path)
+            if found is not None:
+                amount = found.get("billed_bytes")
+                paths[path].append(amount)
+                amounts.append(amount)
+        if any(n is None for n in amounts):
+            incomplete += 1
+        else:
+            complete.append({"id": case["id"], "billed_bytes": sum(amounts)})
+
+    def total(amounts: Sequence[int | None]) -> dict[str, int | None]:
+        known = sum(n for n in amounts if n is not None)
+        unknown = sum(n is None for n in amounts)
+        return {
+            "billed_bytes": None if unknown else known,
+            "known_bytes": known,
+            "unknown_runs": unknown,
+        }
+
+    return {
+        "total": total([n for amounts in paths.values() for n in amounts]),
+        "by_path": {path: total(amounts) for path, amounts in paths.items()},
+        "costliest": sorted(complete, key=lambda c: (-c["billed_bytes"], c["id"]))[:3],
+        "incomplete_cases": incomplete,
+    }
 
 
 class PartResult(BaseModel):
@@ -194,6 +259,10 @@ class CaseResult(BaseModel):
     # What Athena scanned for the answer's query and for the gold's, each on its own: a
     # release's cost compared case by case with the one before.
     answer_scanned_bytes: int = 0
+    # Every query the QuerySpec evaluation ran, including parts and a pick's answer.
+    # Later paths are evaluated independently and keep their own meters below.
+    # None: an old report, or an answer lost before its meter was returned.
+    billed_bytes: int | None = None
     gold_scanned_bytes: int = 0
     elapsed_ms: dict[str, int] = {}
     ontop: EngineResult | None = None
@@ -375,6 +444,12 @@ class EvaluationReport(BaseModel):
             "gold": sum(c.gold_scanned_bytes for c in self.cases),
         }
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def billing(self) -> dict[str, Any]:
+        """The costs kept with the report, recomputed from its cases when it is read."""
+        return billing_summary([c.model_dump() for c in self.cases])
+
     @property
     def by_path(self) -> dict[str, dict[str, int]]:
         """The cascade taken apart: for each path, the cases it answered and matched.
@@ -522,6 +597,7 @@ def _case(
         gold_by=case.gold_by,
         status="failed",
         match=False,
+        billed_bytes=0,  # no answer run yet (no gold or a failed gold)
     )
     if case.parts:
         return _compound(runner, project_id, snapshot, case, result, today)
@@ -557,6 +633,7 @@ def _case(
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     rerun = rerun or any(r for *_, r in others)
+    result.billed_bytes = None  # a lost answer has no returned meter
     try:
         # Measured once, then read: what the report keeps is what the answer read.
         pins = runner.pin(project_id, snapshot, case.as_of or today)
@@ -630,6 +707,7 @@ def _case(
             "gold_sample": gold.rows[:SAMPLE_ROWS],
             "answer_sample": rows[:SAMPLE_ROWS],
             "answer_scanned_bytes": answer.scanned_bytes,
+            "billed_bytes": answer.billed_bytes + picked[2] if picked[2] is not None else None,
             "gold_scanned_bytes": gold.scanned_bytes,
             "elapsed_ms": answer.elapsed_ms,
             "gold_rerun": rerun,
@@ -653,24 +731,25 @@ def _after_pick(
     pins: Pins,
     gold: QueryResult,
     judge: Callable[[QueryResult], Verdict],
-) -> tuple[str, bool]:
+) -> tuple[str, bool, int | None]:
     """Asked back offering the case's clarify_answer: the question asked again with it
     picked, as the conversation passes a pick on (chosen), and whether that answer is the
-    gold's. ("", False) where it was not asked back so, or names no answer to pick."""
+    gold's, and its billed bytes. ("", False, 0) where it was not asked back so.
+    A lost answer has an unknown meter, not zero."""
     if not case.clarify_answer or not asked or case.clarify_answer not in asked:
-        return "", False
+        return "", False, 0
     try:
         after = runner.ask(
             project_id, case.question, snapshot, pins=pins, chosen=[case.clarify_answer]
         )
     except Exception as error:  # a throttled model call fails this pick, not the case
         log.warning("eval.after_pick_failed %s", type(error).__name__)
-        return "failed", False
+        return "failed", False, None
     if after.status != "answered":
-        return after.status, False
+        return after.status, False, after.billed_bytes
     got = QueryResult(after.columns, after.rows, 0, types=tuple(after.column_types))
     found = judge(got)
-    return "answered", same_result(gold, got) or found.match
+    return "answered", same_result(gold, got) or found.match, after.billed_bytes
 
 
 def verdict(result: CaseResult | EngineResult | None) -> bool:
@@ -735,13 +814,21 @@ def _compound(
         result.gold_rerun = any(rerun for _, rerun in read)
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
+    result.billed_bytes = None
     try:
         pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(
             project_id, case.question, snapshot, pins=pins, split=runner.split_questions
         )
         if answer.status != "split":
-            return result.model_copy(update={"status": answer.status, "message": answer.message})
+            return result.model_copy(
+                update={
+                    "status": answer.status,
+                    "message": answer.message,
+                    "billed_bytes": answer.billed_bytes,
+                    "answer_scanned_bytes": answer.scanned_bytes,
+                }
+            )
         asked = [
             runner.ask(project_id, text, snapshot, pins=pins, split=False, part=True)
             for text in answer.parts
@@ -784,6 +871,9 @@ def _compound(
             "match_v2": whole and matched_v2 == len(case.parts),
             "parts_asked": answer.parts,
             "parts_matched": matched_v2,
+            "billed_bytes": answer.billed_bytes + sum(a.billed_bytes for a in asked),
+            "answer_scanned_bytes": answer.scanned_bytes + sum(a.scanned_bytes for a in asked),
+            "gold_scanned_bytes": sum(g.scanned_bytes for g in golds),
             "parts": parts,
             "message": answer.message,
         }
@@ -856,10 +946,16 @@ def _engine_case(
         got = engine(case.question, snapshot, periods)
     except Exception as error:
         return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+    billed = got.billed_bytes if isinstance(got, BilledPathAnswer) else None
     missed = construct_refusal(asked, got.source) if got.source else ""
     if got.status == "answered" and missed:
         return EngineResult(
-            status="not_answerable", message=missed[:500], sparql=got.source, sql=got.sql
+            status="not_answerable",
+            message=missed[:500],
+            sparql=got.source,
+            sql=got.sql,
+            scanned_bytes=got.scanned_bytes,
+            billed_bytes=billed,
         )
     answered = got.status == "answered"
     typed = QueryResult(got.columns, got.rows, 0, types=tuple(got.column_types))
@@ -881,4 +977,5 @@ def _engine_case(
         answer_rows=len(got.rows),
         answer_sample=got.rows[:SAMPLE_ROWS],
         scanned_bytes=got.scanned_bytes,
+        billed_bytes=billed,
     )

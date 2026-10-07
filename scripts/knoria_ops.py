@@ -548,6 +548,42 @@ def shadow_gate(entries: list[dict[str, Any]], shape: str, at_least: int) -> tup
     return lines, ok
 
 
+def billing_lines(report: dict[str, Any]) -> str:
+    """An evaluation's answer costs, unknown where an old report kept no meter. Gold
+    and pin measurements are not answer runs; the existing scanned line keeps gold apart."""
+    from knoria_api.evaluation import billing_summary
+
+    costs = billing_summary(report["cases"])
+
+    def said(total: dict[str, Any]) -> str:
+        if total["billed_bytes"] is None:
+            return (
+                f"unknown (known {total['known_bytes'] / 1e9:.3f} GB, "
+                f"{total['unknown_runs']} unmetered runs)"
+            )
+        return f"{total['billed_bytes'] / 1e9:.3f} GB"
+
+    lines = [f"Billed: total {said(costs['total'])} (answer paths; excludes gold and pins)"]
+    for path, total in costs["by_path"].items():
+        scans = sum(
+            (
+                case.get("answer_scanned_bytes", 0)
+                if path == "queryspec"
+                else (case.get(path) or {}).get("scanned_bytes", 0)
+            )
+            for case in report["cases"]
+        )
+        lines.append(f"  {path}: billed {said(total)}, scanned {scans / 1e9:.3f} GB")
+    lines.append("Costliest cases (all evaluated paths, complete meters only):")
+    for case in costs["costliest"]:
+        lines.append(f"  {case['id']}: {case['billed_bytes'] / 1e9:.3f} GB")
+    if not costs["costliest"]:
+        lines.append("  none with a complete meter")
+    if costs["incomplete_cases"]:
+        lines.append(f"  {costs['incomplete_cases']} case(s) with unknown cost left unranked")
+    return "\n".join(lines)
+
+
 def replay_lines(report: dict[str, Any]) -> str:
     """A replay per case: spec hash, SQL and result as recorded (= same, X differs, -
     unknown), the gold now, and what it scanned."""
@@ -1220,6 +1256,7 @@ def main() -> None:
                 f"Scanned: answers {scanned['answer'] / 1e9:.3f} GB, "
                 f"gold {scanned['gold'] / 1e9:.3f} GB"
             )
+        print(billing_lines(report))
         # A run with no case scored (no gold) says so instead of dividing by nothing.
         share = f"{report['matched'] / total:.1%}" if total else "no case scored"
         print(f"EX {report['matched']}/{total} = {share}", end=" ")
