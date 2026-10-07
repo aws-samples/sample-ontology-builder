@@ -59,7 +59,10 @@ from knoria_core.analysis.interpret import (
     interpret,
 )
 from knoria_core.analysis.lag import measure_lags
-from knoria_core.analysis.link import Axis, Markers, Relationship, discover
+from knoria_core.analysis.link import discover
+from knoria_core.analysis.link_axes import Axis
+from knoria_core.analysis.link_columns import Markers
+from knoria_core.analysis.link_relationships import Relationship
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble, label_notes

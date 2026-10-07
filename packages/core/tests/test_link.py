@@ -4,19 +4,17 @@ from collections import Counter
 import sqlglot
 
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.link import (
+from knoria_core.analysis.link import discover
+from knoria_core.analysis.link_columns import candidate_columns
+from knoria_core.analysis.link_dates import align
+from knoria_core.analysis.link_relationships import (
     Measurement,
     Pair,
     Relationship,
-    align,
-    candidate_columns,
-    discover,
     fanout_sql,
-    hash64,
     judge,
-    sketch_limit,
-    sketch_sql,
 )
+from knoria_core.analysis.link_sketches import hash64, sketch_limit, sketch_sql
 from knoria_core.analysis.profile import ColumnProfile, PartitionPin, TableProfile, ValueCount
 
 
@@ -409,7 +407,7 @@ def test_a_sketch_that_comes_back_full_is_coarsened_and_never_cut_short():
     returns thousands at its level: each column's sketch is capped in the query, one it
     fills is read at the coarser level its lowest values cover, and the other columns of
     the table keep all of theirs, however many columns there are."""
-    from knoria_core.analysis.link import SKETCH_CAP, fill_sketches
+    from knoria_core.analysis.link_sketches import SKETCH_CAP, fill_sketches
 
     devices = [f"d{i:08d}" for i in range(400_000)]
     users = [f"2{i:010d}" for i in range(40_000)]
@@ -558,7 +556,7 @@ def test_a_word_is_a_value_unless_the_column_is_known_to_write_it_for_none():
 
 
 def test_a_value_that_names_nothing_is_never_compared_however_often_it_is_seen():
-    from knoria_core.analysis.link import no_value
+    from knoria_core.analysis.link_columns import no_value
 
     for blank in ["_", "-", "--", "?", "*", " ", "·", ""]:
         assert no_value(blank)
@@ -644,7 +642,8 @@ def test_a_join_between_daily_tables_pairs_the_days_when_each_day_has_one_parent
 def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
     codes = ["2000001", "2000002", "2000003"]
     # A code of one group is in the other too (2000003: no plain key), the goods' codes
-    # in ITEM alone (numbers two groups hold alike take neither: link.DOMAIN_AMBIGUOUS).
+    # in ITEM alone (numbers two groups hold alike take neither:
+    # link_dictionaries.DOMAIN_AMBIGUOUS).
     gacha = ["2000003", "2000004", "2000005"]
     dimension = table(
         "svc_dim",
@@ -684,7 +683,7 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
 
 
 def test_a_small_log_of_one_day_is_not_a_dictionary_but_a_reloaded_dimension_is():
-    from knoria_core.analysis.link import is_dictionary
+    from knoria_core.analysis.link_dictionaries import is_dictionary
 
     stamps = [f"2026-07-29 {h:02}:15:00" for h in range(0, 24, 4)]
     log = daily("refunds", rows=32).model_copy(
@@ -755,7 +754,7 @@ def test_integer_keys_counted_from_one_join_only_where_their_names_point():
         ("db.events", "game_id", "db.games", "game_id"),
     }
 
-    from knoria_core.analysis.link import names_agree
+    from knoria_core.analysis.link_keys import names_agree
 
     def col(name, table_name, unique=False):
         return type("C", (), {"name": name, "table": table_name, "unique": unique})()
@@ -945,7 +944,7 @@ def _sampled(draws, partition_rows, sample_rows=5000):
 def test_a_column_repeating_a_hundred_thousand_values_is_not_counted_as_tens_of_millions():
     import random
 
-    from knoria_core.analysis.link import estimated_distinct
+    from knoria_core.analysis.link_columns import estimated_distinct
 
     rng = random.Random(3)
     products = [f"P{i:07d}" for i in range(100_000)]
@@ -973,7 +972,8 @@ def test_orders_find_the_products_they_name_among_a_hundred_thousand():
         limits = [int(v) for v in re.findall(r"THEN (-?\d+)", sql)]
         return QueryResult([], [["code", v] for v in products if hash64(v) <= limits[0]], 0)
 
-    from knoria_core.analysis.link import fill_sketches, find_candidates
+    from knoria_core.analysis.link_relationships import find_candidates
+    from knoria_core.analysis.link_sketches import fill_sketches
 
     fill_sketches(columns, {}, sketch)
     keyed, _ = find_candidates(columns)
@@ -981,7 +981,7 @@ def test_orders_find_the_products_they_name_among_a_hundred_thousand():
 
 
 def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
-    from knoria_core.analysis.link import names_agree, row_numbers
+    from knoria_core.analysis.link_keys import names_agree, row_numbers
 
     def keyed(name, key, rows, others=()):
         return table(name, [column(key, [str(i) for i in range(1, rows + 1)]), *others])
@@ -1108,7 +1108,7 @@ def test_a_word_among_number_keys_is_no_key_whatever_word_it_is():
 
 
 def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
-    from knoria_core.analysis.link import two_own_keys
+    from knoria_core.analysis.link_relationships import two_own_keys
 
     def measured(
         child_rows, parent_rows, matched_child, matched_parent, tables=("region", "nation")
@@ -1189,7 +1189,8 @@ def test_a_key_repeated_within_every_group_or_held_by_two_groups_alike_is_not_gr
 
     import duckdb
 
-    from knoria_core.analysis.link import candidate_columns, group_of
+    from knoria_core.analysis.link_columns import candidate_columns
+    from knoria_core.analysis.link_dictionaries import group_of
 
     sys.path.insert(0, str(Path(__file__).parent))
     import linkbench

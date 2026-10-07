@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from knoria_core.analysis.link import Relationship
+from knoria_core.analysis.link_relationships import Relationship
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from knoria_core.analysis.unseen import unseen_values
 from knoria_core.sources.catalog import Table

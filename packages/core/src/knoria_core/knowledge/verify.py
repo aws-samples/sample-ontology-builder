@@ -24,7 +24,7 @@ from sqlglot import exp
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.interpret import TIME_COLUMN_PROBLEM
-from knoria_core.analysis.link import key_sql
+from knoria_core.analysis.link_relationships import key_sql
 from knoria_core.analysis.unseen import unseen_values
 from knoria_core.knowledge.concepts import uniqueness_candidates
 from knoria_core.knowledge.edit import EditError, check_denominator, check_metric

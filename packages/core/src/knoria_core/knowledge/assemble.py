@@ -5,14 +5,9 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from knoria_core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
-from knoria_core.analysis.link import (
-    DATE_SHARE,
-    Axis,
-    Relationship,
-    confirmed,
-    dated_share,
-    no_value,
-)
+from knoria_core.analysis.link_axes import Axis
+from knoria_core.analysis.link_columns import DATE_SHARE, dated_share, no_value
+from knoria_core.analysis.link_relationships import Relationship, confirmed
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from knoria_core.knowledge.code_sets import code_sets
 from knoria_core.knowledge.labels import a_name, distinct_table_labels
