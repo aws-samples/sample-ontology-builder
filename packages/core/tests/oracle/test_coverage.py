@@ -1,5 +1,5 @@
 """The generator's coverage matrix as a gate (oracle/coverage.py), and the differential
-survey over the same draws on both compilers, run on the executor that answers as
+survey over the same draws, run on the executor that answers as
 Trino does (trino_duckdb.py).
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=10000 mise exec -- uv run pytest \\
@@ -61,26 +61,20 @@ def test_every_reachable_field_type_and_position_is_one_a_draw_can_make():
 @pytest.fixture(scope="module")
 def surveyed():
     cov = Coverage(N)
-    plan, old = Counter(), Counter()
+    plan = Counter()
     failures = []
     for i, name, ex in guided(N, SEED, cov):
-        p = _differ(ex, "plan")
-        o = _differ(ex, "phase1")
+        p = _differ(ex)
         plan[p.kind] += 1
-        old[o.kind] += 1
-        if p.kind in FAILURES or o.kind in FAILURES:
-            failures.append((i, name, ex, p, o))
+        if p.kind in FAILURES:
+            failures.append((i, name, ex, p))
     print()
     print(report(cov, _floor()))
     print()
     print("plan  ", dict(sorted(plan.items())))
-    print("phase1", dict(sorted(old.items())))
     causes: Counter = Counter()
-    for _, _, _, p, o in failures:
-        if p.kind in FAILURES:
-            causes[f"plan {p.kind}: {p.detail[:80]}"] += 1
-        if o.kind in FAILURES:
-            causes[f"phase1 {o.kind}: {o.detail[:80]}"] += 1
+    for _, _, _, p in failures:
+        causes[f"plan {p.kind}: {p.detail[:80]}"] += 1
     dump = os.environ.get("KNORIA_ORACLE_DUMP")
     if dump:
         import pickle
@@ -93,11 +87,11 @@ def surveyed():
     return cov, failures
 
 
-def _differ(ex, compiler: str) -> Outcome:
+def _differ(ex) -> Outcome:
     """The outcome, or the interpreter's own crash (an oracle bug, not a compiler's: the
     survey goes on and names it)."""
     try:
-        return differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler)
+        return differ(ex.world.snapshot, ex.spec, ex.world.rows)
     except Exception as error:
         return Outcome("crash", f"interpreter {type(error).__name__}: {error}")
 
@@ -130,7 +124,7 @@ def test_the_guided_draws_answer_as_the_interpreter_counts_on_the_plan(surveyed)
     _, failures = surveyed
     wrong = [
         (i, name, p.kind, p.detail[:160])
-        for i, name, ex, p, _ in failures
-        if p.kind in FAILURES and not known(ex, p, "plan")
+        for i, name, ex, p in failures
+        if p.kind in FAILURES and not known(ex, p)
     ]
     assert not wrong, wrong[:5]

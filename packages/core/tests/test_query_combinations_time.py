@@ -417,8 +417,9 @@ def taken(measures, dimensions, period=THREE_DAYS) -> QuerySpec:
     ],
 )
 def test_a_snapshot_s_users_are_not_added_up_across_its_days(asked):
-    with pytest.raises(PlanRefusal, match="스냅샷"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(TAKEN, asked)
+    assert refused.value.code == "derive.snapshot_days"
 
 
 def test_a_snapshot_s_share_refused_across_days_says_the_two_ways_to_ask_it():

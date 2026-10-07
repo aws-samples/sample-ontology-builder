@@ -2,10 +2,9 @@
 in the answer's read on every path: "X인 Y의 비율" over every Y and over a part of them
 are two answers, and the read tells them apart whatever the question's words."""
 
-from test_query_semantics import column, join, snapshot, table
+from test_query_semantics import column, compiled, join, snapshot, table
 
 from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.ratios import ratios
 from knoria_core.query.read import answer_read
 from knoria_core.query.spec import Dimension, Measure, QuerySpec
@@ -129,10 +128,10 @@ def test_the_answers_read_says_each_ratios_denominator_with_its_labels():
 def test_the_plans_ratio_metric_is_read_from_the_sql_it_compiled():
     """The QuerySpec path's SQL, as compiled: the same reading as any other path's."""
     known = SNAPSHOT.model_copy(update={"metrics": [VISITORS, PER_VISITOR]})
-    compiled = compile_spec(
+    plan = compiled(
         known, QuerySpec(answerable=True, measures=[Measure(metric=PER_VISITOR.id, label="요금")])
     )
-    [ratio] = ratios(compiled.sql)
+    [ratio] = ratios(plan.sql)
     assert ratio.numerator.model_dump(include={"aggregation", "column"}) == {
         "aggregation": "sum",
         "column": "club.visits.fee",

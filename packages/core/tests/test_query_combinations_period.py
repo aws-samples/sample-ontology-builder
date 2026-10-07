@@ -219,8 +219,10 @@ def test_two_tables_by_month_ask_which_date_a_table_of_several_is_read_along():
         period=JULY,
         dimensions=[by_month("returned_on", "dw.returns")],
     )
-    with pytest.raises(PlanRefusal, match="shipped_on"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(RETURNED, spec)
+    assert refused.value.code == "time.ambiguous"
+    assert refused.value.params["candidates"] == "ordered_on, shipped_on"
 
 
 def test_a_ratio_of_two_tables_by_month_divides_the_figures_of_their_own_dates():
@@ -240,8 +242,10 @@ def test_a_period_named_on_a_column_that_is_not_a_date_is_refused():
         measures=[COUNTS[0]],
         period=JULY.model_copy(update={"column": ColumnRef(table="dw.orders", column="amt")}),
     )
-    with pytest.raises(PlanRefusal, match="ordered_on"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(TRADE, spec)
+    assert refused.value.code == "period.column_not_time"
+    assert refused.value.params["dates"] == "ordered_on, shipped_on"
 
 
 def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
@@ -274,8 +278,10 @@ def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
         measures=[amount],
         period=JULY.model_copy(update={"column": ColumnRef(table="dw.users", column="signup_on")}),
     )
-    with pytest.raises(PlanRefusal, match="between"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(snap, named)
+    assert refused.value.code == "period.column_elsewhere"
+    assert refused.value.params["column"] == "dw.users.signup_on"
     # What it asks, as the condition the refusal names: u1's orders, o1 + o3.
     signed_up = QuerySpec(
         answerable=True,

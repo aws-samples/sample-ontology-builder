@@ -1,8 +1,8 @@
 """Rows of the counted table itself, of its own subject (D8 rows_in.own; customer-41
 advanced-009 and a live golden case, 2026-10-03): a daily snapshot with no parent, keyed
-by its day and its member. Dated, both compilers count the members with rows of a later
-period (a retention), as the interpreter defines it; undated, it asks nothing and both
-refuse it, coded rows_in.tie."""
+by its day and its member. Dated, the compiler counts the members with rows of a later
+period (a retention), as the interpreter defines it; undated, it asks nothing and is
+refused, coded rows_in.tie."""
 
 import sys
 from pathlib import Path
@@ -26,12 +26,10 @@ def _draws(dated: bool) -> list:
 
 def test_a_member_s_rows_of_the_next_month_in_its_own_table_are_counted_by_both():
     for ex in _draws(dated=True):
-        for compiler in ("phase1", "plan"):
-            assert differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler).kind == "match"
+        assert differ(ex.world.snapshot, ex.spec, ex.world.rows).kind == "match"
 
 
 def test_its_own_rows_with_no_date_ask_nothing_and_both_refuse_them():
     for ex in _draws(dated=False):
-        for compiler in ("phase1", "plan"):
-            out = differ(ex.world.snapshot, ex.spec, ex.world.rows, compiler)
-            assert out.kind == "refused_both" and "rows_in.tie" in out.detail
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        assert out.kind == "refused_both" and "rows_in.tie" in out.detail

@@ -6,21 +6,15 @@ main's code (a2fab2cc), so each is a defect the oracle had not drawn yet, not on
 world made. A class leaves this list with its fix.
 """
 
+from collections.abc import Callable
+
 from oracle.engine import Outcome
 from oracle.generator import Example
 
-
-def phase1_first_day_trend(ex: Example, out: Outcome, compiler: str) -> bool:
-    """K-phase1-first-day-trend (phase 1; fix unit: its deletion, step 5): new subjects
-    bucketed by their first day, an inner query's, as written in a text date: phase 1
-    reads the inner first day as no date, every bucket NULL. The plan answers it
-    (2026-10-07)."""
-    return compiler == "phase1" and out.kind == "mismatch" and "over.first_day_trend" in ex.features
+# None open: the last, phase 1's first-day trend, left with phase 1.
+CLASSES: dict[str, Callable[[Example, Outcome], bool]] = {}
 
 
-CLASSES = {"K-phase1-first-day-trend": phase1_first_day_trend}
-
-
-def known(ex: Example, out: Outcome, compiler: str) -> str:
+def known(ex: Example, out: Outcome) -> str:
     """The named class of a difference, or "" (it fails)."""
-    return next((name for name, test in CLASSES.items() if test(ex, out, compiler)), "")
+    return next((name for name, test in CLASSES.items() if test(ex, out)), "")

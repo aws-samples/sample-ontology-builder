@@ -3,8 +3,7 @@
 aggregated ones (a calendar, figures read along it, derived values, ranks within groups,
 comparisons).
 
-Not on the answer path yet: the phase 1 compiler (query/compiler) answers, and this one
-is compiled beside it in tests and the oracle until the shadow run (M4).
+The answer path's only compiler (phase 1, query/compiler, is gone).
 """
 
 from collections.abc import Sequence
@@ -166,7 +165,7 @@ def compile_plan(
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
     words a stated period's quote must be in; `rewrite`: off, the plan as it was made
     (every rewrite is checked with it on and off). What the SQL will scan is estimated
-    on the answer path, of either compiler's SQL (query/scan_estimate)."""
+    on the answer path, of the SQL (query/scan_estimate)."""
     try:
         ignored = misnamed_over_columns(spec)
         unnamed = unchecked_values(snapshot, spec, question)

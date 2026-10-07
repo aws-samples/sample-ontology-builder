@@ -6,7 +6,6 @@ was for a first day the knowledge did not know; it knows it now (earliest_partit
 import sys
 from pathlib import Path
 
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
@@ -52,13 +51,10 @@ def test_a_bucket_before_a_figure_tables_first_partition_is_empty_with_no_period
         (date(2026, 7, 2), 1, 1),
     }
     assert {r.values for r in interpret(SNAPSHOT, spec, ROWS).rows} == want
-    for compiler in ("phase1", "plan"):
-        out = differ(SNAPSHOT, spec, ROWS, compiler)
-        assert out.kind == "match", (compiler, out.kind, out.detail)
-    # Said, by both: from when the table holds data.
-    phase1 = compile_spec(SNAPSHOT, spec)
+    out = differ(SNAPSHOT, spec, ROWS)
+    assert out.kind == "match", (out.kind, out.detail)
+    # Said: from when the table holds data.
     plan = compile_plan(SNAPSHOT, spec, today_is=TODAY)
-    assert "empty.before_earliest" in {n.code for n in phase1.notes}
     assert "empty.before_earliest" in {n.code for n in [*plan.head, *plan.notes]}
 
 
@@ -72,6 +68,5 @@ def test_a_trend_of_one_table_starts_at_its_own_data_and_is_unchanged():
         (date(2026, 7, 1), 0),
         (date(2026, 7, 2), 1),
     }
-    for compiler in ("phase1", "plan"):
-        out = differ(SNAPSHOT, spec, ROWS, compiler)
-        assert out.kind == "match", (compiler, out.kind, out.detail)
+    out = differ(SNAPSHOT, spec, ROWS)
+    assert out.kind == "match", (out.kind, out.detail)

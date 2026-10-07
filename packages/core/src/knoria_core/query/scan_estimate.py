@@ -1,5 +1,5 @@
 """What a query will scan, estimated from the SQL a compiler wrote and the knowledge's sizes,
-before it runs (e5, 2026-10-03; customer-017). One function for both compilers: each table
+before it runs (e5, 2026-10-03; customer-017). Each table
 the SQL reads, the partitions its own select keeps of it (the key bounded by `=`, `in`,
 `between`, `>=`/`>` or `<=`/`<`; else every partition the knowledge holds), times its
 bytes per partition: the columns the query reads of it where the analysis measured them

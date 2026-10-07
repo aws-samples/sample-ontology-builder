@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
 from knoria_core.knowledge.model import CodeSet
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
@@ -108,10 +107,8 @@ def test_not_in_the_set_keeps_the_rows_of_no_code_and_the_codes_not_members_that
     assert answered(_users("not in")) == [("2026-06-17", 5), ("2026-06-18", 5)]
 
 
-def test_only_the_plan_answers_a_code_set_and_says_what_it_cannot_read():
+def test_a_code_set_is_a_plan_only_construct_and_says_what_it_cannot_read():
     assert plan_only(_users("in")) == "code_set"
-    with pytest.raises(CompileError, match=r"spec\.plan_only"):
-        compile_spec(KNOWN, _users("in"))
     wrong = _users("=")
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(KNOWN, wrong, today_is=date(2026, 6, 19))

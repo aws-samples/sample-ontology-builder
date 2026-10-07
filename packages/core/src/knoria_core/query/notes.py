@@ -396,7 +396,7 @@ def texts(notes: list[Note]) -> list[str]:
 
 
 def compared_unknown(measures: list[str], count: object) -> list[Note]:
-    """What a compare of figures not known says, on both compilers: how many groups were
+    """What a compare of figures not known says: how many groups were
     compared with nothing; with no group kept, no row carries the count, so it is said
     without one (a count of no rows is not known)."""
     if not measures:

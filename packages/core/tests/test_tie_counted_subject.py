@@ -9,10 +9,9 @@ gold's 20). Both compilers refuse it, coded rows_in.tie, as the plan already did
 through the counted identifier, or through another identifier, is kept."""
 
 import pytest
-from test_query_semantics import column, join, snapshot, table
+from test_query_semantics import column, compiled, join, snapshot, table
 
 from knoria_core.knowledge.model import SharedAxis
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import Condition, Measure, QuerySpec, RowsIn
 
@@ -71,11 +70,9 @@ def _members(rows_in: RowsIn = FIRST_YESTERDAY) -> QuerySpec:
     )
 
 
-def _refused_on_both(known, spec: QuerySpec) -> None:
-    with pytest.raises(CompileError, match=r"\[rows_in\.tie\]"):
-        compile_spec(known, spec)
+def _refused_as_untied(known, spec: QuerySpec) -> None:
     with pytest.raises(PlanRefusal) as refused:
-        compile_plan(known, spec)
+        compiled(known, spec)
     assert refused.value.code == "rows_in.tie"
 
 
@@ -87,7 +84,7 @@ def test_a_count_of_members_is_not_tied_through_a_region_code_both_tables_join()
             join("club.masters", "club.regions", ("home_region_cd", "region_cd")),
         ],
     )
-    _refused_on_both(known, _members())
+    _refused_as_untied(known, _members())
 
 
 def test_nor_through_a_date_column_of_the_same_values():
@@ -101,7 +98,7 @@ def test_nor_through_a_date_column_of_the_same_values():
         overlap=1.0,
     )
     known = snapshot([VISITS, MASTERS], [], shared_domains=[shared])
-    _refused_on_both(known, _members())
+    _refused_as_untied(known, _members())
 
 
 def test_a_tie_through_the_counted_identifier_itself_is_kept():
@@ -141,7 +138,7 @@ def test_a_tie_through_the_counted_identifier_itself_is_kept():
             ],
         )
     )
-    sql = compile_spec(known, spec).sql
+    sql = compiled(known, spec).sql
     assert '"member_id"' in sql.split("LEFT JOIN")[-1] and "region_cd" not in sql
     compile_plan(known, spec)
 
@@ -172,7 +169,7 @@ def test_a_population_is_not_tied_to_the_counted_rows_through_a_code_whatever_is
                 join("club.masters", "club.regions", ("home_region_cd", "region_cd")),
             ],
         )
-        _refused_on_both(known, _spend())
+        _refused_as_untied(known, _spend())
 
 
 def test_a_population_tied_through_its_own_identifier_off_its_key_is_kept():
@@ -212,5 +209,5 @@ def test_a_population_tied_through_its_own_identifier_off_its_key_is_kept():
             ],
         )
     )
-    assert "member_id" in compile_spec(known, spec).sql
+    assert "member_id" in compiled(known, spec).sql
     compile_plan(known, spec)

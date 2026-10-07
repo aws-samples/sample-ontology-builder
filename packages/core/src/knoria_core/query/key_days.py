@@ -4,7 +4,7 @@ ANDed with the newest partition a table is read on when no period is asked. ANDe
 two literals contradict and the figure is 0, silently. Of a daily snapshot (the day's
 state) or of an event table (the day's events) alike.
 
-One decision, read by both compilers at their entry (compile_spec, compile_plan): `=` or
+One decision, read at the plan compiler's entry (compile_plan): `=` or
 `between` on a dated partition key, in a question of no period, becomes the period of
 those days on the key; the condition goes. A condition of one figure is lifted only when
 every figure of the question carries it (each figure's day is then the question's). With

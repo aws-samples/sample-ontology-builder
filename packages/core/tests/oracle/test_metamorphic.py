@@ -97,7 +97,6 @@ def recorded(test):
                 "test": test.__name__,
                 "relation": (test.__doc__ or "").strip().splitlines()[0] if test.__doc__ else "",
                 "seed": SEED,
-                "compiler": os.environ.get("KNORIA_ORACLE_COMPILER", "phase1"),
                 "failure": str(failure)[:2000],
                 "asked": _ASKED,
                 "knowledge": _WORLD[0].snapshot.model_dump(mode="json") if _WORLD else None,
@@ -109,7 +108,7 @@ def recorded(test):
                 with (FAILURES / "seeds.log").open("a", encoding="utf-8") as log:
                     stamp = datetime.now(UTC).isoformat(timespec="seconds")
                     drawn = f"seed={SEED}" if SEED is not None else "seed=database"
-                    log.write(f"{stamp}\t{test.__name__}\t{drawn}\t{said['compiler']}\t{out}\n")
+                    log.write(f"{stamp}\t{test.__name__}\t{drawn}\t{out}\n")
             raise
 
     return run
@@ -122,15 +121,14 @@ def _empty_lists(spec) -> bool:
     return '"value":[]' in text.replace(" ", "")
 
 
-def answer(w, spec, compiler=None):
-    """`compiler`: "plan" or "phase1" (default: KNORIA_ORACLE_COMPILER); a shape the plan
-    compiler does not plan yet is no example."""
+def answer(w, spec):
+    """The plan compiler's answer; a shape it does not plan yet is no example."""
     assume(not _empty_lists(spec))
-    asked = {"compiler": compiler, "spec": spec.model_dump(mode="json", exclude_defaults=True)}
+    asked = {"spec": spec.model_dump(mode="json", exclude_defaults=True)}
     _ASKED.append(asked)
     _WORLD.append(w)
     try:
-        got, sql, _ = execute(w.snapshot, spec, w.rows, compiler)
+        got, sql, _ = execute(w.snapshot, spec, w.rows)
     except Refused, Unplanned:
         assume(False)
     asked.update(sql=sql, got=got, same_world=w is _WORLD[0])
@@ -425,8 +423,8 @@ def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, f
         )
     plain = without_lookback(spec)
     assume(plain is not None and spec.top is None)
-    full = answer(w, spec, "plan")
-    problem = m9_difference(full, answer(w, plain, "plan"), spec)
+    full = answer(w, spec)
+    problem = m9_difference(full, answer(w, plain), spec)
     assert problem is None, problem
 
 
@@ -471,7 +469,7 @@ def _with_unread_column(w, tables: set[str], values: dict[str, list], key: bool)
 def test_m10_a_column_the_question_does_not_read_moves_no_funnel(data, key):
     """M10 (seed 7944): a funnel's answer is of the columns it reads. A column no question
     reads, first in its table whatever its values, or that column as the table's verified
-    key, changes no count: on the interpreter and both compilers.
+    key, changes no count: on the interpreter and the compiler.
 
     Premises (COMPILER-DESIGN.md §2.3 정의 표): `funnel.identity`.
     """
@@ -498,5 +496,4 @@ def test_m10_a_column_the_question_does_not_read_moves_no_funnel(data, key):
     assert [r.values for r in interpret(other.snapshot, spec, other.rows).rows] == [
         r.values for r in expected.rows
     ], spec
-    for compiler in ("phase1", "plan"):
-        assert answer(w, spec, compiler) == answer(other, spec, compiler), (compiler, spec)
+    assert answer(w, spec) == answer(other, spec), spec

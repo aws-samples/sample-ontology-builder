@@ -3,11 +3,10 @@ decision of 2026-09-29), and the compiler (compiler/single.py) asks it: for each
 table, what the compiler reads and says is what partition_pin chose."""
 
 import pytest
-from test_query_semantics import column, snapshot, table
+from test_query_semantics import column, compiled, snapshot, table
 
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.knowledge.sql import partition_pin
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
 NEWEST = "2026-07-29"
@@ -60,9 +59,9 @@ def test_the_compiler_reads_a_question_with_no_period_as_partition_pin_says(role
         if grain
         else [],
     )
-    compiled = compile_spec(known, spec)
-    said = {n.code for n in compiled.notes} & {"period.whole", "period.latest"}
-    pinned = f"\"base_dt\" = '{NEWEST}'" in compiled.sql
+    plan = compiled(known, spec)
+    said = {n.code for n in plan.notes} & {"period.whole", "period.latest"}
+    pinned = f"\"base_dt\" = '{NEWEST}'" in plan.sql
     read = partition_pin(known.table("dw.t"), "base_dt", [], None, grain)
     assert said == ({read.note} if read.note else set())
     assert pinned == (read.start is not None)

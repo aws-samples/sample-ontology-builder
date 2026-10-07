@@ -42,9 +42,11 @@ _TYPES = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "date": "
 TODAY = date(2026, 9, 27)
 
 
-def compiled(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> PlanCompiled:
+def compiled(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> PlanCompiled:
     """The spec compiled as the answer path compiles it (PlanRefusal: refused)."""
-    return compile_plan(snapshot, spec, today_is=TODAY)
+    return compile_plan(snapshot, spec, today_is=TODAY, question=question)
 
 
 def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> list:
@@ -663,8 +665,9 @@ def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_sa
         measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
         period=JULY,
     )
-    with pytest.raises(PlanRefusal, match="shipped_on"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(TRADE, count)
+    assert refused.value.code == "time.ambiguous"
     said = count.model_copy(
         update={
             "period": JULY.model_copy(
@@ -878,8 +881,9 @@ def _pay(*measures, dimensions=(PAY_BY_DAY,)):
 )
 def test_a_figure_that_does_not_add_up_is_not_added_up_again(spec):
 
-    with pytest.raises(PlanRefusal, match="더할 수 없는"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(PAYING, spec)
+    assert refused.value.code == "derive.not_additive"
 
 
 def test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_for_counts():
@@ -1273,12 +1277,13 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     said = [n.code for n in compiled(snapshot([logins]), spec).notes]
     assert "rows_in.partial" in said
     unkeyed = logins.model_copy(update={"key_columns": [], "key_verified": False})
-    with pytest.raises(PlanRefusal, match=r"rows_in\.tie"):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(snapshot([unkeyed]), spec)
+    assert refused.value.code == "rows_in.tie"
 
 
 @pytest.mark.parametrize(
-    "measure, reason",
+    "measure, code",
     [
         (
             Measure(
@@ -1286,7 +1291,7 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
                 label="간격",
                 gap={"by": "paid_on", "per": "guid", "unit": "day"},
             ),
-            "지표",
+            "gap.metric",
         ),
         (
             Measure(
@@ -1300,15 +1305,15 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
                     "unit": "day",
                 },
             ),
-            "간격",
+            "gap.between",
         ),
         (
             Measure(label="전월", derive=Derived(op="previous", of=0), period_shift="previous"),
-            "파생",
+            "derive.fields",
         ),
     ],
 )
-def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, reason):
+def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, code):
 
     spec = QuerySpec(
         answerable=True,
@@ -1316,8 +1321,9 @@ def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, reason):
         dimensions=[BY_MONTH],
         period=FEB_TO_APR,
     )
-    with pytest.raises(PlanRefusal, match=reason):
+    with pytest.raises(PlanRefusal) as refused:
         compiled(PAYING, spec)
+    assert refused.value.code == code
 
 
 def test_a_breakdown_both_binned_and_timed_is_refused():
@@ -1586,7 +1592,11 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
     metric's filter keeps (prefilter_keeps_groups): its first, a middle and its last
     month, none of whose rows the filter keeps, are each 0, as with the filter inside the
     aggregate beside another figure; on phase 1 and the plan alike."""
-    from knoria_core.query.compiler.post import prefilter_keeps_groups
+    from knoria_core.query.plan.resolve import resolve
+    from knoria_core.query.plan.single import _prefilter_keeps_groups
+
+    def prefilter_keeps_groups(knowledge, spec):
+        return _prefilter_keeps_groups(resolve(knowledge, spec, today=TODAY))
 
     large = MetricKnowledge(
         id="dw.pay.large",

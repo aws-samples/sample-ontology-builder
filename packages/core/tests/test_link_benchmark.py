@@ -14,12 +14,12 @@ import pytest
 
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.spec import Dimension, Measure, QuerySpec
 from knoria_core.sources.catalog import Catalog, Column, Table
 
 sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
+from test_query_semantics import compiled
 
 
 def _dbgen_available() -> bool:
@@ -144,7 +144,7 @@ def test_revenue_by_customer_reaches_the_customer_through_the_order():
         measures=[Measure(metric="tpch.lineitem.revenue", label="매출")],
         dimensions=[Dimension(table="tpch.customer", column="c_name", label="고객")],
     )
-    sql = compile_spec(snapshot, spec).sql
+    sql = compiled(snapshot, spec).sql
     assert '"l_orderkey" = ' in sql and '"o_custkey" = ' in sql
     assert '"l_partkey" = t1."c_custkey"' not in sql
 

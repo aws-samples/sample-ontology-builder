@@ -8,9 +8,6 @@ import sys
 from datetime import date
 from pathlib import Path
 
-import pytest
-
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.spec import ColumnRef, Condition, Measure, QuerySpec, Window
 
@@ -81,14 +78,12 @@ def before_alpha_patch() -> QuerySpec:
 def test_an_anchor_picked_through_its_table_s_parent_is_the_plan_s_alone():
     spec = before_alpha_patch()
     assert plan_only(spec) == "window.anchor_joined"
-    with pytest.raises(CompileError, match=r"^\[spec\.plan_only\] window\.anchor_joined"):
-        compile_spec(SNAPSHOT, spec)
     # Alpha's patch is 07-10: its sessions 07-03..07-09 sum 10; Beta has no Alpha patch.
-    rows, _, _ = execute(SNAPSHOT, spec, ROWS, "plan")
+    rows, _, _ = execute(SNAPSHOT, spec, ROWS)
     assert [tuple(r) for r in rows] == [(10.0,)]
 
 
-def test_an_anchor_condition_on_the_anchor_s_own_table_is_phase_1_s_as_before():
+def test_an_anchor_condition_on_the_anchor_s_own_table_is_no_plan_only_construct():
     spec = before_alpha_patch()
     own = spec.measures[0].window.model_copy(  # type: ignore[union-attr]
         update={

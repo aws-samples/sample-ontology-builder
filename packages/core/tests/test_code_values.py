@@ -1,5 +1,5 @@
 """A condition comparing a named code with a value nothing checked is refused before
-either compiler writes it, naming the column that holds the names; one the knowledge
+the compiler writes it, naming the column that holds the names; one the knowledge
 ties to its name (its code list, a term) or the question says compiles as before, and so
 does a filter on the name itself or on a code no column names."""
 
@@ -7,17 +7,16 @@ from datetime import date
 
 import pytest
 from test_query import SNAPSHOT, FakeModel, by_country
-from test_query_semantics import column, join, run, snapshot, table
+from test_query_semantics import column, compiled, join, run, snapshot, table
 
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.assemble import MAX_DOMAIN_VALUES
 from knoria_core.knowledge.model import CodeDomain, KnowledgeSnapshot, TermKnowledge, TermRef
-from knoria_core.query import compiler
 from knoria_core.query import plan as plan_compiler
 from knoria_core.query.answer import answer
 from knoria_core.query.code_values import keeps_every_row
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.notes import texts
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import Condition, Funnel, Measure, Period, QuerySpec, Step
 
 TODAY = date(2026, 9, 24)
@@ -61,39 +60,36 @@ def test_a_named_code_compared_with_a_guessed_value_is_refused_naming_the_name_c
     condition,
 ):
     spec = by_country(filters=[condition])
-    with pytest.raises(CompileError) as refused:
-        compile_spec(SNAPSHOT, spec)
-    said = str(refused.value)
-    assert said.startswith("[filter.value_unchecked] ")
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SNAPSHOT, spec)
+    assert refused.value.code == "filter.value_unchecked"
+    said = refused.value.text
     assert "'US'" in said
     assert "table meta.country, column country_ko_nm" in said
-    # The plan compiler refuses it by the same code and words.
-    with pytest.raises(plan_compiler.PlanRefusal) as planned:
-        plan_compiler.compile_plan(SNAPSHOT, spec, today_is=TODAY)
-    assert planned.value.code == "filter.value_unchecked"
-    assert planned.value.text == said.removeprefix("[filter.value_unchecked] ")
 
 
 def test_a_measures_own_condition_on_a_named_code_is_checked_too():
     spec = by_country()
     measure = spec.measures[0].model_copy(update={"filters": [on_code("US")]})
-    with pytest.raises(CompileError, match=r"\[filter.value_unchecked\]"):
-        compile_spec(SNAPSHOT, spec.model_copy(update={"measures": [measure]}))
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SNAPSHOT, spec.model_copy(update={"measures": [measure]}))
+    assert refused.value.code == "filter.value_unchecked"
 
 
 def test_a_value_the_sample_holds_checks_nothing_of_what_it_names():
     # Every code of the column sampled: '1' exists, but which named thing it is the
     # knowledge does not say (the guessed id that is another item's).
     snapshot = with_country(values=["KR", "US", "JP"])
-    with pytest.raises(CompileError, match=r"\[filter.value_unchecked\]"):
-        compile_spec(snapshot, by_country(filters=[on_code("US")]))
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(snapshot, by_country(filters=[on_code("US")]))
+    assert refused.value.code == "filter.value_unchecked"
 
 
 def before(snapshot: KnowledgeSnapshot, spec: QuerySpec, monkeypatch) -> str:
     """The SQL the spec compiled to with no value checked."""
     with monkeypatch.context() as patched:
-        patched.setattr(compiler, "unchecked_values", lambda *_: [])
-        return compile_spec(snapshot, spec).sql
+        patched.setattr(plan_compiler, "unchecked_values", lambda *_: [])
+        return compiled(snapshot, spec).sql
 
 
 def test_a_value_the_knowledge_ties_to_its_name_or_the_question_says_compiles_as_before(
@@ -102,9 +98,9 @@ def test_a_value_the_knowledge_ties_to_its_name_or_the_question_says_compiles_as
     spec = by_country(filters=[on_code(["KR", "US"], "in")])
     # In the column's code list.
     coded = listed({"KR": "대한민국", "US": "미국"})
-    assert compile_spec(coded, spec).sql == before(coded, spec, monkeypatch)
-    compiled = before(SNAPSHOT, spec, monkeypatch)
-    assert "IN ('KR', 'US')" in compiled
+    assert compiled(coded, spec).sql == before(coded, spec, monkeypatch)
+    unchecked = before(SNAPSHOT, spec, monkeypatch)
+    assert "IN ('KR', 'US')" in unchecked
     # A term of the project refers to it on that column.
     term = TermKnowledge(
         term="북미 주력",
@@ -115,28 +111,32 @@ def test_a_value_the_knowledge_ties_to_its_name_or_the_question_says_compiles_as
         added_at=SNAPSHOT.created_at,
     )
     termed = SNAPSHOT.model_copy(update={"terms": [term]})
-    assert compile_spec(termed, spec).sql == compiled
+    assert compiled(termed, spec).sql == unchecked
     # Only what it refers to: a value beside it is refused alone.
     half = term.model_copy(
         update={"refers": [TermRef(table="dw.sales", column="country_cd", values=["KR"])]}
     )
-    with pytest.raises(CompileError, match=r"country_cd in 'US':"):
-        compile_spec(SNAPSHOT.model_copy(update={"terms": [half]}), spec)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SNAPSHOT.model_copy(update={"terms": [half]}), spec)
+    assert refused.value.code == "filter.value_unchecked"
+    assert refused.value.params["values"] == "'US'"
     # The question says it, whole.
-    assert compile_spec(SNAPSHOT, spec, "KR, US 매출").sql == compiled
-    with pytest.raises(CompileError, match=r"\[filter.value_unchecked\]"):
-        compile_spec(SNAPSHOT, spec, "KRW로 본 USD 매출")
+    assert compiled(SNAPSHOT, spec, "KR, US 매출").sql == unchecked
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SNAPSHOT, spec, "KRW로 본 USD 매출")
+    assert refused.value.code == "filter.value_unchecked"
     # A code list that may be cut (as long as one is carried) is not the knowledge's to refuse.
     many = {f"C{i}": f"n{i}" for i in range(MAX_DOMAIN_VALUES)}
-    assert compile_spec(listed(many), spec).sql == before(listed(many), spec, monkeypatch)
+    assert compiled(listed(many), spec).sql == before(listed(many), spec, monkeypatch)
     # One the list does not hold is refused.
-    with pytest.raises(CompileError, match=r"\[filter.value_unchecked\]"):
-        compile_spec(listed({"KR": "대한민국"}), spec)
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(listed({"KR": "대한민국"}), spec)
+    assert refused.value.code == "filter.value_unchecked"
 
 
 def test_a_filter_on_the_name_or_on_a_code_no_column_names_compiles_unchanged():
-    compiled = compile_spec(SNAPSHOT, by_country(filters=[BY_NAME]))
-    assert "'미국'" in compiled.sql
+    plan = compiled(SNAPSHOT, by_country(filters=[BY_NAME]))
+    assert "'미국'" in plan.sql
     # A game id the server table names nothing of (its names are the server's), and an
     # identifier no table names: nothing better to filter by.
     for condition, said in [
@@ -145,7 +145,7 @@ def test_a_filter_on_the_name_or_on_a_code_no_column_names_compiles_unchanged():
         # A code list whose table the knowledge does not hold names nothing to filter by.
         (Condition(table="dw.sales", column="user_type_cd", op="=", value="RET"), "'RET'"),
     ]:
-        assert said in compile_spec(SNAPSHOT, by_country(filters=[condition])).sql
+        assert said in compiled(SNAPSHOT, by_country(filters=[condition])).sql
 
 
 def test_where_a_condition_is_on_its_own_tables_columns_a_name_elsewhere_is_not_asked_for():
@@ -160,7 +160,7 @@ def test_where_a_condition_is_on_its_own_tables_columns_a_name_elsewhere_is_not_
             steps=[Step(label="전체"), Step(label="미국", filters=[on_code("US")])],
         ),
     )
-    compile_spec(SNAPSHOT, spec)
+    compiled(SNAPSHOT, spec)
 
 
 def test_a_guessed_code_is_sent_back_and_the_answer_filters_by_the_name_the_question_says():
@@ -253,9 +253,9 @@ GUESSED = _revenue(Condition(table="s.pay", column="market_cd", op="=", value="G
 def test_a_guessed_code_whose_name_would_lose_rows_is_kept_and_said_not_refused():
     # The code list is joined per game and of one group: filtering by its name would meet
     # only the rows it lists. The code is kept, and the answer says it is unchecked.
-    compiled = compile_spec(PAYING, GUESSED, "7월 구글 매출")
-    assert "'GP'" in compiled.sql
-    [said] = [n for n in compiled.notes if n.code == "filter.value_unnamed"]
+    plan = compiled(PAYING, GUESSED, "7월 구글 매출")
+    assert "'GP'" in plan.sql
+    [said] = [n for n in plan.notes if n.code == "filter.value_unnamed"]
     assert said.params == {"table": "s.pay", "column": "market_cd", "values": "'GP'"}
     planned = plan_compiler.compile_plan(PAYING, GUESSED, today_is=TODAY, question="7월 구글 매출")
     assert "filter.value_unnamed" in [n.code for n in planned.notes]
@@ -297,8 +297,11 @@ def test_a_guessed_id_named_through_a_plain_join_is_still_refused():
         filters=[Condition(table="s.sessions", column="game_id", op="=", value="G3")],
         period=JULY,
     )
-    with pytest.raises(CompileError, match=r"filter\.value_unchecked.*s\.games.*game_name"):
-        compile_spec(PLAYING, guessed, "Blue Harbor 패치 전후 평균 세션 시간")
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(PLAYING, guessed, "Blue Harbor 패치 전후 평균 세션 시간")
+    assert refused.value.code == "filter.value_unchecked"
+    assert refused.value.params["name_table"] == "s.games"
+    assert refused.value.params["name_column"] == "game_name"
 
 
 @pytest.mark.parametrize(

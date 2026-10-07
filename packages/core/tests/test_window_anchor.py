@@ -1,6 +1,6 @@
 """A window anchored on its own column with nothing picked compares each row's date with
 itself: a window before it holds no row, one around it every row (the 5.1 live answer:
-"before" 0 in every group, "after" the whole period). Refused, coded, by both compilers,
+"before" 0 in every group, "after" the whole period). Refused, coded,
 with words the reading sent back can act on; so is a window of no days. The days around
 one date are a measure's conditions on its date (filters, between)."""
 
@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import (
     ColumnRef,
@@ -24,7 +23,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import _plain, _ran, column, join, loaded, run, snapshot, table
+from test_query_semantics import _plain, _ran, column, compiled, join, loaded, run, snapshot, table
 
 T = date(2026, 9, 27)
 JOINED = table(
@@ -42,6 +41,7 @@ PLAYERS = table(
     key_columns=["guid"],
     key_verified=True,
 )
+
 KNOWN = snapshot([JOINED, PLAYERS], [join("w.joined", "w.players", ("guid", "guid"))])
 ROWS = {
     "w.joined": [
@@ -85,8 +85,8 @@ def test_a_window_anchored_on_its_own_column_with_nothing_picked_is_refused_by_b
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(KNOWN, SELF, today_is=T)
     assert refused.value.code == "window.anchor_self"
-    with pytest.raises(CompileError) as said:
-        compile_spec(KNOWN, SELF)
+    with pytest.raises(PlanRefusal) as said:
+        compiled(KNOWN, SELF)
     # Words the reading sent back can act on: the days as a measure's conditions.
     assert "filters" in str(said.value) and "between" in str(said.value)
     assert "filters" in refused.value.text and "between" in refused.value.text
@@ -112,8 +112,8 @@ def test_a_window_of_no_days_is_refused_by_both():
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(KNOWN, spec, today_is=T)
     assert refused.value.code == "window.empty"
-    with pytest.raises(CompileError):
-        compile_spec(KNOWN, spec)
+    with pytest.raises(PlanRefusal):
+        compiled(KNOWN, spec)
 
 
 def test_the_days_around_one_date_are_a_measure_s_conditions_and_answer_on_both():
@@ -160,7 +160,7 @@ def test_a_window_anchored_on_its_own_column_with_a_pick_is_a_question():
     )
     spec = QuerySpec(answerable=True, measures=[new_users("최근", window=picked)], period=SIX_DAYS)
     assert compile_plan(KNOWN, spec, today_is=T).sql
-    assert compile_spec(KNOWN, spec).sql
+    assert compiled(KNOWN, spec).sql
 
 
 def test_the_reading_sent_back_after_the_refusal_is_told_how_to_write_the_days():
