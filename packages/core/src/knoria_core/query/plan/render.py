@@ -85,8 +85,13 @@ def _asked(period: BoundPeriod) -> Note | None:
     asked = period.relative
     if asked is None:
         return None
-    if asked.relative == "last_n_days" and asked.n is not None:
-        return note("relative.last_n_days", n=asked.n)
+    if asked.relative in ("last_n_days", "last_n_months") and asked.n is not None:
+        return note(f"relative.{asked.relative}", n=asked.n)
+    if asked.relative == "named_range":
+        return note(
+            "relative.named_range",
+            **asked.model_dump(include={"month", "day", "to_month", "to_day"}),
+        )
     if asked.relative == "named" and asked.month is not None:
         if asked.day is None:
             return note("relative.named_month", month=asked.month)

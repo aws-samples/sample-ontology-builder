@@ -7,7 +7,7 @@ import pytest
 from test_query_semantics import column, snapshot, table
 
 from knoria_core.query.plan import compile_plan
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from knoria_core.query.spec import Dimension, Measure, PlanSpec, QuerySpec, RelativePeriod
 
 KNOWN = snapshot(
     [
@@ -43,3 +43,28 @@ def test_a_bucket_note_names_only_its_part_s_figures(axis, day, figures, own_day
     [said] = [n for n in compiled.notes if n.code == "measure.bucket_on"]
     assert said.params == {"measure": figures, "dimension": "일", "column": own_day}
     assert said.text == f"{figures}: 일은(는) 제 날짜인 {own_day} 기준으로 나눴습니다."
+
+
+@pytest.mark.parametrize(
+    "period,words,start,end",
+    [
+        (RelativePeriod(relative="last_n_months", n=3), "최근 3개월", "2026-06-27", "2026-09-26"),
+        (
+            RelativePeriod(relative="named_range", month=7, day=1, to_month=7, to_day=3),
+            "7월 1일~7월 3일",
+            "2026-07-01",
+            "2026-07-03",
+        ),
+    ],
+)
+def test_a_relative_period_note_keeps_the_fields_its_words_need(period, words, start, end):
+    spec = PlanSpec(answerable=True, measures=[FIGURES[0]], period=period)
+    compiled = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27))
+    [said] = [n for n in compiled.head if n.code == "period.relative"]
+    assert said.params["asked"].params == period.model_dump(
+        include={"n", "month", "day", "to_month", "to_day"},
+        exclude_none=True,
+    )
+    assert said.params["asked"].text == words
+    assert (said.params["start"], said.params["end"]) == (start, end)
+    assert said.text == f"{words}({start}~{end}) 기준입니다."
