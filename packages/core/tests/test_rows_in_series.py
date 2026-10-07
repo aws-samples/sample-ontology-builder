@@ -67,9 +67,8 @@ PAYMENTS = Measure(table="o.pay", aggregation="count", label="결제")
 
 
 def _answered(spec: QuerySpec) -> set:
-    for compiler in ("phase1", "plan"):
-        out = differ(SNAPSHOT, spec, ROWS, compiler)
-        assert out.kind == "match", (compiler, out.kind, out.detail)
+    out = differ(SNAPSHOT, spec, ROWS)
+    assert out.kind == "match", (out.kind, out.detail)
     return {r.values for r in interpret(SNAPSHOT, spec, ROWS).rows}
 
 

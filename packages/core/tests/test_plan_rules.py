@@ -15,7 +15,6 @@ import sqlglot
 from sqlglot import exp
 
 from knoria_core.knowledge.model import ColumnKnowledge, JoinKnowledge, TableKnowledge
-from knoria_core.query.compiler import compile_spec
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.spec import Measure, Period, QuerySpec
 
@@ -55,14 +54,13 @@ def reads(sql: str) -> Counter:
 
 
 @pytest.mark.parametrize("counted, kept", [("g.characters", 1), ("g.users", 1)])
-def test_each_ancestor_entity_s_rule_is_phase_1_s_and_its_parents_read_no_more(counted, kept):
-    """Phase 1 checks each ancestor entity apart; the plan checks the rules whose chains
-    begin alike under one read of the parent: the same rows left out, no table read more
-    often than phase 1 reads it, no check made twice."""
+def test_each_ancestor_entity_s_rule_leaves_its_rows_out_and_no_check_is_made_twice(counted, kept):
+    """Phase 1 checked each ancestor entity apart; the plan checks the rules whose chains
+    begin alike under one read of the parent: the same rows left out, no check made
+    twice."""
     got, compiled = planned(ENTITIES, count(counted), ENTITY_ROWS)
     assert got == run(ENTITIES, count(counted), ENTITY_ROWS) == [(kept,)]
     assert not repeated_checks(compiled.sql)
-    assert not reads(compiled.sql) - reads(compile_spec(ENTITIES, count(counted)).sql)
 
 
 @pytest.mark.parametrize(
@@ -164,7 +162,6 @@ def test_an_ancestor_referred_to_two_ways_is_one_check_per_reference():
     got, compiled = planned(shop, count("s.sold"), rows)
     assert got == run(shop, count("s.sold"), rows) == [(1,)]
     assert not repeated_checks(compiled.sql)
-    assert reads(compiled.sql) == reads(compile_spec(shop, count("s.sold")).sql)
 
 
 DAILY_USERS = TableKnowledge(
@@ -236,11 +233,12 @@ def test_a_daily_parent_s_rule_reaches_through_its_key_on_the_day_the_answer_say
     )
     got, compiled = planned(knowledge, spec, DAILY_ROWS)
     assert got == run(knowledge, spec, DAILY_ROWS) == [(kept,)]
-    for notes in (compiled.notes, compile_spec(knowledge, spec).notes):
-        days = [
-            (n.code, n.params.get("day")) for n in notes if n.code.startswith("rows.inherited_")
-        ]
-        assert days == [said]
+    days = [
+        (n.code, n.params.get("day"))
+        for n in compiled.notes
+        if n.code.startswith("rows.inherited_")
+    ]
+    assert days == [said]
 
 
 def test_the_rules_whose_chains_begin_alike_are_checked_under_one_read_of_the_parent():

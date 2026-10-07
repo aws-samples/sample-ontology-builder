@@ -1,6 +1,6 @@
 """The first and the newest day a table holds, as the knowledge says: its dated partition's,
-else its time column's measured oldest and newest. One reading for both compilers and what
-they say of a bucket the data does not cover (D6)."""
+else its time column's measured oldest and newest. One reading for the compiler and what it
+says of a bucket the data does not cover (D6)."""
 
 import re
 from datetime import date

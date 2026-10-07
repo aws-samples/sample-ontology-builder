@@ -169,8 +169,8 @@ class RowsIn(BaseModel):
     # A range of days after this row's date (`of`), not a period later: the other rows'
     # `date` from start_days (in) to end_days (out) days after it ("within 7 days of the
     # subject's signup": 0, 7). Read by the plan compiler only (COMPILER-DESIGN.md §2.3
-    # 정의 표 `rows_in.range`): the model's schema leaves it out until the answer path
-    # compiles with the plan, and phase 1 does not read it.
+    # 정의 표 `rows_in.range`): the model's schema leaves it out until it is widened for
+    # it (a prompt change of its own).
     start_days: SkipJsonSchema[int | None] = None
     end_days: SkipJsonSchema[int | None] = None
 
@@ -584,9 +584,9 @@ class QuerySpec(BaseModel):
 
 class PlanSpec(QuerySpec):
     """A QuerySpec as the plan compiler reads it: its period may be relative, found on
-    the calendar by the compiler. The model's schema, the API's and the phase 1 compiler
-    read QuerySpec, whose periods are stated days, until the answer path compiles with
-    the plan (then QuerySpec.period admits RelativePeriod and this goes)."""
+    the calendar by the compiler. The model's schema and the API's read QuerySpec, whose
+    periods are stated days, until QuerySpec.period admits RelativePeriod (then this
+    goes)."""
 
     period: Period | RelativePeriod | None = None
 

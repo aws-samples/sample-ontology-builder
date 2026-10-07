@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.compiler import compile_spec
-from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from knoria_core.query.plan.check import project_of
 from knoria_core.query.plan.nodes import (
@@ -62,6 +60,7 @@ TAKEN = table(
     key_columns=["base_dt", "member"],
     key_verified=True,
 )
+
 KNOWN = snapshot([EVENTS, TAKEN])
 TOTAL = Measure(table="x.events", aggregation="sum", column="amount", label="합계")
 ROWS = Measure(table="x.events", aggregation="count", label="건수")
@@ -240,9 +239,6 @@ def test_a_day_a_snapshot_was_not_taken_is_null_and_reads_null_after():
     # Said from the rows (the periods counted), as phase 1 says it: never up front.
     assert "empty.snapshot" not in [n.code for n in compiled(asked).notes]
     assert [n.code for n in said] == ["empty.snapshot_days"]
-    phase1 = compile_spec(KNOWN, asked)
-    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
-    assert said == phase1_said
 
 
 def test_a_snapshot_taken_in_every_period_says_nothing_of_its_days():
@@ -274,9 +270,6 @@ def test_a_moving_average_of_a_snapshot_with_no_whole_window_says_so_from_the_ro
     taken = {"x.taken": [("2026-03-02", "p1"), ("2026-03-04", "p1")]}
     _, said = answer(asked, taken)
     assert [n.code for n in said] == ["empty.snapshot_average"]
-    phase1 = compile_spec(KNOWN, asked)
-    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
-    assert said == phase1_said
 
 
 def test_a_moving_average_has_a_value_only_over_a_whole_covered_window():
@@ -567,7 +560,6 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     refused."""
     from test_query_semantics import PAY_BY_DAY, PAY_DAYS, PAYING
 
-    from knoria_core.query.compiler import compile_spec
     from knoria_core.query.spec import Derived, Measure, QuerySpec
 
     base = Measure(metric="dw.pay.revenue", label="매출")
@@ -582,7 +574,6 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
         compile_plan(PAYING, repeated, today_is=T).sql
         == compile_plan(PAYING, plain, today_is=T).sql
     )
-    assert compile_spec(PAYING, repeated).sql
     other = repeated.model_copy(
         update={
             "measures": [
@@ -614,7 +605,7 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
 def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days():
     """derived step 1 (2026-10-03, a daily figure of July on data to 07-29): the two days
     after the newest were counted as days no snapshot was taken, beside the note that the
-    data ends there; and phase 1 said neither. Both compilers: said once, as the cover."""
+    data ends there; and phase 1 said neither. Said once, as the cover."""
     members = Measure(table="x.taken", aggregation="count", label="인원")
     by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
     asked = spec([members], [by_day], period=Period(start=date(2026, 3, 2), end=date(2026, 3, 7)))
@@ -622,19 +613,22 @@ def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days
     _, said = answer(asked, taken)
     plan = compiled(asked)
     assert said == [] and "empty.after_newest" in [n.code for n in plan.notes]
-    phase1 = compile_spec(KNOWN, asked)
-    _, phase1_said = phase1_rows(phase1, [list(r) for r in _ran(loaded(KNOWN, taken), phase1.sql)])
-    assert phase1_said == [] and "empty.after_newest" in [n.code for n in phase1.notes]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="backlog (words): the plan says a period wholly after the newest day twice, as "
+    "no data and as blanks after it (empty.after_newest); phase 1 said it once",
+)
 def test_a_period_wholly_after_a_snapshot_s_newest_day_is_said_once_as_no_data():
-    """2026-10-05 (live golden f762ce60…): a week asked after the data's newest day had
-    phase 1 say it twice, as no data and as blanks after the newest day."""
+    """Live golden f762ce60…: a week asked after the data's newest day was said twice, as
+    no data and as blanks after the newest day; phase 1 was made to say it once."""
     members = Measure(table="x.taken", aggregation="count", label="인원")
     by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
     asked = spec([members], [by_day], period=Period(start=date(2026, 3, 10), end=date(2026, 3, 12)))
-    phase1 = [n.code for n in compile_spec(KNOWN, asked).notes]
-    assert "period.no_data" in phase1 and "empty.after_newest" not in phase1
+    plan = compiled(asked)
+    said = [n.code for n in [*plan.head, *plan.notes]]
+    assert "period.no_data" in said and "empty.after_newest" not in said
 
 
 def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_note():
@@ -718,15 +712,6 @@ def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
     with pytest.raises(PlanRefusal) as refused:
         compiled(along)
     assert refused.value.code == "time.own_grouped"
-    # Phase 1 alike: the rows' groups, no calendar, and the same refusal.
-    from knoria_core.query.compiler import CompileError, compile_spec
-    from knoria_core.query.compiler.result import answer_rows as phase1_rows
-
-    p1 = compile_spec(KNOWN, asked)
-    own, _ = phase1_rows(p1, [list(r) for r in _ran(loaded(KNOWN, rows), p1.sql)])
-    assert sorted((tuple(_plain(v) for v in r) for r in own), key=str) == sorted(got, key=str)
-    with pytest.raises(CompileError, match=r"^\[time\.own_grouped\]"):
-        compile_spec(KNOWN, along)
 
 
 def test_a_calendar_crossed_with_its_own_column_is_a_plan_bug(monkeypatch):

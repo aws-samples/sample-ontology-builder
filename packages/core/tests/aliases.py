@@ -35,7 +35,9 @@ def repeated_checks(sql: str) -> list[str]:
     """The EXISTS subqueries a query makes twice: two in one scope tied to the same
     relation, or two within the checks of one scope tied to reads of the same table (an
     ancestor's rule checked again under the check of another), whatever their aliases are
-    called."""
+    called. The second is a repeat only where both chains read the same row of that table
+    (two chains reaching different rows of it need both): asked by the tests that know the
+    shape (test_plan_rules)."""
     tree = sqlglot.parse_one(sql, read="trino")
     tables = {t.alias: t.name for t in tree.find_all(exp.Table) if t.alias}
     checks = list(tree.find_all(exp.Exists))

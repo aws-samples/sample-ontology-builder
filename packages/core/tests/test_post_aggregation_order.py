@@ -71,9 +71,8 @@ SUM = Measure(table="o.pay", aggregation="sum", column="amt", label="합")
 
 def _answers(spec: QuerySpec, want: list[tuple]) -> None:
     assert sorted(r.values for r in interpret(SNAPSHOT, spec, ROWS).rows) == sorted(want)
-    for compiler in ("phase1", "plan"):
-        out = differ(SNAPSHOT, spec, ROWS, compiler)
-        assert out.kind == "match", (compiler, out.kind, out.detail)
+    out = differ(SNAPSHOT, spec, ROWS)
+    assert out.kind == "match", (out.kind, out.detail)
 
 
 def test_compare_keeps_the_groups_before_the_first_n_of_each_is_taken():

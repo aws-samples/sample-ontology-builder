@@ -1,10 +1,7 @@
 """The compiled side: compile a spec, run its SQL in DuckDB over the rows, and compare the
 result with the interpreter's (test_query_semantics.py's `run`, kept apart so the
-interpreter shares nothing with it).
-
-KNORIA_ORACLE_COMPILER=plan compiles with the phase 2 plan compiler (query/plan) instead
-of the phase 1 one; a shape it does not plan yet is `unplanned`, neither a refusal nor a
-failure."""
+interpreter shares nothing with it). The compiler is the plan's (query/plan): a shape it
+does not plan yet is `unplanned`, neither a refusal nor a failure."""
 
 import itertools
 import math
@@ -19,8 +16,6 @@ import duckdb
 from trino_duckdb import to_duckdb
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.plan import answer_rows as plan_rows
 from knoria_core.query.spec import QuerySpec
@@ -91,8 +86,6 @@ class Outcome:
     notes: list[str] = field(default_factory=list)
 
 
-# phase1 (query/compiler) or plan (query/plan).
-COMPILER = os.environ.get("KNORIA_ORACLE_COMPILER", "phase1")
 # KNORIA_ORACLE_REWRITE=0: the plan compiler's plans as made, no rewrite (§2.5: every
 # rewrite passes the survey with it on and off).
 REWRITE = os.environ.get("KNORIA_ORACLE_REWRITE", "1") != "0"
@@ -111,49 +104,23 @@ def _ran(snapshot, rows, sql: str) -> list[list]:
         db.close()
 
 
-def _plan_only(spec: QuerySpec) -> str:
-    """A field only the plan compiler reads (a rows_in's range of days), if set."""
-    every = [
-        *spec.rows_in,
-        *(r for m in spec.measures for r in m.rows_in),
-        *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
-    ]
-    ranged = any(r.start_days is not None or r.end_days is not None for r in every)
-    return "rows_in.start_days/end_days" if ranged else ""
-
-
 class Refused(Exception):
-    """A compiler refused the spec: its code and words, either compiler's."""
+    """The compiler refused the spec: its code and words."""
 
 
-def execute(
-    snapshot, spec, rows, compiler: str | None = None
-) -> tuple[list[tuple], str, list[str]]:
+def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
     """The compiled answer as the answer path shows it (query/answer.py): the SQL's rows,
     the columns carried after them taken off (answer_rows), and cut to spec.limit (T3:
     a series keeps its newest rows)."""
-    if (compiler or COMPILER) == "plan":
-        try:
-            planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE)
-        except PlanRefusal as error:
-            if error.code == "plan.unplanned":
-                raise Unplanned(error.params["field"]) from error
-            raise Refused(f"{error.code}: {error.text}") from error
-        own, said_plan = plan_rows(planned, _ran(snapshot, rows, planned.sql))
-        said_codes = [n.code for n in [*planned.head, *planned.notes, *said_plan]]
-        newest_kept, sql = planned.newest_kept, planned.sql
-    else:
-        unread = _plan_only(spec)
-        if unread:
-            # Phase 1 does not read these fields: its answer would leave them out.
-            raise Refused(f"phase 1 does not read {unread}")
-        try:
-            compiled = compile_spec(snapshot, spec)
-        except CompileError as error:
-            raise Refused(f"{error.code}: {error.text}") from error
-        own, said = answer_rows(compiled, _ran(snapshot, rows, compiled.sql))
-        said_codes = [n.code for n in [*compiled.notes, *said]]
-        newest_kept, sql = compiled.newest_kept, compiled.sql
+    try:
+        planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE)
+    except PlanRefusal as error:
+        if error.code == "plan.unplanned":
+            raise Unplanned(error.params["field"]) from error
+        raise Refused(f"{error.code}: {error.text}") from error
+    own, said_plan = plan_rows(planned, _ran(snapshot, rows, planned.sql))
+    said_codes = [n.code for n in [*planned.head, *planned.notes, *said_plan]]
+    newest_kept, sql = planned.newest_kept, planned.sql
     if len(own) > spec.limit:
         own = own[-spec.limit :] if newest_kept else own[: spec.limit]
     got = [tuple(plain(v) for v in r) for r in own]
@@ -164,7 +131,6 @@ def differ(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
-    compiler: str | None = None,
 ) -> Outcome:
     """§5.2 item 2: a coded refusal, or interpreter == DuckDB."""
     try:
@@ -173,7 +139,7 @@ def differ(
     except Undefined as error:
         expected, undefined = None, error
     try:
-        actual, sql, notes = execute(snapshot, spec, rows, compiler)
+        actual, sql, notes = execute(snapshot, spec, rows)
         refusal = None
     except Unplanned as error:
         return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")

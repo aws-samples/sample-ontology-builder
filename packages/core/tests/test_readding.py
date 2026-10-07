@@ -19,8 +19,8 @@ W = world(RandomChooser(0))
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
 
-def _both(spec: QuerySpec) -> list[str]:
-    return [differ(W.snapshot, spec, W.rows, c).kind for c in ("phase1", "plan")]
+def _kind(spec: QuerySpec) -> str:
+    return differ(W.snapshot, spec, W.rows).kind
 
 
 def test_a_running_total_of_a_snapshot_s_count_along_a_shared_week_is_refused_by_both():
@@ -36,7 +36,7 @@ def test_a_running_total_of_a_snapshot_s_count_along_a_shared_week_is_refused_by
         dimensions=[Dimension(table="o.pay", column="paid_on", label="주", time_grain="week")],
         period=JULY,
     )
-    assert _both(spec) == ["refused_both", "refused_both"]
+    assert _kind(spec) == "refused_both"
 
 
 def _summed(grain: str) -> QuerySpec:
@@ -54,13 +54,13 @@ def _summed(grain: str) -> QuerySpec:
 
 def test_a_day_by_day_sum_of_a_snapshot_s_distinct_subjects_is_a_day_s_and_answered():
     """Each group is one of its days (H4): a subject is in one group, the sum is defined."""
-    assert _both(_summed("day")) == ["match", "match"]
+    assert _kind(_summed("day")) == "match"
 
 
 def test_a_group_of_several_of_a_snapshot_s_days_still_does_not_add_its_subjects():
     """The definition tightened toward H4, not toward the compilers: a week holds a subject
-    of each of its days, and neither compiler nor the interpreter adds it."""
-    assert _both(_summed("week")) == ["refused_both", "refused_both"]
+    of each of its days, and neither the compiler nor the interpreter adds it."""
+    assert _kind(_summed("week")) == "refused_both"
 
 
 def test_a_day_by_day_sum_across_tables_reads_each_figure_on_its_own_part():
@@ -77,8 +77,8 @@ def test_a_day_by_day_sum_across_tables_reads_each_figure_on_its_own_part():
         dimensions=[Dimension(table="o.daily", column="base_dt", label="t", time_grain="day")],
         period=JULY,
     )
-    assert _both(spec) == ["match", "match"]
+    assert _kind(spec) == "match"
     weekly = spec.model_copy(
         update={"dimensions": [spec.dimensions[0].model_copy(update={"time_grain": "week"})]}
     )
-    assert _both(weekly) == ["refused_both", "refused_both"]
+    assert _kind(weekly) == "refused_both"

@@ -3,8 +3,8 @@
 Two equalities that no value meets at once, on one column of one select: in its WHERE, in
 a figure's own condition (an aggregate's CASE WHEN), or in its WHERE and a figure's own.
 Such a query returns no rows, or a figure that is 0 or empty everywhere, and says nothing
-of why: a silent wrong number. Both compilers ask it of what they wrote (compile_spec refuses,
-compile_plan raises PlanBug: I17).
+of why: a silent wrong number. The plan compiler asks it of what it wrote (a PlanBug:
+I17), and in_spec of the spec before it compiles.
 
 A literal is compared as the day it names when it names one (2026-07-05 and 20260705
 are one day), else as written. Only the conjuncts of an AND are read: an OR's branches
@@ -104,7 +104,7 @@ def in_spec(snapshot, spec) -> str | None:
     """The column a question requires to equal two values: by two of its conditions, by two
     of a figure's own (its conditions, and its metric's), or by one of the question's and
     one of a figure's. No row meets it;
-    refused before either compiler writes SQL (the plan's I17 then holds of what it
+    refused before the compiler writes SQL (the plan's I17 then holds of what it
     writes itself)."""
     asked = _asked_equal(spec.filters)
     for (table, column), values in asked.items():

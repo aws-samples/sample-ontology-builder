@@ -24,20 +24,19 @@ RECORDED = sorted((Path(__file__).parent / "recorded").glob("*.json"))
 
 
 @pytest.mark.parametrize("path", RECORDED, ids=[p.stem for p in RECORDED])
-@pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_a_recorded_counterexample_answers_as_the_interpreter_counts(path, compiler):
+def test_a_recorded_counterexample_answers_as_the_interpreter_counts(path):
     failure = json.loads(path.read_text(encoding="utf-8"))
     for asked in failure["asked"]:
         knowledge, rows = world(failure, asked.get("rows"))
         spec = QuerySpec.model_validate(asked["spec"])
-        got, _, _ = execute(knowledge, spec, rows, compiler)
+        got, _, _ = execute(knowledge, spec, rows)
         assert compare(interpret(knowledge, spec, rows), got) is None, asked["spec"]
 
 
-def test_a_breakdown_on_a_figure_s_own_date_walks_no_calendar_on_either_compiler():
+def test_a_breakdown_on_a_figure_s_own_date_walks_no_calendar():
     """§2.3 (d5, 2026-10-06; guided 4302): a raw breakdown on the date a figure is
     bucketed by (its own, not the bucket's asked column) decides its bucket, so the answer
-    is the rows' groups on the interpreter and both compilers: no calendar row where no
+    is the rows' groups on the interpreter and the compiler: no calendar row where no
     row is, every figure of it 0 or empty (a day of that date crossed with another)."""
     failure = json.loads((Path(__file__).parent / "recorded" / "guided-4302.json").read_text())
     knowledge, rows = world(failure)
@@ -45,6 +44,5 @@ def test_a_breakdown_on_a_figure_s_own_date_walks_no_calendar_on_either_compiler
     expected = [tuple(r.values) for r in interpret(knowledge, spec, rows).rows]
     assert len(expected) == 2, expected
     assert all(any(v not in (0, None) for v in row[2:]) for row in expected), expected
-    for compiler in ("phase1", "plan"):
-        got, _, _ = execute(knowledge, spec, rows, compiler)
-        assert len(got) == len(expected), (compiler, got)
+    got, _, _ = execute(knowledge, spec, rows)
+    assert len(got) == len(expected), got

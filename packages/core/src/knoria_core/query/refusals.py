@@ -1,17 +1,17 @@
 """What each refusal code says, in Korean: the closed set of codes a spec or an answer is refused by
-(query/plan/errors.py raises them), one table for every compiler to draw its codes from.
+(query/plan/errors.py raises them).
 
 In blocks by who keeps them, each sorted by code, so two units adding codes meet only
-where their codes do: the plan's (query/plan), the snapshot block's, phase 1's own
-(query/compiler: a refusal the plan has no code for), the answer reviewer's (an answer
-it doubts, refused), and the codes both compilers raise, listed by name.
+where their codes do: the plan's (query/plan), the snapshot block's, and the answer
+reviewer's (an answer it doubts, refused). Phase 1's own block, and the list of the codes
+it shared with the plan, went with phase 1.
 
-One meaning per placeholder, for both compilers, a reader of a refusal and the screen's
-words alike: {table} and {column} are as the knowledge names them (database.table, a
-column's name; {column} "table.column" where the text names no table); {table_label} and
-{column_label} the person's names for them; every other placeholder words as the person
-reads them (the spec's labels, values, lists), {said} words another module made, {hint}
-words a compiler adds that it alone can say ("" for the other).
+One meaning per placeholder, for a reader of a refusal and the screen's words alike:
+{table} and {column} are as the knowledge names them (database.table, a column's name;
+{column} "table.column" where the text names no table); {table_label} and {column_label}
+the person's names for them; every other placeholder words as the person reads them (the
+spec's labels, values, lists), {said} words another module made, {hint} words the
+compiler adds where it can say more ("" otherwise).
 """
 
 from knoria_core.query.code_values import SAID as VALUE_UNCHECKED
@@ -161,6 +161,11 @@ PLAN = {
         "reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 "
         "그 값인 대상). 질문이 사건(이탈한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다."
     ),
+    # An inner query's rows listed with no figure over them: they are only counted again.
+    "measures.none": (
+        "안쪽 질의(over)의 행은 답에 보이지 않고 그 위에서 다시 셉니다: 바깥 측정값(measures)을 "
+        "주세요. 행 목록이 필요하면 안쪽 질의 없이 물으세요."
+    ),
     "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
     "metric.rule_only": (
@@ -237,11 +242,20 @@ PLAN = {
         "rows_in.subject에 대상 테이블을 적어 주세요."
     ),
     "rows_in.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
+    # A figure over an inner query moved in time: the inner result has no period to move.
+    "shift.over_unsupported": (
+        "안쪽 질의(over) 위의 측정값은 기간을 옮겨(period_shift) 셀 수 없습니다: 옮길 기간은 "
+        "안쪽 질의의 측정값에 적으세요."
+    ),
     "shift.period": (
         "옮길 기간이 없습니다: 직전·1년 전 기간(period_shift)은 기간(period)과 함께 씁니다."
     ),
     "shift.time_dimension": (
         "옮긴 기간의 측정값(period_shift)은 시간 단위로 나눈 기준과 함께 쓰지 않습니다."
+    ),
+    # A question asked back (clarify) and answered at once: two readings of one spec.
+    "spec.clarify_answerable": (
+        "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
     ),
     # A question requiring one column to equal two values (query/contradiction.in_spec).
     "spec.contradiction": (
@@ -285,120 +299,6 @@ PLAN = {
 # The snapshot block (query/plan's sense of a snapshot's day): its codes to come.
 SNAPSHOT: dict[str, str] = {}
 
-# Phase 1's own (query/compiler): a refusal the plan has no code for.
-PHASE1 = {
-    "derive.no_base": "파생 값은 집계한 측정값에서 만듭니다: 집계할 측정값이 없습니다.",
-    "dimension.no_column": "{dimension}: 나눌 컬럼이 없습니다.",
-    "filter.literal_empty": "조건에 값이 없습니다(빈 목록): {said}. 값을 하나 이상 주세요.",
-    "filter.literal_many": (
-        "패턴(like)이나 크기 비교는 값 하나만 받습니다: {said}. 값 하나로 적거나, 값 목록이면 "
-        "in을 쓰세요."
-    ),
-    "filter.literal_type": "조건 값이 컬럼의 타입에 맞지 않습니다: {said}",
-    "filter.other_table": "{table_label}의 조건은 그 테이블의 컬럼이어야 합니다.",
-    "gap.with_during_window": (
-        "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
-    ),
-    "measure.ratio_metrics": "비율은 등록된 지표끼리만 계산합니다.",
-    "meet.row_identity": (
-        "{column}: 이 컬럼은 행마다 다른 식별자(값이 비면 다른 컬럼)로 누구인지 말해서, 다른 표나 "
-        "다른 기간의 수치와 이 컬럼의 값으로 맞추지 않습니다. 한 표, 한 기간의 수치로 나눠 물어 "
-        "주세요."
-    ),
-    "over.fields_unsupported": "안쪽 질의 위의 {fields}은(는) 아직 지원하지 않습니다.",
-    "over.rows_unsupported": "안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.",
-    "rows_in.no_key": "{table_label}의 행을 세는 대상과 이을 키가 없습니다.{hint}",
-    "shift.over_unsupported": (
-        "안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다."
-    ),
-    "spec.clarify_answerable": (
-        "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
-    ),
-    "spec.plan_only": "{field}: 이 질문은 새 컴파일러만 답합니다(1단계는 읽지 않습니다).",
-    "subject.untied": "{said}",
-    "time.ambiguous_grain": (
-        "{table_label}을(를) 두 날짜로 나누어 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
-        "period.column에 적습니다."
-    ),
-}
-
-# The codes both compilers raise, each by name: one moving between blocks is seen.
-SHARED = frozenset(
-    {
-        "across.sources",
-        "across.unreachable",
-        "answer.nothing",
-        "answer.unanswerable",
-        "between.metric",
-        "column.unknown",
-        "compare.index",
-        "compare.unlike",
-        "compare.value",
-        "condition.reading_unneeded",
-        "condition.sticky_reading",
-        "derive.fields",
-        "derive.no_time",
-        "derive.not_additive",
-        "derive.of",
-        "derive.periods",
-        "derive.snapshot_days",
-        "derive.two",
-        "derive.within",
-        "derive.within_whole",
-        "dimension.bins",
-        "filter.value_unchecked",
-        "funnel.fields",
-        "funnel.filter_table",
-        "funnel.step_filter",
-        "funnel.step_time",
-        "gap.between",
-        "gap.metric",
-        "join.day_form",
-        "measure.by",
-        "measure.duplicate",
-        "measure.incomplete",
-        "measure.needs_column",
-        "measure.not_number",
-        "measure.reading_unneeded",
-        "measure.sticky_reading",
-        "metric.denominator_missing",
-        "metric.invalid",
-        "metric.rule_only",
-        "metric.unknown",
-        "over.aggregation",
-        "over.measures",
-        "over.period",
-        "path.ambiguous",
-        "path.none",
-        "period.column_elsewhere",
-        "period.column_not_time",
-        "period.column_unused",
-        "period.key_condition",
-        "period.order",
-        "period.relative_unresolved",
-        "point.tie",
-        "rows_in.not_yet",
-        "rows_in.of",
-        "rows_in.opposite",
-        "rows_in.tie",
-        "shift.period",
-        "shift.time_dimension",
-        "spec.contradiction",
-        "spec.over_dimension",
-        "spec.over_measure",
-        "spec.parts_answerable",
-        "table.unknown",
-        "time.ambiguous",
-        "time.own_grouped",
-        "time.not_time",
-        "top.no_measure",
-        "top_per_group.index",
-        "window.anchor_self",
-        "window.empty",
-        "window.unreachable",
-    }
-)
-
 # The answer reviewer's (query/review.py): an answer doubted in a difference no doubted
 # answer was found right in (review.REFUSED_KINDS), refused with the doubt's {problem}
 # ({stated}: the question's words for it, for the screen).
@@ -414,4 +314,4 @@ REVIEW = {
     ),
 }
 
-KO = {**PLAN, **SNAPSHOT, **PHASE1, **REVIEW}
+KO = {**PLAN, **SNAPSHOT, **REVIEW}

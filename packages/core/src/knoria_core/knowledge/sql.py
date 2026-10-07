@@ -296,7 +296,7 @@ def coverage(start: date, end: date, until: date | None) -> tuple[str, dict[str,
 
 
 def spine_range(tables: list[TableKnowledge], period: tuple[date, date] | None) -> SpineRange:
-    """The one place a time-bucketed answer's calendar is bounded, for both compilers:
+    """The one place a time-bucketed answer's calendar is bounded:
     the period on the date it is bucketed by, as asked; without one, what the tables'
     data covers together (a figure outside its own table's cover is NULL either way)."""
     covers = [table_cover(t) for t in tables]

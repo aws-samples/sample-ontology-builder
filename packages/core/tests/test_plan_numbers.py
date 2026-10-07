@@ -1,6 +1,6 @@
 """A sum, an average or a percentile is of numbers: Trino has none of text, a date or a
 boolean (conformance/trino.json, sum.text … percentile.boolean: FUNCTION_NOT_FOUND), so
-both compilers refuse one with a code, never write SQL the engine rejects (or, on
+the compiler refuses one with a code, never writes SQL the engine rejects (or, on
 DuckDB, answers). Drawn by the oracle's coverage matrix: an outer figure over an inner
 text value was planned, typed as text."""
 
@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import Dimension, InnerQuery, Measure, MeasureCompare, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T
+from test_query_semantics import compiled
 
 ORDERS = "dw.orders"
 NOT_NUMBERS = [("status", "text"), ("ordered_on", "date")]
@@ -46,8 +46,8 @@ def test_a_figure_of_numbers_over_another_type_is_refused_by_both(agg, column, k
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(SHOP, spec, today_is=T)
     assert refused.value.code == "measure.not_number"
-    with pytest.raises(CompileError):
-        compile_spec(SHOP, spec)
+    with pytest.raises(PlanRefusal):
+        compiled(SHOP, spec)
 
 
 @pytest.mark.parametrize("agg", ["sum", "avg", "median"])
@@ -56,8 +56,8 @@ def test_a_figure_of_numbers_over_an_inner_text_value_is_refused_by_both(agg):
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(SHOP, spec, today_is=T)
     assert refused.value.code == "measure.not_number"
-    with pytest.raises(CompileError):
-        compile_spec(SHOP, spec)
+    with pytest.raises(PlanRefusal):
+        compiled(SHOP, spec)
 
 
 @pytest.mark.parametrize("agg", ["min", "max", "count", "count_distinct"])
@@ -65,7 +65,7 @@ def test_the_figures_of_any_ordered_value_still_compile(agg):
     """A minimum, maximum or count of text is a question (Trino answers them alike)."""
     spec = _spec(agg, "status")
     assert compile_plan(SHOP, spec, today_is=T).sql
-    assert compile_spec(SHOP, spec).sql
+    assert compiled(SHOP, spec).sql
     assert compile_plan(SHOP, _over(agg if agg != "count" else "count_distinct"), today_is=T).sql
 
 
@@ -82,8 +82,8 @@ def test_a_figure_not_a_number_is_compared_with_no_number_by_either(column, kind
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(SHOP, spec, today_is=T)
     assert refused.value.code == "compare.unlike"
-    with pytest.raises(CompileError):
-        compile_spec(SHOP, spec)
+    with pytest.raises(PlanRefusal):
+        compiled(SHOP, spec)
 
 
 def test_two_figures_of_one_kind_are_compared():
@@ -98,4 +98,4 @@ def test_two_figures_of_one_kind_are_compared():
         compare=[MeasureCompare(measure=0, op=">", other=1)],
     )
     assert compile_plan(SHOP, spec, today_is=T).sql
-    assert compile_spec(SHOP, spec).sql
+    assert compiled(SHOP, spec).sql

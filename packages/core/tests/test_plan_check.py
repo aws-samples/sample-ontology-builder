@@ -60,6 +60,7 @@ from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import (
     Between,
+    Clarification,
     ColumnRef,
     Condition,
     DatePoint,
@@ -850,6 +851,12 @@ def _over_refusals() -> set[str]:
         # A column the inner rows lack, refused before planning with the right form.
         _refusal(spec(measures=[outer.model_copy(update={"column": "m7"})])),
         _refusal(spec(dimensions=[Dimension(table="dw.orders", column="user_id", label="대상")])),
+        # The inner rows listed with no figure over them.
+        _refusal(spec(measures=[], dimensions=[Dimension(table="over", column="d0", label="u")])),
+        # An outer figure moved in time: the inner result has no period to move.
+        _refusal(
+            spec(period=JULY, measures=[outer.model_copy(update={"period_shift": "previous"})])
+        ),
     }
 
 
@@ -1041,6 +1048,12 @@ def plan_refusals() -> set[str]:
         ),
         # Parts beside a figure: a split question read as answerable (customer-018).
         _refusal(spec(measures=[amount()], parts=["매출은?", "건수는?"])),
+        # Asked back beside a figure: the clarification and the answer at once.
+        _refusal(
+            spec(
+                measures=[amount()], clarify=Clarification(term="매출", question="어느 매출인가요?")
+            )
+        ),
         # A relative period whose days were not found yet (relative_days.resolved).
         _refusal(
             spec(

@@ -151,13 +151,31 @@ def _division(node: exp.Expression) -> exp.Div | None:
 
 
 def _bare(node: exp.Expression) -> exp.Expression:
-    """Under an alias, a cast, parentheses, NULLIF(x, 0) and COALESCE(x, …): x."""
+    """Under an alias, a cast, parentheses, NULLIF(x, 0), COALESCE(x, …) and the plan's
+    guard of a group of no rows (CASE WHEN COUNT(*) = 0 THEN 0 ELSE x END): x."""
     while True:
         wrapped = exp.Alias | exp.Paren | exp.Cast | exp.TryCast | exp.Round
         if isinstance(node, wrapped | exp.Nullif | exp.Coalesce):
             node = node.this
+        elif (guarded := _guarded(node)) is not None:
+            node = guarded
         else:
             return node
+
+
+def _guarded(node: exp.Expression) -> exp.Expression | None:
+    """x of CASE WHEN COUNT(*) = 0 THEN <constant> ELSE x END (what the plan writes for an
+    adding figure, empty.zero), else None."""
+    if not isinstance(node, exp.Case) or node.args.get("default") is None:
+        return None
+    ifs = node.args.get("ifs") or []
+    if len(ifs) != 1:
+        return None
+    when = ifs[0].this
+    rows = isinstance(when, exp.EQ) and isinstance(when.this, exp.Count)
+    if rows and isinstance(when.this.this, exp.Star) and when.expression.sql() == "0":
+        return node.args["default"]
+    return None
 
 
 def _counted(node: exp.Expression, scope: Scope, depth: int = 0) -> Counted:

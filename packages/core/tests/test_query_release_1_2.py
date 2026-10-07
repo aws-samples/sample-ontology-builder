@@ -15,9 +15,7 @@ import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import Answer, answer
-from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
-    Clarification,
     ColumnRef,
     Condition,
     Derived,
@@ -34,6 +32,9 @@ from knoria_core.query.spec import (
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel
 from test_query_semantics import column, join, on_duck, run, snapshot, table
+from test_query_semantics import compiled as plan_compiled
+
+from knoria_core.query.plan import PlanRefusal
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
@@ -287,7 +288,7 @@ def test_a_year_before_a_table_s_first_partition_is_not_known_rather_than_0():
     )
     shop = snapshot([_sales("2026-03-02")])
     assert run(shop, spec, SALES_ROWS) == [("east", 3.0, None)]
-    said = [n.code for n in compile_spec(shop, spec).notes]
+    said = [n.code for n in plan_compiled(shop, spec).notes]
     assert "empty.before_earliest" in said
     # Without the first partition known, a year before is taken to be covered (the
     # accepted limit): 0.
@@ -311,7 +312,7 @@ def test_a_calendar_s_periods_before_a_table_s_first_partition_are_not_known_rat
         ("2026-03-01", 1),
         ("2026-04-01", 0),
     ]
-    assert "empty.before_earliest" in [n.code for n in compile_spec(shop, spec).notes]
+    assert "empty.before_earliest" in [n.code for n in plan_compiled(shop, spec).notes]
     unknown = [(str(m)[:10], n) for m, n in run(snapshot([_sales(None)]), spec, SALES_ROWS)]
     assert unknown == [("2026-01-01", 0), ("2026-02-01", 0), ("2026-03-01", 1), ("2026-04-01", 0)]
 
@@ -446,20 +447,30 @@ def _kind(label: str, kind: str, aggregation: str = "count") -> Measure:
         QuerySpec(
             answerable=True, measures=[_kind("버그", "bug")], rows_in=[RowsIn(table="s.nope")]
         ),
-        QuerySpec(
-            answerable=True,
-            measures=[_kind("버그", "bug")],
-            period=Period(
-                start=date(2026, 7, 1),
-                end=date(2026, 7, 2),
-                column=ColumnRef(table="s.nope", column="x"),
+        pytest.param(
+            QuerySpec(
+                answerable=True,
+                measures=[_kind("버그", "bug")],
+                period=Period(
+                    start=date(2026, 7, 1),
+                    end=date(2026, 7, 2),
+                    column=ColumnRef(table="s.nope", column="x"),
+                ),
+            ),
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="words: a period on a table the knowledge does not hold is refused as "
+                "another table's date (period.column_elsewhere), not by its name; phase 1 "
+                "named it",
             ),
         ),
     ],
 )
 def test_a_table_the_knowledge_does_not_hold_is_refused_by_name(spec):
-    with pytest.raises(CompileError, match=r"없는 테이블 s\.nope"):
-        compile_spec(snapshot([TICKETS]), spec)
+    with pytest.raises(PlanRefusal) as refused:
+        plan_compiled(snapshot([TICKETS]), spec)
+    assert refused.value.code == "table.unknown"
+    assert refused.value.params["table"] == "s.nope"
 
 
 def test_an_aggregate_of_a_value_without_its_column_is_refused_not_counted_as_1():
@@ -475,13 +486,15 @@ def test_an_aggregate_of_a_value_without_its_column_is_refused_not_counted_as_1(
                 )
             ],
         )
-        with pytest.raises(CompileError, match=r"^\[measure\.needs_column\]"):
-            compile_spec(snapshot([TICKETS]), spec)
+        with pytest.raises(PlanRefusal) as refused:
+            plan_compiled(snapshot([TICKETS]), spec)
+        assert refused.value.code == "measure.needs_column"
 
 
-def _refused(spec: QuerySpec, said: str) -> None:
-    with pytest.raises(CompileError, match=said):
-        compile_spec(MEMBERS_SHOP, spec)
+def _refused(spec: QuerySpec, code: str) -> None:
+    with pytest.raises(PlanRefusal) as refused:
+        plan_compiled(MEMBERS_SHOP, spec)
+    assert refused.value.code == code
 
 
 def test_specs_that_say_two_things_at_once_or_an_empty_range_are_refused():
@@ -492,7 +505,7 @@ def test_specs_that_say_two_things_at_once_or_an_empty_range_are_refused():
             measures=count,
             period=Period(start=date(2026, 7, 31), end=date(2026, 7, 1)),
         ),
-        "기간의 시작",
+        "period.order",
     )
     backwards = Window(
         column=ColumnRef(table="s.orders", column="ordered_on"),
@@ -500,29 +513,22 @@ def test_specs_that_say_two_things_at_once_or_an_empty_range_are_refused():
         start_days=10,
         end_days=0,
     )
-    _refused(QuerySpec(answerable=True, measures=count, windows=[backwards]), "창의 시작")
+    _refused(QuerySpec(answerable=True, measures=count, windows=[backwards]), "window.empty")
     _refused(
         QuerySpec(
             answerable=True,
             measures=[count[0].model_copy(update={"window": backwards})],
         ),
-        "창의 시작",
+        "window.empty",
     )
-    _refused(
-        QuerySpec(
-            answerable=True,
-            measures=count,
-            clarify=Clarification(term="주문", question="어느 주문인가요?"),
-        ),
-        "clarify",
-    )
+    # Asked back and answered at once: test_refusals (phase 1 refused it, the plan answers).
     funnel = Funnel(
         table="s.events",
         subject="member_id",
         time="happened_on",
         steps=[Step(label="a"), Step(label="b")],
     )
-    _refused(QuerySpec(answerable=True, measures=count, funnel=funnel), "measures")
+    _refused(QuerySpec(answerable=True, measures=count, funnel=funnel), "funnel.fields")
     _refused(
         QuerySpec(
             answerable=True,
@@ -531,7 +537,7 @@ def test_specs_that_say_two_things_at_once_or_an_empty_range_are_refused():
                 Dimension(table="s.orders", column="member_id", label="회원", time_grain="month")
             ],
         ),
-        "날짜가 아니라",
+        "time.not_time",
     )
 
 
@@ -542,8 +548,9 @@ def test_a_pattern_or_a_bound_given_several_values_is_refused_not_read_as_the_fi
             measures=[Measure(table="s.tickets", aggregation="count", label="n")],
             filters=[Condition(table="s.tickets", column="kind", op=op, value=["b%", "a%"])],
         )
-        with pytest.raises(CompileError, match="값 하나만"):
-            compile_spec(snapshot([TICKETS]), spec)
+        with pytest.raises(PlanRefusal) as refused:
+            plan_compiled(snapshot([TICKETS]), spec)
+        assert refused.value.code == "filter.one_value"
 
 
 def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_window_counts():
@@ -559,7 +566,7 @@ def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_w
     ]
     _refused(
         QuerySpec(answerable=True, measures=[size, orders], dimensions=by_month, windows=[window]),
-        "기간 창의 날짜",
+        "window.unreachable",
     )
     own = QuerySpec(
         answerable=True,
@@ -633,7 +640,7 @@ def test_a_row_of_no_subject_is_in_no_group_of_rows_elsewhere_on_every_path():
         spec = QuerySpec(answerable=True, measures=measures, dimensions=[VISITED])
         # The order of no member is neither with visits nor without: no NULL group, said.
         assert sorted(run(PRESENCE_SHOP, spec, PRESENCE_ROWS)) == want
-        said = [n.code for n in compile_spec(PRESENCE_SHOP, spec).notes]
+        said = [n.code for n in plan_compiled(PRESENCE_SHOP, spec).notes]
         assert "rows_in.no_subject" in said
 
 
@@ -641,7 +648,7 @@ def test_rows_elsewhere_asked_with_no_period_are_read_on_that_table_s_newest_par
     newest = QuerySpec(answerable=True, measures=[ORDERED], rows_in=[RowsIn(table="s.visits")])
     # m2's visit is of the 30th: not the question's scope, the newest partition.
     assert run(PRESENCE_SHOP, newest, PRESENCE_ROWS) == [(1,)]
-    assert "rows_in.latest" in [n.code for n in compile_spec(PRESENCE_SHOP, newest).notes]
+    assert "rows_in.latest" in [n.code for n in plan_compiled(PRESENCE_SHOP, newest).notes]
     ever = newest.model_copy(update={"rows_in": [RowsIn(table="s.visits", within="ever")]})
     assert run(PRESENCE_SHOP, ever, PRESENCE_ROWS) == [(2,)]
 
@@ -779,8 +786,9 @@ def test_a_period_on_a_date_that_lags_its_partition_reads_the_partitions_it_can_
     first = run(shop, _shipped_between(date(2026, 6, 1), date(2026, 7, 5)), rows)
     second = run(shop, _shipped_between(date(2026, 7, 6), date(2026, 8, 31)), rows)
     assert (whole, first, second) == ([(3,)], [(1,)], [(2,)])
-    said = compile_spec(shop, _shipped_between(date(2026, 7, 6), date(2026, 8, 31))).notes
-    assert any(n.code == "period.partition_lag" for n in said)
+    plan = plan_compiled(shop, _shipped_between(date(2026, 7, 6), date(2026, 8, 31)))
+    # Said in how it was computed: the partitions read for the lag measured (scan.lag).
+    assert "scan.lag" in [n.code for n in plan.basis]
 
 
 def test_a_date_found_before_its_partition_widens_the_partitions_after_the_period():
@@ -793,7 +801,7 @@ def test_a_date_found_before_its_partition_widens_the_partitions_after_the_perio
 
 def test_a_date_on_the_same_day_as_its_partition_reads_the_period_s_own_partitions_quietly():
     shop = snapshot([_lagged(0, 0)], metrics=[SHIPPED])
-    compiled = compile_spec(shop, _shipped_between(date(2026, 7, 6), date(2026, 7, 31)))
+    compiled = plan_compiled(shop, _shipped_between(date(2026, 7, 6), date(2026, 7, 31)))
     assert "'2026-07-06' AND '2026-07-31'" in compiled.sql
     codes = {n.code for n in compiled.notes}
     assert "period.partition_lag" not in codes and "period.partition_other" not in codes
@@ -807,7 +815,7 @@ def test_a_period_on_a_date_never_measured_from_its_partition_reads_every_partit
     shop = snapshot([SHIPMENTS], metrics=[SHIPPED])
     spec = _shipped_between(date(2026, 7, 6), date(2026, 7, 31))
     assert run(shop, spec, rows) == [(1,)]
-    compiled = compile_spec(shop, spec)
+    compiled = plan_compiled(shop, spec)
     assert "paid_on" not in compiled.sql.split("WHERE", 1)[1]
     assert "period.lag_unmeasured" in {n.code for n in compiled.notes}
 

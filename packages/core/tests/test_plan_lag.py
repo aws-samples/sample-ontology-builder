@@ -65,14 +65,13 @@ def test_an_unmeasured_lag_reads_every_partition_and_says_so():
     assert any(n.code == "period.lag_unmeasured" for n in c.notes)
 
 
-def test_the_last_days_whose_rows_can_still_arrive_are_said_to_the_reader_by_both():
+def test_the_last_days_whose_rows_can_still_arrive_are_said_to_the_reader():
     """(e5, 2026-10-02) The lag is the basis's, but when the period ends within it of the
-    newest partition, its last days may still change: both compilers tell the reader, from
-    one function (knowledge.sql.late_days). Rows up to 3 days late, newest 08-03: a sale
+    newest partition, its last days may still change: the reader is told, from one
+    function (knowledge.sql.late_days). Rows up to 3 days late, newest 08-03: a sale
     of 08-01 or 08-02 can still be loaded."""
     from datetime import date
 
-    from knoria_core.query.compiler import compile_spec
     from knoria_core.query.spec import Period
 
     knowledge, _ = measured()
@@ -82,10 +81,8 @@ def test_the_last_days_whose_rows_can_still_arrive_are_said_to_the_reader_by_bot
         period=Period(start=date(2026, 7, 25), end=date(2026, 8, 2)),
     )
     plan = compile_plan(knowledge, spec, today_is=T)
-    phase1 = compile_spec(knowledge, spec)
-    for said in ([*plan.head, *plan.notes], phase1.notes):
-        [late] = [n for n in said if n.code == "period.late_rows"]
-        assert late.params["n"] == 2
+    [late] = [n for n in [*plan.head, *plan.notes] if n.code == "period.late_rows"]
+    assert late.params["n"] == 2
     # July ends 3 days before the newest: nothing left to arrive, nothing said.
     july, _ = _july(knowledge)
     assert "period.late_rows" not in [n.code for n in [*july.head, *july.notes]]

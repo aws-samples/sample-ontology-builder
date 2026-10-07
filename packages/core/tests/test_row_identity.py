@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_query_semantics import compiled as plan_compiled
 
 from knoria_core.analysis.athena import QueryResult, ScanStopped
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
@@ -247,36 +248,6 @@ def _known_with_identity():
     return knowing(SALES.model_copy(update={"row_identities": [measured]}))
 
 
-@pytest.mark.parametrize("by_group", [False, True])
-def test_phase_one_counts_who_each_row_is_never_the_placeholder_as_one(by_group):
-    from test_query_semantics import _ran, loaded
-
-    from knoria_core.query.compiler import compile_spec
-    from knoria_core.query.spec import Dimension, Measure, QuerySpec
-
-    spec = QuerySpec(
-        answerable=True,
-        measures=[
-            Measure(
-                table="dw.sales",
-                column="account_ref",
-                aggregation="count_distinct",
-                label="subjects",
-            )
-        ],
-        dimensions=(
-            [Dimension(table="dw.sales", column="segment", label="segment")] if by_group else []
-        ),
-    )  # fmt: skip
-    known = _known_with_identity()
-    rows = {tuple(r) for r in _ran(loaded(known, _sales_rows()), compile_spec(known, spec).sql)}
-    # A: u1, u2; B: u1; C: m1, m2, and other u1 (another key space than user u1).
-    assert rows == ({("A", 2), ("B", 1), ("C", 3)} if by_group else {(5,)})
-    plain = knowing()
-    rows = {tuple(r) for r in _ran(loaded(plain, _sales_rows()), compile_spec(plain, spec).sql)}
-    assert rows == ({("A", 2), ("B", 1), ("C", 1)} if by_group else {(3,)})  # '-' as one
-
-
 def test_a_published_metric_s_sql_counts_who_each_row_is():
     from knoria_core.knowledge.model import MetricKnowledge
     from knoria_core.knowledge.sql import metric_sql
@@ -287,73 +258,6 @@ def test_a_published_metric_s_sql_counts_who_each_row_is():
     )  # fmt: skip
     sql = metric_sql(_known_with_identity(), subjects)
     assert "CASE WHEN account_ref = '-' THEN 'alt_ref|'" in sql.replace('"', "")
-
-
-def _phase_one(spec, known):
-    from test_query_semantics import _ran, loaded
-
-    from knoria_core.query.compiler import compile_spec
-
-    return {tuple(r) for r in _ran(loaded(known, _sales_rows()), compile_spec(known, spec).sql)}
-
-
-def test_phase_one_breaks_down_and_counts_over_who_each_row_is():
-    from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
-
-    by_user = QuerySpec(
-        answerable=True,
-        measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="rows")],
-        dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
-    )
-    assert _phase_one(by_user, _known_with_identity()) == {
-        ("u1", "account_ref", 2), ("u2", "account_ref", 1), ("m1", "alt_ref", 1),
-        ("m2", "alt_ref", 2), ("u1", "alt_ref", 1),
-    }  # fmt: skip
-    # A question over each subject's own figure: the subjects are five, not three.
-    subjects = QuerySpec(
-        answerable=True,
-        over=InnerQuery(
-            measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="n")],
-            dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
-        ),
-        measures=[Measure(table="over", aggregation="count", label="subjects")],
-    )
-    assert _phase_one(subjects, _known_with_identity()) == {(5,)}
-    assert _phase_one(subjects, knowing()) == {(3,)}
-
-
-def test_phase_one_ties_a_subject_s_rows_elsewhere_by_who_it_is():
-    """Rows by the subjects who returned: the other who returned, not every row of the
-    placeholder."""
-    from test_query_semantics import _ran, loaded
-
-    from knoria_core.knowledge.model import SharedAxis
-    from knoria_core.query.compiler import compile_spec
-    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
-
-    measured = RowIdentity(column="account_ref", marker="-", instead="alt_ref")
-    returns = SALES.model_copy(
-        update={"id": "dw.returns", "name": "returns", "row_identities": [measured]}
-    )
-    shared = SharedAxis(
-        id="s", table="dw.sales", column="account_ref", other_table="dw.returns",
-        other_column="account_ref", shared=3, overlap=1.0,
-    )  # fmt: skip
-    rows = {**_sales_rows(), "dw.returns": [("2026-07-29", "C", "-", "m2", "5")]}
-    spec = QuerySpec(
-        answerable=True,
-        measures=[Measure(table="dw.sales", column="amount", aggregation="count", label="rows")],
-        rows_in=[RowsIn(table="dw.returns")],
-    )
-
-    def asked(sales, other):
-        known = knowing(sales, other).model_copy(update={"shared_domains": [shared]})
-        return {tuple(r) for r in _ran(loaded(known, rows), compile_spec(known, spec).sql)}
-
-    with_identity = _known_with_identity().table("dw.sales")
-    assert asked(with_identity, returns) == {(2,)}  # other m2's two rows
-    plain = returns.model_copy(update={"row_identities": []})
-    assert asked(SALES, plain) == {(4,)}  # every placeholder row, one "subject"
 
 
 def _planned(spec, known, rows=None):
@@ -429,11 +333,8 @@ def _people():
     return knowing(sales, returns, users).model_copy(update={"joins": joins})
 
 
-@pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_rows_of_the_subjects_who_returned_tie_by_who_each_row_is(compiler):
-    from test_query_semantics import _ran, loaded
+def test_rows_of_the_subjects_who_returned_tie_by_who_each_row_is():
 
-    from knoria_core.query.compiler import compile_spec
     from knoria_core.query.spec import Measure, QuerySpec, RowsIn
 
     rows = {
@@ -451,24 +352,17 @@ def test_rows_of_the_subjects_who_returned_tie_by_who_each_row_is(compiler):
         ],
     )  # fmt: skip
     known = _people()
-    if compiler == "plan":
-        assert _planned(spec, known, rows) == {(2,)}  # other m2's two rows
-    else:
-        assert {tuple(r) for r in _ran(loaded(known, rows), compile_spec(known, spec).sql)} == {
-            (2,)
-        }
+    assert _planned(spec, known, rows) == {(2,)}  # other m2's two rows
 
 
-@pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed(compiler):
+def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed():
     """I14: an account reference of numbers whose marker a person said (-1), the other
     reference text:
     the shown value is text, the marker compared as a number, on DuckDB's types."""
     from test_query_semantics import _ran, loaded
 
     from knoria_core.knowledge.model import ColumnKnowledge as Col
-    from knoria_core.query.compiler import compile_spec
-    from knoria_core.query.compiler.result import answer_rows
+    from knoria_core.query.plan import answer_rows
     from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
     numbered = SALES.model_copy(
@@ -492,30 +386,27 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
         dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
     )  # fmt: skip
     total = QuerySpec(answerable=True, measures=[count])
-    if compiler == "plan":
-        assert _planned(total, known, rows) == {(3,)}
-        assert _planned(by_user, known, rows) == {
-            ("7", "account_ref", 1),
-            ("m1", "alt_ref", 2),
-            ("7", "alt_ref", 1),
-        }
-        return
+    assert _planned(total, known, rows) == {(3,)}
+    assert _planned(by_user, known, rows) == {
+        ("7", "account_ref", 1),
+        ("m1", "alt_ref", 2),
+        ("7", "alt_ref", 1),
+    }
+    return
     for spec, expected in (
         (total, {(3,)}),
         (by_user, {("7", "account_ref", 1), ("m1", "alt_ref", 2), ("7", "alt_ref", 1)}),
     ):
-        compiled = compile_spec(known, spec)
+        compiled = plan_compiled(known, spec)
         own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
         said = {tuple(str(v) for v in r) for r in own}
         assert said == {tuple(str(v) for v in r) for r in expected}
 
 
-@pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_for(compiler):
+def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_for():
     """Met on the value alone, the rows' other m2 met the returns' user m2 (another
-    person): the question is refused, on either compiler, never met so (79's review)."""
+    person): the question is refused, never met so (79's review)."""
     from knoria_core.knowledge.model import SharedAxis
-    from knoria_core.query.compiler import CompileError, compile_spec
     from knoria_core.query.plan import PlanRefusal
     from knoria_core.query.spec import Dimension, Measure, QuerySpec
 
@@ -534,10 +425,6 @@ def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_
         ],
         dimensions=[Dimension(table="dw.sales", column="account_ref", label="who")],
     )
-    if compiler == "phase1":
-        with pytest.raises(CompileError, match=r"meet\.row_identity"):
-            compile_spec(known, spec)
-        return
     with pytest.raises(PlanRefusal):
         _planned(spec, known)
 
@@ -562,13 +449,10 @@ def _named_people():
     return knowing(people), rows
 
 
-@pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler):
+def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said():
     from test_query_semantics import _ran, loaded
 
     from knoria_core.query.answer import _name_label
-    from knoria_core.query.compiler import compile_spec
-    from knoria_core.query.compiler.result import answer_rows
     from knoria_core.query.plan import answer_rows as plan_rows
     from knoria_core.query.plan import compile_plan
     from knoria_core.query.spec import Dimension, Measure, QuerySpec
@@ -579,16 +463,11 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler)
         measures=[Measure(table="dw.people", aggregation="count", label="n")],
         dimensions=[Dimension(table="dw.people", column="account_ref", label="who")],
     )
-    if compiler == "plan":
-        from datetime import date
+    from datetime import date
 
-        compiled = compile_plan(known, spec, today_is=date(2026, 7, 30))
-        own, _ = plan_rows(compiled, _ran(loaded(known, rows), compiled.sql))
-        notes = [n.code for n in compiled.notes]
-    else:
-        compiled = compile_spec(known, spec)
-        own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
-        notes = [n.code for n in compiled.notes]
+    compiled = compile_plan(known, spec, today_is=date(2026, 7, 30))
+    own, _ = plan_rows(compiled, _ran(loaded(known, rows), compiled.sql))
+    notes = [n.code for n in compiled.notes]
     assert compiled.kind_columns == {"d0": "alt_ref"}
     assert {tuple(r) for r in own} == {
         ("u1", "account_ref", "one", 1), ("u2", "account_ref", "two", 1),
@@ -598,8 +477,7 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler)
     assert _name_label("who") == "who 이름"
 
 
-@pytest.mark.parametrize("compiler", ["phase1", "plan"])
-def test_the_first_of_each_group_is_ranked_within_who_the_group_is(compiler):
+def test_the_first_of_each_group_is_ranked_within_who_the_group_is():
     """The other reference equal to an account reference is another group: ranked apart
     (79's review)."""
     from knoria_core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
@@ -618,7 +496,7 @@ def test_the_first_of_each_group_is_ranked_within_who_the_group_is(compiler):
         ("u1", "account_ref", "A", 1), ("u2", "account_ref", "A", 1), ("m1", "alt_ref", "C", 1),
         ("m2", "alt_ref", "C", 2), ("u1", "alt_ref", "C", 1),
     }  # fmt: skip
-    got = _planned(spec, known) if compiler == "plan" else _phase_one(spec, known)
+    got = _planned(spec, known)
     # u1 as an account reference is one group (A or B, one kept), u1 as another reference another.
     assert len(got) == 5 and {r[:2] for r in got} == {r[:2] for r in expected}
 

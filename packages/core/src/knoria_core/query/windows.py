@@ -1,4 +1,4 @@
-"""A window that tells no rows apart, refused by every compiler with the same words (the
+"""A window that tells no rows apart, refused with words the reading can act on (the
 5.1 live answer, 5.1.1): one of no days, or one whose anchor is the row's own date with
 nothing picked. Each row's date against itself: a window before it holds no row, one
 around it every row, whatever the data. The days around one date are a measure's

@@ -17,8 +17,8 @@ from oracle.generator import RandomChooser, world
 W = world(RandomChooser(0))
 
 
-def _all_three(snapshot, spec: QuerySpec, rows) -> list[str]:
-    return [differ(snapshot, spec, rows, c).kind for c in ("phase1", "plan")]
+def _kind(snapshot, spec: QuerySpec, rows) -> str:
+    return differ(snapshot, spec, rows).kind
 
 
 def test_a_bucket_of_an_inner_query_s_date_is_a_breakdown_of_its_rows():
@@ -36,7 +36,7 @@ def test_a_bucket_of_an_inner_query_s_date_is_a_breakdown_of_its_rows():
         measures=[Measure(table="over", aggregation="count", label="사람")],
         dimensions=[Dimension(table="over", column="m1", label="마지막 날", time_grain="day")],
     )
-    assert _all_three(W.snapshot, spec, W.rows) == ["match", "match"]
+    assert _kind(W.snapshot, spec, W.rows) == "match"
 
 
 def test_a_second_date_of_the_figures_table_beside_their_own_time_is_a_plain_bucket():
@@ -64,4 +64,4 @@ def test_a_second_date_of_the_figures_table_beside_their_own_time_is_a_plain_buc
             Dimension(table="o.logins", column="seen_at", label="본 달", time_grain="month"),
         ],
     )
-    assert _all_three(snapshot, spec, rows) == ["match", "match"]
+    assert _kind(snapshot, spec, rows) == "match"

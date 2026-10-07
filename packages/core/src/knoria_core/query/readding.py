@@ -1,7 +1,6 @@
 """I5 (COMPILER-DESIGN.md §2.4, §3): a figure that does not add up across its groups is
-not added up again. One rule for the plan's refusal (plan/derived._refuse_readding), the
-plan's check pass (plan/check.check_i5) and phase 1's (compiler/post._adds_days); each
-gives it what it read of the question.
+not added up again. One rule for the plan's refusal (plan/derived._refuse_readding) and
+its check pass (plan/check.check_i5); each gives it what it read of the question.
 
 A snapshot's count is a state of the day it was taken: the next day counts its subjects
 again (I8, semi-additive along its day). A running total, a share or a sum that adds
