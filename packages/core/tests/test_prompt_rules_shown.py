@@ -29,7 +29,7 @@ PLAIN = snapshot(
 # writing the period asked, quoted, a range without its year named (2026-10-05, N=3); direct's
 # with the rule that a period past the newest day is answered for the days held (2026-10-05).
 BEFORE = {
-    intent: "1186cd6f95f337a4590220d13afa84cd21ed9696f75cc03cae584abf837b99e2",
+    intent: "70d95b3cfb8ff3545c6df574affc9bc48e140c3772738c9a6143fff9a1161625",
     sparql: "c6def535f2665209d17e94cab9da2d02b027acf7451446a6a632d83a105f7be3",
     direct: "712b6d4e840dfc0b8b1d288f63d3c9f9d0cfae8b6d638f97b32bfbe1e5379926",
 }

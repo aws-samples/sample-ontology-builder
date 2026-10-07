@@ -257,3 +257,9 @@
   height: 100%;
   pointer-events: none;
 }
+
+/* The project page never scrolls under the header, so its blur only re-sampled the
+   animated panels behind it, and flickered there while they moved. */
+.app-shell:has(.project-canvas) .global-header {
+  backdrop-filter: none;
+}
