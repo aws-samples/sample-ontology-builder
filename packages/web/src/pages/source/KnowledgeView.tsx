@@ -17,7 +17,9 @@ import {
   type ListKind,
   type View,
 } from './knowledge-focus';
-import { DraftBar, DraftProvider, usePendingChanges } from './KnowledgeEditor';
+import { DraftBar } from './DraftBar';
+import { DraftProvider } from './DraftContext';
+import { usePendingChanges } from './usePendingReview';
 import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';

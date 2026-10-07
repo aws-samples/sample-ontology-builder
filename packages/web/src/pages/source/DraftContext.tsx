@@ -1,0 +1,79 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { Change } from '../../lib/knowledge';
+import {
+  beginOn,
+  draftKey,
+  emptyDraft,
+  parseSavedDraft,
+  withChange,
+  withoutChange,
+  type SavedDraft,
+} from './knowledge-draft';
+
+/**
+ * Edits gather in a draft while one looks around the knowledge; nothing changes until
+ * the draft is reviewed and applied (an editor) or sent as a proposal (a viewer).
+ */
+export type Draft = {
+  changes: Change[];
+  canApply: boolean;
+  /** The knowledge version the draft was begun on; null before it has a change. */
+  base: number | null;
+  /** Records the version the draft is begun on (once, with its first change). */
+  begin: (version: number) => void;
+  add: (change: Change) => void;
+  remove: (index: number) => void;
+  clear: () => void;
+};
+
+const DraftContext = createContext<Draft | null>(null);
+
+export function useDraft(): Draft | null {
+  return useContext(DraftContext);
+}
+
+/** The draft kept for a project; storage refused is none kept. */
+function savedDraft(projectId: string): SavedDraft {
+  try {
+    return parseSavedDraft(localStorage.getItem(draftKey(projectId)));
+  } catch {
+    return emptyDraft();
+  }
+}
+
+/**
+ * The draft outlives the window: closing the knowledge view, or reloading the page,
+ * keeps what one gathered until it is applied, sent or cleared.
+ */
+export function DraftProvider({
+  projectId,
+  canApply,
+  children,
+}: {
+  projectId: string;
+  canApply: boolean;
+  children: ReactNode;
+}) {
+  const [draft, setDraft] = useState<SavedDraft>(() => savedDraft(projectId));
+  const { changes, base } = draft;
+  useEffect(() => {
+    if (changes.length)
+      localStorage.setItem(draftKey(projectId), JSON.stringify({ base, changes }));
+    else localStorage.removeItem(draftKey(projectId));
+  }, [projectId, changes, base]);
+  return (
+    <DraftContext.Provider
+      value={{
+        changes,
+        canApply,
+        base,
+        begin: (version) => setDraft((d) => beginOn(d, version)),
+        add: (change) => setDraft((d) => withChange(d, change)),
+        remove: (index) => setDraft((d) => withoutChange(d, index)),
+        clear: () => setDraft(emptyDraft()),
+      }}
+    >
+      {children}
+    </DraftContext.Provider>
+  );
+}
