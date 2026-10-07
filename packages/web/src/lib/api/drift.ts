@@ -51,6 +51,8 @@ import type {
   Fallthrough,
   Measure,
   OntopRun,
+  QuestionModel,
+  QuestionOptions,
   TermRef,
 } from '../questions';
 import type {
@@ -111,6 +113,8 @@ export const checked = {
   Fallthrough: fieldsOf<Fallthrough, S['Fallthrough']>(true),
   Measure: fieldsOf<Measure, S['Measure']>(true),
   OntopRun: fieldsOf<OntopRun, S['OntopRun']>(true),
+  QuestionModel: fieldsOf<QuestionModel, S['QuestionModel']>(true),
+  QuestionOptions: fieldsOf<QuestionOptions, S['QuestionOptions']>(true),
   TermRef: fieldsOf<TermRef, S['TermRef']>(true),
   AthenaGlueAccess: fieldsOf<AthenaGlueAccess, S['AthenaGlueAccess']>(true),
   Catalog: fieldsOf<Catalog, S['Catalog']>(true),

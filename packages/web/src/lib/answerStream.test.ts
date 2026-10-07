@@ -188,3 +188,39 @@ test('a step is put on the question held, and the answer is the question as stor
   ).toBe(answered);
   expect(streamed(running, { type: 'working' })).toBe(running);
 });
+
+test('a question names the model its asker picked', async () => {
+  setAnswerer(ARN, true);
+  const fetched = served(
+    sse([
+      {
+        type: 'accepted',
+        question_id: 'q1',
+        question: running,
+        model_id: 'global.anthropic.claude-opus-5-5',
+        model_fell_back: false,
+      },
+    ]),
+  );
+  const { follow } = following();
+  await askStreamed(
+    { projectId: 'p1', question: '7월 매출', modelId: 'global.anthropic.claude-opus-5-5' },
+    follow,
+  );
+  const [, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({
+    project_id: 'p1',
+    question: '7월 매출',
+    conversation_id: null,
+    model_id: 'global.anthropic.claude-opus-5-5',
+  });
+});
+
+test('a question stopped on the screen stays stopped through the steps still streamed', () => {
+  const stopped = { ...running, status: 'cancelled', cancel_requested: true } as Question;
+  expect(streamed(stopped, { type: 'stage', stage: 'direct', step: '', tried: [] })).toBe(stopped);
+  const kept = { ...stopped, finished_at: '2026-10-07T00:00:05Z' } as Question;
+  expect(
+    streamed(stopped, { type: 'answer', question_id: 'q1', answer: null, question: kept }),
+  ).toBe(kept);
+});
