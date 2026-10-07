@@ -334,6 +334,10 @@ export default {
         title: 'CSV files',
         caption: 'Upload files and make them tables',
       },
+      copy: {
+        title: 'Copy',
+        caption: "A customer's warehouse, copied once into our account",
+      },
     },
     intro: {
       glue: 'Connects databases queried with the AWS Glue Data Catalog and Athena.',

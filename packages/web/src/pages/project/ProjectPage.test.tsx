@@ -20,8 +20,9 @@ const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner
 const source = {
   id: 'source-1',
   project_id: 'p1',
+  kind: 'athena_glue',
   name: '게임 DW',
-  config: { databases: ['dw', 'meta'] },
+  config: { databases: ['dw', 'meta'], table_bucket: '', catalog: '' },
   capture: { table_count: 17, captured_at: '2026-09-23T00:00:00Z' },
   last_error: '',
 };
@@ -102,8 +103,9 @@ function renderPage(
         return Response.json(questions[at]);
       }
       if (url.endsWith('/documents')) return Response.json({ documents: [] });
-      if (url.endsWith('/sources/source-1'))
-        return Response.json({ ...source, kind: 'athena_glue' });
+      const listed = (sources as { id: string }[]).find((s) => url.endsWith(`/sources/${s.id}`));
+      if (listed) return Response.json(listed);
+      if (url.endsWith('/sources/source-1')) return Response.json(source);
       if (url.endsWith('/knowledge')) {
         return sources.length
           ? Response.json({
@@ -401,6 +403,28 @@ test('the sources open from the knowledge panel, and a source on what its analys
   expect(within(detail).getByText('결제 1건')).toBeInTheDocument();
   expect(within(detail).getByText('base_dt + id')).toBeInTheDocument();
   expect(router.state.location.pathname).toBe('/projects/p1');
+});
+
+test('a copied warehouse shows as a copy with its database, and opens without a recapture', async () => {
+  const copy = {
+    ...source,
+    id: 'source-copy',
+    kind: 'warehouse_copy',
+    name: '데모 복사본',
+    config: { import_id: 'i1', glue_database: 'kcopy_demo' },
+    capture: { table_count: 3, captured_at: '2026-09-23T00:00:00Z' },
+  };
+  renderPage([copy], 'owner', [], [], '/projects/p1?open=databases');
+
+  const dialog = await screen.findByRole('dialog', { name: '데이터베이스' });
+  expect(await within(dialog).findByText('kcopy_demo · 테이블 3개')).toBeInTheDocument();
+  expect(within(dialog).getByText('복사본')).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: /분석·지식 보기/ }));
+
+  const detail = await screen.findByRole('dialog', { name: '데모 복사본' });
+  expect(await within(detail).findByText(/복사본 · .*kcopy_demo · 테이블 3개/)).toBeInTheDocument();
+  // A copy is made once: only a connected warehouse is captured again.
+  expect(within(detail).queryByRole('button', { name: '테이블 다시 가져오기' })).toBeNull();
 });
 
 test('the pending count reads the sets waiting for review alone, not the history', async () => {

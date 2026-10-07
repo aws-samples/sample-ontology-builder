@@ -57,13 +57,16 @@ import type {
 } from '../questions';
 import type {
   AthenaGlueAccess,
+  AthenaGlueConfig,
   Catalog,
   Column,
   CsvColumn,
   CsvConfig,
   CsvTable,
   CsvTableSpec,
+  Source,
   Table,
+  WarehouseCopyConfig,
 } from '../sources';
 
 type S = components['schemas'];
@@ -117,6 +120,7 @@ export const checked = {
   QuestionOptions: fieldsOf<QuestionOptions, S['QuestionOptions']>(true),
   TermRef: fieldsOf<TermRef, S['TermRef']>(true),
   AthenaGlueAccess: fieldsOf<AthenaGlueAccess, S['AthenaGlueAccess']>(true),
+  AthenaGlueConfig: fieldsOf<AthenaGlueConfig, S['AthenaGlueConfig']>(true),
   Catalog: fieldsOf<Catalog, S['Catalog']>(true),
   Column: fieldsOf<Column, S['Column']>(true),
   CsvColumn: fieldsOf<CsvColumn, S['CsvColumn']>(true),
@@ -124,4 +128,12 @@ export const checked = {
   CsvTable: fieldsOf<CsvTable, S['CsvTable']>(true),
   CsvTableSpec: fieldsOf<CsvTableSpec, S['CsvTableSpec']>(true),
   Table: fieldsOf<Table, S['Table']>(true),
+  WarehouseCopyConfig: fieldsOf<WarehouseCopyConfig, S['WarehouseCopyConfig']>(true),
 };
+
+/**
+ * Every kind of source the API sends is one the screen has a type for. A narrower kind
+ * passes the field check above, so a kind the screen lacked was drawn with another kind's
+ * config, and the window showing it failed to draw.
+ */
+export const sourceKinds: [S['Source']['kind']] extends [Source['kind']] ? true : never = true;

@@ -317,6 +317,10 @@ export default {
         title: 'CSV 파일',
         caption: '파일을 올려 테이블로 만듭니다',
       },
+      copy: {
+        title: '복사본',
+        caption: '고객 웨어하우스를 우리 계정에 한 번 복사한 데이터베이스',
+      },
     },
     intro: {
       glue: 'AWS Glue Data Catalog와 Athena로 조회하는 데이터베이스를 연결합니다.',
