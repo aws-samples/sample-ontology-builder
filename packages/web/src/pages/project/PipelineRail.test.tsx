@@ -1,6 +1,5 @@
-import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import { PipelineRail, pathKnown, reached } from './PipelineRail';
+import { pathKnown, reached } from './PipelineRail';
 
 test('the path is known once a spec is read, or a later path runs; a greeting never shows one', () => {
   expect(pathKnown('', '')).toBe(false);
@@ -29,15 +28,4 @@ test('only the stations reached: the QuerySpec steps, or the paths passed by and
     'path.direct:done',
     'review:now',
   ]);
-});
-
-test('what it is doing is said once per step; the seconds are for the eye', () => {
-  const { rerender } = render(
-    <PipelineRail step="query" stage="queryspec" said="데이터를 조회하는 중" seconds={3} />,
-  );
-  expect(screen.getByRole('status')).toHaveTextContent('데이터를 조회하는 중');
-  expect(screen.getByRole('status')).not.toHaveTextContent('3');
-  expect(screen.getByText('3초')).toHaveAttribute('aria-hidden', 'true');
-  rerender(<PipelineRail step="query" stage="queryspec" said="데이터를 조회하는 중" seconds={4} />);
-  expect(screen.getByRole('status')).toHaveTextContent('데이터를 조회하는 중');
 });

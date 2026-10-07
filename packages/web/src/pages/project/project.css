@@ -1265,9 +1265,10 @@
   line-height: 1.6;
 }
 
-/* A reply in words alone is said in the conversation as prose; one on its way, or one that
-   carries data, is a card of glass (AnswerCard's inCard). The glass is drawn behind the
-   reply, so a card whose answer turns out to be words lets it go rather than vanishing. */
+/* A reply in words alone, or one on its way, is said in the conversation as prose; one
+   that carries data is a card of glass (AnswerCard's inCard). The glass is drawn behind
+   the reply, so a reply whose answer turns out to carry data takes it on rather than
+   appearing in one. */
 .qa-answer {
   position: relative;
   isolation: isolate;

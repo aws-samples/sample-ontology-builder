@@ -1,0 +1,82 @@
+/* The mark, small, while something is under way (LoaderMark.tsx): the language of the
+   knowledge loader (knowledge-loader.css), a light running along the links. */
+.loader-mark {
+  --loop: 1800ms;
+  --step: 24ms;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  filter: drop-shadow(0 0 3px rgb(87 196 216 / 45%));
+}
+
+.loader-mark-rest {
+  opacity: 0.38;
+}
+
+/* Each link lights from one end to the other, from the middle outward, then lets go. */
+.loader-mark-light line {
+  stroke: rgb(var(--shine-rgb));
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  animation: loader-mark-run var(--loop) cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation-delay: calc(var(--i, 0) * var(--step));
+}
+
+@keyframes loader-mark-run {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+
+  8% {
+    opacity: 1;
+  }
+
+  30% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+
+  60%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+/* A node glints as the light that reaches it arrives. */
+.loader-mark-nodes circle {
+  fill: rgb(var(--shine-rgb));
+  opacity: 0;
+  animation: loader-mark-glint var(--loop) ease-out infinite;
+  animation-delay: calc(140ms + var(--i, 0) * var(--step));
+}
+
+@keyframes loader-mark-glint {
+  0% {
+    opacity: 0;
+  }
+
+  22% {
+    opacity: 1;
+  }
+
+  55%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Less motion: the mark, still and whole. */
+@media (prefers-reduced-motion: reduce) {
+  .loader-mark-rest {
+    opacity: 1;
+  }
+
+  .loader-mark-light,
+  .loader-mark-nodes {
+    display: none;
+  }
+}

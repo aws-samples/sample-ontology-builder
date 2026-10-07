@@ -205,14 +205,3 @@
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
-
-/* A question read before its path is known (AnswerCard's Waiting): only that it is read. */
-.answer-reading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 2px 4px;
-  color: var(--ink);
-  font-size: var(--text-sm);
-}
