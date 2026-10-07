@@ -1,0 +1,270 @@
+# Initial approval review
+
+The corpus is a contract for what the plan tells its reader, not an independent SQL
+accuracy score. Every expectation is literal data: codes, params, words, the three note
+tiers, the explain tree and its words. No seed, live corpus or customer data is read.
+
+## Source and selection
+
+The source is the approved harvest of synthetic plan-test fixtures: 1,552 captured
+compile_plan calls over 967 serialized fixture variations, based on 7411657a. Selection
+keeps a case for each refusal site/code, note site/code and explain-node shape, preferring
+worlds already used. It also keeps the note tiers distinct. The initial site-only estimate
+in the handoff used 30 worlds; covering every observed code as well uses 48.
+Eleven calendar variants reuse one of those worlds to cover the other relative phrases.
+
+The frozen set has 153 cases: 105 refusals (99 codes,
+46 raising sites) and 48 compiled plans. It records
+59 top-level note codes, nested phrases too, 15 harvested note-producing
+functions, and 19 explain node kinds. These counts describe the selected tests, not
+all possible compiler paths.
+
+PlanSpec restores the five relative-period inputs that QuerySpec alone cannot read.
+The only two omitted calls intentionally expect PlanBug for an unconsumed time_sense
+(test_plan_sense). They are diagnostic invariant tests, not refusals to show a person.
+Unexpected exceptions are never converted into approved refusals by the builder or test.
+
+## Truth review
+
+Each refusal code below was read against its spec and fixture, with code/params and words
+compared together. Shape and index refusals were checked against the actual fields and
+list lengths. Table/column/metric refusals were checked against the fixture's members,
+types and status. Join refusals distinguish no route, two eligible routes, an entity tie
+and incompatible measured day forms. Sticky-value and code-set refusals use the fixture's
+measurements/attachments, not assumptions about the words used as codes.
+
+Every top-level note code below was sampled, including its nested phrases. The explain
+samples cover scans and filters, inherited rules, separate aggregates and their meeting,
+time spines and read-back, inner aggregation, first/last points, windows and funnels.
+The predicates, named figures, dates and grouping keys were compared with the input and
+the corresponding structured plan. Important examples:
+
+- 2a32f7b3df79c966: one part buckets logins by login_on, the other payments by paid_on.
+  The old note falsely named both figures as bucketed by paid_on. b21e3231 restricts the
+  note to the Aggregate's actual figure indices. Two axis directions fail before the fix.
+- ef005faf0d6dfe9a and 745df58ea728ddd8: recent months need n; a named range needs both
+  month/day pairs. c32d4933 supplies those params before their words are read. The
+  2026-09-27 clock gives 2026-06-27..2026-09-26 for three months, and 2026-07-01..03 for
+  the named range, as the calendar definition tests specify.
+- ee6a9cf637d5f2aa: the condition is on the correct table but key_verified is false.
+  5bf3a381 adds the dated-partition and verified-entity-key prerequisites to the refusal;
+  instructions only about condition placement did not explain this valid rejection.
+- 0fcad75affb12e7c: the date-only funnel step admits the same day, which its note says;
+  each step still names its own source and time in the tree.
+- 9fe5c865040bf14f: the inner groups are the paying subjects/platforms; the outer result
+  aggregates those groups, and the ignored outer table is explicitly noted.
+- d7247ec4ad2c12b5: the inherited snapshot rule uses its newest day, while the previous
+  figure reads the month before the asked period and trims what is shown.
+- b256c7339606a074: the lag note keeps the measured bounds, sample dates and row count;
+  its sign and widened read interval are recorded, not re-inferred by the test.
+
+The two renderer fixes were also compared on all 48 successful candidate plans against
+7411657a's renderer: 48 identical SQL strings, no calculation changed.
+
+## Every unusual parameter
+
+The review searched all refusal/note params recursively for empty strings, a dash, None,
+object/memory-address representations and the denominator suffix. Eleven occurrences:
+
+- Empty hint: 43ab09a29bfd531d, 675b9dd3f06cdf8d, ffd501eae0991c62. An optional suggestion
+  is absent; the main refusal supplies the cause. No cause was invented to fill it.
+- Empty later phrase: 2c6c1f3557be1d20, 4c40992ad2214ebd, d93ce5d565156158,
+  f49d063d67be835e. These membership checks ask existence, not a shifted time interval.
+- Dash candidates: b83d4c135116fb6b, c165b2561d98582a. There is no eligible entity tie,
+  rather than one secretly chosen by the compiler.
+- Empty problems: f3416f0a88ec9f46. The fixture sets a metric invalid without a detailed
+  reason; the refusal truthfully says unverified. The trailing colon is wording debt.
+- Denominator suffix: cf6aac5c6fad4dff. The internal denominator label ends in '/'. Its
+  shipped_on date differs from the numerator's ordered_on; the note is the denominator's.
+  This label is awkward but not a claim that the numerator uses that date. It is kept
+  literally, so a future wording improvement is reviewed rather than normalized away.
+
+No None, memory address or object repr was found in the stored refusal/note params.
+The three fixes above are separate commits, made before these expectations were frozen.
+
+## Updating
+
+Run `uv run python packages/core/tests/golden/approval.py` to compare without writing.
+Review each changed case, its inputs and the actual calculation before using `--write`.
+`--output` also requires `--write`. The normal test never records new expectations.
+
+## Refusal-code samples
+
+| Code | Reviewed case |
+| --- | --- |
+| across.sources | e2ac15359ddcb9cb |
+| across.unreachable | a8d1b8a35001f909 |
+| answer.nothing | c5c2f7f9437fe7b6 |
+| answer.unanswerable | 5bf582347a319918 |
+| between.column | f2f3ae73cd02efdd |
+| between.metric | e58fc8f88dc5a21e |
+| column.unknown | 6b3e5b573e31952c |
+| compare.index | c2d9fdc260b8a611 |
+| compare.unlike | aba8c6d309253a79 |
+| compare.value | e41f18e58b673fb1 |
+| condition.entries_mixed | e45294c433ed7807 |
+| condition.entries_where | ee6a9cf637d5f2aa |
+| condition.reading_unneeded | c508c08172bcd573 |
+| condition.sticky_reading | d83312ffe3648d16 |
+| date.form_unknown | ffde597804cb3ae5 |
+| derive.fields | 90f5b8bd89141b66 |
+| derive.no_time | 54008218f57e1aec |
+| derive.not_additive | f7203341f846d2f4 |
+| derive.of | bc9682c303628bbc |
+| derive.periods | dd9101f4ec6a7c60 |
+| derive.snapshot_days | 352fdaf3c5834426 |
+| derive.two | 38c821fba7de1fbe |
+| derive.within | cc693346585c1aff |
+| derive.within_whole | aa06ae1f2e3ba282 |
+| dimension.bins | 13f8918f6852101d |
+| fill.no_time | e3b5cb19e87db704 |
+| filter.between | 38915a02e96d77d0 |
+| filter.code_set_column | 8e0c7187edacae31 |
+| filter.code_set_day | cb2231ab5e9c8330 |
+| filter.code_set_op | 3aa8211996437f46 |
+| filter.code_set_unknown | bcb0760ce00ae918 |
+| filter.empty_list | bad7efaab5980d12 |
+| filter.no_value | 596d617f6ccd3dff |
+| filter.one_value | a4a6c0ff2c5bb89c |
+| filter.value_type | 38fdf4865bba3ca7 |
+| filter.value_unchecked | 53c27a5b9685bae2 |
+| funnel.fields | 8d1d6cf1e2c018df |
+| funnel.filter_table | e4e8e4e2a933c97a |
+| funnel.step_filter | 59789168c0617288 |
+| funnel.step_time | 84f2ee8707512dba |
+| gap.between | fe50aa56c7e6eb66 |
+| gap.column | f1c15d45ac8c81b6 |
+| gap.metric | b69b9929daa57292 |
+| join.day_form | 30402a4eb4a34618 |
+| measure.by | f7b3d4e86f390cb5 |
+| measure.duplicate | 555de557a0f3c414 |
+| measure.incomplete | 675b9dd3f06cdf8d |
+| measure.needs_column | d0a48d1ebd44648b |
+| measure.not_number | ec83d98f8f20c34f |
+| measure.reading_unneeded | 3ef5fc9d77b770fc |
+| measure.sticky_reading | 47477e9ba3ef5611 |
+| metric.denominator_missing | be0f46c4db4b0a4c |
+| metric.invalid | f3416f0a88ec9f46 |
+| metric.rule_only | cce544f9f8a2efc2 |
+| metric.unknown | ff664acf6f9059a0 |
+| over.aggregation | f1590e9fe42b0349 |
+| over.measures | cb09fd3ec5bb3fa1 |
+| over.period | ddd58707590302cb |
+| path.ambiguous | ffd501eae0991c62 |
+| path.none | fe1dcb9bad1b57cd |
+| period.column_elsewhere | 3efb61d881278763 |
+| period.column_not_time | c3223edb4bdf4df1 |
+| period.column_unused | a9c4cbdea50e2164 |
+| period.key_condition | 9137d2ab2cbf0617 |
+| period.no_such_day | 882a74defdeb2f9b |
+| period.no_such_range | 779b7d714806dd4a |
+| period.no_time | ff7af21a30ffc313 |
+| period.order | 52533551609fd943 |
+| period.quote_not_asked | 21fda9ebe33fb835 |
+| period.quote_without_year | 665f1c50c9dbceb6 |
+| period.relative_fields | 103274d7254eb196 |
+| period.relative_unresolved | 9b7a636c619e4fcc |
+| plan.unplanned | 0bf7f61154b81742 |
+| point.filter_table | acef00867a446290 |
+| point.subject | c165b2561d98582a |
+| point.tie | 9854b836003363ab |
+| rows_in.dimension_fields | 0053715a85c2eaec |
+| rows_in.filter_table | a540ea25959d6d80 |
+| rows_in.not_yet | b0f8710763d9d8c0 |
+| rows_in.of | e7b3d411a11a8aa2 |
+| rows_in.opposite | cd5ae17e2217c2c4 |
+| rows_in.range | 0d4e3db54e58dda1 |
+| rows_in.subject | b83d4c135116fb6b |
+| rows_in.tie | 642f8cfddeae45d9 |
+| shift.period | 78fdccf80e67d900 |
+| shift.time_dimension | e531bbb86285cfa5 |
+| spec.contradiction | 90e2dcd84dc6d748 |
+| spec.over_dimension | 6cb5a08a71b0d3b4 |
+| spec.over_measure | 43ab09a29bfd531d |
+| spec.parts_answerable | cb3e4f6466199b18 |
+| table.unknown | 986db68a9b6b738d |
+| time.ambiguous | 5c3da752d37fa711 |
+| time.not_time | d12933485d71ecf9 |
+| time.own_grouped | 8c43a2ca293ad1cc |
+| top.no_measure | c36ba6497dede500 |
+| top_per_group.index | ecce1a5a8d51fead |
+| window.anchor_self | 588bfd5139c2be6e |
+| window.empty | 9c1628145a4680f6 |
+| window.unreachable | 6bdd79e248a5c578 |
+
+## Note-code samples
+
+| Code | Reviewed case |
+| --- | --- |
+| across.dates | 3bed3150f12b0dd1 |
+| across.met | d950a998f2c1027d |
+| across.met_along | 2a32f7b3df79c966 |
+| compare.kept | d950a998f2c1027d |
+| condition.entries | 99e483dac18864b2 |
+| condition.holders | e2075924204e9cc3 |
+| date.form_unmeasured | d7247ec4ad2c12b5 |
+| during.each | 68c8fd2045745387 |
+| during.once | ded9c827c4950658 |
+| empty.after_newest | 0925fee2ef524b9f |
+| empty.before_earliest | 2a32f7b3df79c966 |
+| filter.null_kept | f49d063d67be835e |
+| filter.value_unnamed | 48d94051c1e252d4 |
+| funnel.same_day | 0fcad75affb12e7c |
+| funnel.steps | 0fcad75affb12e7c |
+| groups.elsewhere | c3978f617b36f9e1 |
+| groups.other_identifier | 5e0b3cbdc29423bf |
+| measure.between | 101a23117cf2a52a |
+| measure.bucket_on | 2a32f7b3df79c966 |
+| measure.gap | 0770e7442b4bdbeb |
+| measure.gap_no_subject | 0770e7442b4bdbeb |
+| measure.period_on | cf6aac5c6fad4dff |
+| measure.window | 4425b9e2c4a23680 |
+| membership.has | 2c6c1f3557be1d20 |
+| membership.lacks | f49d063d67be835e |
+| over.population | 9fe5c865040bf14f |
+| over.table_ignored | 9fe5c865040bf14f |
+| over.twice | 9fe5c865040bf14f |
+| period.covered_until | 0770e7442b4bdbeb |
+| period.lag_unmeasured | 0770e7442b4bdbeb |
+| period.late_rows | b256c7339606a074 |
+| period.latest | 4c40992ad2214ebd |
+| period.no_data | 0925fee2ef524b9f |
+| period.on | 0770e7442b4bdbeb |
+| period.range | 0770e7442b4bdbeb |
+| period.read_back | d7247ec4ad2c12b5 |
+| period.relative | 0925fee2ef524b9f |
+| period.snapshot_last | 336874509737785a |
+| period.spine_from_rows | 2a32f7b3df79c966 |
+| period.whole | 2a32f7b3df79c966 |
+| presence.has | 1e193491e77d2202 |
+| presence.lacks | 99e483dac18864b2 |
+| rows.excluded | 0770e7442b4bdbeb |
+| rows.inherited | 0770e7442b4bdbeb |
+| rows.inherited_day | d7247ec4ad2c12b5 |
+| rows.inherited_row_day | adeac73283f2a31a |
+| rows_in.ever | d93ce5d565156158 |
+| rows_in.latest | 4c40992ad2214ebd |
+| rows_in.no_subject | c3978f617b36f9e1 |
+| rows_in.partial | 1e193491e77d2202 |
+| rows_in.range_partial | 99e483dac18864b2 |
+| rows_in.undated | 2c6c1f3557be1d20 |
+| rows_in.within | c3978f617b36f9e1 |
+| scan.all_partitions | 0770e7442b4bdbeb |
+| scan.lag | b256c7339606a074 |
+| shift.previous | 3bed3150f12b0dd1 |
+| table.alike | ca073408a4be8212 |
+| top.per_group | 3bed3150f12b0dd1 |
+| window.rows_partial | 60db2f5222e36f54 |
+
+## Explain node kinds
+
+Aggregate, Combine, Derive, Filter, Funnel, Gaps, InnerRows, JoinN1, JoinPeriods, Keep, Limit, Meet, Project, Rank, Scan, Sort, TimeSpine, Trim, Window
+
+## Re-recorded at the merge onto main
+
+Frozen on 7411657a, two cases changed with units landed on main since, each reviewed:
+
+- 352fdaf3c5834426: `derive.snapshot_days`'s hint now names both ways to ask (the last day
+  alone, or the day as a breakdown for a share within each day), as 5a made it say.
+- 89b16d19f3a0e697: figures each on a partition key with a breakdown are planned since
+  unit (d) (`measure.partition_range`): the case is an answer now, not a refusal.

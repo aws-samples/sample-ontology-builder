@@ -86,8 +86,13 @@ def _asked(period: BoundPeriod) -> Note | None:
     asked = period.relative
     if asked is None:
         return None
-    if asked.relative == "last_n_days" and asked.n is not None:
-        return note("relative.last_n_days", n=asked.n)
+    if asked.relative in ("last_n_days", "last_n_months") and asked.n is not None:
+        return note(f"relative.{asked.relative}", n=asked.n)
+    if asked.relative == "named_range":
+        return note(
+            "relative.named_range",
+            **asked.model_dump(include={"month", "day", "to_month", "to_day"}),
+        )
     if asked.relative == "named" and asked.month is not None:
         if asked.day is None:
             return note("relative.named_month", month=asked.month)
@@ -374,6 +379,12 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     # A node of the inner query's (over) reads its breakdowns and figures, not the outer's.
     under = {id(x) for s in walk(plan) if isinstance(s, InnerRows) for x in walk(s.query)}
     inner_dimensions = {d.index: d for d in spec.inner.dimensions} if spec.inner else {}
+    # A time bucket belongs to its Aggregate's figures. Across parts can count other
+    # figures on another date, which this bucket says nothing about.
+    grouped: dict[int, set[int]] = {}
+    for aggregate in (n for n in walk(plan) if isinstance(n, Aggregate)):
+        for key in aggregate.grain:
+            grouped.setdefault(id(key), set()).update(m.measure.index for m in aggregate.measures)
     # The partitions and period of rows read elsewhere are said by their SemiJoin.
     elsewhere = {
         id(n)
@@ -543,7 +554,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             asked = breakdowns[n.dimension].column
             if n.column.name != asked.name:
                 counted = spec.inner if inside and spec.inner is not None else spec
-                figures = [m.label for m in counted.measures]
+                figures = [m.label for m in counted.measures if m.index in grouped.get(id(n), ())]
                 said.add(
                     n,
                     note(
