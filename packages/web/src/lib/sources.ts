@@ -11,7 +11,7 @@ export type AthenaGlueAccess = {
 };
 
 export type AthenaGlueConfig = AthenaGlueAccess & {
-  connection?: Exclude<Connection, 'csv'>;
+  connection?: Exclude<Connection, 'csv' | 'copy'> | null;
   databases: string[];
   workgroup: string;
   output_location: string;
@@ -38,6 +38,9 @@ export type CsvTable = {
 
 export type CsvConfig = { glue_database: string; tables: CsvTable[] };
 
+/** A customer's warehouse copied once into our account: its Glue database of our own. */
+export type WarehouseCopyConfig = { import_id: string; glue_database: string };
+
 type SourceBase = {
   id: string;
   project_id: string;
@@ -51,13 +54,15 @@ type SourceBase = {
 
 export type Source =
   | (SourceBase & { kind: 'athena_glue'; config: AthenaGlueConfig })
-  | (SourceBase & { kind: 'csv_upload'; config: CsvConfig });
+  | (SourceBase & { kind: 'csv_upload'; config: CsvConfig })
+  | (SourceBase & { kind: 'warehouse_copy'; config: WarehouseCopyConfig });
 
-/** How a source is connected: the way chosen in the connect dialog. */
-export type Connection = 'glue' | 's3tables' | 'jdbc' | 'connector' | 'csv';
+/** How a source is connected: the way chosen in the connect dialog, or a copy made for it. */
+export type Connection = 'glue' | 's3tables' | 'jdbc' | 'connector' | 'csv' | 'copy';
 
 export function connectionOf(source: Source): Connection {
   if (source.kind === 'csv_upload') return 'csv';
+  if (source.kind === 'warehouse_copy') return 'copy';
   const { connection, table_bucket, catalog } = source.config;
   return connection ?? (table_bucket ? 's3tables' : catalog ? 'jdbc' : 'glue');
 }
@@ -71,9 +76,18 @@ function catalogLabel(config: AthenaGlueConfig): string {
 /** What a source reads from, in one line. */
 export function sourceSummary(source: Source): string {
   const tables = i18n.t('sources:summary.tables', { count: source.capture?.table_count ?? 0 });
-  return source.kind === 'csv_upload'
-    ? `${i18n.t('sources:summary.csvFiles', { count: source.config.tables.length })} · ${tables}`
-    : `${catalogLabel(source.config)}${source.config.databases.join(' · ')} · ${tables}`;
+  switch (source.kind) {
+    case 'csv_upload':
+      return `${i18n.t('sources:summary.csvFiles', { count: source.config.tables.length })} · ${tables}`;
+    case 'warehouse_copy':
+      return `${source.config.glue_database} · ${tables}`;
+    case 'athena_glue':
+      return `${catalogLabel(source.config)}${source.config.databases.join(' · ')} · ${tables}`;
+    default:
+      // A kind this screen does not know yet (drift.ts fails the build on one): what every
+      // source has, not a config read as another kind's.
+      return tables;
+  }
 }
 
 export type Column = { name: string; type: string; description: string };

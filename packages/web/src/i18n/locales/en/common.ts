@@ -24,6 +24,9 @@ export default {
     title: 'Something went wrong drawing this page',
     body: 'Reloading usually fixes it. If it keeps happening, report it with this address.',
     reload: 'Reload',
+    windowTitle: 'Something went wrong drawing this window',
+    windowBody:
+      'Close it and the project works as before. If it keeps happening, report it with this address.',
   },
   refused: {
     baseMoved:
