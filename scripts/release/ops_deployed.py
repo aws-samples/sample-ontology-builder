@@ -9,4 +9,4 @@ import knoria_ops
 
 knoria_ops.load_deployed_settings()
 sys.argv = ["knoria_ops.py", *sys.argv[1:]]
-sys.exit(knoria_ops.main())
+knoria_ops.main()
