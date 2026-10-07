@@ -2641,12 +2641,13 @@ def aggregated_answer(ctx: Context) -> Answer:
         # Every group of the other dimensions has every bucket (one dimension: none). With
         # other dimensions and no group in the period there is no row (§2.3 rule 1). A
         # bucket is as required as its group: one a figure has rows of in any bucket, or
-        # one only the question's rows make, which may be shown or not.
+        # one only the question's rows make, which may be shown or not. A group whose rows
+        # are all of no date is a group too (d5's ruling, 2026-10-07, oracle 4991: a
+        # presence group is a breakdown, crossed with the calendar like any other).
         others: dict[tuple, bool] = {}
         for k, req in keys.items():
-            if k[t_i] is not None:
-                rest = k[:t_i] + k[t_i + 1 :]
-                others[rest] = others.get(rest, False) or req
+            rest = k[:t_i] + k[t_i + 1 :]
+            others[rest] = others.get(rest, False) or req
         if len(dims) == 1:
             others = {(): True}
         for rest, req in sorted(others.items(), key=repr):
