@@ -26,13 +26,13 @@ def _starter(request: Request) -> Starter:
     return request.app.state.analysis_starter
 
 
-def _budget(request: Request) -> int:
+def _default_budget(request: Request) -> int:
     return request.app.state.analysis_budget_bytes
 
 
 Runs = Annotated[AnalysisRepository, Depends(_runs)]
 StarterDep = Annotated[Starter, Depends(_starter)]
-Budget = Annotated[int, Depends(_budget)]
+DefaultBudget = Annotated[int, Depends(_default_budget)]
 
 router = APIRouter(prefix="/projects/{project_id}/sources/{source_id}/analyses", tags=["analyses"])
 
@@ -46,12 +46,12 @@ def start_analysis(
     sources: Sources,
     runs: Runs,
     starter: StarterDep,
-    budget: Budget,
+    default_budget: DefaultBudget,
 ) -> AnalysisRun:
     require(projects, project_id, principal.sub, Role.EDITOR)
     source = source_or_404(sources, project_id, source_id)
     try:
-        return start_run(runs, starter, source, budget)
+        return start_run(runs, starter, source, default_budget)
     except AlreadyRunning as error:
         raise HTTPException(409, "이 소스의 분석이 이미 진행 중입니다.") from error
 

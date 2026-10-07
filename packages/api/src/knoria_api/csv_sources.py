@@ -222,6 +222,7 @@ def create_csv_source(
         status="importing",
         created_at=now,
         updated_at=now,
+        created_by=principal.username,
     )
     return _start(sources, starter, source)
 

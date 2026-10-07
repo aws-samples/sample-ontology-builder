@@ -82,6 +82,19 @@ class Source(BaseModel):
     capture: CaptureSummary | None = None
     # The most recent capture or import failure; the previous catalog stays in use.
     last_error: str = ""
+    # Who connected it (their username, as the app shows people); empty for a source made
+    # by an operator, or connected before it was kept.
+    created_by: str = ""
+    # What one analysis of it may scan; None: the deployment's (Settings.analysis_budget_bytes).
+    # Its range is checked where it is set (sources.SourceSettingsInput), not where it is read.
+    analysis_budget_bytes: int | None = None
+    # Who last changed its settings (their username), and when.
+    settings_changed_by: str = ""
+    settings_changed_at: datetime | None = None
+
+    def analysis_budget_or(self, default_bytes: int) -> int:
+        """What an analysis of it started now may scan."""
+        return default_bytes if self.analysis_budget_bytes is None else self.analysis_budget_bytes
 
 
 class SourceRepository(Protocol):

@@ -124,7 +124,7 @@ def _csv_import() -> CsvImportPipeline:
         ),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         runs=DynamoAnalysisRepository(settings.table_name),
-        budget_bytes=settings.analysis_budget_bytes,
+        default_budget_bytes=settings.analysis_budget_bytes,
     )
 
 

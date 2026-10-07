@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from knoria_api import lambdas
 from knoria_api.access import Role, require, require_whole_data
@@ -109,8 +109,54 @@ class SourceInput(BaseModel):
     config: AthenaGlueConfig
 
 
+GIB = 1024**3
+TIB = 1024**4
+# What one analysis of a source may be set to scan: below this a profile reads too little
+# of a warehouse to learn from; above it one run costs more than anyone means to spend.
+MIN_ANALYSIS_BUDGET = 10 * GIB
+MAX_ANALYSIS_BUDGET = 10 * TIB
+
+
+class AnalysisBudget(BaseModel):
+    """What an analysis of a source started now may scan, and what it may be set to."""
+
+    bytes: int
+    is_default: bool
+    default_bytes: int
+    min_bytes: int = MIN_ANALYSIS_BUDGET
+    max_bytes: int = MAX_ANALYSIS_BUDGET
+
+
+class SourceOut(Source):
+    """A source as it is read: with its analysis budget as it stands (set, or the default)."""
+
+    analysis_budget: AnalysisBudget
+
+    @classmethod
+    def of(cls, source: Source, default_bytes: int) -> SourceOut:
+        return cls(
+            **dict(source),
+            analysis_budget=AnalysisBudget(
+                bytes=source.analysis_budget_or(default_bytes),
+                is_default=source.analysis_budget_bytes is None,
+                default_bytes=default_bytes,
+            ),
+        )
+
+
+class SourceSettingsInput(BaseModel):
+    """A source's settings to change; a field left out stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # null: the deployment's default again.
+    analysis_budget_bytes: (
+        Annotated[int, Field(ge=MIN_ANALYSIS_BUDGET, le=MAX_ANALYSIS_BUDGET)] | None
+    ) = None
+
+
 class SourceList(BaseModel):
-    sources: list[Source]
+    sources: list[SourceOut]
 
 
 def _sources(request: Request) -> SourceRepository:
@@ -125,9 +171,14 @@ def _connector(request: Request) -> AthenaGlueConnector:
     return request.app.state.athena_glue
 
 
+def _default_budget(request: Request) -> int:
+    return request.app.state.analysis_budget_bytes
+
+
 Sources = Annotated[SourceRepository, Depends(_sources)]
 Artifacts = Annotated[ArtifactStore, Depends(_artifacts)]
 Connector = Annotated[AthenaGlueConnector, Depends(_connector)]
+DefaultBudget = Annotated[int, Depends(_default_budget)]
 
 router = APIRouter(prefix="/projects/{project_id}/sources", tags=["sources"])
 
@@ -188,7 +239,8 @@ def create_source(
     sources: Sources,
     artifacts: Artifacts,
     connector: Connector,
-) -> Source:
+    default_budget: DefaultBudget,
+) -> SourceOut:
     """Connect and capture in one step; a source that cannot be captured is not saved.
 
     A table is known by its database and name: a second source reading a database
@@ -221,6 +273,7 @@ def create_source(
         created_at=now,
         updated_at=now,
         capture=capture,
+        created_by=principal.username,
     )
     sources.put(source)
     # The initial analysis starts on its own; a failure to start is recorded on the run
@@ -230,9 +283,9 @@ def create_source(
             request.app.state.analyses,
             request.app.state.analysis_starter,
             source,
-            request.app.state.analysis_budget_bytes,
+            default_budget,
         )
-    return source
+    return SourceOut.of(source, default_budget)
 
 
 def _seen_tables(request: Request, project_id: str, scope: DataScope) -> set[str] | None:
@@ -290,11 +343,14 @@ def list_sources(
     projects: ProjectRepo,
     sources: Sources,
     request: Request,
+    default_budget: DefaultBudget,
 ) -> SourceList:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
     seen = _seen_tables(request, project_id, projects.scope_of(project_id, principal.sub))
     listed = sorted(sources.list(project_id), key=lambda s: s.created_at)
-    return SourceList(sources=[_as_seen(s, role, seen) for s in listed])
+    return SourceList(
+        sources=[SourceOut.of(_as_seen(s, role, seen), default_budget) for s in listed]
+    )
 
 
 def source_or_404(sources: SourceRepository, project_id: str, source_id: str) -> Source:
@@ -312,10 +368,41 @@ def get_source(
     projects: ProjectRepo,
     sources: Sources,
     request: Request,
-) -> Source:
+    default_budget: DefaultBudget,
+) -> SourceOut:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
     seen = _seen_tables(request, project_id, projects.scope_of(project_id, principal.sub))
-    return _as_seen(source_or_404(sources, project_id, source_id), role, seen)
+    found = _as_seen(source_or_404(sources, project_id, source_id), role, seen)
+    return SourceOut.of(found, default_budget)
+
+
+@router.patch("/{source_id}/settings")
+def change_settings(
+    project_id: str,
+    source_id: str,
+    body: SourceSettingsInput,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    sources: Sources,
+    default_budget: DefaultBudget,
+) -> SourceOut:
+    """The owners decide what an analysis of the source may scan (what it costs); a run
+    already going keeps the budget it started with."""
+    require(projects, project_id, principal.sub, Role.OWNER)
+    source = source_or_404(sources, project_id, source_id)
+    # An import writes the whole source back when it finishes: a change made meanwhile
+    # would be lost under it.
+    if source.status == "importing":
+        raise HTTPException(409, "파일을 가져오는 중에는 설정을 바꿀 수 없습니다.")
+    update: dict[str, Any] = {
+        "settings_changed_by": principal.username,
+        "settings_changed_at": datetime.now(UTC),
+    }
+    if "analysis_budget_bytes" in body.model_fields_set:
+        update["analysis_budget_bytes"] = body.analysis_budget_bytes
+    changed = source.model_copy(update=update)
+    sources.put(changed)
+    return SourceOut.of(changed, default_budget)
 
 
 @router.get("/{source_id}/catalog")
@@ -343,7 +430,8 @@ def recapture(
     sources: Sources,
     artifacts: Artifacts,
     connector: Connector,
-) -> Source:
+    default_budget: DefaultBudget,
+) -> SourceOut:
     """Capture again. On failure the previous catalog stays in use and the error is recorded."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     source = source_or_404(sources, project_id, source_id)
@@ -357,4 +445,4 @@ def recapture(
         raise _unreachable(error) from error
     updated = source.model_copy(update={"capture": capture, "last_error": "", "updated_at": now})
     sources.put(updated)
-    return updated
+    return SourceOut.of(updated, default_budget)
