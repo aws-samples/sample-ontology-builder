@@ -139,8 +139,8 @@ def _two_ways() -> KnowledgeSnapshot:
 # Each spec phase 1 refused with a code of its own, by that code: the plan's code for it,
 # or None where the plan answers it (each checked against the oracle's interpreter on
 # rows of the shop: the window's rows before their gaps, any figure over a metric).
-# A figure moved in time over an inner query, the other one phase 1 refused alone, is
-# test_query's (it needs a period of one date to reach the shift).
+# A figure moved in time over an inner query (shift.over_unsupported), the other one
+# phase 1 refused alone, is test_query's (it needs a period of one date to reach the shift).
 FORMERLY_REFUSED: dict[str, tuple[KnowledgeSnapshot, QuerySpec, str | None]] = {
     "derive.no_base": (
         SHOP,
@@ -214,10 +214,22 @@ FORMERLY_REFUSED: dict[str, tuple[KnowledgeSnapshot, QuerySpec, str | None]] = {
         ),
         "window.unreachable",
     ),
+    "over.rows_unsupported": (
+        SHOP,
+        _asked(over=_INNER, dimensions=[Dimension(table="over", column="d0", label="u")]),
+        "measures.none",
+    ),
     "rows_in.no_key": (
         _ALONE,
         _asked(measures=[_count()], rows_in=[RowsIn(table="dw.notes")]),
         "rows_in.subject",
+    ),
+    "spec.clarify_answerable": (
+        SHOP,
+        _asked(
+            measures=[_amount()], clarify=Clarification(term="매출", question="어느 매출인가요?")
+        ),
+        "spec.clarify_answerable",
     ),
     "spec.plan_only": (SHOP, PER_DAY, None),
     "subject.untied": (
@@ -252,30 +264,6 @@ def test_a_spec_phase_1_refused_alone_is_refused_by_a_code_of_the_plan_or_answer
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec, today_is=TODAY)
     assert refused.value.code == code
-
-
-# What phase 1 refused alone and the plan answers, where the definition answers nothing.
-ANSWERED_UNDEFINED = {
-    # A list of an inner query's rows, no figure over them: the definition keeps the inner
-    # rows unseen (over); the interpreter leaves it undefined (measures.none).
-    "over.rows_unsupported": _asked(
-        over=_INNER, dimensions=[Dimension(table="over", column="d0", label="u")]
-    ),
-    # Asked back (clarify) and answered at once: two readings of one spec, one taken
-    # silently; phase 1 sent it back to the model.
-    "spec.clarify_answerable": _asked(
-        measures=[_amount()], clarify=Clarification(term="매출", question="어느 매출인가요?")
-    ),
-}
-
-
-@pytest.mark.xfail(
-    strict=True, reason="answered where phase 1 refused and the definition answers nothing"
-)
-@pytest.mark.parametrize("former", sorted(ANSWERED_UNDEFINED))
-def test_a_spec_the_definition_answers_nothing_of_is_refused(former):
-    with pytest.raises(PlanRefusal):
-        compile_plan(SHOP, ANSWERED_UNDEFINED[former], today_is=TODAY)
 
 
 # A spec the plan refuses: a breakdown on a column the table does not have.
@@ -417,3 +405,33 @@ def test_parts_beside_a_figure_are_sent_back_and_the_second_reading_answered():
     )
     assert found.status == "answered" and len(model.calls) == 2
     assert "parts" in _json.dumps(model.calls[1]["messages"], ensure_ascii=False)
+
+
+# Refused by the plan where phase 1 refused alone, as the oracle's interpreter defines it:
+# the two agree (a strict Undefined of the same code).
+_ON_ORDERED = JULY.model_copy(update={"column": ColumnRef(table=ORDERS, column="ordered_on")})
+INTERPRETER_REFUSES = {
+    "measures.none": FORMERLY_REFUSED["over.rows_unsupported"][1],
+    "spec.clarify_answerable": FORMERLY_REFUSED["spec.clarify_answerable"][1],
+    "shift.over_unsupported": _asked(
+        over=_INNER.model_copy(update={"period": _ON_ORDERED}),
+        period=_ON_ORDERED,
+        measures=[
+            Measure(table="over", aggregation="count", label="n"),
+            Measure(table="over", aggregation="count", label="전", period_shift="previous"),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("code", sorted(INTERPRETER_REFUSES))
+def test_the_plan_and_the_interpreter_refuse_it_by_one_code(code):
+    from oracle.interpreter import Undefined, interpret
+
+    spec = INTERPRETER_REFUSES[code]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(SHOP, spec, today_is=TODAY)
+    assert refused.value.code == code
+    with pytest.raises(Undefined) as undefined:
+        interpret(SHOP, spec, {t.id: [] for t in SHOP.tables})
+    assert (undefined.value.code, undefined.value.strict) == (code, True)

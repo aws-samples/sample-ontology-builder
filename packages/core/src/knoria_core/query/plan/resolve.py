@@ -135,6 +135,9 @@ def resolve(
         # Parts are a question split, never a figure's (answer._split): both at once is two
         # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
+    if spec.clarify is not None:
+        # Asked back and answered at once: two readings of one spec, one taken silently.
+        raise ResolveError("spec.clarify_answerable")
     _unplanned(snapshot, spec)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
@@ -149,6 +152,13 @@ def resolve(
     if (spec.top or spec.offset) and not spec.measures:
         raise ResolveError("top.no_measure")
     if spec.over is not None:
+        # 정의 표 over.inner: the inner rows are never shown, only counted again (a list of
+        # them with no figure over them is no answer), and an outer figure is of the inner
+        # result, which has no period to move (shift.period's exception).
+        if not spec.measures:
+            raise ResolveError("measures.none")
+        if any(m.period_shift for m in spec.measures):
+            raise ResolveError("shift.over_unsupported")
         return _over(snapshot, spec, today, question)
     counted_ids = _counted(snapshot, spec)
     if counted_ids:

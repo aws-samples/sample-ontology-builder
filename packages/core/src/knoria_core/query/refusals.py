@@ -161,6 +161,11 @@ PLAN = {
         "reading을 정해 주세요: entries(그날 새로 그 값이 된 대상, 전날은 아님) 또는 holders(그날 "
         "그 값인 대상). 질문이 사건(이탈한)을 묻는지 상태(~상태인, 기준, 보유)를 묻는지로 정합니다."
     ),
+    # An inner query's rows listed with no figure over them: they are only counted again.
+    "measures.none": (
+        "안쪽 질의(over)의 행은 답에 보이지 않고 그 위에서 다시 셉니다: 바깥 측정값(measures)을 "
+        "주세요. 행 목록이 필요하면 안쪽 질의 없이 물으세요."
+    ),
     "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
     "metric.rule_only": (
@@ -237,11 +242,20 @@ PLAN = {
         "rows_in.subject에 대상 테이블을 적어 주세요."
     ),
     "rows_in.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
+    # A figure over an inner query moved in time: the inner result has no period to move.
+    "shift.over_unsupported": (
+        "안쪽 질의(over) 위의 측정값은 기간을 옮겨(period_shift) 셀 수 없습니다: 옮길 기간은 "
+        "안쪽 질의의 측정값에 적으세요."
+    ),
     "shift.period": (
         "옮길 기간이 없습니다: 직전·1년 전 기간(period_shift)은 기간(period)과 함께 씁니다."
     ),
     "shift.time_dimension": (
         "옮긴 기간의 측정값(period_shift)은 시간 단위로 나눈 기준과 함께 쓰지 않습니다."
+    ),
+    # A question asked back (clarify) and answered at once: two readings of one spec.
+    "spec.clarify_answerable": (
+        "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
     ),
     # A question requiring one column to equal two values (query/contradiction.in_spec).
     "spec.contradiction": (
