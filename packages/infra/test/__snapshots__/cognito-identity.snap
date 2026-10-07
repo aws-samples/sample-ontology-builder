@@ -1,0 +1,115 @@
+{
+  "UserPool6BA7E5F2": {
+    "Type": "AWS::Cognito::UserPool",
+    "Properties": {
+      "AccountRecoverySetting": {
+        "RecoveryMechanisms": [
+          {
+            "Name": "verified_email",
+            "Priority": 1
+          }
+        ]
+      },
+      "AdminCreateUserConfig": {
+        "AllowAdminCreateUserOnly": true
+      },
+      "AliasAttributes": [
+        "email"
+      ],
+      "AutoVerifiedAttributes": [
+        "email"
+      ],
+      "DeletionProtection": "ACTIVE",
+      "EmailVerificationMessage": "The verification code to your new account is {####}",
+      "EmailVerificationSubject": "Verify your new account",
+      "SmsVerificationMessage": "The verification code to your new account is {####}",
+      "UsernameConfiguration": {
+        "CaseSensitive": false
+      },
+      "VerificationMessageTemplate": {
+        "DefaultEmailOption": "CONFIRM_WITH_CODE",
+        "EmailMessage": "The verification code to your new account is {####}",
+        "EmailSubject": "Verify your new account",
+        "SmsMessage": "The verification code to your new account is {####}"
+      }
+    },
+    "UpdateReplacePolicy": "Retain",
+    "DeletionPolicy": "Retain"
+  },
+  "UserPoolLoginDomain7848D1BF": {
+    "Type": "AWS::Cognito::UserPoolDomain",
+    "Properties": {
+      "Domain": "knoria-login-123456789012",
+      "ManagedLoginVersion": 2,
+      "UserPoolId": {
+        "Ref": "UserPool6BA7E5F2"
+      }
+    }
+  },
+  "UserPoolWebClient4C9370B0": {
+    "Type": "AWS::Cognito::UserPoolClient",
+    "Properties": {
+      "AccessTokenValidity": 60,
+      "AllowedOAuthFlows": [
+        "code"
+      ],
+      "AllowedOAuthFlowsUserPoolClient": true,
+      "AllowedOAuthScopes": [
+        "openid",
+        "email",
+        "profile"
+      ],
+      "CallbackURLs": [
+        {
+          "Fn::Join": [
+            "",
+            [
+              "https://",
+              {
+                "Fn::GetAtt": [
+                  "Distribution830FAC52",
+                  "DomainName"
+                ]
+              },
+              "/"
+            ]
+          ]
+        },
+        "http://localhost:4400/"
+      ],
+      "GenerateSecret": false,
+      "IdTokenValidity": 60,
+      "LogoutURLs": [
+        {
+          "Fn::Join": [
+            "",
+            [
+              "https://",
+              {
+                "Fn::GetAtt": [
+                  "Distribution830FAC52",
+                  "DomainName"
+                ]
+              },
+              "/"
+            ]
+          ]
+        },
+        "http://localhost:4400/"
+      ],
+      "PreventUserExistenceErrors": "ENABLED",
+      "RefreshTokenValidity": 43200,
+      "SupportedIdentityProviders": [
+        "COGNITO"
+      ],
+      "TokenValidityUnits": {
+        "AccessToken": "minutes",
+        "IdToken": "minutes",
+        "RefreshToken": "minutes"
+      },
+      "UserPoolId": {
+        "Ref": "UserPool6BA7E5F2"
+      }
+    }
+  }
+}
