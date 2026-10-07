@@ -136,6 +136,17 @@ export interface AppStackProps extends StackProps {
   originSecretVersion?: string;
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
+  /**
+   * The models a person may pick for a data question beside llmModelId (Claude alone:
+   * customer data goes to no other family), each an inference profile. Granted to the
+   * worker and the answerer only, profile and foundation model; none: llmModelId alone.
+   */
+  questionModels?: string[];
+  /**
+   * Whether a person may stop a question while it is answered (status cancelled); off by
+   * default, until the release before it reads a cancelled question (RUNBOOK).
+   */
+  stopQuestions?: boolean;
   graph: {
     vpc: IVpc;
     clientSecurityGroup: ISecurityGroup;
@@ -171,6 +182,17 @@ const SPA_REWRITE = `function handler(event) {
 export class AppStack extends Stack {
   constructor(scope: Construct, id: string, props: AppStackProps) {
     super(scope, id, props);
+    // The models a question may be answered with: the default first (Settings.model_choices).
+    const questionModels = [
+      props.llmModelId,
+      ...(props.questionModels ?? []).filter((m) => m !== props.llmModelId),
+    ];
+    for (const model of questionModels) {
+      // Customer data goes to Claude alone: a model of another family is not deployed.
+      if (!/^(?:[a-z]{2,6}\.)?anthropic\.claude-[a-z0-9.:-]+$/.test(model)) {
+        throw new Error(`a question model is a Claude model, not ${model}`);
+      }
+    }
 
     // Identity: administrators create users; there is no self sign-up. Users sign in
     // with a username; email is an alias. Sign-in aliases are fixed at pool creation.
@@ -462,14 +484,24 @@ export class AppStack extends Stack {
         new PolicyStatement({
           // Converse alone: only the steward streams (its own statement).
           actions: ['bedrock:InvokeModel'],
-          resources: [
-            `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
-            // A global inference profile routes to the model in any region.
-            `arn:aws:bedrock:*::foundation-model/${props.llmModelId.replace(/^global\./, '')}`,
-          ],
+          resources: this.modelArns([props.llmModelId]),
         }),
       ],
     });
+    // The models a person may pick for a question beside the default, to the worker alone
+    // of the two: it answers the questions asked of the API (the API answers none itself).
+    const picked = questionModels.filter((m) => m !== props.llmModelId);
+    if (picked.length) {
+      new Policy(this, 'InvokeQuestionModels', {
+        roles: [workerRole],
+        statements: [
+          new PolicyStatement({
+            actions: ['bedrock:InvokeModel'],
+            resources: this.modelArns(picked),
+          }),
+        ],
+      });
+    }
     new Policy(this, 'StartAnalysis', {
       roles: [apiRole],
       statements: [
@@ -1028,6 +1060,8 @@ export class AppStack extends Stack {
       KNORIA_COPY_WORKGROUP: copyWorkgroupName,
       KNORIA_COPY_SCOPED_READER_ROLE_ARN: copyScopedReader.roleArn,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
+      KNORIA_QUESTION_MODELS: questionModels.join(','),
+      KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
       KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
       KNORIA_PLAN_SHAPES: props.planShapes ?? '',
@@ -1145,10 +1179,7 @@ export class AppStack extends Stack {
     steward.role.addToPrincipalPolicy(
       new PolicyStatement({
         actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-        resources: [
-          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
-          `arn:aws:bedrock:*::foundation-model/${props.llmModelId.replace(/^global\./, '')}`,
-        ],
+        resources: [...this.modelArns([props.llmModelId])],
       }),
     );
 
@@ -1221,14 +1252,12 @@ export class AppStack extends Stack {
         ],
       }),
     );
-    // Converse alone: the answer path does not stream from the model.
+    // Converse alone: the answer path does not stream from the model. Each model a person
+    // may pick for a question (questionModels), the default first.
     answerer.role.addToPrincipalPolicy(
       new PolicyStatement({
         actions: ['bedrock:InvokeModel'],
-        resources: [
-          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
-          `arn:aws:bedrock:*::foundation-model/${props.llmModelId.replace(/^global\./, '')}`,
-        ],
+        resources: this.modelArns(questionModels),
       }),
     );
 
@@ -1273,6 +1302,17 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
     new CfnOutput(this, 'AnswererRuntimeArn', { value: answerer.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
+  }
+
+  /**
+   * What calling each of `models` takes: its inference profile in this account and region,
+   * and the foundation model it routes to (a global profile routes in any region).
+   */
+  private modelArns(models: string[]): string[] {
+    return models.flatMap((model) => [
+      `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${model}`,
+      `arn:aws:bedrock:*::foundation-model/${model.replace(/^[a-z]{2,6}\.(?=anthropic\.)/, '')}`,
+    ]);
   }
 }
 
