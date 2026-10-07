@@ -1,4 +1,4 @@
-import { connectionOf, type Source } from './sources';
+import { connectionOf, sourceSummary, type Source } from './sources';
 
 const base = {
   id: 's1',
@@ -34,4 +34,21 @@ test('a source shows the way it was connected', () => {
   expect(
     connectionOf({ ...base, kind: 'csv_upload', config: { glue_database: 'u', tables: [] } }),
   ).toBe('csv');
+});
+
+const copy = (): Source => ({
+  ...base,
+  kind: 'warehouse_copy',
+  config: { import_id: 'i1', glue_database: 'kcopy_demo' },
+  capture: { captured_at: '', table_count: 3, catalog_key: '' },
+});
+
+test('a copied warehouse is a copy, said by its database', () => {
+  expect(connectionOf(copy())).toBe('copy');
+  expect(sourceSummary(copy())).toBe('kcopy_demo · 테이블 3개');
+});
+
+test('a kind the screen does not know yet is said by its tables, not read as another kind', () => {
+  const unknown = { ...copy(), kind: 'lakehouse', config: {} } as unknown as Source;
+  expect(sourceSummary(unknown)).toBe('테이블 3개');
 });

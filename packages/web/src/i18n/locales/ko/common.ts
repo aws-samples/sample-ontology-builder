@@ -25,6 +25,9 @@ export default {
     title: '화면을 그리다 문제가 생겼습니다',
     body: '다시 불러오면 대부분 해결됩니다. 계속되면 이 주소와 함께 알려 주세요.',
     reload: '다시 불러오기',
+    windowTitle: '이 창을 그리다 문제가 생겼습니다',
+    windowBody:
+      '창을 닫으면 프로젝트는 그대로 쓸 수 있습니다. 계속되면 이 주소와 함께 알려 주세요.',
   },
   refused: {
     baseMoved:
