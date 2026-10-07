@@ -390,11 +390,7 @@ def _answered(spec: QuerySpec, *, run_sql=None, later=()):
     )
 
 
-def test_an_answer_a_compiler_refused_carries_the_code_and_its_values():
-    _, ratio = PHASE1_MADE["measure.ratio_metrics"]
-    found = _answered(ratio)
-    assert found.refusal is not None and found.refusal.code == "measure.ratio_metrics"
-    assert found.message == CompileError("measure.ratio_metrics").text
+def test_an_answer_the_plan_refused_carries_the_code_its_values_and_its_words():
     _, unknown = PHASE1_OF_SHARED["column.unknown"]
     found = _answered(unknown)
     assert found.refusal is not None
@@ -402,6 +398,9 @@ def test_an_answer_a_compiler_refused_carries_the_code_and_its_values():
         "column.unknown",
         {"table": ORDERS, "column": "nope"},
     )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(SHOP, unknown, today_is=TODAY, question="질문")
+    assert found.message == refused.value.text
 
 
 def test_the_plan_s_refusal_of_a_routed_spec_is_carried_alike(monkeypatch):
@@ -428,12 +427,12 @@ def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
     # It compiled and failed to run: no compiler refused it.
     assert _answered(_asked(measures=[_amount()]), run_sql=failing).refusal is None
     # Refused, then a later path answered: the answer is that path's.
-    _, ratio = PHASE1_MADE["measure.ratio_metrics"]
+    _, unknown = PHASE1_OF_SHARED["column.unknown"]
     later = LaterPath(
         "direct",
         lambda q, s, p: PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]]),
     )
-    found = _answered(ratio, later=[later])
+    found = _answered(unknown, later=[later])
     assert found.status == "answered" and found.refusal is None
 
 

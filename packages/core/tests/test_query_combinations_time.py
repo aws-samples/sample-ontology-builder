@@ -13,8 +13,7 @@ import pytest
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import answer
 from knoria_core.query.notes import texts
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.plan.shadow import OFF, PlanUse, shapes_of
+from knoria_core.query.plan import PlanRefusal
 from knoria_core.query.spec import (
     ROWS_SHOWN,
     Condition,
@@ -581,8 +580,7 @@ def test_groups_of_the_lookback_alone_are_left_out_and_named():
     assert not [n for n in none.notes if n.code.startswith("groups.lookback_only")]
 
 
-@pytest.mark.parametrize("planned", [False, True])
-def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_them(planned):
+def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_them():
     asked = spec([REV, derived("previous", "직전")], [by("month"), COUNTRY])
     on_rows = on_duck(SHOPPED, LEFT)
     told: list[tuple[str, ...]] = []
@@ -593,11 +591,7 @@ def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_the
         return replace(found, types=told[-1])
 
     today = date(2026, 9, 27)
-    use = OFF
     asked, question = stated(asked)
-    if planned:
-        shapes = shapes_of(compile_plan(SHOPPED, asked, today_is=today, question=question))
-        use = PlanUse(shapes=shapes)
     said = answer(
         question,
         SHOPPED,
@@ -605,7 +599,6 @@ def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_the
         model_id="m",
         run_sql=run_sql,
         today=today,
-        plan=use,
     )
     assert any(n.code.startswith("groups.lookback_only") for n in said.notes)
     # The SQL returned the groups only the lookback holds after the answer's own columns:

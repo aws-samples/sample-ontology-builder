@@ -914,6 +914,47 @@ def test_ontop_is_asked_about_the_questions_own_project(
     )
 
 
+def test_a_plan_crash_is_kept_counted_and_ontop_asked_after_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    """5b (d5, 2026-10-07): the plan alone compiles; its crash ends the QuerySpec path,
+    coded plan.crash, the record stored with the question, and Ontop asked after it. A
+    later path answering well must not hide the crash: it is counted in the fall-throughs."""
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.plan import check
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
+    asked = []
+    app.state.question_runner.translate = lambda *args: (
+        asked.append(args) or {"sql": f'SELECT count(*) AS "건수" FROM {table}'}
+    )
+    by_tool(
+        model,
+        record_query={"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]},
+        record_sparql={"answerable": True, "sparql": "SELECT ?x WHERE { ?x a ?c }"},
+        record_sql={"answerable": True, "sql": "SELECT 1"},
+    )
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    answered = ask(client, project_id, as_user("alice")).json()
+    assert asked and answered["answer"]["engine"] == "ontop"
+    [crashed, *_] = answered["answer"]["fallthrough"]
+    assert (crashed["engine"], crashed["kind"], crashed["code"]) == (
+        "queryspec",
+        "compile",
+        "plan.crash",
+    )
+    # The record is stored with the question, never served.
+    assert "plan_crash" not in answered["answer"]
+    kept = app.state.question_runner.questions.get(project_id, answered["id"])
+    assert kept.answer.plan_crash is not None
+    assert kept.answer.plan_crash.error.startswith("PlanBug")
+    found = client.get(f"/projects/{project_id}/fallthroughs", headers=as_user("alice")).json()
+    [group] = found["groups"]
+    assert (group["code"], group["answered_by"]) == ("plan.crash", {"ontop": 1})
+
+
 def test_a_greeting_is_replied_to_not_failed(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = {

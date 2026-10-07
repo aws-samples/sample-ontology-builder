@@ -19,10 +19,6 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
 from knoria_core.query.alike_tables import chosen_notes, family_choice, family_gate
 from knoria_core.query.code_set_choice import code_set_choice
-from knoria_core.query.compiler import Compiled, CompileError, compile_spec
-from knoria_core.query.compiler.result import Point
-from knoria_core.query.compiler.result import answer_rows as phase1_rows
-from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
 from knoria_core.query.definition_notes import definition_notes
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
@@ -37,15 +33,8 @@ from knoria_core.query.path import (
     parallel_types,
     stated_periods,
 )
+from knoria_core.query.plan.crash import digest, unplanned_field
 from knoria_core.query.plan.errors import ResolveError
-from knoria_core.query.plan.shadow import (
-    OFF,
-    PlanUse,
-    Shadow,
-    digest,
-    shapes_of,
-    unplanned_field,
-)
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.refusals import KO
@@ -149,7 +138,7 @@ class Answer(BaseModel):
     # it was, or one that did not answer).
     read: Read | None = None
     # The plan compiler's crash on this question's spec (plan.crash), kept with the answer
-    # so one occurrence is read back by its spec_hash (shadow-report): the spec as it was
+    # so one occurrence is read back by its spec_hash (knoria_ops fallthroughs): the spec as it was
     # compiled, never in the logs. Never served either (its frames are the server's): the
     # question store writes it (question_store.stored_json). None: no crash, or an answer
     # stored before this was.
@@ -181,26 +170,8 @@ class _Ready:
     # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
     labels: list[str] = field(default_factory=list)
     newest_kept: bool = False
-    points: list[Point] = field(default_factory=list)
     # How it was computed (the plan's basis notes): said in the answer's read, not its notes.
     basis: list[Note] = field(default_factory=list)
-
-
-def _phase1(compiled: Compiled) -> _Ready:
-    return _Ready(
-        sql=compiled.sql,
-        checked_sql=compiled.checked_sql,
-        base_table=compiled.base_table,
-        notes=list(compiled.notes),
-        rows=lambda rows: phase1_rows(compiled, rows),
-        carried=len(phase1_carried(compiled)),
-        name_columns=compiled.name_columns,
-        kind_columns=compiled.kind_columns,
-        code_columns=compiled.code_columns,
-        labels=compiled.labels,
-        newest_kept=compiled.newest_kept,
-        points=compiled.points,
-    )
 
 
 def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
@@ -221,123 +192,65 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
     )
 
 
-def _compiled(
-    snapshot: KnowledgeSnapshot,
-    spec: QuerySpec,
-    question: str,
-    today: date,
-    use: PlanUse,
-    sense_read: tuple[int, ...] = (),
-) -> tuple[_Ready | None, str, Shadow | None, Refusal | None, str]:
-    """The spec compiled to what runs (None, and why, when it does not compile): phase
-    1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
-    line saying both (Shadow). With every shape switched (PlanUse.final) the plan's
-    refusal is the answer's: phase 1 does not read again a spec the plan refused. Fewer
-    switched, the plan refusing or failing never changes the answer, but for a spec of a
-    construct only the plan answers (plan_only.py): the plan's, its refusal the reason it
-    is not answered. The plan's crash is phase 1's answer while phase 1 is kept."""
-    if plan_only(spec):
-        return _routed(snapshot, spec, question, today, sense_read)
-    started = time.monotonic()
-    first: Compiled | None = None
-    # The model's retry is told "[code] words"; the person is shown the words alone (the
-    # code is the answer's refusal).
-    refused = said = phase1_code = ""
+@dataclass(frozen=True)
+class _Compile:
+    """A spec compiled to what runs, or why not: `told` is said to the model's retry
+    ("[code] words"), `said` to the person, `refusal` coded; `ended`: no retry reads it
+    again (the plan's own mistake, plan.crash or plan.render_mismatch: a later path tries,
+    the crash kept in `crash`)."""
+
+    ready: _Ready | None = None
+    told: str = ""
+    said: str = ""
     refusal: Refusal | None = None
-    try:
-        first = compile_spec(snapshot, spec, question)
-    except CompileError as error:
-        refused, said, phase1_code = str(error), error.text, error.code
-        refusal = _refusal(error.code, error.params)
-    if not use.on:
-        return (_phase1(first) if first else None), refused, None, refusal, said
-    shadow = Shadow(
-        spec_hash=digest(spec.model_dump_json()),
-        phase1_ms=int((time.monotonic() - started) * 1000),
-        phase1_sql=digest(first.sql) if first else None,
-        phase1_code=phase1_code,
-    )
-    started = time.monotonic()
-    planned = None
-    try:
-        planned = plan_compiler.compile_plan(
-            snapshot, spec, today_is=today, question=question, sense_read=sense_read
-        )
-        shadow.plan_sql = digest(planned.sql)
-        shadow.shapes = tuple(sorted(shapes_of(planned)))
-    except plan_compiler.PlanRefusal as error:
-        shadow.plan_code = error.code
-        if error.code == "plan.unplanned":
-            shadow.plan_field = unplanned_field(error.params.get("field", ""))
-        if use.final:
-            # The plan's refusal is the answer's: said, coded, and the model's retry told.
-            shadow.plan_ms = int((time.monotonic() - started) * 1000)
-            shadow.ran = "plan"
-            told = f"[{error.code}] {error.text}"
-            return None, told, shadow, _refusal(error.code, error.params), error.text
-    except Exception as error:  # the plan failing never fails the answer
-        planned = None
-        shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
-        shadow.crash = _crash(shadow.spec_hash, spec, error)
-    shadow.plan_ms = int((time.monotonic() - started) * 1000)
-    if planned is not None and shadow.shapes and set(shadow.shapes) <= use.shapes:
-        if not _plan_fits(spec, planned):
-            # A result the answer cannot lay out is the plan's mistake: coded, phase 1's.
-            shadow.plan_code = "plan.render_mismatch"
-        else:
-            shadow.ran = "plan"
-            return _planned(planned), "", shadow, None, ""
-    return (_phase1(first) if first else None), refused, shadow, refusal, said
+    ended: bool = False
+    crash: PlanCrash | None = None
 
 
+# The plan's own mistake on a spec (plan.crash, plan.render_mismatch): said, and a later
+# path tries; for a construct only the plan answers (plan_only.py), none does.
+_PLAN_FAILED = "이 질문의 계산을 만드는 중 오류가 나 이 경로로 답하지 못했습니다."
 _ROUTED_CRASH = (
     "이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다."
 )
 
 
-def _routed(
+def _compiled(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     question: str,
     today: date,
-    sense_read: tuple[int, ...],
-) -> tuple[_Ready | None, str, Shadow, Refusal | None, str]:
-    """A plan-only spec: the plan's SQL, or its refusal, coded, as the reason. Phase 1 is
-    its shadow where it compiles it (it refuses a construct registered plan-only)."""
-    started = time.monotonic()
-    try:
-        first: Compiled | None = compile_spec(snapshot, spec, question)
-        phase1_code = ""
-    except CompileError as error:
-        first, phase1_code = None, error.code
-    shadow = Shadow(
-        spec_hash=digest(spec.model_dump_json()),
-        phase1_ms=int((time.monotonic() - started) * 1000),
-        phase1_sql=digest(first.sql) if first else None,
-        phase1_code=phase1_code,
-    )
-    started = time.monotonic()
+    sense_read: tuple[int, ...] = (),
+) -> _Compile:
+    """The spec compiled by the plan compiler: its SQL, or its refusal as the reason it is
+    not answered (the model's retry told it, coded), or the plan's own mistake. A crash,
+    or a result the answer cannot lay out, is logged at ERROR by its digest (never the
+    spec), coded, its record kept with the answer, and ends the path for a later one."""
     try:
         planned = plan_compiler.compile_plan(
             snapshot, spec, today_is=today, question=question, sense_read=sense_read
         )
     except plan_compiler.PlanRefusal as error:
-        shadow.plan_code = error.code
-        shadow.plan_ms = int((time.monotonic() - started) * 1000)
-        return None, str(error), shadow, _refusal(error.code, error.params), str(error)
-    except Exception as error:  # the plan's mistake: refused, said, never another reading
-        shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
-        shadow.crash = _crash(shadow.spec_hash, spec, error)
-        shadow.plan_ms = int((time.monotonic() - started) * 1000)
-        return None, _ROUTED_CRASH, shadow, None, _ROUTED_CRASH
-    shadow.plan_ms = int((time.monotonic() - started) * 1000)
-    shadow.plan_sql = digest(planned.sql)
-    shadow.shapes = tuple(sorted(shapes_of(planned)))
+        params = dict(error.params)
+        return _Compile(
+            told=f"[{error.code}] {error.text}",
+            said=error.text,
+            refusal=_refusal(error.code, params),
+        )
+    except Exception as error:  # the plan's mistake: coded, kept, a later path tries
+        spec_hash = digest(spec.model_dump_json())
+        log.exception("plan.crash %s", json.dumps({"spec_hash": spec_hash, **failure_of(error)}))
+        return _failed("plan.crash", spec, _crash(spec_hash, spec, error))
     if not _plan_fits(spec, planned):
-        shadow.plan_code = "plan.render_mismatch"
-        return None, _ROUTED_CRASH, shadow, None, _ROUTED_CRASH
-    shadow.ran = "plan"
-    return _planned(planned), "", shadow, None, ""
+        spec_hash = digest(spec.model_dump_json())
+        log.error("plan.render_mismatch %s", json.dumps({"spec_hash": spec_hash}))
+        return _failed("plan.render_mismatch", spec)
+    return _Compile(ready=_planned(planned))
+
+
+def _failed(code: str, spec: QuerySpec, crash: PlanCrash | None = None) -> _Compile:
+    said = _ROUTED_CRASH if plan_only(spec) else _PLAN_FAILED
+    return _Compile(told=said, said=said, refusal=_refusal(code, {}), ended=True, crash=crash)
 
 
 def _name_label(label: str) -> str:
@@ -393,7 +306,6 @@ def _by_spec(
     answered: list[dict[str, str]] | None,
     check: bool,
     on_step: Callable[[str], None],
-    plan: PlanUse = OFF,
     split: bool = True,
     part: bool = False,
     chosen: Sequence[str] = (),
@@ -425,7 +337,6 @@ def _by_spec(
             answered=answered,
             check=check,
             on_step=on_step,
-            plan=plan,
             split=split,
             part=part,
             chosen=chosen,
@@ -465,7 +376,6 @@ def _spec_path(
     answered: list[dict[str, str]] | None,
     check: bool,
     on_step: Callable[[str], None],
-    plan: PlanUse,
     split: bool,
     part: bool,
     chosen: Sequence[str],
@@ -583,15 +493,15 @@ def _spec_path(
                     "message": asked.question,
                 }
             ), None
-        compiled, refused, shadow, refusal, said = _compiled(
-            snapshot, spec, question, today, plan, sense_read=reading.read
-        )
-        if shadow and shadow.crash and result.plan_crash is None:
-            result.plan_crash = shadow.crash  # one record per question, its first crash
+        made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
+        if made.crash and result.plan_crash is None:
+            result.plan_crash = made.crash  # one record per question, its first crash
+        compiled = made.ready
         if compiled is None:
-            if shadow:
-                shadow.write()
-            failed, why, last_refusal, last_said = (spec, refused), "compile", refusal, said
+            failed, why = (spec, made.told), "compile"
+            last_refusal, last_said = made.refusal, made.said
+            if made.ended:
+                break  # the plan's own mistake: no retry reads it again; a later path tries
             continue
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
@@ -615,9 +525,6 @@ def _spec_path(
         if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
             # Measured by the columns it reads (scan_estimate): over the question's budget
             # before it runs; the answer, said with what fits, not a scan to stop.
-            if shadow:
-                shadow.run_code = "cost.estimate"
-                shadow.write()
             return _over_budget(result, spec, sized)
         started = time.monotonic()
         try:
@@ -627,14 +534,8 @@ def _spec_path(
         except ScanStopped as error:
             # Stopped by the scan cap: not a failure to read again or pass on (a later
             # path scans as much), but the answer, said with what it read and spent.
-            if shadow:
-                shadow.run_code = "cost.cap"
-                shadow.write()
             return _capped(result, spec, error)
         except QueryFailed as error:
-            if shadow:
-                shadow.run_code = "run.failed"
-                shadow.write()
             failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
@@ -642,15 +543,6 @@ def _spec_path(
         # The types of the columns `rows` kept: those of the carried ones taken off.
         typed = len(rows.types) - compiled.carried
         rows = replace(rows, rows=own, types=rows.types[:typed] if typed > 0 else ())
-        if shadow:
-            shadow.scanned_bytes, shadow.result = rows.scanned_bytes, digest(own)
-            shadow.write()
-        none = _picked_none(compiled, rows, len(spec.measures), run_sql)
-        if none:
-            # A date picked among no row leaves every row without one: not an answer of
-            # empty values, but a spec to read again with the conditions that chose none.
-            failed, why = (spec, none), "picked_none"
-            continue
         if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
@@ -733,9 +625,12 @@ def _spec_path(
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
     refusal = last_refusal if why == "compile" else None
     message = last_said if why == "compile" else message
-    return result.model_copy(update={"message": message, "refusal": refusal}), _fell(
-        kind, message, sql=result.sql
-    )
+    fell = _fell(kind, message, sql=result.sql)
+    if refusal is not None:
+        field = refusal.params.get("field", "") if refusal.code == "plan.unplanned" else ""
+        shape = unplanned_field(field) if field else ""
+        fell = fell.model_copy(update={"code": refusal.code, "shape": shape})
+    return result.model_copy(update={"message": message, "refusal": refusal}), fell
 
 
 def _render(
@@ -832,8 +727,8 @@ _DOUBTED = (
 # Why the QuerySpec did not answer that no later path answers better: the engine read the
 # knowledge and found the answer is not in it. A later path reads the same knowledge; it
 # would write SQL for what the knowledge does not hold.
-# A spec routed to the plan that the plan refuses (shadow.routed): a later path would
-# answer it by the reading ruled wrong, so the plan's refusal is the answer.
+# A construct only the plan answers that it did not (plan_only.py, _held): a later path
+# would answer it by the reading ruled wrong, so the plan's refusal is the answer.
 _FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
@@ -981,50 +876,6 @@ def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
     )
 
 
-def _picked_none(
-    compiled: _Ready,
-    ran: QueryResult,
-    measures: int,
-    run_sql: Callable[..., QueryResult],
-) -> str | None:
-    """Why no date could be picked, when the answer's rows say nothing of some figure (no
-    rows, or it is empty or 0 in all of them) and a date it picks among another table's
-    rows has no row to be picked from (compiled.points); None otherwise. A check that
-    fails to run is no reason.
-
-    A check reads the rows the answer's own pick read (the same table, conditions and
-    rules, fewer columns): it scans no more than the answer did, and is stopped past it."""
-    if not compiled.points or not _says_nothing(ran.rows, measures):
-        return None
-    limit = {"max_scanned_bytes": ran.scanned_bytes} if ran.scanned_bytes else {}
-    for point in compiled.points:
-        checked = [point.checked_sql] if point.checked_sql else []
-        try:
-            found = run_sql(point.table, point.sql, *checked, **limit)
-        except QueryFailed:
-            log.warning("point check failed: %s", point.table)
-            continue
-        log.info(
-            "point check %s scanned %d bytes (answer %d)",
-            point.table,
-            found.scanned_bytes,
-            ran.scanned_bytes,
-        )
-        if not found.rows or found.rows[0][0] in (None, "0"):
-            return point.said.text
-    return None
-
-
-def _says_nothing(rows: Sequence[Sequence[str | None]], measures: int) -> bool:
-    """No rows, or a figure empty or 0 in every row."""
-    if not rows:
-        return True
-    return any(
-        all(row[-measures + j] is None or _zero(row[-measures + j]) for row in rows)
-        for j in range(measures)
-    )
-
-
 def _zero(value: str | None) -> bool:
     try:
         return float(value or "") == 0
@@ -1133,7 +984,6 @@ def _cascade(
     on_step: Callable[[str], None] | None = None,
     check: bool = False,
     engine: SpecEngine | None = None,
-    plan: PlanUse = OFF,
     start_by: float | None = None,
     split: bool = True,
     part: bool = False,
@@ -1153,8 +1003,7 @@ def _cascade(
     later path's review (the path itself reads and runs in one step). `check`: an answer
     is read once more against the question; a QuerySpec answer found to compute another
     thing is written again once with that doubt, and goes on like the others only if
-    doubted again. `plan`: the plan compiler beside phase 1 (plan/shadow.py): compiled
-    and logged, and answering the shapes it switches. `start_by` (time.monotonic()): a
+    doubted again. `start_by` (time.monotonic()): a
     later path not started by then is not started (question.out_of_time), so the question
     ends inside the worker's time with the reasons it has. A question asking independent
     computations is split (status split, `parts`), each asked on its own by the runner;
@@ -1177,7 +1026,6 @@ def _cascade(
         answered=answered,
         check=check,
         on_step=step,
-        plan=plan,
         split=split,
         part=part,
         chosen=chosen,

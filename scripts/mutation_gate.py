@@ -17,8 +17,8 @@ gate until it is removed.
     mise run mutation                  the plan modules changed from main (git), each at
                                        or above its baseline (mutation_baseline.json)
     mise run mutation --full           every module (3 h 26 min on 12 cores in 2026-09; 14.5k
-                                       mutants and about 8 h in 2026-10): before a shape is
-                                       switched to the plan (KNORIA_PLAN_SHAPES)
+                                       mutants and about 8 h in 2026-10): at a release of
+                                       the plan, and after a module is split or renamed
     ... --modules lower,resolve        these modules, changed or not (tests added for them)
     ... --raise-baseline               the modules run written as the new baseline, where
                                        they rose (a reviewed change of the JSON)

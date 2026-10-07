@@ -534,21 +534,24 @@ check가 하는 것(노드를 가로지른다):
      것이라는 한계를 함께 적는다).
    - 골든 코퍼스와 점검에서 결과 차이가 0이거나, 차이마다 명세 해석기로 만든 설명이 있다.
    - 그림자 기간 1주 동안 그 모양의 `PlanBug`가 0건이다.
-   전환은 `KNORIA_PLAN_SHAPES`에 모양을 더하는 것이고, 되돌리기는 빼는 것이다. `deploy-env`는
-   켜지고 꺼지는 모양을 이름으로 말하고, 이 트리가 모르는 모양 이름은 막으며(워커 설정이 모든 질문
-   앞에서 거절한다), plan을 통째로 끄는 배포는 막는다(전환 판단의 그림자 줄이 멈춘다).
-   `rollback-check`는 plan이 답한 질문을 phase 1과 같은 열로 저장하는지, 이전 릴리스가 읽는지 본다.
+   전환은 `KNORIA_PLAN_SHAPES`에 모양을 더하는 것이었고 2026-10-06에 모든 모양에서 끝났다. 5b
+   (2026-10-07)에서 스위치와 그림자를 지웠다: 답 경로에는 plan 하나만 있다. plan의 거절은 답의
+   이유(코드)이고, plan 자신의 실수(`plan.crash`, `plan.render_mismatch`)는 spec digest로 ERROR
+   로그를 남기고 답에 그 기록(`plan_crash`)을 두며 코드로 넘겨 뒤 경로가 시도한다(뒤 경로가 잘
+   답해도 실수는 fall-through로 센다). 무엇을 다음에 계획할지는 `knoria_ops fallthroughs --code
+   'plan.*'`가 코드와 spec의 자리별로 읽는다. 되돌리기는 revert와 deploy-app이다. `rollback-check`는
+   plan이 답한 질문을 이전 릴리스가 읽는지 본다.
    **plan 전용 구성(`query/plan_only.py`)**: phase 1(과 그 뒤의 경로)이 틀렸다고 판정된 읽기로
    답하거나 읽지 못하는 구성은 key와 detector로 한 번 등록한다. 그런 spec은 전환과 무관하게
-   처음부터 plan이 답하고, phase 1은 `[spec.plan_only] <key>`로 거절하며(shadow에는 그 code만
-   남는다), plan의 거절이 답이다(`not_answerable`, `plan_refused`, 뒤 경로로 넘기지 않음). key는
-   `KNORIA_PLAN_SHAPES`에 넣을 수 없다(`named_shapes`, `deploy-env`). phase 1이 아무 데서도 읽지
+   처음부터 plan이 답하고, phase 1은 `[spec.plan_only] <key>`로 거절하며, plan의 거절이나 실수가
+   답이다(`not_answerable`, `plan_refused`, 뒤 경로로 넘기지 않음). phase 1이 아무 데서도 읽지
    않는 spec field는 plan 전용으로 등록됐거나 수치를 싣지 않는 것이어야 한다(test_plan_only).
    첫 key: `over.inner_calendar`(Q1).
    더하기 전에:
    - `mise run mutation --full`이 통과한다(모든 모듈이 기준선 이상, stale 동등 변이 없음).
    - between이나 window를 쓰는 모양은 plan 답에도 "고를 날짜가 없음" 재확인(1단계
-     `compiled.points`)이 있어야 한다. 지금 plan 답에는 없다.
+     `compiled.points`)이 있어야 한다. 전환 때 빠졌고 5b에서 1단계의 것도 지웠다: unit (f)로
+     plan에 만든다(그때까지 그 테스트 셋은 xfail).
    모든 모양을 전환한 뒤 옛 `compiler/` 모듈과 `fields.py` 같은 절차적 방어를 **삭제**한다(정리
    기준 3: 이중 경로 금지).
 7. **기간 기준의 전환(사용자 가시 변화)**: 1단계는 상대 날짜를 데이터 최신일 기준으로 풀고, 2단계는
