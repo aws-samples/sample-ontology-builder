@@ -3,6 +3,7 @@ import { MotionConfig } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GlassDefs } from '../components/Glass';
+import { KnowledgeLoader } from '../components/KnowledgeLoader';
 import { ApiError } from '../lib/api';
 import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-router';
 import { AppShell } from './AppShell';
@@ -38,7 +39,11 @@ export const routes: RouteObject[] = [
 
 function PageLoading() {
   const { t } = useTranslation();
-  return <p className="page-status">{t('loading')}</p>;
+  return (
+    <div className="page-loading">
+      <KnowledgeLoader label={t('loading')} />
+    </div>
+  );
 }
 
 export function App() {
