@@ -117,6 +117,10 @@ test-core-a:
   script:
     - mise run ci-setup-python
     - mise run test-core-a
+  artifacts:
+    when: always
+    reports:
+      junit: docs/local/test-runs/*.xml # each module's time, to balance the two parts
 
 test-core-b:
   extends: .gate
@@ -124,6 +128,10 @@ test-core-b:
   script:
     - mise run ci-setup-python
     - mise run test-core-b
+  artifacts:
+    when: always
+    reports:
+      junit: docs/local/test-runs/*.xml # each module's time, to balance the two parts
 
 test-others:
   extends: .gate
