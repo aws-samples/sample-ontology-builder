@@ -47,3 +47,17 @@ def test_a_turn_with_no_spec_is_said_by_what_it_showed_and_one_that_said_nothing
     earlier = history_of([shown, silent, worded, asked], asked)
     assert [t["question"] for t in earlier] == ["질문 1"]
     assert all(t["summary"].strip() and t["question"].strip() for t in earlier)
+
+
+def test_a_chat_turn_is_kept_in_the_history_by_what_it_said():
+    said = Answer(
+        question="채팅 1",
+        status="chat",
+        message="답 1",
+        knowledge_version=1,
+    )
+    named = turn(1, answer=said).model_copy(update={"question": "채팅 1", "status": "chat"})
+    asked = turn(2).model_copy(update={"question": "채팅 2"})
+
+    earlier = history_of([named, asked], asked)
+    assert earlier == [{"question": "채팅 1", "summary": "답 1"}]
