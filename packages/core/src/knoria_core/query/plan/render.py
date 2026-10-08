@@ -507,7 +507,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 elif p.reason == "lag_unmeasured":
                     said.add(n, note("period.lag_unmeasured", table=p.table.label or p.table.name))
                 else:
-                    columns = sorted({t.label for t in _period_columns(plan)})
+                    # The dates of this table the period is on (a part met beside it
+                    # counts its own table on its own).
+                    columns = sorted(
+                        {t.label for t in _period_columns(plan) if t.table.id == p.table.id}
+                    )
                     said.add(
                         n,
                         note(

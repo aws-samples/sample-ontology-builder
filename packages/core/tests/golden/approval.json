@@ -21963,6 +21963,385 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "ddf4ace407181373": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-09-01T00:00:00Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "dw.members",
+     "source_id": "s",
+     "database": "dw",
+     "name": "members",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-07-29"
+     },
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "joined_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "left_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "points",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "dw.orders",
+     "source_id": "s",
+     "database": "dw",
+     "name": "orders",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "ordered_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "status",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amt",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [
+    {
+     "id": "dw.members.joined",
+     "name": "joined",
+     "label": "가입",
+     "description": "",
+     "synonyms": [],
+     "table": "dw.members",
+     "aggregation": "count",
+     "target_column": null,
+     "filters": [],
+     "time_column": "joined_on",
+     "divide_by": null,
+     "time_semantics": null,
+     "unknowns": [
+      "가입일이 비어 있는 행의 뜻은 확인되지 않았습니다"
+     ],
+     "status": "valid",
+     "problems": [],
+     "unverified": null,
+     "proposed": null,
+     "proposed_by": null,
+     "declined": []
+    },
+    {
+     "id": "dw.members.left",
+     "name": "left",
+     "label": "탈퇴",
+     "description": "",
+     "synonyms": [],
+     "table": "dw.members",
+     "aggregation": "count",
+     "target_column": null,
+     "filters": [],
+     "time_column": "left_on",
+     "divide_by": null,
+     "time_semantics": null,
+     "unknowns": [],
+     "status": "valid",
+     "problems": [],
+     "unverified": null,
+     "proposed": null,
+     "proposed_by": null,
+     "declined": []
+    }
+   ],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
   }
  },
  "cases": [
@@ -41115,6 +41494,361 @@
     "explain:Scan:days,node,reads,source,table",
     "explain:Sort:input,keys,node,source",
     "notes:during.each"
+   ]
+  },
+  {
+   "id": "e165d49dfd1240eb",
+   "snapshot": "ddf4ace407181373",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": "dw.members.joined",
+      "reading": null,
+      "aggregation": null,
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": null,
+      "column": null,
+      "label": "가입",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     },
+     {
+      "metric": "dw.members.left",
+      "reading": null,
+      "aggregation": null,
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": null,
+      "column": null,
+      "label": "탈퇴",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "dw.orders",
+      "column": null,
+      "label": "주문",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31",
+     "column": null,
+     "quote": null
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [
+     {
+      "code": "period.covered_until",
+      "params": {
+       "start": "2026-07-01",
+       "newest": "2026-07-29"
+      },
+      "text": "데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다."
+     }
+    ],
+    "notes": [
+     {
+      "code": "period.on",
+      "params": {
+       "column": "ordered_on"
+      },
+      "text": "기간은 ordered_on 기준으로 셌습니다."
+     },
+     {
+      "code": "measure.period_on",
+      "params": {
+       "measure": "탈퇴",
+       "column": "left_on"
+      },
+      "text": "탈퇴: 기간을 left_on 기준으로 셌습니다."
+     },
+     {
+      "code": "metric.caveat",
+      "params": {
+       "metric": "가입",
+       "text": "가입일이 비어 있는 행의 뜻은 확인되지 않았습니다"
+      },
+      "text": "가입: 가입일이 비어 있는 행의 뜻은 확인되지 않았습니다"
+     },
+     {
+      "code": "measure.period_on",
+      "params": {
+       "measure": "가입",
+       "column": "joined_on"
+      },
+      "text": "가입: 기간을 joined_on 기준으로 셌습니다."
+     },
+     {
+      "code": "scan.all_partitions",
+      "params": {
+       "table": "members",
+       "column": "joined_on, left_on",
+       "key": "base_dt"
+      },
+      "text": "members은(는) 기간을 joined_on, left_on 기준으로 세어, 파티션(base_dt)으로 거르지 않고 모두 읽었습니다."
+     },
+     {
+      "code": "across.met",
+      "params": {
+       "tables": "members, orders",
+       "breakdown": {
+        "code": "all",
+        "params": {},
+        "text": "전체"
+       }
+      },
+      "text": "members, orders의 수치를 각각 집계해 전체 기준으로 맞췄습니다. 한쪽에만 있는 값은 빈칸입니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-07-01",
+       "end": "2026-07-31"
+      },
+      "text": "2026-07-01~2026-07-31 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT, m1 BIGINT, m2 BIGINT\n      Meet empty: m0: 0 where a part has no row, m1: 0 where a part has no row, m2: 0 where a part has no row\n        Project outputs: m0 BIGINT, m1 BIGINT\n          Aggregate measures: m0=count(*) by dw.members.joined_on dw.members.joined_on in 2026-07-01~2026-07-31 <- measures[0], period; m1=count(*) by dw.members.left_on dw.members.left_on in 2026-07-01~2026-07-31 <- measures[1], period\n            Filter scope: row; predicate: dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31  <- period\n              Filter scope: partition; predicate: every partition (period_elsewhere)\n                Scan table: dw.members; days: each; reads: dw.members\n        Project outputs: m2 BIGINT\n          Aggregate measures: m2=count(*) by dw.orders.ordered_on <- measures[2]\n            Filter scope: row; predicate: dw.orders.ordered_on in 2026-07-01~2026-07-31  <- period\n              Scan table: dw.orders; days: notsnapshot; reads: dw.orders",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "가입",
+         "type": "BIGINT",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "탈퇴",
+         "type": "BIGINT",
+         "value": "m1"
+        },
+        {
+         "name": "m2",
+         "label": "주문",
+         "type": "BIGINT",
+         "value": "m2"
+        }
+       ],
+       "input": {
+        "node": "Meet",
+        "source": [],
+        "on": [],
+        "empty": [
+         "m0: 0 where a part has no row",
+         "m1: 0 where a part has no row",
+         "m2: 0 where a part has no row"
+        ],
+        "ratios": [],
+        "parts": [
+         {
+          "node": "Project",
+          "source": [],
+          "outputs": [
+           {
+            "name": "m0",
+            "label": "가입",
+            "type": "BIGINT",
+            "value": "m0"
+           },
+           {
+            "name": "m1",
+            "label": "탈퇴",
+            "type": "BIGINT",
+            "value": "m1"
+           }
+          ],
+          "input": {
+           "node": "Aggregate",
+           "source": [],
+           "grain": [],
+           "measures": [
+            {
+             "name": "m0",
+             "label": "가입",
+             "aggregation": "count",
+             "target": "*",
+             "additivity": "semi_additive",
+             "source": [
+              "measures[0]",
+              "period"
+             ],
+             "metric": "dw.members.joined",
+             "time": "dw.members.joined_on",
+             "period": "dw.members.joined_on in 2026-07-01~2026-07-31"
+            },
+            {
+             "name": "m1",
+             "label": "탈퇴",
+             "aggregation": "count",
+             "target": "*",
+             "additivity": "semi_additive",
+             "source": [
+              "measures[1]",
+              "period"
+             ],
+             "metric": "dw.members.left",
+             "time": "dw.members.left_on",
+             "period": "dw.members.left_on in 2026-07-01~2026-07-31"
+            }
+           ],
+           "input": {
+            "node": "Filter",
+            "source": [
+             "period"
+            ],
+            "scope": "row",
+            "predicate": "dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31",
+            "input": {
+             "node": "Filter",
+             "source": [],
+             "scope": "partition",
+             "predicate": "every partition (period_elsewhere)",
+             "input": {
+              "node": "Scan",
+              "source": [],
+              "table": "dw.members",
+              "days": "each",
+              "reads": [
+               "dw.members"
+              ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "node": "Project",
+          "source": [],
+          "outputs": [
+           {
+            "name": "m2",
+            "label": "주문",
+            "type": "BIGINT",
+            "value": "m2"
+           }
+          ],
+          "input": {
+           "node": "Aggregate",
+           "source": [],
+           "grain": [],
+           "measures": [
+            {
+             "name": "m2",
+             "label": "주문",
+             "aggregation": "count",
+             "target": "*",
+             "additivity": "additive",
+             "source": [
+              "measures[2]"
+             ],
+             "time": "dw.orders.ordered_on"
+            }
+           ],
+           "input": {
+            "node": "Filter",
+            "source": [
+             "period"
+            ],
+            "scope": "row",
+            "predicate": "dw.orders.ordered_on in 2026-07-01~2026-07-31",
+            "input": {
+             "node": "Scan",
+             "source": [],
+             "table": "dw.orders",
+             "days": "notsnapshot",
+             "reads": [
+              "dw.orders"
+             ]
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "basis:period.range",
+    "explain:Aggregate:grain,input,measures,node,source",
+    "explain:Filter:input,node,predicate,scope,source",
+    "explain:Limit:input,n,node,offset,source",
+    "explain:Meet:empty,node,on,parts,ratios,source",
+    "explain:Project:input,node,outputs,source",
+    "explain:Scan:days,node,reads,source,table",
+    "explain:Sort:input,keys,node,source",
+    "head:period.covered_until",
+    "notes:across.met",
+    "notes:measure.period_on",
+    "notes:metric.caveat",
+    "notes:period.on",
+    "notes:scan.all_partitions"
    ]
   }
  ]
