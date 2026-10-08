@@ -303,8 +303,6 @@ export default {
     answering: '답을 만드는 중입니다. 답이 오면 이어서 물어보세요.',
     followUp: '이어서 질문하기 (예: 그럼 국가별로는?)',
     placeholder: '예: 7월 국가별 매출 상위 5개',
-    knowledgeVersion: '지식 v{{version}}',
-    learnedTerms: '배운 용어 {{count}}',
     sendHint: 'Enter 보내기 · Shift+Enter 줄바꿈',
     send: '질문 보내기',
     stop: '답 만들기 중지',
@@ -331,7 +329,11 @@ export default {
   },
   conversations: {
     history: '대화 이력',
+    current: '대화 이력: {{title}}',
     new: '새 대화',
+    count: '대화 {{count}}개',
+    find: '대화 찾기',
+    none: '찾는 대화가 없습니다.',
     empty: '질문하면 대화가 여기에 남습니다.',
   },
   desk: {

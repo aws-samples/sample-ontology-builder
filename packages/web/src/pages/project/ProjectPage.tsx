@@ -115,7 +115,6 @@ export function ProjectPage() {
             arriving={arriving}
             onTrace={setAnswerTrace}
             projectId={projectId}
-            name={project.data?.name ?? ''}
             enabled={(sources.data?.sources.length ?? 0) > 0}
             sourceCount={sources.data?.sources.length ?? 0}
             sourcesKnown={sources.isSuccess}

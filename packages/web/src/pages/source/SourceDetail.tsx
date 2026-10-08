@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -9,7 +9,7 @@ import { CsvUploadDialog } from '../project/CsvUploadDialog';
 import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
-import { SourceSettingsDialog } from './SourceSettingsDialog';
+import { SourceSettingsButton, SourceSettingsDialog } from './SourceSettingsDialog';
 import './source.css';
 import { TableExplorer } from './TableExplorer';
 import { jobError } from '../../lib/jobs';
@@ -207,16 +207,7 @@ export function SourceDetail({
             {recapture.isPending ? t('detail.importing') : t('detail.recapture')}
           </Button>
         )}
-        <button
-          type="button"
-          className="source-settings-button"
-          aria-label={t('settings.open')}
-          title={t('settings.open')}
-          aria-haspopup="dialog"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Settings size={17} aria-hidden="true" />
-        </button>
+        <SourceSettingsButton label={t('settings.open')} onClick={() => setSettingsOpen(true)} />
       </header>
 
       {(recapture.isError || data.last_error) && (
