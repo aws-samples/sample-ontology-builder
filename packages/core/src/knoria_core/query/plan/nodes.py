@@ -16,7 +16,7 @@ Four invariants are types: a constructor refuses the plan that breaks them.
 the fields used by hand.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from datetime import date
 from typing import Any, Literal, NoReturn
@@ -468,6 +468,17 @@ class TimedAgg(Part):
             _refuse(self, "a measure that takes a period has a time dimension")
         if self.period is not None and self.period.column != self.time_dim:
             _refuse(self, "a measure's period is on its own time dimension")
+
+
+def as_of_days(timed: Iterable[TimedAgg], predicate: object) -> bool:
+    """정의 표 snap.as_of: whether a period on a snapshot's day is the days a figure along
+    another of its dates is read on the newest of (its pick), not a figure's period."""
+    return isinstance(predicate, InPeriod) and any(
+        m.pick is not None
+        and m.pick.day.table.id == predicate.column.table.id
+        and m.pick.day.name == predicate.column.name != m.time_dim.name
+        for m in timed
+    )
 
 
 @dataclass(frozen=True, kw_only=True)

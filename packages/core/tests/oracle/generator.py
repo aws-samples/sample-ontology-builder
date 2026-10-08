@@ -1790,6 +1790,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
         return two_subjects_example(c, kind)
     if field == "rows_in.own":
         return own_retention_example(c, kind == "dated")
+    if field == "sense.period":
+        return sense_example(c, kind, shape)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -2207,3 +2209,130 @@ def own_retention_example(c: Chooser, dated: bool | None = None) -> Example:
     if len(spec["measures"]) == 2 and c.chance(0.5):
         spec["measures"].append(Measure(label="비율", derive=Derived(op="ratio", of=1, other=0)))
     return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# The kinds of a period asked of a daily snapshot's own figure (정의 표
+# sense.snapshot_period): split by its day, distinct values of any day, along another of
+# its dates (snap.as_of), and its days' states added up (refused).
+SENSE_KINDS = ("day", "distinct", "first", "summed")
+FIRST_ON = "first_active_on"
+MEMBER_PERIODS = [
+    (date(2026, 6, 1), date(2026, 6, 30)),
+    (date(2026, 6, 10), date(2026, 6, 20)),
+    (date(2026, 6, 1), date(2026, 7, 31)),
+    (date(2026, 7, 1), date(2026, 7, 31)),
+    (date(2026, 5, 20), date(2026, 6, 10)),  # begins before the first partition
+    (date(2026, 6, 15), date(2026, 6, 15)),
+]
+
+
+def _first_dated_members(w: World) -> World:
+    """The members' snapshot with the day each member was first active, as each day's
+    row states it: empty until then, the same day from then on (a first payment day)."""
+    members = w.snapshot.table(MEMBERS)
+    first: dict[str, str] = {}
+    for base_dt, member, active in sorted(w.rows[MEMBERS]):
+        if active == 1:
+            first.setdefault(member, base_dt)
+    rows = [
+        (
+            base_dt,
+            member,
+            active,
+            date.fromisoformat(first[member]) if first.get(member, "9") <= base_dt else None,
+        )
+        for base_dt, member, active in w.rows[MEMBERS]
+    ]
+    dated = members.model_copy(
+        update={"columns": [*members.columns, _col(FIRST_ON, "date", "time")]}
+    )
+    tables = [dated if t.id == MEMBERS else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.rows = {**w.rows, MEMBERS: rows}
+    return w
+
+
+def _bucket_drawn(c: Chooser, shape: str | None) -> str | None:
+    """A time bucket of the snapshot's day, as the shape aimed at asks (none, or one)."""
+    if shape == "single":
+        return None
+    return c.pick(["week", "month"]) if shape == "derived" else c.pick([None, "week", "month"])
+
+
+def sense_example(c: Chooser, kind: str | None = None, shape: str | None = None) -> Example:
+    """What happened over a period asked of a daily snapshot's own figure (time_sense
+    period, 정의 표 sense.snapshot_period): answered split by its day (a), as distinct
+    values of any day (b), along another of its dates on one day (c, snap.as_of), and
+    refused where its days' states are added up. `shape`: the plan's shape aimed at (no
+    time bucket: single; a time bucket: derived; another figure table's days: across)."""
+    w = _first_dated_members(world(c))
+    kind = kind or c.pick(SENSE_KINDS)
+    feats = set(w.features) | {"shape.sense", f"sense.{kind}"}
+    across = shape == "across"
+    on_members = not across and (kind == "first" or c.chance(0.5))
+    table = MEMBERS if on_members else DAILY
+    subject, value = ("member_id", "active") if on_members else ("player_id", "level")
+    start, end = c.pick(MEMBER_PERIODS if on_members else PERIODS[:6])
+    period = Period(start=start, end=end)
+    sense = "period"
+    dimensions: list[Dimension] = []
+    filters: list[Condition] = []
+    if c.chance(0.4):
+        filters.append(
+            Condition(table=MEMBERS, column="active", op="=", value="1")
+            if on_members
+            else Condition(table=DAILY, column="grade", op="=", value=c.pick(["VIP", "STD"]))
+        )
+    extra: list[Measure] = []
+    if kind == "day":
+        agg = c.pick(["sum", "avg", "max", "count", "count_distinct"])
+        column = subject if agg == "count_distinct" else None if agg == "count" else value
+        measure = Measure(table=table, aggregation=agg, column=column, label="n")
+        if across or (shape is None and not on_members and c.chance(0.25)):
+            # Met along another figure table's time, day by day (the time axis).
+            dimensions.append(
+                Dimension(table=LOGINS, column="login_on", label="일", time_grain="day")
+            )
+            extra.append(Measure(table=LOGINS, aggregation="count", label="접속"))
+            filters = []  # a condition both tables reach is not this draw's
+        else:
+            dimensions.append(
+                Dimension(table=table, column="base_dt", label="일", time_grain="day")
+            )
+    elif kind == "distinct":
+        measure = Measure(table=table, aggregation="count_distinct", column=subject, label="n")
+        grain = _bucket_drawn(c, shape)
+        if grain:
+            dimensions.append(
+                Dimension(table=table, column="base_dt", label="기간", time_grain=grain)
+            )
+    elif kind == "first":
+        agg = c.pick(["count", "count_distinct"])
+        column = subject if agg == "count_distinct" else None
+        measure = Measure(table=MEMBERS, aggregation=agg, column=column, label="처음")
+        if shape == "derived" or (shape is None and c.chance(0.3)):
+            dimensions.append(
+                Dimension(table=MEMBERS, column=FIRST_ON, label="첫날", time_grain="week")
+            )
+        else:
+            period = period.model_copy(update={"column": ColumnRef(table=MEMBERS, column=FIRST_ON)})
+        sense = "period" if shape else c.pick(["period", "period", "unstated"])
+    else:
+        agg = c.pick(["sum", "avg", "count"])
+        column = None if agg == "count" else value
+        measure = Measure(table=table, aggregation=agg, column=column, label="n")
+        grain = c.pick([None, "week", "month"])
+        if grain:
+            dimensions.append(
+                Dimension(table=table, column="base_dt", label="기간", time_grain=grain)
+            )
+        sense = "period" if shape else c.pick(["period", "period", "to_date"])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[measure, *extra],
+        dimensions=dimensions,
+        filters=filters,
+        period=period,
+        time_sense=sense,
+    )
+    return Example(w, spec, feats)
