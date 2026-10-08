@@ -228,6 +228,16 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # table's key beyond its dated partition) on the day before, kept by the table's rules,
 # holds it; an entity with no row that day is one entering. Holders are the condition as
 # any. Entries of another table's column than the counted row's: refused (strict).
+# D29 (정의 표 rows_in.period, rows_in.having) A population picked first: a rows_in's other
+# rows read in days of their own (`period`: the other table's own day, its snapshot's day
+# or its one date, within those days, whatever the question's period; none of them held
+# by the data: refused, whom they held is not known), and of each subject (the tie's key,
+# not NULL) the figure its kept rows come to (`having`: sum, count, count_distinct, avg,
+# min, max) compared with a number: a subject of no kept rows has no figure and is not
+# in (present=false keeps it), a NULL figure compares true with nothing. A snapshot's
+# rows of several days summed, counted or averaged per subject are its state once a day
+# (I8): refused. Neither with a period later or a range of days; its own period not with
+# within="ever".
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -1190,8 +1200,22 @@ def _subject_of(data: Data, counted: str, other: str) -> str:
     return next(iter(candidates))
 
 
-def _tie(data: Data, table_id: str, subject: str) -> Callable[[dict], tuple]:
+def joins_to(data: Data, table_id: str, subject: str) -> list[JoinKnowledge]:
+    """D8: a table's joins to the subject; of several, the one to the subject's own key
+    (its verified key less its day) when it is one: another points at an attribute of it
+    (a member's highest character), not at who it is."""
     found = [j for j in data.parents(table_id) if j.parent_table == subject]
+    if len(found) > 1:
+        t = data.table(subject)
+        left = [k for k in t.key_columns if k not in t.temporal_partition_keys]
+        key = left[0] if t.key_verified and len(left) == 1 else None
+        keyed = [j for j in found if key is not None and [p for _, p in j.pairs] == [key]]
+        found = keyed if len(keyed) == 1 else found
+    return found
+
+
+def _tie(data: Data, table_id: str, subject: str) -> Callable[[dict], tuple]:
+    found = joins_to(data, table_id, subject)
     if len(found) != 1:
         raise uncovered("point.tie", f"{table_id} -> {subject}")
     pairs = sorted(found[0].pairs, key=lambda p: p[1])
@@ -1200,7 +1224,7 @@ def _tie(data: Data, table_id: str, subject: str) -> Callable[[dict], tuple]:
 
 def _key_of(data: Data, other: str, subject: str) -> Callable[[dict], tuple]:
     """The subject's own key, ordered as the other table's tie to it."""
-    found = [j for j in data.parents(other) if j.parent_table == subject]
+    found = joins_to(data, other, subject)
     if len(found) != 1:
         raise uncovered("point.tie", f"{other} -> {subject}")
     parents = [p for _, p in sorted(found[0].pairs, key=lambda p: p[1])]
@@ -1275,9 +1299,11 @@ class Presence:
         subject = rows_in.subject or self._subject(counted, other)
         self.subject = subject
         ranged = rows_in.start_days is not None or rows_in.end_days is not None
-        if counted == other == subject and not rows_in.date and not ranged:
+        population = rows_in.period is not None or rows_in.having is not None
+        if counted == other == subject and not rows_in.date and not ranged and not population:
             # D8: every counted row is a row of its own table: with no date to read the
-            # other rows by, whether it has one asks nothing.
+            # other rows by, whether it has one asks nothing (D29: its own days, or what
+            # its rows come to, ask something).
             raise Undefined("rows_in.tie", f"{counted}: its own rows, no date")
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
@@ -1285,6 +1311,7 @@ class Presence:
             # D18 (C7): a rows_in's conditions are on its own table's columns (phase 1).
             if c.table != other:
                 raise Undefined("rows_in.filter_table", c.table)
+        self.own = self._own_period(ctx, other)
         kept = [
             r
             for r in self._target_rows(ctx, other)
@@ -1293,6 +1320,12 @@ class Presence:
         ]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
+        if rows_in.having is not None:
+            # D29: the subjects whose kept rows come to so much.
+            self._having_days(ctx, other)
+            self.span, self.later = None, None
+            self.keys = self._come_to(other, kept, theirs)
+            return
         self.span: dict[tuple, list[date]] | None = None
         if rows_in.start_days is not None or rows_in.end_days is not None:
             # D19 (정의 표 rows_in.range): rows of the other table whose date is from
@@ -1334,6 +1367,90 @@ class Presence:
         else:
             self.later = None
             self.keys = {k for k in (theirs(r) for r in kept) if None not in k}
+
+    def _own_period(self, ctx: Context, other: str) -> Range | None:
+        """D29: the other rows' own days, when the rows_in has them."""
+        r = self.rows_in
+        dated = bool(r.date) or r.start_days is not None or r.end_days is not None
+        if (r.period is not None and (dated or r.within == "ever")) or (r.having and dated):
+            raise Undefined("rows_in.period_with", other)
+        if r.period is None:
+            return None
+        if r.period.start > r.period.end:
+            raise Undefined("period.order", f"{r.period.start}..{r.period.end}")
+        t = self.data.table(other)
+        on = snapshot_day(t) or meant_date(t)[0]
+        if on is None:
+            raise Undefined("rows_in.period_no_time", other)
+        newest, first = coverage_end(t), coverage_start(t)
+        if (newest is not None and r.period.start > newest) or (
+            first is not None and r.period.end < first
+        ):
+            raise Undefined("rows_in.period_no_data", f"{other}: {first}..{newest}")
+        self.own_on = on
+        return Range(r.period.start, r.period.end)
+
+    def _having_days(self, ctx: Context, other: str) -> None:
+        """D29 (I8): a snapshot's state summed, counted or averaged over several of its days
+        per subject is refused."""
+        h = self.rows_in.having
+        assert h is not None
+        if snapshot_day(self.data.table(other)) is None or h.aggregation not in (
+            "sum",
+            "count",
+            "avg",
+        ):
+            return
+        own, asked = self.own, ctx.period
+        several = (
+            (own.start != own.end)
+            if own is not None
+            else self.rows_in.within == "ever" or (asked is not None and asked.start != asked.end)
+        )
+        if several:
+            raise Undefined("rows_in.having_days", other)
+
+    def _come_to(self, other: str, kept: list[dict], theirs: Callable[[dict], tuple]) -> set:
+        """D29: the keys of the subjects whose kept rows' figure compares so."""
+        h = self.rows_in.having
+        assert h is not None
+        t = self.data.table(other)
+        if h.column is None and h.aggregation != "count":
+            raise Undefined("rows_in.having_column", other)
+        if h.column is not None:
+            col = self.data.column(other, h.column)
+            if h.aggregation in ("sum", "avg", "min", "max") and not _numeric(col.type):
+                raise Undefined("rows_in.having_number", h.column)
+        rows: dict[tuple, list[dict]] = {}
+        for r in kept:
+            k = theirs(r)
+            if None not in k:
+                rows.setdefault(k, []).append(r)
+        found = set()
+        for k, mine in rows.items():
+            if h.column is None:
+                figure: Any = len(mine)
+            elif h.aggregation == "count":
+                figure = sum(r.get(h.column) is not None for r in mine)
+            elif h.aggregation == "count_distinct":
+                ids = row_identity(t, h.column)
+                figure = len({v for v in (who_is(ids, r, h.column) for r in mine) if v is not None})
+            else:
+                values = [number(r.get(h.column), zero=False) for r in mine]
+                present = [v for v in values if v is not None]
+                if not present:
+                    figure = None
+                elif h.aggregation == "sum":
+                    figure = sum(present)
+                elif h.aggregation == "avg":
+                    figure = sum(present) / len(present)
+                elif h.aggregation == "min":
+                    figure = min(present)
+                else:
+                    figure = max(present)
+            if figure is not None and _HAVING[h.op](figure, h.value):
+                found.add(k)
+        return found
 
     def _subject(self, counted: str, other: str) -> str:
         """D8: the subject the question states (rows_in.subject), else among the tables the
@@ -1411,7 +1528,7 @@ class Presence:
             columns = [p for _, p in joins[0].pairs]
             mine = data.table(table_id)
             return lambda r: tuple(who_is(row_identity(mine, c), r, c) for c in columns)
-        found = [j for j in data.parents(table_id) if j.parent_table == subject]
+        found = joins_to(data, table_id, subject)
         if len(found) != 1:
             raise uncovered("rows_in.tie", f"{table_id} -> {subject}")
         pairs = sorted(found[0].pairs, key=lambda p: p[1])
@@ -1423,6 +1540,14 @@ class Presence:
         table's own time (none: its newest partition, D4). A next period, or a range of
         days, reads all."""
         data = self.data
+        if self.own is not None:
+            # D29: its own days, on its own day, whatever the question's period.
+            own = self.own
+            return [
+                r
+                for r in pinned_rows(data, other, self.own_on)
+                if own.holds(day(r.get(self.own_on)))
+            ]
         if self.rows_in.date or self.rows_in.within == "ever":
             if "ever_newest" in data.readings and not self.rows_in.date:
                 return pinned_rows(data, other, None)
@@ -1477,6 +1602,16 @@ class Presence:
             wanted = shift(bucket(d, self.rows_in.grain), self.rows_in.grain, self.rows_in.after)
             return (k, wanted) in self.later
         return k in self.keys
+
+
+_HAVING: dict[str, Callable[[Any, float], bool]] = {
+    "=": lambda a, b: a == b,
+    "!=": lambda a, b: a != b,
+    ">": lambda a, b: a > b,
+    ">=": lambda a, b: a >= b,
+    "<": lambda a, b: a < b,
+    "<=": lambda a, b: a <= b,
+}
 
 
 def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:

@@ -89,6 +89,9 @@ from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_plan_entered import KNOWN as STICKY
 from test_plan_entered import USERS, _with_metrics, churned, metric_spec
 from test_plan_entered import spec as sticky_spec
+from test_plan_population import KNOWN as POPULATION
+from test_plan_population import QUESTION as POPULATION_ASKED
+from test_plan_population import REFUSED as POPULATION_REFUSED
 from test_plan_resolve import SHOP, T, _two_ways
 from test_query_semantics import column, snapshot, table
 
@@ -1332,6 +1335,9 @@ def plan_refusals() -> set[str]:
         _refusal(sticky_spec(churned("entries")), UNFOLLOWED),
         _refusal(metric_spec("dw.users.churned"), STICKY_METRICS),
         _refusal(metric_spec("dw.users.users", "holders"), STICKY_METRICS),
+        # A population picked first, and a period said from a stated day
+        # (test_plan_population.py).
+        *(_refusal(s, POPULATION, question=POPULATION_ASKED) for s in POPULATION_REFUSED),
     }
 
 
