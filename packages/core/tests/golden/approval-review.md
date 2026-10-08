@@ -286,3 +286,7 @@ the cases above was re-recorded.
   snapshot is read from every partition, and scan.all_partitions names its two dates only.
   Before the fix in the same commit it also named the other part's date (ordered_on), a
   date the snapshot does not hold.
+- c57e3e303ae3be7d (gaps as an inner query's figure): each player's average gap between
+  payments, averaged again. measure.gap names the figure by its label ("간격"). Before the
+  fix in the same commit it named it by its internal name ("gap"), for the label was looked
+  up among the outer question's figures only.

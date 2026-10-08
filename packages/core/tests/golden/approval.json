@@ -22342,6 +22342,155 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "210c75a08df20986": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-09-01T00:00:00Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "o.pay",
+     "source_id": "s",
+     "database": "o",
+     "name": "pay",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "player_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "paid_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amt",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "player_id",
+      "paid_on"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
   }
  },
  "cases": [
@@ -41849,6 +41998,189 @@
     "notes:metric.caveat",
     "notes:period.on",
     "notes:scan.all_partitions"
+   ]
+  },
+  {
+   "id": "c57e3e303ae3be7d",
+   "snapshot": "210c75a08df20986",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "avg",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "o.pay",
+       "column": null,
+       "label": "간격",
+       "derive": null,
+       "gap": {
+        "by": "paid_on",
+        "per": "player_id",
+        "unit": "day"
+       },
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "o.pay",
+       "column": "player_id",
+       "label": "플레이어",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": null,
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "avg",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "over",
+      "column": "m0",
+      "label": "평균 간격",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "measure.gap",
+      "params": {
+       "measure": "간격",
+       "per": "pay.player_id",
+       "unit": {
+        "code": "unit.day",
+        "params": {},
+        "text": "일"
+       }
+      },
+      "text": "간격: 같은 pay.player_id의 직전 행부터 이 행까지 일 수를 행마다 계산했습니다 (대상의 첫 행은 빼고)."
+     },
+     {
+      "code": "over.twice",
+      "params": {
+       "by": "플레이어",
+       "measures": "간격"
+      },
+      "text": "먼저 플레이어마다 간격을(를) 구한 뒤, 그 값을 다시 집계했습니다."
+     },
+     {
+      "code": "over.population",
+      "params": {
+       "by": "플레이어",
+       "measures": "간격"
+      },
+      "text": "대상은 간격이(가) 있는 플레이어만입니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 DOUBLE\n      Aggregate measures: m0=avg(over.m0) <- measures[0]\n        InnerRows  <- over",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "평균 간격",
+         "type": "DOUBLE",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "평균 간격",
+          "aggregation": "avg",
+          "target": "over.m0",
+          "additivity": "non_additive",
+          "source": [
+           "measures[0]"
+          ]
+         }
+        ],
+        "input": {
+         "node": "InnerRows",
+         "source": [
+          "over"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "explain:Aggregate:grain,input,measures,node,source",
+    "explain:InnerRows:node,source",
+    "explain:Limit:input,n,node,offset,source",
+    "explain:Project:input,node,outputs,source",
+    "explain:Sort:input,keys,node,source",
+    "notes:measure.gap",
+    "notes:over.population",
+    "notes:over.twice"
    ]
   }
  ]
