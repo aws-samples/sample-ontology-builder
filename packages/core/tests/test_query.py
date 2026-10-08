@@ -263,6 +263,15 @@ def test_specs_that_cannot_be_compiled_say_why(spec, code):
     assert refused.value.code == code
 
 
+def told(request: dict) -> str:
+    """What a request's last message says: its text, or the text of the tool result an
+    answer is sent back with (intent._sent_back)."""
+    block = request["messages"][-1]["content"][0]
+    if "toolResult" in block:
+        return "".join(c["text"] for c in block["toolResult"]["content"])
+    return block["text"]
+
+
 class FakeModel:
     def __init__(self, spec: dict):
         self.spec = spec
@@ -588,10 +597,20 @@ def test_a_spec_that_does_not_compile_is_sent_back_once():
     )
     assert result.status == "answered"
     assert len(model.calls) == 2
-    retry = model.calls[1]["messages"][-1]["content"][0]["text"]
+    retry = told(model.calls[1])
     assert "없는 지표 dw.sales.ghost" in retry
     assert result.tokens["cached"] == 1800
     assert any("다시 해석" in n for n in texts(result.notes))
+    # Sent back as the tool call it was and that call's error, never as a text turn: told
+    # as text, the model answered the forced call with its bare template (2026-10-08).
+    first, again = model.calls[0]["messages"], model.calls[1]["messages"]
+    assert again[: len(first)] == first
+    [call], [failed] = again[-2]["content"], again[-1]["content"]
+    assert (again[-2]["role"], again[-1]["role"]) == ("assistant", "user")
+    assert call["toolUse"]["name"] == "record_query"
+    assert call["toolUse"]["input"]["measures"][0]["metric"] == "dw.sales.ghost"
+    assert failed["toolResult"]["toolUseId"] == call["toolUse"]["toolUseId"]
+    assert failed["toolResult"]["status"] == "error"
 
 
 def result_rows():
@@ -658,7 +677,7 @@ def test_sparql_that_does_not_parse_goes_back_once():
     model = Model(bad)
     written, tokens = to_sparql("매출", SNAPSHOT, model, "m", date(2026, 9, 24))
     assert written.sparql == good["sparql"]
-    assert "SPARQL 문법 오류" in model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert "SPARQL 문법 오류" in told(model.calls[1])
     assert tokens["input"] == 20
 
 
@@ -1863,12 +1882,33 @@ def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
             today=date(2026, 9, 24),
         )
         assert result.status == "answered"
-        return model.calls[1]["messages"][-1]["content"][0]["text"]
+        return model.calls[1]["messages"]
 
-    # Out of shape: sent back with what was wrong.
-    assert "QuerySpec 형식이 아니었습니다" in asked({"answerable": "maybe"})
+    # Out of shape: sent back with what was wrong, as the call it made and its error.
+    again = asked({"answerable": "maybe"})
+    assert again[-2]["content"][0]["toolUse"]["input"] == {"answerable": "maybe"}
+    assert "QuerySpec 형식이 아니었습니다" in told({"messages": again})
     # The call's bare template, no spec in it: asked again afresh, never echoed back.
-    assert "QuerySpec 형식이 아니었습니다" not in asked({"$PARAMETER_NAME": "answerable"})
+    assert len(asked({"$PARAMETER_NAME": "answerable"})) == 1
+
+
+def test_an_answer_sent_back_that_is_no_call_input_is_its_text_turn():
+    from knoria_core.query.intent import _sent_back
+
+    cut = '{"answerable": true, "reason": "잘린'
+    said, retry = _sent_back(None, cut)
+    assert said == {"role": "assistant", "content": [{"text": cut}]}
+    assert "QuerySpec 형식이 아니었습니다" in retry["content"][0]["text"]
+    assert _sent_back(None, "  ")[0]["content"] == [{"text": "(빈 답)"}]
+
+
+def test_a_sent_back_call_is_counted_in_the_prompt_size():
+    from knoria_core.query.context import prompt_text
+    from knoria_core.query.intent import _sent_back
+
+    sent = _sent_back(by_country(), "없는 지표")
+    text = prompt_text({"messages": sent})
+    assert "dw.sales.revenue" in text and "없는 지표" in text
 
 
 PATH_DAY = date(2026, 9, 24)
@@ -2000,7 +2040,7 @@ def test_sql_the_model_writes_is_run_through_the_runner_and_written_again_once()
     assert got.status == "answered" and got.rows == [["KR", "10"]] and ran[0][0] == "dw.sales"
     # The engine's types of what it ran, one for each column.
     assert got.column_types == ["varchar", "decimal(38,2)"]
-    assert "column not found" in model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert "column not found" in told(model.calls[1])
     # The published metrics reach the model as the SQL that computes them.
     assert any("sum(" in m["sql"].lower() for m in catalog(SNAPSHOT)["metrics"])
 
@@ -2208,7 +2248,7 @@ def test_figures_all_empty_are_read_once_more_before_another_path_tries():
         "국가별 매출", SNAPSHOT, client=model, model_id="m", run_sql=run, today=date(2026, 9, 24)
     )
     assert result.status == "answered" and result.fallthrough == [] and len(model.calls) == 2
-    assert "수치가 모두 비었습니다" in model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert "수치가 모두 비었습니다" in told(model.calls[1])
 
 
 def test_a_breakdown_by_a_tables_own_key_shows_the_name_it_holds_beside_it():
@@ -2277,7 +2317,7 @@ def test_a_doubted_answer_is_read_again_by_the_spec_first_and_an_unsure_reader_l
     # reading holds; no later path is tried.
     model, reread = ask_with([doubt])
     assert (reread.engine, reread.spec_engine, reread.fallthrough) == ("queryspec", "llm", [])
-    retry = model.calls[2]["messages"][-1]["content"][0]["text"]
+    retry = told(model.calls[2])
     assert "건별 금액의 중앙값이지 대상별 합계가 아닙니다" in retry
     # Doubted again: then it goes on like any other.
     _, moved = ask_with([doubt, doubt])
@@ -3112,7 +3152,7 @@ def test_a_column_written_as_text_is_read_as_that_column_and_the_data_newest_day
     assert _newest_data(SNAPSHOT) == "2026-07-29"
     model = FakeModel(by_country().model_dump(mode="json"))
     to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
-    assert '"data_until": "2026-07-29"' in model.calls[0]["messages"][-1]["content"][0]["text"]
+    assert '"data_until": "2026-07-29"' in told(model.calls[0])
 
 
 def test_the_reader_is_told_what_a_published_metric_computes():
