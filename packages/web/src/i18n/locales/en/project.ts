@@ -347,7 +347,12 @@ export default {
   },
   conversations: {
     history: 'Conversations',
+    current: 'Conversations: {{title}}',
     new: 'New conversation',
+    count: '{{count}} conversations',
+    count_one: '{{count}} conversation',
+    find: 'Find a conversation',
+    none: 'No conversation has those words.',
     empty: 'Your conversations appear here once you ask.',
   },
   desk: {

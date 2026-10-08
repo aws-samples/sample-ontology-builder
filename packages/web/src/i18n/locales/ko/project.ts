@@ -329,7 +329,11 @@ export default {
   },
   conversations: {
     history: '대화 이력',
+    current: '대화 이력: {{title}}',
     new: '새 대화',
+    count: '대화 {{count}}개',
+    find: '대화 찾기',
+    none: '찾는 대화가 없습니다.',
     empty: '질문하면 대화가 여기에 남습니다.',
   },
   desk: {

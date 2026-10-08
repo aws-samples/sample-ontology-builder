@@ -332,7 +332,11 @@ export default {
   },
   conversations: {
     history: '会話履歴',
+    current: '会話履歴: {{title}}',
     new: '新しい会話',
+    count: '会話 {{count}}件',
+    find: '会話を探す',
+    none: '該当する会話はありません。',
     empty: '質問すると会話がここに残ります。',
   },
   desk: {

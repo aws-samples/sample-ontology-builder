@@ -1,4 +1,4 @@
-import { compactKo, fullKo, toNumber } from './format';
+import { compactKo, fullKo, sinceWhen, toNumber } from './format';
 
 test('large numbers read in Korean units', () => {
   expect(compactKo(24799765699)).toBe('248억');
@@ -31,4 +31,13 @@ test('a share reads as a percentage, with the precision its size needs', () => {
   expect(compactKo(1, 'percent')).toBe('100%');
   expect(compactKo(12.345, 'percent')).toBe('1,235%');
   expect(fullKo(0.045712345, 'percent')).toBe('4.57123%');
+});
+
+test('how long ago reads in the reader language, in the nearest whole unit', () => {
+  const now = Date.parse('2026-10-01T12:00:00Z');
+  expect(sinceWhen('2026-10-01T11:58:00Z', 'ko', now)).toBe('2분 전');
+  expect(sinceWhen('2026-10-01T09:00:00Z', 'en', now)).toBe('3 hours ago');
+  expect(sinceWhen('2026-09-30T12:00:00Z', 'ko', now)).toBe('어제');
+  expect(sinceWhen('2026-08-01T12:00:00Z', 'ja', now)).toBe('2 か月前');
+  expect(sinceWhen('2024-10-01T12:00:00Z', 'en', now)).toBe('2 years ago');
 });
