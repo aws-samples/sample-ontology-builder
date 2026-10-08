@@ -23,7 +23,7 @@ from knoria_core.query.context import ContextTooLarge, ModelBusy
 from knoria_core.query.definition_notes import definition_notes
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.intent import IntentError
+from knoria_core.query.intent import IntentError, placeholder_only
 from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import (
     Fallthrough,
@@ -422,8 +422,10 @@ def _spec_path(
                     return doubted
                 message = str(error)
                 return result.model_copy(update={"message": message}), _fell("intent", message)
-            # An answer out of shape is sent back once, as a spec that does not compile is.
-            failed, why = (None, error.raw), "unreadable"
+            # An answer out of shape is sent back once, as a spec that does not compile is;
+            # the call's bare template is asked again afresh, since echoed the model copies it.
+            failed = None if placeholder_only(error.raw) else (None, error.raw)
+            why = "unreadable"
             continue
         spec = authored.spec
         if fresh is not None:

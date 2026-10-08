@@ -1847,22 +1847,28 @@ def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
     assert _unwrapped({"$PARAMETER_NAME": "query", "$PARAMETER_VALUE": good}) == good
     assert _unwrapped({"query": json.dumps(good)}) == good
 
-    class Model(FakeModel):
-        def converse(self, **request):
-            self.spec = {"$PARAMETER_NAME": "query"} if not self.calls else good
-            return super().converse(**request)
+    def asked(first):
+        class Model(FakeModel):
+            def converse(self, **request):
+                self.spec = first if not self.calls else good
+                return super().converse(**request)
 
-    model = Model(good)
-    result = answer(
-        "국가별 매출",
-        SNAPSHOT,
-        client=model,
-        model_id="m",
-        run_sql=lambda *_: result_rows(),
-        today=date(2026, 9, 24),
-    )
-    assert result.status == "answered"
-    assert "QuerySpec 형식이 아니었습니다" in model.calls[1]["messages"][-1]["content"][0]["text"]
+        model = Model(good)
+        result = answer(
+            "국가별 매출",
+            SNAPSHOT,
+            client=model,
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+        )
+        assert result.status == "answered"
+        return model.calls[1]["messages"][-1]["content"][0]["text"]
+
+    # Out of shape: sent back with what was wrong.
+    assert "QuerySpec 형식이 아니었습니다" in asked({"answerable": "maybe"})
+    # The call's bare template, no spec in it: asked again afresh, never echoed back.
+    assert "QuerySpec 형식이 아니었습니다" not in asked({"$PARAMETER_NAME": "answerable"})
 
 
 PATH_DAY = date(2026, 9, 24)
