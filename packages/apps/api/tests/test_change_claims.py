@@ -113,7 +113,7 @@ def test_a_record_s_body_says_its_status_once_so_a_legacy_read_of_it_is_its_own(
     """The legacy conditions match `"status":"<s>"` in the stored body (claim, and a
     document's start): only right while the record holds status at its top alone. A
     nested model or field named so would fail this before it made those conditions lie."""
-    from knoria_core.documents.model import Document
+    from core.documents.model import Document
 
     for model in (ChangeSet, Document):
         schema = model.model_json_schema()

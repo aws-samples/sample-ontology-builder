@@ -17,8 +17,8 @@ finally:
     sys.path.pop(0)
 
 ROOT = Path(__file__).parents[4]
-CORE = "packages/core/src"
-SQL = f"{CORE}/knoria_core/knowledge/sql.py"
+CORE = "packages/core"
+SQL = f"{CORE}/knowledge/sql.py"
 # A change to the SQL a metric is shown as: none of the answer paths' own modules, yet
 # the direct path's catalog holds each metric's SQL.
 RESHAPED = """
@@ -105,7 +105,11 @@ def _repo(tmp_path: Path) -> Path:
     """A repository holding this tree's core package at HEAD (a commit made with plumbing,
     so no hook runs), for a change to be staged over it."""
     root = tmp_path / "repo"
-    shutil.copytree(ROOT / CORE, root / CORE, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(
+        ROOT / CORE,
+        root / CORE,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "mutants"),
+    )
     _git(root, "init", "-q")
     # Nothing is written before git is known to be this repository's own.
     assert Path(_git(root, "rev-parse", "--absolute-git-dir")) == (root / ".git").resolve()
@@ -336,7 +340,7 @@ def test_a_merge_s_message_is_read_and_a_range_not_in_the_clone_is_an_error(tmp_
 def test_a_change_to_what_the_api_types_are_made_from_has_them_checked():
     """No test module imports the models the schema reads: a QuerySpec field reached main
     with stale web types (2026-10-03)."""
-    assert precommit.api_types_due(["packages/core/src/knoria_core/query/spec.py"])
+    assert precommit.api_types_due(["packages/core/query/spec.py"])
     assert precommit.api_types_due(["packages/apps/api/src/knoria_api/app.py"])
     assert precommit.api_types_due(["packages/apps/web/src/lib/api/schema.gen.ts"])
     assert precommit.api_types_due(["scripts/api_types.py"])

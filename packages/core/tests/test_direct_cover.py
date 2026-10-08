@@ -8,8 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_scan_estimate import SALES, SNAPSHOT
 
-from knoria_core.query.direct import covered_said
-from knoria_core.query.notes import note
+from core.query.direct import covered_said
+from core.query.notes import note
 
 TO_29 = SNAPSHOT.model_copy(
     update={"tables": [SALES.model_copy(update={"latest_partition": {"dt": "2026-07-29"}})]}

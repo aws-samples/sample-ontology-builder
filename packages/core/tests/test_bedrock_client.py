@@ -1,4 +1,4 @@
-"""A model client is made in one place (knoria_core/bedrock.py), which drops a Bedrock API
+"""A model client is made in one place (core/bedrock.py), which drops a Bedrock API
 key the environment holds outside Lambda, so the model is asked as the profile."""
 
 import os
@@ -6,14 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core import bedrock
+from core import bedrock
 
 ROOT = Path(__file__).parents[3]
+CORE = ROOT / "packages" / "core"
 SOURCES = [
     p
     for p in [
         *ROOT.glob("packages/*/src/**/*.py"),
         *ROOT.glob("packages/apps/*/src/**/*.py"),
+        # core is its folder: its sources, not its tests
+        *(p for p in CORE.glob("**/*.py") if "tests" not in p.relative_to(CORE).parts),
         *ROOT.glob("scripts/*.py"),
     ]
     if "cdk.out" not in p.parts
@@ -37,7 +40,7 @@ def test_a_deployed_function_is_left_as_it_is(monkeypatch):
 @pytest.mark.parametrize("path", SOURCES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_no_module_makes_a_model_client_but_the_factory(path):
     text = path.read_text(encoding="utf-8")
-    if path.name == "bedrock.py" and path.parent.name == "knoria_core":
+    if path.name == "bedrock.py" and path.parent.name == "core":
         return
     assert '"bedrock-runtime"' not in text and "'bedrock-runtime'" not in text
     if "BedrockModel(" in text:

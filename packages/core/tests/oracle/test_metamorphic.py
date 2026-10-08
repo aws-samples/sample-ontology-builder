@@ -21,8 +21,8 @@ from hypothesis import HealthCheck, Phase, assume, given, seed, settings
 from hypothesis import strategies as st
 from hypothesis.database import DirectoryBasedExampleDatabase
 
-from knoria_core.query.settle import settle
-from knoria_core.query.spec import ColumnRef, Condition, Dimension, Measure, Period, QuerySpec
+from core.query.settle import settle
+from core.query.spec import ColumnRef, Condition, Dimension, Measure, Period, QuerySpec
 from oracle.causes import without_lookback
 from oracle.engine import Refused, Unplanned, execute, same
 from oracle.generator import (

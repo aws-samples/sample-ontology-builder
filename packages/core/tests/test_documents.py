@@ -5,7 +5,7 @@ from typing import ClassVar
 import pytest
 from rdflib import RDF, URIRef
 
-from knoria_core.documents.extract import (
+from core.documents.extract import (
     ExtractedEntity,
     ExtractedRelation,
     ExtractedStatement,
@@ -17,11 +17,11 @@ from knoria_core.documents.extract import (
     ontology_context,
     validate,
 )
-from knoria_core.documents.model import Document, DocumentAnalysis, Segment
-from knoria_core.documents.prepare import UnsupportedDocument, prepare
-from knoria_core.documents.rdf import document_graph
-from knoria_core.documents.resolve import resolve
-from knoria_core.knowledge.model import (
+from core.documents.model import Document, DocumentAnalysis, Segment
+from core.documents.prepare import UnsupportedDocument, prepare
+from core.documents.rdf import document_graph
+from core.documents.resolve import resolve
+from core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
     Concept,
@@ -269,8 +269,8 @@ def test_segments_keep_their_text_for_the_viewer():
 
 
 def test_a_name_found_in_the_concepts_table_is_that_row():
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.documents.lookup import lookups
+    from core.analysis.athena import QueryResult
+    from core.documents.lookup import lookups
 
     countries = TableKnowledge(
         id="meta.country",
@@ -340,7 +340,7 @@ def test_a_quote_given_as_bare_words_is_found_in_the_batch():
 
 
 def test_two_documents_proposing_the_same_kind_both_apply():
-    from knoria_core.knowledge.edit import ConceptAdd, apply_changes
+    from core.knowledge.edit import ConceptAdd, apply_changes
 
     first = ConceptAdd(name="team", label="팀", source="document:d1")
     second = ConceptAdd(name="team", label="조직", source="document:d2")
@@ -349,8 +349,8 @@ def test_two_documents_proposing_the_same_kind_both_apply():
 
 
 def test_read_text_takes_the_boxes_ocr_found_even_where_ocr_misread():
-    from knoria_core.documents.layout import align, box_of
-    from knoria_core.documents.model import Box
+    from core.documents.layout import align, box_of
+    from core.documents.model import Box
 
     def row(top):
         return Box(left=0.03, top=top, width=0.5, height=0.1)
@@ -372,7 +372,7 @@ def test_read_text_takes_the_boxes_ocr_found_even_where_ocr_misread():
 
 
 def test_a_pdf_page_knows_where_each_line_is():
-    from knoria_core.documents.layout import pdf_blocks
+    from core.documents.layout import pdf_blocks
 
     class Page:
         lines: ClassVar = {
@@ -395,8 +395,8 @@ def test_a_pdf_page_knows_where_each_line_is():
 
 
 def test_what_only_a_figure_shows_can_be_quoted():
-    from knoria_core.documents.model import Figure, PageAnalysis
-    from knoria_core.documents.pages import with_analysis
+    from core.documents.model import Figure, PageAnalysis
+    from core.documents.pages import with_analysis
 
     page = with_analysis(
         Segment(index=0, kind="page", text="3분기 매출 추이"),
@@ -420,14 +420,14 @@ def test_what_only_a_figure_shows_can_be_quoted():
 def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     from rdflib import Dataset
 
-    from knoria_core.documents.evidence import (
+    from core.documents.evidence import (
         asked_about,
         document_graph_name,
         evidence_sparql,
         read_evidence,
     )
-    from knoria_core.documents.model import DocumentStatement, Evidence
-    from knoria_core.query.spec import Condition, Measure, QuerySpec
+    from core.documents.model import DocumentStatement, Evidence
+    from core.query.spec import Condition, Measure, QuerySpec
 
     part = resolve([validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")], snapshot(), "p")
     game = next(e for e in part.entities if e.concept == "game")
@@ -495,7 +495,7 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
 
 
 def test_evidence_in_the_answers_words_comes_before_other_things_said_about_its_instances():
-    from knoria_core.documents.evidence import read_evidence
+    from core.documents.evidence import read_evidence
 
     game = "urn:knoria:p:entity/game/G"
 

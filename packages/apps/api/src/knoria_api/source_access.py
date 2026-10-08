@@ -9,12 +9,12 @@ does not care which.
 
 import boto3
 
+from core.analysis.athena import AthenaTarget
+from core.sources import athena_glue
 from knoria_api import current_account
 from knoria_api.csv_warehouse import project_output
 from knoria_api.settings import Settings, get_settings
 from knoria_api.source_store import CsvConfig, Source, WarehouseCopyConfig
-from knoria_core.analysis.athena import AthenaTarget
-from knoria_core.sources import athena_glue
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -56,7 +56,7 @@ def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
 
 
 def _as_current_reader(source: Source, policy: str) -> boto3.Session:
-    from knoria_core.sources.athena_glue import AthenaGlueConfig, SourceUnreachable
+    from core.sources.athena_glue import AthenaGlueConfig, SourceUnreachable
 
     assert isinstance(source.config, AthenaGlueConfig)
     role = current_account.reader_role(source.config, source.project_id, get_settings())

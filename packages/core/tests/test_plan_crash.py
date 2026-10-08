@@ -10,15 +10,15 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.query import answer as answer_path
-from knoria_core.query.answer import answer, goes_on
-from knoria_core.query.engines import ReplayEngine
-from knoria_core.query.path import Path as LaterPath
-from knoria_core.query.path import PathAnswer
-from knoria_core.query.plan import Unsupported, compile_plan
-from knoria_core.query.plan.crash import digest, unplanned_field
-from knoria_core.query.spec import ColumnRef, Dimension, Gap, Measure, Period, QuerySpec
+from core.analysis.athena import QueryResult
+from core.query import answer as answer_path
+from core.query.answer import answer, goes_on
+from core.query.engines import ReplayEngine
+from core.query.path import Path as LaterPath
+from core.query.path import PathAnswer
+from core.query.plan import Unsupported, compile_plan
+from core.query.plan.crash import digest, unplanned_field
+from core.query.spec import ColumnRef, Dimension, Gap, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T
@@ -90,10 +90,10 @@ def test_a_plan_crash_is_coded_kept_logged_and_passed_on(caplog, monkeypatch):
     answer keeps the record (the spec compiled, the exception, the plan's frames), logged
     at ERROR by its hash alone; the path ends there (no retry reads a crash again) and a
     later path tries."""
-    from knoria_core.query.plan import check
+    from core.query.plan import check
 
     monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
-    with caplog.at_level(logging.ERROR, logger="knoria_core.query.answer"):
+    with caplog.at_level(logging.ERROR, logger="core.query.answer"):
         found, fell, ran = _asked(BY_STATUS)
     assert ran == [] and found.status != "answered"
     assert found.refusal is not None and found.refusal.code == "plan.crash"
@@ -114,7 +114,7 @@ def test_a_plan_crash_is_coded_kept_logged_and_passed_on(caplog, monkeypatch):
 
 def test_a_result_the_answer_cannot_lay_out_is_coded_and_passed_on(caplog, monkeypatch):
     monkeypatch.setattr(answer_path, "_plan_fits", lambda spec, planned: False)
-    with caplog.at_level(logging.ERROR, logger="knoria_core.query.answer"):
+    with caplog.at_level(logging.ERROR, logger="core.query.answer"):
         found, fell, ran = _asked(BY_STATUS)
     assert ran == [] and found.refusal is not None
     assert fell is not None and (fell.code, goes_on(fell)) == ("plan.render_mismatch", True)
@@ -125,7 +125,7 @@ def test_a_result_the_answer_cannot_lay_out_is_coded_and_passed_on(caplog, monke
 
 def test_a_crash_through_answer_goes_to_the_later_paths(monkeypatch):
     """answer(): the QuerySpec's crash is no answer, and a later path is asked."""
-    from knoria_core.query.plan import check
+    from core.query.plan import check
 
     monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
     tried: list[str] = []

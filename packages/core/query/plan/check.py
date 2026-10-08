@@ -1,0 +1,658 @@
+"""check: the invariants that cross nodes (COMPILER-DESIGN.md §2.4).
+
+A plan that breaks one is the plan function's mistake (PlanBug); what the knowledge
+cannot answer (a date whose form is not known) is refused (Unsupported).
+
+- I1 every field the spec sets is some node's source (consumed from provenance)
+- I2 a period filter is on a time dimension of the measures above it, and every timed
+  measure reads the period on its own time dimension
+- I3 the parts a Combine joins are alike but for their periods: the same grain, the
+  same measures, the same rules and conditions, their periods apart
+- I5 a figure that does not add up across groups is not added up again (a share, a
+  running total, a sum), and a snapshot's counts not across its days
+- I6 each table is reached by one chain of joins
+- I8 a snapshot's count over several days reads one day per bucket
+- I9 a text date of unknown form is no period's and no bucket's
+- I11 sql and checked_sql differ only by the rules the person may not see, and what the
+  plan reads is what the SQL reads
+- I12 a node that changes what is counted leaves a note: the reader's, or the basis's
+  (how it was computed, said in the answer's read: render.Said)
+- I13 a partitioned scan is pinned, ranged, or said to be read in full
+- I14 each output's SQL type is the one its Project declares
+- I17 no select of the SQL requires one column to equal two values (contradiction.py):
+  no row answers it, and a figure would be 0 with no word of why
+- I16 after the aggregate, one order (D11): derived figures, compare, the first n per
+  group, top/offset; every node has its place in it (PLACE)
+"""
+
+from collections.abc import Collection, Iterable
+from datetime import date
+from itertools import pairwise
+
+import sqlglot
+from sqlglot import exp
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.contradiction import contradiction
+from core.query.firewall import Refused, guard_sql, source_columns
+from core.query.plan.bound import BoundColumn, BoundPredicate, BoundSpec
+from core.query.plan.errors import PlanBug, Unsupported
+from core.query.plan.lower import Lowered
+from core.query.plan.nodes import (
+    Aggregate,
+    AnyInPeriod,
+    Combine,
+    Derive,
+    Each,
+    Elapsed,
+    EveryPartition,
+    Filter,
+    Funnel,
+    FunnelRows,
+    FunnelStep,
+    Gaps,
+    GrainKey,
+    InnerRows,
+    InPeriod,
+    InWindow,
+    JoinN1,
+    JoinPeriods,
+    Keep,
+    Limit,
+    Meet,
+    Output,
+    Part,
+    PartitionWindow,
+    Pick,
+    Pin,
+    PointAt,
+    Project,
+    Rank,
+    Ratio,
+    Scan,
+    SemiJoin,
+    Sort,
+    TimedAgg,
+    TimelessAgg,
+    TimeSpine,
+    Trim,
+    Window,
+    Within,
+    as_of_days,
+    children,
+    consumed,
+    covers,
+    is_part,
+    own_scans,
+    own_time_key,
+    scans,
+    spine_of,
+    walk,
+    walk_own,
+)
+from core.query.plan.periods import shifted_period
+from core.query.readding import readds_snapshot_days
+from core.sqltree import DIALECT
+
+
+def unconsumed(plan: Part, spec: BoundSpec) -> list[str]:
+    used = consumed(plan)
+    return sorted(p for p in spec.set_fields if not covers(used, p))
+
+
+def check_i1(plan: Part, spec: BoundSpec) -> None:
+    left = unconsumed(plan, spec)
+    if left:
+        raise PlanBug("bug.unconsumed", fields=", ".join(left))
+
+
+def _aggregate(plan: Part) -> Aggregate | None:
+    return next((n for n in walk(plan) if isinstance(n, Aggregate)), None)
+
+
+def _aggregates(plan: Part) -> list[Aggregate]:
+    return [n for n in walk(plan) if isinstance(n, Aggregate)]
+
+
+def check_i2(plan: Part, spec: BoundSpec) -> None:
+    """Over each aggregation (a Combine's parts each)."""
+    found = _aggregates(plan)
+    if not found:
+        _check_i2(plan, None, spec)
+    for grouped in found:
+        _check_i2(grouped, grouped, spec)
+
+
+def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
+    timed = [m for m in grouped.measures if isinstance(m, TimedAgg)] if grouped else []
+    times = {(m.time_dim.table.id, m.time_dim.name) for m in timed}
+    times |= {(s.time.table.id, s.time.name) for s in spec.steps}
+    if not timed and not spec.steps and spec.period is not None and spec.period.column is not None:
+        times = {(spec.period.column.table.id, spec.period.column.name)}
+    filtered: set[tuple[str, str]] = set()
+    for f in walk_own(plan):
+        if not isinstance(f, Filter):
+            continue
+        if f.scope == "partition" and as_of_days(timed, f.predicate):
+            continue  # the snapshot's days a count along another date is read on one of
+        parts = (
+            [f.predicate]
+            if isinstance(f.predicate, InPeriod)
+            else list(f.predicate.parts)
+            if isinstance(f.predicate, AnyInPeriod)
+            else []
+        )
+        for p in parts:
+            key = (p.column.table.id, p.column.name)
+            if key not in times:
+                raise PlanBug("bug.period_column", column=p.column.name)
+            if isinstance(f.predicate, InPeriod):
+                filtered.add(key)
+    if spec.period is None:
+        return
+    for m in timed:
+        if m.period is None and (m.time_dim.table.id, m.time_dim.name) not in filtered:
+            raise PlanBug("bug.period_column", column=m.time_dim.name)
+
+
+def _read_columns(plan: Part) -> Iterable[BoundColumn]:
+    for n in walk_own(plan):
+        if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate):
+            yield n.predicate.column
+        elif isinstance(n, GrainKey):
+            yield n.column
+        elif isinstance(n, TimedAgg | TimelessAgg):
+            if n.measure.target is not None:
+                yield n.measure.target
+            yield from (p.column for p in n.own)
+
+
+def check_i6(plan: Part) -> None:
+    """Within each aggregation: parts of other tables reach a table their own way. Each
+    reading on its own (the counted rows, and apart from them another table's rows a
+    rows_in reads, an inner query, the rows a point is picked from): two readings may
+    each reach a table by their own table's join (a window's anchor of the same game)."""
+    found: list[Part] = [*_aggregates(plan)]
+    for grouped in found or [plan]:
+        for scope in _scopes(grouped):
+            _check_i6(scope)
+
+
+def _scopes(plan: Part) -> Iterable[Part]:
+    """The plan's own reading, then each reading below it apart from it (walk_own)."""
+    yield plan
+    for n in walk(plan):
+        if isinstance(n, SemiJoin | InnerRows | Pick):
+            yield from children(n)
+
+
+def _check_i6(plan: Part) -> None:
+    chains: dict[str, set[tuple[str, ...]]] = {}
+    for c in _read_columns(plan):
+        if c.via:
+            chains.setdefault(c.table.id, set()).add(tuple(j.id for j in c.via))
+    for table, found in chains.items():
+        if len(found) > 1:
+            raise PlanBug(
+                "bug.path", table=table, chains=" | ".join(" → ".join(c) for c in sorted(found))
+            )
+
+
+def check_i8(plan: Part) -> None:
+    for grouped in _aggregates(plan):
+        days = {s.table.id: s.days for s in own_scans(grouped)}
+        for m in grouped.measures:
+            if not isinstance(m, TimedAgg) or m.measure.agg != "count":
+                continue
+            table = m.measure.table
+            several = isinstance(days.get(table.id), Within | Each)
+            if several and m.time_dim.name == table.day_key and m.pick is None:
+                raise PlanBug("bug.snapshot_days", measure=m.measure.label)
+
+
+def _dated_columns(plan: Part) -> Iterable[tuple[BoundColumn, str]]:
+    for n in walk(plan):
+        if isinstance(n, Filter):
+            p = n.predicate
+            for part in [p] if isinstance(p, InPeriod) else getattr(p, "parts", ()):
+                yield part.column, "기간"
+            if isinstance(p, PartitionWindow):
+                yield p.key, "파티션"
+        if isinstance(n, TimedAgg):
+            if n.period is not None:
+                yield n.period.column, "기간"
+            if n.pick is not None:
+                yield n.pick.day, "기준일"
+        if isinstance(n, Aggregate):
+            for k in n.grain:
+                if k.grain:
+                    yield k.column, "시간 단위"
+
+
+def check_i9(plan: Part) -> None:
+    for column, use in _dated_columns(plan):
+        if column.text and column.form is None:
+            raise Unsupported("date.form_unknown", column=column.label, use=use)
+
+
+def check_i13(plan: Part) -> None:
+    for scan in scans(plan):
+        if not scan.table.partition_keys:
+            continue
+        if not any(isinstance(n, Filter) and n.scope == "partition" for n in walk(plan)):
+            raise PlanBug("bug.partition", table=scan.table.id)
+
+
+# ======================================================================================
+# I3: a Combine's parts are alike but for their periods
+# ======================================================================================
+
+_PERIODS = (InPeriod, AnyInPeriod, PartitionWindow, Pin, EveryPartition)
+
+
+def _conditions(part: Part) -> list[tuple[str, object, bool]]:
+    """What a part's rows are kept by, its period apart: the rules and the conditions,
+    a rows_in's by what it ties and keeps of the other rows (their period apart)."""
+    return [
+        (n.scope, _alike(n.predicate), n.hidden)
+        for n in walk_own(part)
+        if isinstance(n, Filter) and not isinstance(n.predicate, _PERIODS)
+    ]
+
+
+def _alike(p: object) -> object:
+    if isinstance(p, SemiJoin):
+        return (
+            "rows_in",
+            p.table.id,
+            p.mine,
+            p.theirs,
+            p.present,
+            p.later,
+            p.span,
+            p.period,
+            p.having,
+            tuple(_conditions(p.other)),
+        )
+    return p
+
+
+def _period_of(part: Part) -> tuple[date, date] | None:
+    """The days a part counts: its period filter's, else a figure's own."""
+    for n in walk_own(part):
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == "row":
+            return n.predicate.start, n.predicate.end
+        if isinstance(n, Filter) and isinstance(n.predicate, AnyInPeriod):
+            first = n.predicate.parts[0]
+            return first.start, first.end
+        if isinstance(n, TimedAgg) and n.period is not None:
+            return n.period.start, n.period.end
+    for s in own_scans(part):
+        if isinstance(s.days, Within):
+            return s.days.start, s.days.end
+    for n in walk_own(part):
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
+            return n.predicate.start, n.predicate.end
+    return None
+
+
+def _measures_alike(grouped: Aggregate) -> list[tuple[object, ...]]:
+    return [
+        (m.name, m.measure, m.own, m.shown, isinstance(m, TimedAgg) and m.time_dim)
+        for m in grouped.measures
+    ]
+
+
+def check_i3(plan: Part) -> None:
+    for combine in (n for n in walk(plan) if isinstance(n, Combine)):
+        parts = combine.parts
+        grouped = [p.input for p in parts]
+        assert all(isinstance(g, Aggregate) for g in grouped)
+        first = grouped[0]
+        assert isinstance(first, Aggregate)
+        for other in grouped[1:]:
+            assert isinstance(other, Aggregate)
+            if [(k.name, k.column, k.grain) for k in other.grain] != [
+                (k.name, k.column, k.grain) for k in first.grain
+            ]:
+                raise PlanBug("bug.combine", detail="grain")
+            if _measures_alike(other) != _measures_alike(first):
+                raise PlanBug("bug.combine", detail="measures")
+        if len({s.table.id for p in parts for s in own_scans(p)}) != 1:
+            raise PlanBug("bug.combine", detail="tables")
+        if any(_conditions(p) != _conditions(parts[0]) for p in parts[1:]):
+            raise PlanBug("bug.combine", detail="rules and conditions")
+        periods = [_period_of(p) for p in parts]
+        if any(p is None for p in periods):
+            raise PlanBug("bug.combine", detail="periods")
+        spans = sorted(p for p in periods if p is not None)
+        if any(a[1] >= b[0] for a, b in pairwise(spans)):
+            raise PlanBug("bug.combine", detail="periods, which overlap")
+    for meet in (n for n in walk(plan) if isinstance(n, Meet)):
+        shown = [p.question if isinstance(p, Combine) else p for p in meet.parts]
+        grains = []
+        for s in shown:
+            assert isinstance(s.input, Aggregate)
+            grains.append([(k.name, k.grain) for k in s.input.grain])
+        if any(g != grains[0] for g in grains[1:]):
+            raise PlanBug("bug.meet", detail="grain")
+        # The parts count one period, each moved as it names (정의 표 shift.period).
+        shifts = meet.shifts or (None,) * len(shown)
+        periods = [_period_of(s) for s in shown]
+        read = {shift: period for shift, period in zip(shifts, periods, strict=True)}
+        if any(read[shift] != period for shift, period in zip(shifts, periods, strict=True)):
+            raise PlanBug("bug.meet", detail="periods")
+        base = read.get(None)
+        for shift, period in read.items():
+            if shift is not None and base is not None and period != shifted_period(*base, shift):
+                raise PlanBug("bug.meet", detail="periods, moved")
+        asked = [_asked_conditions(s) for s in shown]
+        if any(a != asked[0] for a in asked[1:]):
+            raise PlanBug("bug.meet", detail="question's conditions")
+
+
+def _asked_conditions(part: Part) -> frozenset[str]:
+    """The question's conditions a part's rows are kept by (each read on its table)."""
+    return frozenset(
+        path
+        for n in walk(part)
+        if isinstance(n, Filter) and n.scope == "row"
+        for path in n.source
+        if path.startswith("filters[")
+    )
+
+
+# ======================================================================================
+# I5: what does not add up is not added up again
+# ======================================================================================
+
+
+def _figures_of(plan: Part) -> dict[str, tuple[TimedAgg | TimelessAgg, bool, Project]]:
+    """Each output of the plan's parts: its measure, whether it is a ratio, and the part
+    that aggregates it (a drill-across's parts each their own)."""
+    found: dict[str, tuple[TimedAgg | TimelessAgg, bool, Project]] = {}
+    for n in walk(plan):
+        if not is_part(n):
+            continue
+        assert isinstance(n, Project) and isinstance(n.input, Aggregate)
+        measures = {m.name: m for m in n.input.measures}
+        for o in n.outputs:
+            name = o.value.above if isinstance(o.value, Ratio) else o.value
+            if name in measures:
+                found.setdefault(o.name, (measures[name], isinstance(o.value, Ratio), n))
+    return found
+
+
+def _one_day_each(part: Project, day: str | None) -> bool:
+    """Whether each group of the part's figures is of one of the snapshot's days: broken
+    down by that day, day by day; else its rows read one day."""
+    assert isinstance(part.input, Aggregate)
+    keys = [k for k in part.input.grain if k.grain and k.column.name == day and not k.column.via]
+    if keys:
+        return keys[0].grain == "day"
+    days = {s.table.id: s.days for s in own_scans(part)}
+    return all(
+        not isinstance(d, Within | Each) or (isinstance(d, Within) and d.start == d.end)
+        for d in days.values()
+    )
+
+
+def check_i5(plan: Part) -> None:
+    """Each figure added up again is read on the part that aggregates it: its own groups
+    and its own rows (the refusal's reading, plan/derived._refuse_readding)."""
+    figures = _figures_of(plan)
+
+    def readd(
+        name: str, what: str, *, along: str | None = None, within: Collection[str] | None = None
+    ) -> None:
+        """The operation adds over the grain key `along` (a running total), or over every
+        key but those `within` (a share); a sum of two figures over none."""
+        if name not in figures:
+            return
+        m, ratio, part = figures[name]
+        additivity = m.measure.additivity
+        if ratio or additivity.kind == "non_additive":
+            raise PlanBug("bug.additive", measure=m.measure.label, what=what)
+        if additivity.kind != "semi_additive":
+            return
+        day = additivity.along
+        assert isinstance(part.input, Aggregate)
+        sums = any(
+            (k.name == along or (within is not None and k.name not in within))
+            and k.grain
+            and k.column.name == day
+            and not k.column.via
+            for k in part.input.grain
+        )
+        one_day = _one_day_each(part, day)
+        if readds_snapshot_days(m.measure.agg, one_day_each=one_day, sums_its_day=sums):
+            raise PlanBug("bug.additive", measure=m.measure.label, what=what)
+
+    for n in walk(plan):
+        if isinstance(n, Window):
+            axis = spine_of(n).axis
+            for f in n.figures:
+                if f.op == "running_total":
+                    readd(f.of, "running_total", along=axis)
+        elif isinstance(n, Derive):
+            for d in n.figures:
+                if d.op == "share":
+                    readd(d.of, "share", within=d.within)
+                elif d.op == "sum":
+                    readd(d.of, "sum")
+                    if d.other is not None:
+                        readd(d.other, "sum")
+
+
+def check_i10(plan: Part, spec: BoundSpec) -> None:
+    """Rows elsewhere are read by their table's rules: every rule of the other table a
+    rows_in reads is a rule Filter of its rows (I10)."""
+    for s in (n for n in walk(plan) if isinstance(n, SemiJoin | Pick)):
+        kept = {n.predicate for n in walk(s.other) if isinstance(n, Filter) and n.scope == "rule"}
+        missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
+        if missing:
+            raise PlanBug("bug.semi_rules", table=s.table.id, rules=len(missing))
+
+
+# Where each node is in the order of a question (D11): 1 the rows, 2 their aggregate,
+# then over the aggregated rows 3 the derived figures (lookbacks, shares, derivations)
+# over every group, 4 compare, 5 the first n per group, 6 top/offset. None: a node of
+# the rows' shape (outputs, order), which keeps every row. A node is given its place
+# when it is added (test_post_aggregation_order).
+PLACE: dict[type[Part], int | None] = {
+    Scan: 1,
+    JoinN1: 1,
+    JoinPeriods: 1,
+    Filter: 1,
+    SemiJoin: 1,
+    Pick: 1,
+    PointAt: 1,
+    InWindow: 1,
+    Elapsed: 1,
+    Gaps: 1,
+    InnerRows: 1,
+    GrainKey: 1,
+    FunnelRows: 1,
+    FunnelStep: 1,
+    TimedAgg: 2,
+    TimelessAgg: 2,
+    Aggregate: 2,
+    Meet: 2,
+    Combine: 2,
+    TimeSpine: 2,
+    Funnel: 2,
+    Window: 3,
+    Trim: 3,
+    Derive: 3,
+    Keep: 4,
+    Rank: 5,
+    Limit: 6,
+    Project: None,
+    Output: None,
+    Sort: None,
+}
+
+
+def check_i16(plan: Part) -> None:
+    """I16: down from each node after the aggregate, through the nodes after it, each is
+    of an earlier place or the same one, and they stand on an aggregate."""
+    for node in walk(plan):
+        place = PLACE[type(node)]
+        if place is None or place < 3:
+            continue
+        below = getattr(node, "input", None)
+        while isinstance(below, Part) and (PLACE[type(below)] or 3) >= 3:
+            if (PLACE[type(below)] or 0) > place:
+                raise PlanBug("bug.order", above=type(node).__name__, below=type(below).__name__)
+            below = getattr(below, "input", None)
+        if not isinstance(below, Part) or PLACE[type(below)] != 2:
+            raise PlanBug("bug.order", above=type(node).__name__, below=type(below).__name__)
+
+
+def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
+    """The invariants read on the plan alone, before it is lowered. `rewritten`: after
+    rewrite, which merges only parts it shows alike (I3 held of the plan it began from;
+    a merged part's period is both its readings')."""
+    check_i1(plan, spec)
+    check_i2(plan, spec)
+    if not rewritten:
+        check_i3(plan)
+    check_i5(plan)
+    check_i6(plan)
+    check_i10(plan, spec)
+    check_i8(plan)
+    check_i9(plan)
+    check_i13(plan)
+    check_i16(plan)
+    check_spine_groups(plan)
+
+
+def check_spine_groups(plan: Part) -> None:
+    """A calendar crosses its buckets only with groups apart from its time column: a key
+    on that column itself (its raw value, another bucket of it) decides the bucket, and
+    crossed with the calendar makes groups no row can be of (COMPILER-DESIGN §2.3), the
+    column of any figure's bucket (nodes.own_time_key)."""
+    for spine in (n for n in walk(plan) if isinstance(n, TimeSpine)):
+        found = own_time_key(spine.input, spine.axis)
+        if found is not None and found[1].name in spine.groups:
+            raise PlanBug("bug.spine_own_time", axis=found[0].label, group=found[1].label)
+
+
+def _tables(sql: str) -> set[str]:
+    statement = sqlglot.parse_one(sql, dialect=DIALECT)
+    ctes = {c.alias_or_name.lower() for c in statement.find_all(exp.CTE)}
+    return {
+        f"{t.db}.{t.name}"
+        for t in statement.find_all(exp.Table)
+        if t.db or t.name.lower() not in ctes
+    }
+
+
+def check_i11(
+    snapshot: KnowledgeSnapshot,
+    lowered: Lowered,
+    checked: Lowered | None,
+    stripped: Lowered | None,
+) -> None:
+    """`checked`: lowered without the hidden rules; `stripped`: the plan with its hidden
+    rule Filters taken out, lowered: the two must be the same query."""
+    sql = lowered.tree.sql(dialect=DIALECT)
+    if _tables(sql) != set(lowered.reads):
+        raise PlanBug("bug.reads", plan=sorted(lowered.reads), sql=sorted(_tables(sql)))
+    shown = checked or lowered
+    shown_sql = shown.tree.sql(dialect=DIALECT)
+    if (
+        checked is not None
+        and stripped is not None
+        and stripped.tree.sql(dialect=DIALECT) != shown_sql
+    ):
+        raise PlanBug("bug.scope", detail="checked_sql is not the plan without its hidden rules")
+    try:
+        read = guard_sql(shown_sql, source_columns(snapshot))
+    except Refused as error:
+        raise PlanBug("bug.reads", plan=sorted(shown.reads), sql=str(error)) from error
+    if read != set(shown.reads):
+        raise PlanBug("bug.reads", plan=sorted(shown.reads), sql=sorted(read))
+
+
+def check_i12(plan: Part, noted: set[int]) -> None:
+    """`noted`: the ids of the nodes a note was derived from."""
+    for n in walk(plan):
+        if changes_meaning(n) and id(n) not in noted:
+            raise PlanBug("bug.note", node=type(n).__name__)
+
+
+def changes_meaning(n: Part) -> bool:
+    """A node the answer must say it read so: a rule, the partition read, the period,
+    a snapshot's day, a joined snapshot's newest day, a condition that keeps rows without
+    a value."""
+    if isinstance(n, Filter):
+        if n.scope in ("rule", "partition"):
+            return True
+        if isinstance(n.predicate, InPeriod | AnyInPeriod):
+            return True
+        p = n.predicate
+        if isinstance(p, SemiJoin):
+            return True
+        return isinstance(p, BoundPredicate) and keeps_null(p)
+    if isinstance(n, GrainKey) and n.presence is not None:
+        return True
+    if isinstance(n, Gaps | Funnel | Pick):
+        return True
+    if isinstance(n, JoinN1) and n.via[-1].on_newest:
+        return True  # a daily snapshot read on its newest day (join.snapshot_day)
+    if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
+        return True
+    if isinstance(n, TimedAgg | TimelessAgg) and (
+        n.empty.past_data is not None or n.empty.before_data is not None
+    ):
+        return True
+    if isinstance(n, TimedAgg):
+        return n.pick is not None or n.period is not None
+    if isinstance(n, TimeSpine):
+        # Buckets read back before the question's, a snapshot's days without one, the
+        # buckets after the data's newest day.
+        return n.read_back or any(
+            f.coverage.taken is not None
+            or f.coverage.until is not None
+            or f.coverage.since is not None
+            for f in n.figures
+        )
+    return isinstance(n, Rank | Keep | Meet)
+
+
+def keeps_null(p: BoundPredicate) -> bool:
+    return p.op in ("!=", "not in", "not like") and p.column.nullable
+
+
+def check_i14(shown: Project, lowered: Lowered) -> None:
+    select = lowered.select
+    items = select.expressions
+    carried = [i.alias_or_name for i in items[len(shown.outputs) :]]
+    if carried != list(shown.carried):
+        raise PlanBug("bug.output_type", output=", ".join(carried), declared="carried", lowered="-")
+    for o, item in zip(shown.outputs, items[: len(shown.outputs)], strict=True):
+        value = item.this if isinstance(item, exp.Alias) else item
+        declared = exp.DataType.build(o.sql_type, dialect=DIALECT)
+        if not isinstance(value, exp.Cast) or value.to != declared:
+            raise PlanBug(
+                "bug.output_type",
+                output=o.name,
+                declared=o.sql_type,
+                lowered=value.sql(dialect=DIALECT)[:60],
+            )
+
+
+def project_of(plan: Part) -> Project:
+    return next(n for n in walk(plan) if isinstance(n, Project))
+
+
+def scan_of(plan: Part) -> Scan:
+    return scans(plan)[0]
+
+
+def check_i17(sql: str) -> None:
+    """I17: no select requires one column to equal two values at once."""
+    column = contradiction(sql)
+    if column is not None:
+        raise PlanBug("bug.contradiction", column=column)

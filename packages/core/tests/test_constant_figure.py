@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel, QueryResult, ask, by_country
 
-from knoria_core.query.spec import Condition, Measure
+from core.query.spec import Condition, Measure
 
 SPEC = by_country()
 # A figure of rows of its own (its conditions) beside a plain count.

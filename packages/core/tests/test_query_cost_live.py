@@ -16,15 +16,15 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from aliases import repeated_checks
 from live_corpus import live_corpus, require_live
 from test_query_semantics import compiled
 
-from knoria_core.query.plan import PlanRefusal
+from core.query.plan import PlanRefusal
 
 LIVE = live_corpus()
 

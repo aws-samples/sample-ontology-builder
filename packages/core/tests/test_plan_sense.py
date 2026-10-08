@@ -8,10 +8,10 @@ from datetime import date
 import pytest
 from test_query_semantics import FEB_TO_APR, PAYING
 
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.settle import by_sense
-from knoria_core.query.spec import Measure, QuerySpec
+from core.query.plan import compile_plan
+from core.query.plan.errors import PlanBug
+from core.query.settle import by_sense
+from core.query.spec import Measure, QuerySpec
 
 TODAY = date(2026, 9, 27)
 
@@ -74,8 +74,8 @@ def test_a_snapshot_table_of_no_dated_partition_is_planned_with_no_snapshot_day(
     (as phase 1 read it): planned, never an IndexError."""
     from test_query_semantics import column, snapshot, table
 
-    from knoria_core.knowledge.model import MetricKnowledge
-    from knoria_core.query.spec import Dimension
+    from core.knowledge.model import MetricKnowledge
+    from core.query.spec import Dimension
 
     daily = table(
         "dw.daily",
@@ -107,7 +107,7 @@ def test_a_window_anchored_on_another_table_per_their_shared_subject_reaches_it_
     own way to the subject they share, in two scopes: no ambiguous path (I6 per scope)."""
     from test_query_semantics import column, join, snapshot, table
 
-    from knoria_core.query.spec import ColumnRef, Condition, Window
+    from core.query.spec import ColumnRef, Condition, Window
 
     games = table(
         "g.games",
@@ -145,7 +145,7 @@ def test_a_window_anchored_on_another_table_per_their_shared_subject_reaches_it_
         end_days=0,
     )
     after = before.model_copy(update={"start_days": 0, "end_days": 7})
-    from knoria_core.query.spec import Derived
+    from core.query.spec import Derived
 
     def mean(label, window):
         return Measure(
@@ -270,7 +270,7 @@ DAILY_ROWS = {
 
 
 def _period(column: str | None = None):
-    from knoria_core.query.spec import ColumnRef, Period
+    from core.query.spec import ColumnRef, Period
 
     named = ColumnRef(table="w.members", column=column) if column else None
     return Period(start=date(2026, 6, 1), end=date(2026, 6, 3), column=named)
@@ -281,7 +281,7 @@ def _answered(spec: QuerySpec) -> list[tuple]:
     planned, run over DAILY_ROWS."""
     from test_query_semantics import _plain, _ran, loaded
 
-    from knoria_core.query.plan import answer_rows
+    from core.query.plan import answer_rows
 
     world = _daily_world()
     reading = by_sense(world, spec)
@@ -302,7 +302,7 @@ def test_a_holding_split_day_by_day_answers_each_day_s_holding_over_the_period()
     """(a) Refused before as sense.snapshot_state: a day's holding over a period. Split
     by a time bucket of the snapshot's day, each value is that day's: answered per day,
     the day after the period not read."""
-    from knoria_core.query.spec import Dimension
+    from core.query.spec import Dimension
 
     by_day = Dimension(table="w.holdings", column="base_dt", label="일", time_grain="day")
     spec = _held(dimensions=[by_day])
@@ -321,7 +321,7 @@ def test_a_holding_split_day_by_day_answers_each_day_s_holding_over_the_period()
 def test_a_holding_added_up_over_several_days_is_still_refused(grain):
     """The states of several days added up are no figure of the period: with no time
     bucket of a day to split it, a holding asked over a period stays refused."""
-    from knoria_core.query.spec import Dimension
+    from core.query.spec import Dimension
 
     dims = (
         [Dimension(table="w.holdings", column="base_dt", label="기간", time_grain=grain)]
@@ -337,7 +337,7 @@ def test_subjects_holding_a_state_on_any_day_of_the_period_are_counted_once():
     """(b) Refused before as sense.snapshot_state: "기간 중 RETURN인 대상 수" over a daily
     master. The distinct subjects of any day of the period whose row that day holds it,
     each once (m1 on 06-01, m4 on 06-01, m2 on 06-02, m3 on 06-03; m4's 06-04 is out)."""
-    from knoria_core.query.spec import Condition
+    from core.query.spec import Condition
 
     returning = Measure(
         table="w.members",
@@ -380,7 +380,7 @@ def test_subjects_who_first_did_something_in_the_period_are_read_on_one_snapshot
 def _lifecycle_world(aligned: bool = True):
     from test_query_semantics import column, join, snapshot, table
 
-    from knoria_core.knowledge.model import ValueDynamics
+    from core.knowledge.model import ValueDynamics
 
     members = table(
         "w.members",
@@ -454,13 +454,13 @@ LIFECYCLE_ROWS = {
 
 
 def _returned(reading: str):
-    from knoria_core.query.spec import Condition
+    from core.query.spec import Condition
 
     return Condition(table="w.members", column="state_cd", op="=", value="RETURN", reading=reading)
 
 
 def _one_day(n: int = 2):
-    from knoria_core.query.spec import Period
+    from core.query.spec import Period
 
     return Period(start=date(2026, 6, n), end=date(2026, 6, n))
 
@@ -468,7 +468,7 @@ def _one_day(n: int = 2):
 def _answered_in(world, spec: QuerySpec, rows) -> list[tuple]:
     from test_query_semantics import _plain, _ran, loaded
 
-    from knoria_core.query.plan import answer_rows
+    from core.query.plan import answer_rows
 
     reading = by_sense(world, spec)
     assert not reading.refused, reading.refused
@@ -482,7 +482,7 @@ def test_subjects_entering_a_state_on_a_day_with_that_day_s_amount_are_counted()
     the day's state asked): a snapshot's entries are what happened, and the question's
     grain is one day, so they are that day's. m1 and m4 entered RETURN on 06-02 with 50
     or more that day; m3 entered with 10; m2 had held it since 06-01."""
-    from knoria_core.query.spec import Condition
+    from core.query.spec import Condition
 
     much = Condition(table="w.members", column="paid_today", op=">=", value="50")
     users = Measure(
@@ -509,7 +509,7 @@ def test_active_subjects_entering_a_state_on_a_day_are_counted_by_their_breakdow
     """Refused before as sense.event_period ("어제 AU 캐릭터 수" by a breakdown, an entries
     condition on the counted rows, the day's state asked): of the active members entering
     RETURN on 06-02, m1 (A) and m3 (B); m4 entered but was not active that day."""
-    from knoria_core.query.spec import Condition, Dimension
+    from core.query.spec import Condition, Dimension
 
     active = Condition(table="w.members", column="active", op="=", value="1")
     counted = Measure(
@@ -532,7 +532,7 @@ def test_an_event_figure_split_day_by_day_meets_each_day_s_state_of_its_subject(
     """A day's state asked of an event table's figure split by a time bucket of a day: each
     day's payments, of the members holding RETURN on that same day (the join meets each
     row on its own day). Read on the newest day's state, 06-02 would be 125, not 205."""
-    from knoria_core.query.spec import Dimension, Period
+    from core.query.spec import Dimension, Period
 
     paid = Measure(table="w.pays", column="amt", aggregation="sum", label="결제 합")
     by_day = Dimension(table="w.pays", column="base_dt", label="일", time_grain="day")
@@ -575,7 +575,7 @@ def test_a_state_its_rows_meet_only_on_the_newest_day_is_refused_for_a_day():
 def test_what_happened_asked_as_of_a_day_with_no_day_grain_is_still_refused(on, grain):
     """Several days and no time bucket of a day: what happened "as of a day" would be a
     total running to it, which no definition gives. Still sense.event_period."""
-    from knoria_core.query.spec import Dimension, Period
+    from core.query.spec import Dimension, Period
 
     if on == "events":
         figure = Measure(table="w.pays", column="amt", aggregation="sum", label="결제 합")

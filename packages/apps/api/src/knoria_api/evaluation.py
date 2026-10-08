@@ -15,14 +15,10 @@ from typing import Any
 
 from pydantic import BaseModel, computed_field
 
-from knoria_api.local_time import today_here
-from knoria_api.pins import Pins, tables_read
-from knoria_api.question_runner import QuestionRunner
-from knoria_api.scoped_sql import Billed
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.answer import Answer, Refusal, failure_of, goes_on
-from knoria_core.query.evaluate import (
+from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.answer import Answer, Refusal, failure_of, goes_on
+from core.query.evaluate import (
     NotReadOnly,
     Verdict,
     compare_results,
@@ -32,9 +28,13 @@ from knoria_core.query.evaluate import (
     same_result,
     tie_query,
 )
-from knoria_core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
-from knoria_core.query.sparql import construct_refusal
-from knoria_core.query.spec import QuerySpec, spec_hash
+from core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
+from core.query.sparql import construct_refusal
+from core.query.spec import QuerySpec, spec_hash
+from knoria_api.local_time import today_here
+from knoria_api.pins import Pins, tables_read
+from knoria_api.question_runner import QuestionRunner
+from knoria_api.scoped_sql import Billed
 
 SAMPLE_ROWS = 5
 

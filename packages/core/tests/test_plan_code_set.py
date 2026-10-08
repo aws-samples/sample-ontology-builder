@@ -11,10 +11,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
-from knoria_core.knowledge.model import CodeSet
-from knoria_core.query.plan import PlanRefusal, answer_rows, compile_plan
-from knoria_core.query.plan_only import plan_only
-from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from core.knowledge.model import CodeSet
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan_only import plan_only
+from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 USERS = table(
     "dw.users",
@@ -120,7 +120,7 @@ def test_a_code_set_is_a_plan_only_construct_and_says_what_it_cannot_read():
 
 
 def test_the_direct_catalogs_member_sql_keeps_the_rows_the_plan_keeps():
-    from knoria_core.query.direct import catalog
+    from core.query.direct import catalog
 
     [entry] = catalog(KNOWN)["code_sets"].values()
     member = entry["member_sql"].format(

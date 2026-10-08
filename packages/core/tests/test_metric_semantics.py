@@ -8,10 +8,10 @@ import pytest
 import sqlglot
 from test_query_semantics import column, loaded, snapshot, table
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.semantics import (
+from core.analysis.athena import QueryResult
+from core.analysis.interpret import Filter
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.semantics import (
     PairCount,
     classify,
     measure_semantics,
@@ -171,7 +171,7 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
     """Each query stopped past what the budget has left; one whose bound is more than that
     not run; one that fails or is not run leaves its metrics not measured (a re-analysis
     keeps what was measured before), with its code."""
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     GiB = 1024**3
     small = USERS.model_copy(update={"partition_bytes": GiB})  # at most 8 GiB
@@ -237,7 +237,7 @@ def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_
     run if twice eight times that fits what is left after it (one partition read the full
     query short by more than half, 2026-10-04); else not, its probe's bytes said, and a
     probe stopped at its cap is counted for what it scanned."""
-    from knoria_core.analysis.athena import ScanStopped
+    from core.analysis.athena import ScanStopped
 
     GiB = 1024**3
     wide = USERS.model_copy(update={"rows": 3, "partition_bytes": 30 * GiB})  # 240 GiB whole
@@ -296,7 +296,7 @@ def test_a_probe_reads_the_movement_s_columns_on_its_newest_day_alone():
 def test_a_read_past_what_is_left_never_spends_past_the_budget():
     """A read scans more than any bound said: it is stopped past what the budget has left,
     its probe first, charged what it scanned. Spend stays within the budget."""
-    from knoria_core.analysis.athena import ScanStopped
+    from core.analysis.athena import ScanStopped
 
     GiB = 1024**3
     wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})
@@ -325,7 +325,7 @@ def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the
     """2026-10-06: a wide scan's count jumps past its cap and goes on past the stop (15.5 GB
     seen at a 5 GB cap's stop, 66.0 GB billed). The read is run through run_query's own
     stop, on an engine that reads on after it: its record and the budget say the bill."""
-    from knoria_core.analysis.athena import AthenaTarget, run_query
+    from core.analysis.athena import AthenaTarget, run_query
 
     GiB = 1024**3
 
@@ -368,7 +368,7 @@ def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the
 
 
 def test_a_probe_that_failed_after_reading_is_charged_what_it_scanned():
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     GiB = 1024**3
     wide = USERS.model_copy(update={"rows": 10**9, "partition_bytes": 30 * GiB})

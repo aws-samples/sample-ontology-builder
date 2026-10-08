@@ -151,9 +151,9 @@ def test_an_evaluation_runs_each_question_and_its_gold_query(
 def test_an_evaluation_keeps_what_each_answer_and_each_gold_query_scanned(
     app, client, project_id, as_user, model, source_queries
 ):
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
     from knoria_api.evaluation import EvalCase, evaluate
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -405,8 +405,8 @@ def test_an_answered_question_can_be_compared_with_ontop(client, project_id, as_
 def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
     app, client, project_id, as_user, source_queries
 ):
-    from knoria_core.analysis.athena import QueryFailed
-    from knoria_core.query.firewall import DataScope
+    from core.analysis.athena import QueryFailed
+    from core.query.firewall import DataScope
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -439,7 +439,7 @@ def test_every_query_a_question_runs_is_billed_to_its_answer_answered_or_stopped
     """A query stopped at its cap answers nothing and is billed what Athena counted once
     it ended (2026-10-06: 66.0 GB at a 5 GB cap): the answer says what its queries were
     billed in all, not only what its answering query scanned."""
-    from knoria_core.analysis.athena import QueryResult, ScanStopped
+    from core.analysis.athena import QueryResult, ScanStopped
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -650,7 +650,7 @@ def by_tool(model, **answers):
 def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_within_scope(
     app, client, project_id, as_user, model, source_queries
 ):
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     table = ROWS_METRIC.rsplit(".", 1)[0]
@@ -684,9 +684,9 @@ def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_with
 def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_them(
     client, project_id, as_user, model, source_queries
 ):
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.row_cap import at_most
-    from knoria_core.query.spec import ROWS_SHOWN
+    from core.analysis.athena import QueryResult
+    from core.query.row_cap import at_most
+    from core.query.spec import ROWS_SHOWN
 
     connected(client, project_id, as_user)
     table = ROWS_METRIC.rsplit(".", 1)[0]
@@ -751,9 +751,9 @@ def test_an_answer_that_cannot_be_stored_leaves_the_question_failed_not_running(
 def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
     app, client, project_id, as_user, model, source_queries
 ):
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
     from knoria_api.evaluation import EvalCase, evaluate
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"}
@@ -783,9 +783,9 @@ def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
 def test_an_evaluation_lists_questions_without_gold_and_says_whose_gold_it_scores(
     app, client, project_id, as_user, model, source_queries
 ):
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
     from knoria_api.evaluation import EvalCase, evaluate
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": False, "reason": "환불 사유 컬럼이 없습니다."}
@@ -817,7 +817,7 @@ def test_an_evaluation_lists_questions_without_gold_and_says_whose_gold_it_score
 def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_say(
     app, client, project_id, as_user, model, source_queries
 ):
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     table = ROWS_METRIC.rsplit(".", 1)[0]
@@ -850,7 +850,7 @@ def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_sa
 def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
     app, client, project_id, as_user, model, source_queries
 ):
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     table = ROWS_METRIC.rsplit(".", 1)[0]
@@ -892,7 +892,7 @@ def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
 def test_ontop_is_asked_about_the_questions_own_project(
     app, client, project_id, as_user, model, source_queries
 ):
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     table = ROWS_METRIC.rsplit(".", 1)[0]
@@ -925,8 +925,8 @@ def test_a_plan_crash_is_kept_counted_and_ontop_asked_after_it(
     """5b (d5, 2026-10-07): the plan alone compiles; its crash ends the QuerySpec path,
     coded plan.crash, the record stored with the question, and Ontop asked after it. A
     later path answering well must not hide the crash: it is counted in the fall-throughs."""
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.plan import check
+    from core.analysis.athena import QueryResult
+    from core.query.plan import check
 
     connected(client, project_id, as_user)
     table = ROWS_METRIC.rsplit(".", 1)[0]
@@ -1048,8 +1048,8 @@ def test_a_greeting_alone_is_replied_to_by_the_api_with_no_worker_and_no_model(
 def test_a_probe_asks_a_question_for_each_shape_and_says_which_held(
     app, client, project_id, as_user, model
 ):
+    from core.query.shapes import SHAPES
     from knoria_api.probe import probe
-    from knoria_core.query.shapes import SHAPES
 
     connected(client, project_id, as_user)
     by_tool(
@@ -1074,7 +1074,7 @@ def test_a_probe_asks_a_question_for_each_shape_and_says_which_held(
 def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_once(
     app, client, project_id, as_user, model, source_queries
 ):
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1107,8 +1107,8 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
 def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     app, client, project_id, as_user, model, source_queries
 ):
+    from core.documents.evidence import DocumentEvidence
     from knoria_api.evidence import with_evidence
-    from knoria_core.documents.evidence import DocumentEvidence
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
@@ -1183,8 +1183,8 @@ def test_a_scope_naming_data_waits_for_the_knowledge(client, project_id, as_user
 def test_a_query_of_no_table_from_ontop_is_proved_empty_and_passed_on():
     from datetime import date
 
+    from core.knowledge.model import KnowledgeSnapshot
     from knoria_api.paths import sparql_path
-    from knoria_core.knowledge.model import KnowledgeSnapshot
 
     class Model:
         def converse(self, **_):
@@ -1225,8 +1225,8 @@ def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analy
 ):
     from datetime import UTC, datetime, timedelta
 
+    from core.analysis.athena import QueryResult
     from knoria_api import local_time
-    from knoria_core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1302,7 +1302,7 @@ class PartitionsTable:
     def __call__(self, source, consume):
         import re
 
-        from knoria_core.analysis.athena import QueryResult
+        from core.analysis.athena import QueryResult
 
         def query(sql):
             self.sql.append(sql)
@@ -1590,8 +1590,8 @@ def test_a_newest_day_after_today_is_not_the_newest(
 ):
     from datetime import UTC, datetime
 
+    from core.analysis.athena import QueryResult
     from knoria_api import local_time
-    from knoria_core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1655,7 +1655,7 @@ def test_a_table_the_question_cannot_read_is_not_measured_for_it(
 ):
     import logging
 
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1758,8 +1758,8 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
 ):
     from datetime import UTC, datetime, timedelta
 
+    from core.analysis.athena import QueryResult
     from knoria_api import local_time
-    from knoria_core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1799,14 +1799,14 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
 def test_ontop_passes_on_a_question_whose_figure_has_an_unmapped_namesake():
     from datetime import date
 
-    from knoria_api.paths import sparql_path
-    from knoria_core.knowledge.model import (
+    from core.knowledge.model import (
         ColumnKnowledge,
         KnowledgeSnapshot,
         MetricKnowledge,
         TableKnowledge,
     )
-    from knoria_core.knowledge.rdf import column_property
+    from core.knowledge.rdf import column_property
+    from knoria_api.paths import sparql_path
 
     def table(name, verified):
         return TableKnowledge(
@@ -1873,11 +1873,11 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
 ):
     from datetime import UTC, datetime
 
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
+    from core.query.spec import ROWS_SHOWN
     from knoria_api.question_store import OntopRun
     from knoria_api.workers import analysis_worker
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
-    from knoria_core.query.spec import ROWS_SHOWN
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
@@ -1922,7 +1922,7 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
     # Stored with the types of the columns it ran, as an answer is.
     assert (whole.columns, whole.column_types) == (["유저"], ["varchar"])
     # The answer's own rows cut: not compared either.
-    from knoria_core.query.notes import note
+    from core.query.notes import note
 
     stored = app.state.questions.get(project_id, asked["id"])
     notes = [*stored.answer.notes, note("answer.truncated", limit=ROWS_SHOWN)]
@@ -1935,9 +1935,9 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
 def test_ontops_empty_translation_is_passed_on_but_a_query_finding_no_rows_is_an_answer():
     from datetime import date
 
+    from core.analysis.athena import QueryResult
+    from core.knowledge.model import KnowledgeSnapshot
     from knoria_api.paths import sparql_path
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.model import KnowledgeSnapshot
 
     class Model:
         def converse(self, **_):
@@ -1978,9 +1978,9 @@ def test_ontops_empty_translation_is_passed_on_but_a_query_finding_no_rows_is_an
 def test_ontops_answer_carries_the_engine_types_of_the_sql_it_ran():
     from datetime import date
 
+    from core.analysis.athena import QueryResult
+    from core.knowledge.model import KnowledgeSnapshot
     from knoria_api.paths import sparql_path
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.model import KnowledgeSnapshot
 
     class Model:
         def converse(self, **_):
@@ -2028,9 +2028,9 @@ def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
 ):
     """Six significant digits call a count of 36,799,686 the gold's 36,799,692; the
     comparison by type does not, and the report says which verdicts it turned."""
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
     from knoria_api.evaluation import EvalCase, evaluate
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -2062,10 +2062,10 @@ def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
 def test_an_evaluation_passes_on_a_later_path_s_sparql_that_cannot_compute_the_asked_figure():
     """As the cascade does: the QuerySpec read a top three per group, and the SPARQL
     ranks nothing; the path is scored as not answering, not as a wrong answer."""
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
+    from core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
     from knoria_api.evaluation import EvalCase, _engine_case
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
-    from knoria_core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
 
     asked = QuerySpec(
         answerable=True,
@@ -2093,9 +2093,9 @@ GAMES_GOLD = (
 def test_an_evaluation_reads_a_key_s_alternatives_a_name_one_to_one_with_its_code(
     app, client, project_id, as_user, model, source_queries
 ):
+    from core.analysis.athena import QueryResult
+    from core.query.path import PathAnswer
     from knoria_api.evaluation import EvalCase, evaluate
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.path import PathAnswer
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -2140,9 +2140,9 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
     import threading
     from datetime import UTC, datetime
 
+    from core.analysis.athena import QueryResult
+    from core.query.answer import Answer
     from knoria_api import local_time, question_runner
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.answer import Answer
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -2202,8 +2202,8 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
     returned while the newest data is still being measured."""
     import threading
 
+    from core.query.answer import Answer
     from knoria_api import newest_data, question_runner
-    from knoria_core.query.answer import Answer
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -2239,9 +2239,9 @@ def test_a_source_not_reached_is_said_in_its_own_words_and_no_later_path_tries(
     """2026-10-08: an AssumeRole denied raised past the QuerySpec path, said as its crash
     ("질문을 계산하는 중 오류가 나…"), and the later paths reached the same source. The
     answer says the source's words, coded (source.unreachable), and goes no further."""
-    from knoria_core.query.path import Path as LaterPath
-    from knoria_core.query.path import PathAnswer
-    from knoria_core.sources.athena_glue import SourceUnreachable
+    from core.query.path import Path as LaterPath
+    from core.query.path import PathAnswer
+    from core.sources.athena_glue import SourceUnreachable
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}

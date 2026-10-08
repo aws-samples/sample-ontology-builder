@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 from test_dense_keys import warehouse
 
-from knoria_core.analysis import link
+from core.analysis import link
 
 
 def joins(db) -> set[tuple[str, str, str, str]]:

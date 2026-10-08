@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.contradiction import contradiction
-from knoria_core.query.plan import Unsupported, compile_plan
-from knoria_core.query.plan.check import check_i17
-from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
+from core.query.contradiction import contradiction
+from core.query.plan import Unsupported, compile_plan
+from core.query.plan.check import check_i17
+from core.query.plan.errors import PlanBug
+from core.query.spec import Condition, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
@@ -24,7 +24,7 @@ from oracle.generator import RandomChooser, world
 from oracle.interpreter import interpret
 from test_query_semantics import compiled
 
-from knoria_core.query.plan import PlanRefusal
+from core.query.plan import PlanRefusal
 
 WORLD = world(RandomChooser(0))
 SNAPSHOT, ROWS = WORLD.snapshot, WORLD.rows
@@ -208,8 +208,8 @@ def test_one_figure_s_own_conditions_asking_one_column_two_values_are_refused_by
 
 def test_an_inner_query_s_key_day_is_its_own_period():
     # The oracle's draw 8513: the inner query fixes the partition key to a day, no period.
-    from knoria_core.query.key_days import as_period
-    from knoria_core.query.spec import Dimension, InnerQuery
+    from core.query.key_days import as_period
+    from core.query.spec import Dimension, InnerQuery
 
     inner = InnerQuery(
         measures=[Measure(table="o.daily", aggregation="count", label="n")],

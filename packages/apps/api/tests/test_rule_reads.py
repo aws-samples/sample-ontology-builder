@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from core.query.firewall import Refused, guard_sql, source_columns, visible
 from knoria_api.scoped_sql import _with_rules
-from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
 
 sys.path.insert(0, str(Path(__file__).parents[3] / "core" / "tests"))
 from test_query_semantics import compiled as plan_compiled
@@ -77,9 +77,9 @@ def _ontop_for(kept: str, ontop_sql: str):
     from datetime import date
     from types import SimpleNamespace
 
+    from core.knowledge.ontop_rows import relation_schema
     from knoria_api.paths import sparql_path
     from knoria_api.question_runner import QuestionRunner
-    from knoria_core.knowledge.ontop_rows import relation_schema
 
     counted = WHOLE.model_copy(
         update={
@@ -107,7 +107,7 @@ def _ontop_for(kept: str, ontop_sql: str):
             }
 
     def query(sql):
-        from knoria_core.analysis.athena import QueryResult
+        from core.analysis.athena import QueryResult
 
         ran.append(sql)
         return QueryResult(["s"], [["1"]], 0)

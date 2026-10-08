@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from knoria_core.analysis.orc_footer import (
+from core.analysis.orc_footer import (
     POSTSCRIPT_MAX,
     NotOrc,
     PostScript,

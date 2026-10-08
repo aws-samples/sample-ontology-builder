@@ -10,11 +10,11 @@ from pathlib import Path as FilePath
 
 import pytest
 
-from knoria_core.analysis import athena
-from knoria_core.analysis.athena import AthenaTarget, QueryResult, run_query
-from knoria_core.query.answer import answer
-from knoria_core.query.path import Path, PathAnswer
-from knoria_core.stopping import Cancelled
+from core.analysis import athena
+from core.analysis.athena import AthenaTarget, QueryResult, run_query
+from core.query.answer import answer
+from core.query.path import Path, PathAnswer
+from core.stopping import Cancelled
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows

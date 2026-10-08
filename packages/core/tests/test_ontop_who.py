@@ -10,10 +10,10 @@ import sqlglot
 from r2rml import materialize
 from test_query_semantics import column, join, loaded, snapshot, table
 
-from knoria_core.knowledge.model import RowIdentity
-from knoria_core.knowledge.ontop import db_metadata
-from knoria_core.knowledge.ontop_rows import expand, read_as, who_columns
-from knoria_core.knowledge.rdf import RR, column_property, join_property, mapping_graph
+from core.knowledge.model import RowIdentity
+from core.knowledge.ontop import db_metadata
+from core.knowledge.ontop_rows import expand, read_as, who_columns
+from core.knowledge.rdf import RR, column_property, join_property, mapping_graph
 
 DAY = "2026-07-29"
 

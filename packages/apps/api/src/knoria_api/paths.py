@@ -9,17 +9,16 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
-from knoria_api import lambdas
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.ontop_rows import ExpandError, expand
-from knoria_core.knowledge.sql import row_rules, without_hidden_rules
-from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.notes import note, plain, texts
-from knoria_core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
-from knoria_core.query.path import PathAnswer, StatedPeriod, types_for
-from knoria_core.query.read import answer_read
-from knoria_core.query.sparql import (
+from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.ontop_rows import ExpandError, expand
+from core.knowledge.sql import row_rules, without_hidden_rules
+from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.notes import note, plain, texts
+from core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
+from core.query.path import PathAnswer, StatedPeriod, types_for
+from core.query.read import answer_read
+from core.query.sparql import (
     PROJECTION_DROPPED,
     UNGROUPED,
     Unreadable,
@@ -34,6 +33,7 @@ from knoria_core.query.sparql import (
     ungrouped,
     unmapped_namesakes,
 )
+from knoria_api import lambdas
 
 # (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
 # over that version's mapping.

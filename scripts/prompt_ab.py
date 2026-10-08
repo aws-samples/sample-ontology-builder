@@ -8,7 +8,7 @@ the model read an event table on its newest partition alone in 7-8 of 12 answers
 before). Here each answer path whose request differs between the base (the merge-base of
 `main` by default) and the working tree is asked on a synthetic warehouse (the fixture
 under packages/apps/api/tests/fixtures/prompt_ab) or, for a local run, on a knowledge snapshot
-and eval questions given. The base's knoria_core is its own files, taken from git into a
+and eval questions given. The base's core is its own files, taken from git into a
 temporary folder and imported in a subprocess; the candidate is this tree's. What is
 counted per answer:
 
@@ -55,17 +55,28 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
+from core_alias import old_layout, read_old_core_as_core
+
+# A side's worker runs with its core on PYTHONPATH (run_sides): a base of the older layout
+# (packages/core/src/knoria_core) is read as `core` from before anything imports it
+# (model_budget does, below).
+if os.environ.get("PYTHONPATH") and old_layout(Path(os.environ["PYTHONPATH"])):
+    read_old_core_as_core()
+
 from model_budget import Budgeted, BudgetSpent
 from snapshot_file import load_snapshot_file
 from sqlglot import exp
 
 if TYPE_CHECKING:
     # Imported where they run: a base's core is not this tree's.
-    from knoria_core.knowledge.model import KnowledgeSnapshot
-    from knoria_core.query.spec import QuerySpec
+    from core.knowledge.model import KnowledgeSnapshot
+    from core.query.spec import QuerySpec
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = "packages/core/src"
+# The core package: its folder (`import core` from packages/). A tree from before it was
+# kept it under packages/core/src/knoria_core (OLD_CORE), read as `core` (core_alias).
+CORE = "packages/core"
+OLD_CORE = "packages/core/src"
 FIXTURES = ROOT / "packages" / "apps" / "api" / "tests" / "fixtures" / "prompt_ab"
 FIXTURE_SNAPSHOT = FIXTURES / "snapshot.json"
 FIXTURE_CASES = FIXTURES / "cases.json"
@@ -340,8 +351,8 @@ def firewall_refusal(sql: str, snapshot: Any) -> str:
     direct.answer_directly and the question's runner check every SQL a model writes (a
     person's scope and the rules hidden from them aside: everything is in scope here). One
     resolution of names, the product's: an alias is its own query level's."""
-    from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-    from knoria_core.query.firewall import Refused, guard_sql, source_columns
+    from core.query.evaluate import NotReadOnly, read_only_tables
+    from core.query.firewall import Refused, guard_sql, source_columns
 
     known = {f"{t.database}.{t.name}": t for t in snapshot.tables}
     try:
@@ -378,7 +389,7 @@ def gold_by_time(sql: str, snapshot: Any) -> bool | None:
     through the CTEs, subqueries and UNNESTs it reads. A figure that is a date (MIN of a
     day) is no breakdown, nor a CASE over a day (a split into named parts, not a grain).
     None: it does not parse."""
-    from knoria_core.knowledge.sql import is_time
+    from core.knowledge.sql import is_time
 
     tree = _parsed(sql)
     if tree is None:
@@ -574,7 +585,7 @@ def sparql_tables(sparql: str) -> list[str]:
 def report_runs(reports: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
     """Evaluation reports' QuerySpecs as runs of the intent path (their choice), and the
     tables each case's gold SQL reads."""
-    from knoria_core.query.spec import QuerySpec
+    from core.query.spec import QuerySpec
 
     runs, expected = [], {}
     for report in reports:
@@ -724,7 +735,7 @@ def role_changes(base: list[dict[str, Any]], candidate: list[dict[str, Any]]) ->
     return off(base), off(candidate)
 
 
-# Inputs, requests and the reading of answers: run inside a worker whose knoria_core is
+# Inputs, requests and the reading of answers: run inside a worker whose core is
 # one side's (the imports are in the functions for that).
 
 
@@ -779,7 +790,7 @@ def load_inputs(
     limit: int | None = None,
     today: str | None = None,
 ) -> Inputs:
-    from knoria_core.knowledge import model
+    from core.knowledge import model
 
     data = json.loads(snapshot.read_text(encoding="utf-8"))
     data = data.get("snapshot", data) if "tables" not in data else data
@@ -819,14 +830,14 @@ class Replay:
 
 
 def _review_read(case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
-    from knoria_core.query import review
-    from knoria_core.query.spec import QuerySpec
+    from core.query import review
+    from core.query.spec import QuerySpec
 
     if not case.get("spec"):
         return {}
     read_by = None
     if case.get("read"):
-        from knoria_core.query.read import Read
+        from core.query.read import Read
 
         read_by = Read.model_validate(case["read"])
     try:
@@ -836,16 +847,16 @@ def _review_read(case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
 
 
 def _interpreted(case: dict[str, Any]) -> tuple[Any, Any]:
-    from knoria_core.analysis.profile import TableProfile
-    from knoria_core.sources.catalog import Table
+    from core.analysis.profile import TableProfile
+    from core.sources.catalog import Table
 
     return Table.model_validate(case["table"]), TableProfile.model_validate(case["profile"])
 
 
 def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str) -> Any:
     """The path's own call for one case, with `client` as its model."""
-    from knoria_core.analysis import interpret
-    from knoria_core.query import direct, intent, review, sparql
+    from core.analysis import interpret
+    from core.query import direct, intent, review, sparql
 
     snapshot, today = inputs.snapshot, inputs.today
     if path == "intent":
@@ -882,7 +893,7 @@ def _stated(writer: Callable[..., Any], case: dict[str, Any]) -> dict[str, Any]:
 
     if not case.get("periods") or "periods" not in inspect.signature(writer).parameters:
         return {}
-    from knoria_core.query.path import StatedPeriod
+    from core.query.path import StatedPeriod
 
     return {
         "periods": tuple(
@@ -921,7 +932,7 @@ def request(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
 def rewrite_request(case: dict[str, Any], inputs: Inputs, sql: str, refusal: str) -> dict[str, Any]:
     """The request direct.answer_directly sends after the SQL it wrote did not run: the same
     question, with that SQL and why, to write again once."""
-    from knoria_core.query import direct
+    from core.query import direct
 
     recorder = Recorder()
     with contextlib.suppress(Exception):
@@ -957,7 +968,7 @@ def _partitioned(snapshot: Any) -> dict[str, str]:
 def _read_intent(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
-    from knoria_core.query import intent
+    from core.query import intent
 
     try:
         spec, _ = intent.to_spec(
@@ -1005,19 +1016,19 @@ def _read_intent(
         out["time_unasked"] = int(broken and not by_time)
         out["time_dropped"] = int(by_time and not broken)
     try:
-        from knoria_core.query.settle import settle
+        from core.query.settle import settle
     except ImportError:  # a base from before specs were settled
 
         def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
             return spec
 
     try:
-        from knoria_core.query.relative_days import resolved, stated_for_relative
+        from core.query.relative_days import resolved, stated_for_relative
     except ImportError:  # a base from before relative periods were found by code
         resolved = stated_for_relative = None  # type: ignore[assignment]
-    from knoria_core.query.plan import compile_plan
-    from knoria_core.query.plan_only import plan_only
-    from knoria_core.query.settle import by_sense
+    from core.query.plan import compile_plan
+    from core.query.plan_only import plan_only
+    from core.query.settle import by_sense
 
     if stated_for_relative is not None and stated_for_relative(case["question"], spec):
         # Days the model wrote for a period the question says relative to now: the answer
@@ -1050,7 +1061,7 @@ def _read_intent(
 def days_unstated(question: str, spec: QuerySpec) -> bool:
     """Stated days whose quote is not the question's words naming their year (the answer
     path's relative_days.days_not_stated, as of 2026-10-05), on either side's spec."""
-    from knoria_core.query.plan.periods import states_year
+    from core.query.plan.periods import states_year
 
     period = spec.period
     if not spec.answerable or period is None or spec.period_relative is not None:
@@ -1063,7 +1074,7 @@ def days_unstated(question: str, spec: QuerySpec) -> bool:
 def _read_direct(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
-    from knoria_core.query import direct
+    from core.query import direct
 
     try:
         written, _ = direct.write_sql(
@@ -1099,7 +1110,7 @@ def _read_sparql(
 ) -> None:
     from rdflib.plugins.sparql import prepareQuery
 
-    from knoria_core.query import sparql
+    from core.query import sparql
 
     found = _tool_input(response)
     try:
@@ -1143,7 +1154,7 @@ def _read_sparql(
 def _read_review(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
-    from knoria_core.query import review
+    from core.query import review
 
     if _tool_input(response) is None:
         out["invalid"] = 1
@@ -1180,7 +1191,7 @@ def _read_review(
 def _read_interpret(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
-    from knoria_core.analysis import interpret
+    from core.analysis import interpret
 
     table, profile = _interpreted(case)
     prompt = interpret.evidence(table, profile, [], {})
@@ -1229,7 +1240,7 @@ def _client(workers: int) -> Any:
     from botocore.config import Config
     from model_account import as_profile
 
-    from knoria_core.bedrock import model_client
+    from core.bedrock import model_client
 
     as_profile()  # said where the model is asked: --reports and --detect-only ask none
     config = Config(
@@ -1316,7 +1327,7 @@ def rewritten(
 
 
 def worker(args: argparse.Namespace) -> int:
-    import knoria_core
+    import core
 
     inputs = load_inputs(
         Path(args.snapshot),
@@ -1339,7 +1350,7 @@ def worker(args: argparse.Namespace) -> int:
     else:
         runs, spent = measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)
         out = {"runs": runs, "spent": spent}
-    out["core"] = str(Path(knoria_core.__file__).parent)
+    out["core"] = str(Path(core.__file__).parent)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
 
@@ -1354,13 +1365,19 @@ def git(*args: str, root: Path = ROOT) -> str:
 
 
 def core_of(tree: str, into: Path, root: Path = ROOT) -> Path:
-    """The knoria_core sources of a commit or tree, from git, in `into`."""
+    """The core sources of a commit or tree, from git, in `into`: the folder to put on the
+    path for `import core` (packages/), or for a tree of the older layout its
+    packages/core/src, which the worker reads as `core`."""
+    flat = subprocess.run(
+        ["git", "cat-file", "-e", f"{tree}:{CORE}/__init__.py"], cwd=root, capture_output=True
+    )
+    taken = [CORE, f":(exclude){CORE}/tests"] if flat.returncode == 0 else [OLD_CORE]
     archive = subprocess.run(
-        ["git", "archive", "--format=tar", tree, CORE], cwd=root, capture_output=True, check=True
+        ["git", "archive", "--format=tar", tree, *taken], cwd=root, capture_output=True, check=True
     ).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(into, filter="data")
-    return into / CORE
+    return into / "packages" if flat.returncode == 0 else into / OLD_CORE
 
 
 @dataclass
@@ -1408,7 +1425,7 @@ def detect(base: str, candidate: str | None = None, root: Path = ROOT) -> dict[s
             Side("base", core_of(base, folder / "base", root)),
             Side(
                 "candidate",
-                core_of(candidate, folder / "candidate", root) if candidate else ROOT / CORE,
+                core_of(candidate, folder / "candidate", root) if candidate else ROOT / "packages",
             ),
         ]
         found = fixture_digests(sides, folder)
@@ -1591,7 +1608,10 @@ def main() -> int:
     }
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
         folder = Path(temp)
-        sides = [Side("base", core_of(base, folder / "base")), Side("candidate", ROOT / CORE)]
+        sides = [
+            Side("base", core_of(base, folder / "base")),
+            Side("candidate", ROOT / "packages"),
+        ]
         built = run_sides(sides, "requests", [*common, "--paths", ",".join(PATHS)], folder)
         changed = changed_paths(built["base"]["requests"], built["candidate"]["requests"])
         # What the commit hook compares: the requests on the fixture, whatever was asked.

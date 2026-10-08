@@ -4,9 +4,9 @@ from typing import Annotated, Literal
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from core.query.engines import DEFAULT_ENGINE, ENGINES
+from core.sources.athena_glue import AthenaGlueConfig
 from knoria_api.question_models import claude_only
-from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
-from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 # The models a person may pick for a question beside the default (llm_model_id): the
 # deployment lists them (KNORIA_QUESTION_MODELS, from packages/infra main.ts), each granted
@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     # Whether a person may stop a question while it is answered (status cancelled). Off
     # until the release before it reads a cancelled question, as split_questions.
     stop_questions: bool = False
-    # Who writes the QuerySpec from a question (knoria_core.query.engines).
+    # Who writes the QuerySpec from a question (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
     # Whether a question asking independent computations is answered as its parts
     # (status split). Off until the release before it reads a split question: a

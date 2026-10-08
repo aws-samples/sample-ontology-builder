@@ -1,14 +1,14 @@
 """Read what the documents say about an answer, from Neptune (graph VPC, read only).
 
-The query is fixed (knoria_core.documents.evidence); the caller names the project's
+The query is fixed (core.documents.evidence); the caller names the project's
 document graphs to read and the instances and words to look for, nothing more.
 """
 
 import os
 from typing import Any
 
+from core.documents.evidence import evidence_sparql, graph_name
 from knoria_api import graph, logs
-from knoria_core.documents.evidence import evidence_sparql, graph_name
 
 logs.configure()
 

@@ -22,7 +22,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import knoria_api
-from knoria_core.knowledge.model import Persisted
+from core.knowledge.model import Persisted
 
 SOURCES = Path(knoria_api.__file__).parent
 

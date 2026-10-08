@@ -8,7 +8,7 @@
 
 ## 지금
 
-- 스택 id가 리터럴이다: `Knoria-Edge`(us-east-1), `Knoria-Data`, `Knoria-Graph`, `Knoria-Ontop`(선택), `Knoria-App` (`packages/infra/src/main.ts`). 단계 파라미터는 없다.
+- 스택 id가 리터럴이다: `Knoria-Edge`(us-east-1), `Knoria-Data`, `Knoria-Graph`, `Knoria-Ontop`(선택), `Knoria-App` (`packages/infra/main.ts`). 단계 파라미터는 없다.
 - 스크립트가 스택을 이름으로 찾는다: `knoria_ops`의 `deployed_function`·`deployed_log_group`, `deploy_env_check`, `deployed_commit`, `data_diff_check`, `gold_derive`.
 - 배포 표시는 하나뿐이다: `deployed-app` 태그 하나, `cdk-outputs.json` 하나.
 - 대부분의 리소스는 물리 이름이 없어(DynamoDB, S3, Lambda, Step Functions, 비밀, Neptune, VPC) 두 번째 단계와 부딪히지 않는다.

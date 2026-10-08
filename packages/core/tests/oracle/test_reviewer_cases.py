@@ -17,8 +17,8 @@ from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.spec import QuerySpec
 from oracle.engine import _row_same, compare
 from oracle.interpreter import Undefined, interpret
 

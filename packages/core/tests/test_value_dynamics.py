@@ -6,15 +6,15 @@ from datetime import date, timedelta
 import sqlglot
 from test_query_semantics import column, loaded, snapshot, table
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.dynamics import (
+from core.analysis.athena import QueryResult
+from core.knowledge.dynamics import (
     dynamics_columns,
     dynamics_query,
     kind_of,
     read_dynamics,
 )
-from knoria_core.knowledge.semantics import PAIRS, measure_semantics
-from knoria_core.stats import wilson
+from core.knowledge.semantics import PAIRS, measure_semantics
+from core.stats import wilson
 
 NEWEST = date(2026, 7, 29)
 DAYS = [(NEWEST - timedelta(days=n)).isoformat() for n in range(PAIRS + 1)][::-1]
@@ -136,8 +136,8 @@ def test_the_values_measured_are_the_dictionary_s_so_a_rare_one_the_sample_misse
     """A profile's sample missed RETURN (a day's change is rare): measured on the code
     dictionary's codes it is a transition, and the column a lifecycle, whatever the
     sample saw; the column's own values stay as profiled."""
-    from knoria_core.knowledge.dynamics import lifecycle
-    from knoria_core.knowledge.model import CodeDomain
+    from core.knowledge.dynamics import lifecycle
+    from core.knowledge.model import CodeDomain
 
     domain = CodeDomain(
         id="dw.codes:group=USER_TYPE", table="dw.codes", code_column="code", label_column=None,
@@ -176,8 +176,8 @@ def test_a_column_not_read_this_time_keeps_its_dictionary_s_dynamics_whatever_it
     """Not read (past the budget), a column keeps what the version before measured: every
     code of the same dictionary, not only those this analysis's sample saw; of no
     dictionary, the values it still holds."""
-    from knoria_core.knowledge.merge import _carried
-    from knoria_core.knowledge.model import ValueDynamics
+    from core.knowledge.merge import _carried
+    from core.knowledge.model import ValueDynamics
 
     measured = {
         "CHURN": ValueDynamics(kind="sticky", held_share=0.99, pairs=7),

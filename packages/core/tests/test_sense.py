@@ -5,9 +5,9 @@ a day's state, then a total to date; a sense no namesake has is refused, not sub
 import pytest
 from test_query_semantics import snapshot
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.settle import by_sense
-from knoria_core.query.spec import Measure, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.query.settle import by_sense
+from core.query.spec import Measure, QuerySpec
 
 
 def metric(id_, table, semantics, label="활성 유저 수"):

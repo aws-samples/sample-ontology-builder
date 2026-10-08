@@ -2,8 +2,8 @@
 as the model reads them, and the members of a family the person already chose.
 """
 
+from core.query.alike_tables import EACH
 from knoria_api.question_store import Question
-from knoria_core.query.alike_tables import EACH
 
 
 def history_of(turns: list[Question], question: Question) -> list[dict[str, str]]:

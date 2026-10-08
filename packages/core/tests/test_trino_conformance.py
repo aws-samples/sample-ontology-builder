@@ -69,7 +69,7 @@ def test_every_division_the_compilers_write_has_a_double_operand():
     sys.path.insert(0, str(HERE))
     from oracle.generator import SHAPES, RandomChooser, example, over_example, shaped_example
 
-    from knoria_core.query.plan import compile_plan
+    from core.query.plan import compile_plan
 
     def doubled(e: exp.Expression) -> bool:
         return any(

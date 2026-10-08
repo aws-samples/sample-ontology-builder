@@ -4,7 +4,7 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 from pydantic import ValidationError
 
-from knoria_core.sources.athena_glue import (
+from core.sources.athena_glue import (
     AthenaGlueAccess,
     AthenaGlueConfig,
     SourceUnreachable,

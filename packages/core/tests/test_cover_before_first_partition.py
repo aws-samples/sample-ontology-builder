@@ -6,8 +6,8 @@ was for a first day the knowledge did not know; it knows it now (earliest_partit
 import sys
 from pathlib import Path
 
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.query.plan import compile_plan
+from core.query.spec import Dimension, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from datetime import date

@@ -11,9 +11,9 @@ import boto3
 from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
-from knoria_core.analysis.athena import AthenaTarget, QueryResult, run_query
-from knoria_core.sources import athena_glue
-from knoria_core.sources.catalog import Catalog
+from core.analysis.athena import AthenaTarget, QueryResult, run_query
+from core.sources import athena_glue
+from core.sources.catalog import Catalog
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

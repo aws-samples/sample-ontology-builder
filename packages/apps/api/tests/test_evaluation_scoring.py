@@ -8,8 +8,8 @@ from datetime import date
 
 import pytest
 
+from core.analysis.athena import QueryResult
 from knoria_api.evaluation import EvalAlternative, EvalCase, StoredResult, evaluate, gold_key
-from knoria_core.analysis.athena import QueryResult
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -196,7 +196,7 @@ def test_each_case_s_later_paths_are_asked_on_its_own_day(app, project_id, sourc
     """A case of 07-29 tells the later paths 07-29 as today, as its QuerySpec reads it; the
     others the run's day (2026-10-05: one day for every path told a case of 07-29 the
     run's). Each day's paths are made once."""
-    from knoria_core.query.path import PathAnswer
+    from core.query.path import PathAnswer
 
     source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
     made: list[date] = []

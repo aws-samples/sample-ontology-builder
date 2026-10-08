@@ -3,14 +3,14 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from core.analysis.athena import QueryResult
+from core.analysis.interpret import InterpretationResult, Metric, TableInterpretation
+from core.analysis.profile import TableProfile
+from core.sources.athena_glue import SourceUnreachable
+from core.sources.catalog import Catalog, Column, Table
 from knoria_api.app import create_app
 from knoria_api.auth import Principal, Unauthenticated
 from knoria_api.settings import Settings
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.interpret import InterpretationResult, Metric, TableInterpretation
-from knoria_core.analysis.profile import TableProfile
-from knoria_core.sources.athena_glue import SourceUnreachable
-from knoria_core.sources.catalog import Catalog, Column, Table
 
 
 class HeaderAuthenticator:

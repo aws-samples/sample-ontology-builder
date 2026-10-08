@@ -11,8 +11,8 @@ from datetime import date
 
 import pytest
 
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.spec import Condition, Funnel, QuerySpec, Step
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.spec import Condition, Funnel, QuerySpec, Step
 from oracle.engine import execute
 from oracle.interpreter import interpret
 

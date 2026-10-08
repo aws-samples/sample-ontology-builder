@@ -14,8 +14,8 @@ from pathlib import Path
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from knoria_core.query.plan import PlanRefusal, answer_rows, compile_plan
-from knoria_core.query.spec import Condition, Measure, QuerySpec
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.spec import Condition, Measure, QuerySpec
 
 _SEMANTICS = Path(__file__).resolve().parent / "test_query_semantics.py"
 _loader = importlib.util.spec_from_file_location("_metamorphic_semantics", _SEMANTICS)

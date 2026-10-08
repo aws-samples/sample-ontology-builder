@@ -2,7 +2,7 @@ import i18n from '../i18n';
 
 // The codes a job's error is given when it stopped without saying why
 // (knoria_api/deadlines.py), and the codes a question is refused with, written before
-// the refusal's words as "[code] words" (knoria_core: scope_policy.PolicyRefused and the
+// the refusal's words as "[code] words" (core: scope_policy.PolicyRefused and the
 // engine's scope): said in the reader's language. An error with a code this screen does
 // not know is its own words, without the code; any other error is the job's own words.
 const CODES: Record<string, 'deadlinePassed' | 'startFailed' | 'outOfScope' | 'scopeTooFine'> = {

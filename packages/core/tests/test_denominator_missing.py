@@ -11,15 +11,15 @@ import pytest
 from test_merge import SALES, snapshot
 from test_query_semantics import compiled
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge
-from knoria_core.knowledge.sql import DenominatorMissing, metric_sql
-from knoria_core.knowledge.verify import verify_changed, verify_metrics
-from knoria_core.query import direct
-from knoria_core.query import plan as plan_compiler
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import QuerySpec
+from core.analysis.athena import QueryResult
+from core.knowledge.merge import replace_source
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.sql import DenominatorMissing, metric_sql
+from core.knowledge.verify import verify_changed, verify_metrics
+from core.query import direct
+from core.query import plan as plan_compiler
+from core.query.plan import PlanRefusal
+from core.query.spec import QuerySpec
 
 SALES = SALES.model_copy(
     update={"columns": [*SALES.columns, ColumnKnowledge(name="uid", type="string")]}
@@ -133,7 +133,7 @@ def test_a_denominator_the_question_names_wrongly_is_still_an_unknown_metric():
 
 
 def test_the_direct_catalog_says_it_left_such_a_ratio_out(caplog):
-    caplog.set_level(logging.WARNING, logger="knoria_core.query.direct")
+    caplog.set_level(logging.WARNING, logger="core.query.direct")
 
     offered = direct.catalog(GONE)
 

@@ -22,7 +22,7 @@ import random
 import re
 from typing import Any
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot
 
 _CLONE = re.compile(r"__s\d+(?=[\"'\s.,)`]|$)")
 

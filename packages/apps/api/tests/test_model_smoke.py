@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from knoria_core.analysis.interpret import ColumnMeaning, TableInterpretation
+from core.analysis.interpret import ColumnMeaning, TableInterpretation
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 try:

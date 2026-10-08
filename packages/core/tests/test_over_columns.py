@@ -7,8 +7,8 @@ meant to be, so a second reading fixes it in one step."""
 import pytest
 from test_query_semantics import PAY, PAY_METRICS, compiled, snapshot
 
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec
+from core.query.plan import PlanRefusal
+from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec
 
 KNOWING = snapshot([PAY], metrics=PAY_METRICS)
 PER_PAYER = InnerQuery(
@@ -60,8 +60,8 @@ def test_an_outer_measure_or_condition_reading_off_the_inner_rows_is_refused_too
 def test_the_right_form_compiles_and_the_plan_refuses_the_wrong_one_alike():
     from datetime import date
 
-    from knoria_core.query.plan import compile_plan
-    from knoria_core.query.plan.errors import PlanRefusal
+    from core.query.plan import compile_plan
+    from core.query.plan.errors import PlanRefusal
 
     right = spec(dimensions=[Dimension(table="over", column="d1", label="플랫폼")])
     compiled(KNOWING, right)
@@ -95,7 +95,7 @@ def test_a_table_written_beside_the_inner_rows_is_said_unread_by_either_compiler
     not read, and the answer says so (over.table_ignored), on phase 1 and the plan."""
     from datetime import date
 
-    from knoria_core.query.plan import compile_plan
+    from core.query.plan import compile_plan
 
     named = spec(measures=[Measure(table="dw.pay", aggregation="count", label="결제자 수")])
     said = "결제자 수: 적힌 테이블 dw.pay은(는) 읽지 않고 안쪽 질의의 결과로 셉니다."

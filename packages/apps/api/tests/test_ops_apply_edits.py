@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from knoria_core.knowledge.edit import Change, TermAdd
+from core.knowledge.edit import Change, TermAdd
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 from knoria_ops import stamped_edits

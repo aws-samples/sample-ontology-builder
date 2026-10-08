@@ -17,12 +17,12 @@ import logging
 import time
 from collections.abc import Callable
 
+from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.verify import edited_metrics, verify_edited
+from core.query.firewall import DataScope, Refused
 from knoria_api.errors import coded
 from knoria_api.question_runner import QuestionRunner
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from knoria_core.knowledge.verify import edited_metrics, verify_edited
-from knoria_core.query.firewall import DataScope, Refused
 
 log = logging.getLogger(__name__)
 

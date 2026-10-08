@@ -11,16 +11,16 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import (
+from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
 )
-from knoria_core.query.direct import catalog
-from knoria_core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
-from knoria_core.query.sparql import vocabulary
-from knoria_core.query.spec import Measure, QuerySpec
+from core.query.direct import catalog
+from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
+from core.query.sparql import vocabulary
+from core.query.spec import Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import COUNTRY, SALES, SERVER, SNAPSHOT, USERS
@@ -136,7 +136,7 @@ def test_a_table_whose_partition_key_is_denied_is_kept_out_whole():
 def test_nothing_of_what_a_member_may_not_see_is_passed_through():
     from datetime import UTC, datetime
 
-    from knoria_core.knowledge.model import (
+    from core.knowledge.model import (
         KnowledgeSnapshot,
         MetricKnowledge,
         RelationType,
@@ -237,8 +237,8 @@ def test_the_answer_a_member_reads_names_nothing_the_rule_hides(kept):
 
     from test_query import FakeModel
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.answer import answer
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
 
     seen = visible(WHOLE, KEPT[kept])
     ran: list[str] = []
@@ -265,7 +265,7 @@ def test_the_answer_a_member_reads_names_nothing_the_rule_hides(kept):
 
 def test_a_field_this_release_does_not_know_is_not_shown_to_a_member_kept_to_part():
     scope = DataScope(tables=EVERY_TABLE - {"dw.daily_users"})
-    from knoria_core.knowledge.model import STORED
+    from core.knowledge.model import STORED
 
     # Read back from storage, as a newer release wrote it.
     newer = KnowledgeSnapshot.model_validate(

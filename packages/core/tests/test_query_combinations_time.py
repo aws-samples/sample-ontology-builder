@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.answer import answer
-from knoria_core.query.notes import texts
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import (
+from core.knowledge.model import MetricKnowledge
+from core.query.answer import answer
+from core.query.notes import texts
+from core.query.plan import PlanRefusal
+from core.query.spec import (
     ROWS_SHOWN,
     Condition,
     Derived,

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.context import EmptyBlock, converse_within
-from knoria_core.query.direct import answer_directly
+from core.query.context import EmptyBlock, converse_within
+from core.query.direct import answer_directly
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel

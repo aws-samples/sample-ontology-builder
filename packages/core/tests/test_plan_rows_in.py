@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.plan.nodes import Filter, JoinPeriods, SemiJoin, walk
-from knoria_core.query.spec import (
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.nodes import Filter, JoinPeriods, SemiJoin, walk
+from core.query.spec import (
     ColumnRef,
     Condition,
     Dimension,
@@ -102,7 +102,7 @@ def test_rows_read_on_each_subject_s_own_days_are_never_said_read_whatever_the_p
     """2026-10-05, advanced-009 (a D1 retention): a window of each subject's own days (a
     range from its date, a period later) said rows_in.ever, "every row whatever the
     period", where the SQL reads that subject's days alone. The window says itself."""
-    from knoria_core.query.spec import Period
+    from core.query.spec import Period
 
     july = Period(start=date(2026, 7, 1), end=date(2026, 7, 2))
     later = RowsIn(
@@ -181,8 +181,8 @@ def test_the_subject_of_rows_elsewhere_is_the_one_the_counted_columns_name_on_bo
     import pytest
     from test_query_semantics import column, join, run, snapshot, table
 
-    from knoria_core.query.plan import PlanRefusal
-    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+    from core.query.plan import PlanRefusal
+    from core.query.spec import Measure, QuerySpec, RowsIn
 
     players = table(
         "t.players",
@@ -247,8 +247,8 @@ def test_a_table_whose_label_is_its_description_is_named_by_its_name():
     셌습니다"). A label that is no name (labels.a_name) names nothing: the table's name."""
     from test_plan_resolve import SHOP, T
 
-    from knoria_core.query.plan import compile_plan
-    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+    from core.query.plan import compile_plan
+    from core.query.spec import Measure, QuerySpec, RowsIn
 
     said = "로그인 기록을 한 건씩 담는 테이블이다. 플레이어가 언제 접속했는지 기록한다."
     described = SHOP.model_copy(
@@ -411,7 +411,7 @@ def test_figures_each_on_a_partition_key_read_only_their_partitions_by_a_breakdo
     no row), said; a figure without one reads the whole period again."""
     from test_query_semantics import FEB_TO_APR, MONTHLY, PAY, PAY_BY_PLATFORM, PAY_METRICS
 
-    from knoria_core.query.plan.nodes import InRanges
+    from core.query.plan.nodes import InRanges
 
     partitioned = PAY.model_copy(
         update={

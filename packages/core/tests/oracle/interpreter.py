@@ -7,8 +7,8 @@ calendar is walked bucket by bucket, gaps are taken per subject by sorting, funn
 are followed per subject, snapshot days are chosen per definition and N:1 parents are
 looked up in dictionaries.
 
-Independence: pure standard library. Nothing from knoria_core.query's compiler, from
-knoria_core.knowledge.sql or from any other helper that computes rules, paths or dates is
+Independence: pure standard library. Nothing from core.query's compiler, from
+core.knowledge.sql or from any other helper that computes rules, paths or dates is
 imported; only the pydantic models are. Where the doc defines a meaning (`!=` keeps NULL
 rows, rules before gaps) this module follows the doc even where the compiler differs.
 Where neither the doc nor spec.py says, the choice is made once, in DEFINITIONS below.
@@ -24,16 +24,16 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, NamedTuple
 
-import knoria_core.query.spec as contract
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import (
+import core.query.spec as contract
+from core.analysis.interpret import Filter
+from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query.spec import (
+from core.query.spec import (
     ColumnRef,
     Condition,
     Dimension,

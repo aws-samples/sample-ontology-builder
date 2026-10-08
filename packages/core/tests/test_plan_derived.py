@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
-from knoria_core.query.plan.check import project_of
-from knoria_core.query.plan.nodes import (
+from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
+from core.query.plan.check import project_of
+from core.query.plan.nodes import (
     Combine,
     Derive,
     Keep,
@@ -22,7 +22,7 @@ from knoria_core.query.plan.nodes import (
     Window,
     walk,
 )
-from knoria_core.query.spec import (
+from core.query.spec import (
     ROWS_SHOWN,
     Condition,
     Derived,
@@ -451,7 +451,7 @@ def test_a_figure_read_along_time_needs_the_table_s_own_time_bucket():
 def test_a_member_s_lookback_is_checked_without_the_rule_they_may_not_see_in_every_part():
     from test_scope_rules import KEPT, REVENUE, WHOLE
 
-    from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
+    from core.query.firewall import Refused, guard_sql, source_columns, visible
 
     by_month = Dimension(table="dw.sales", column="base_dt", label="월", time_grain="month")
     asked = REVENUE.model_copy(
@@ -560,7 +560,7 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
     refused."""
     from test_query_semantics import PAY_BY_DAY, PAY_DAYS, PAYING
 
-    from knoria_core.query.spec import Derived, Measure, QuerySpec
+    from core.query.spec import Derived, Measure, QuerySpec
 
     base = Measure(metric="dw.pay.revenue", label="매출")
     running = Measure(label="누적", derive=Derived(op="running_total", of=0))
@@ -652,7 +652,7 @@ def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
     table): two parts met, said as across.met (across.met_along along time) naming both
     tables, as phase 1 says it. The plan named the numerator's table alone and said
     across.dates, a time alignment that did not happen (csv roas_by_game, 19 specs)."""
-    from knoria_core.knowledge.model import MetricKnowledge
+    from core.knowledge.model import MetricKnowledge
 
     total = MetricKnowledge(
         id="x.events.total",
@@ -697,7 +697,7 @@ def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
     runs over the breakdowns apart from its time column; one on the column itself (its
     raw day beside its month) decides the bucket, and the calendar made groups no row is
     of (a day of none in a month of rows, 0). The rows' groups, then, and no calendar."""
-    from knoria_core.query.plan.nodes import TimeSpine
+    from core.query.plan.nodes import TimeSpine
 
     raw = Dimension(table="x.events", column="day", label="날")
     asked = spec([ROWS], [raw, month()], period=None)
@@ -716,8 +716,8 @@ def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
 
 def test_a_calendar_crossed_with_its_own_column_is_a_plan_bug(monkeypatch):
     """The invariant behind it (check.check_spine_groups): a calendar built so anyway."""
-    from knoria_core.query.plan import derived as derived_rules
-    from knoria_core.query.plan.errors import PlanBug
+    from core.query.plan import derived as derived_rules
+    from core.query.plan.errors import PlanBug
 
     monkeypatch.setattr(derived_rules, "own_time_key", lambda rows, axis: None)
     raw = Dimension(table="x.events", column="day", label="날")
@@ -732,7 +732,7 @@ def test_own_time_key_is_a_figure_s_bucket_beside_a_key_on_its_column_in_any_agg
     an aggregate without the bucket is passed over, the ones after it still read."""
     from dataclasses import replace
 
-    from knoria_core.query.plan.nodes import Aggregate, own_time_key
+    from core.query.plan.nodes import Aggregate, own_time_key
 
     raw = Dimension(table="x.events", column="day", label="날")
     [own] = nodes(compiled(spec([ROWS], [raw, month()], period=None)), Aggregate)

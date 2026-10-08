@@ -6,13 +6,13 @@ import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
+from core.sources.athena_glue import AthenaGlueConfig
 from knoria_api import project_deletion
 from knoria_api.csv_import import glue_database_for
 from knoria_api.document_store import InMemoryDocumentRepository
 from knoria_api.project_deletion import OURS, InMemoryRecords, ProjectEraser
 from knoria_api.repository import InMemoryProjectRepository, Project
 from knoria_api.source_store import CsvConfig, InMemorySourceRepository, Source
-from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 P = "project-0000000000e1"
 NOW = datetime.now(UTC)

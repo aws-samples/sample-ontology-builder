@@ -1,0 +1,125 @@
+"""A query no row can answer, refused before it runs (e5, 2026-10-02; customer adv-008).
+
+Two equalities that no value meets at once, on one column of one select: in its WHERE, in
+a figure's own condition (an aggregate's CASE WHEN), or in its WHERE and a figure's own.
+Such a query returns no rows, or a figure that is 0 or empty everywhere, and says nothing
+of why: a silent wrong number. The plan compiler asks it of what it wrote (a PlanBug:
+I17), and in_spec of the spec before it compiles.
+
+A literal is compared as the day it names when it names one (2026-07-05 and 20260705
+are one day), else as written. Only the conjuncts of an AND are read: an OR's branches
+are alternatives, not requirements.
+"""
+
+from collections.abc import Iterator
+
+import sqlglot
+from sqlglot import exp
+
+from core.knowledge.days import day_of
+from core.query.spec import Condition
+from core.sqltree import DIALECT
+
+
+def _conjuncts(condition: exp.Expression | None) -> Iterator[exp.Expression]:
+    if condition is None:
+        return
+    while isinstance(condition, exp.Paren):
+        condition = condition.this
+    if isinstance(condition, exp.And):
+        yield from _conjuncts(condition.left)
+        yield from _conjuncts(condition.right)
+        return
+    yield condition
+
+
+def _literal(node: exp.Expression) -> str | None:
+    while isinstance(node, exp.Cast | exp.Paren):
+        node = node.this
+    if isinstance(node, exp.Literal):
+        text = str(node.this)
+        found = day_of(text)
+        return found.isoformat() if found else text
+    return None
+
+
+def _equalities(condition: exp.Expression | None) -> dict[str, set[str]]:
+    """column (as qualified) -> the literals the condition requires it to equal."""
+    found: dict[str, set[str]] = {}
+    for c in _conjuncts(condition):
+        if not isinstance(c, exp.EQ):
+            continue
+        for column, value in ((c.this, c.expression), (c.expression, c.this)):
+            if isinstance(column, exp.Column) and (literal := _literal(value)) is not None:
+                found.setdefault(column.sql(dialect=DIALECT).lower(), set()).add(literal)
+    return found
+
+
+def _cases(select: exp.Select) -> Iterator[exp.Expression]:
+    """Each figure's own condition: a CASE WHEN inside an aggregate of the select."""
+    for item in select.expressions:
+        for agg in item.find_all(exp.AggFunc):
+            for case in agg.find_all(exp.Case):
+                for when in case.args.get("ifs") or []:
+                    yield when.this
+
+
+def contradiction(sql: str) -> str | None:
+    """The column two equalities of one select require two values of, or None."""
+    for select in sqlglot.parse_one(sql, dialect=DIALECT).find_all(exp.Select):
+        where = select.args.get("where")
+        kept = _equalities(where.this if where else None)
+        for column, values in kept.items():
+            if len(values) > 1:
+                return column
+        for condition in _cases(select):
+            for column, values in _equalities(condition).items():
+                if len(values) > 1:
+                    return column
+                if column in kept and not values <= kept[column] and len(kept[column]) == 1:
+                    return column
+    return None
+
+
+SPEC_CODE = "spec.contradiction"
+
+
+def _asked_equal(conditions) -> dict[tuple[str, str], set[str]]:
+    """(table, column) -> the values `=` (or `in` of one value) requires it to equal."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for c in conditions:
+        listed = isinstance(c.value, list)
+        if c.op in ("=", "in") and (not listed or len(c.value) == 1):
+            if c.op == "in" and not listed:
+                continue
+            value = c.value[0] if listed else c.value
+            said = day_of(str(value))
+            found.setdefault((c.table, c.column), set()).add(
+                said.isoformat() if said else str(value)
+            )
+    return found
+
+
+def in_spec(snapshot, spec) -> str | None:
+    """The column a question requires to equal two values: by two of its conditions, by two
+    of a figure's own (its conditions, and its metric's), or by one of the question's and
+    one of a figure's. No row meets it;
+    refused before the compiler writes SQL (the plan's I17 then holds of what it
+    writes itself)."""
+    asked = _asked_equal(spec.filters)
+    for (table, column), values in asked.items():
+        if len(values) > 1:
+            return f"{table}.{column}"
+    metrics = {m.id: m for m in snapshot.metrics}
+    for m in spec.measures:
+        own = list(m.filters)
+        metric = metrics.get(m.metric or "")
+        if metric is not None:
+            own += [
+                Condition(table=metric.table, column=f.column, op=f.op, value=f.value)
+                for f in metric.filters
+            ]
+        for key, values in _asked_equal(own).items():
+            if len(values) > 1 or (key in asked and not values <= asked[key]):
+                return f"{key[0]}.{key[1]}"
+    return None

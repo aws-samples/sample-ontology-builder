@@ -12,10 +12,10 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from knoria_core.knowledge.assemble import assemble
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
-from knoria_core.sources.catalog import Catalog, Column, Table
+from core.knowledge.assemble import assemble
+from core.knowledge.model import MetricKnowledge
+from core.query.spec import Dimension, Measure, QuerySpec
+from core.sources.catalog import Catalog, Column, Table
 
 sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
@@ -186,7 +186,7 @@ def test_keys_written_as_no_value_are_joined_as_if_they_were_empty(written, lett
     # A placeholder written instead of a key, whatever it is (a symbol, or a word among
     # numbers or among ids like K1234), known to no one: the joins found are the ones of
     # the keys alone.
-    from knoria_core.analysis.link import discover
+    from core.analysis.link import discover
 
     def joins(placeholders):
         db = duckdb.connect()
@@ -231,11 +231,11 @@ def test_keys_written_as_no_value_are_joined_as_if_they_were_empty(written, lett
 def test_the_link_stage_logs_what_it_worked_on_and_how_long_each_stage_took(caplog):
     import json
 
-    from knoria_core.analysis import link
+    from core.analysis import link
 
     db = duckdb.connect()
     linkbench.generate(db, text_keys=False)
-    caplog.set_level("INFO", logger="knoria_core.analysis.link")
+    caplog.set_level("INFO", logger="core.analysis.link")
 
     result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
 

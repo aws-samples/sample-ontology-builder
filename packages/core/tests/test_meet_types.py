@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, compiled, join, loaded, snapshot, table
 
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.query.spec import Dimension, Measure, QuerySpec
 
 PLAYERS = table(
     "m.players",

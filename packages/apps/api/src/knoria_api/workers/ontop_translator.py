@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from knoria_core.query.sparql import TranslationError, native_head, native_sql
+from core.query.sparql import TranslationError, native_head, native_sql
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, str]:

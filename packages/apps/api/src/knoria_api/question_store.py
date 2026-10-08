@@ -16,10 +16,10 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 from pydantic import BaseModel, PrivateAttr, model_validator
 
+from core.knowledge.model import STORED
+from core.query.answer import Answer
+from core.query.path import parallel_types
 from knoria_api.artifacts import ArtifactStore
-from knoria_core.knowledge.model import STORED
-from knoria_core.query.answer import Answer
-from knoria_core.query.path import parallel_types
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

@@ -5,9 +5,9 @@ table, what the compiler reads and says is what partition_pin chose."""
 import pytest
 from test_query_semantics import column, compiled, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.sql import partition_pin
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.sql import partition_pin
+from core.query.spec import Dimension, Measure, QuerySpec
 
 NEWEST = "2026-07-29"
 

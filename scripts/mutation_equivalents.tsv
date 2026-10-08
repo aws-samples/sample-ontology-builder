@@ -3,7 +3,7 @@
 # the line as written, the mutation, why. An entry whose line or mutation no longer
 # exists, or whose mutant is killed, is stale and fails the gate until removed.
 # Kind A (a node invariant's refusal text) is not made: do_not_mutate_patterns in
-# packages/core/pyproject.toml. B: letter case of SQL text. C: an alias's prefix.
+# packages/setup.cfg. B: letter case of SQL text. C: an alias's prefix.
 # V: another value that comes to the same result on every input.
 # U: a branch no plan reaches: its condition is never true where it is called (the
 # caller graph is named in the reason); kept, for removing it reaches past the module.

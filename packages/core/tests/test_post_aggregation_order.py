@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import compile_plan, nodes
-from knoria_core.query.plan.check import PLACE, check_i16
-from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.spec import (
+from core.query.plan import compile_plan, nodes
+from core.query.plan.check import PLACE, check_i16
+from core.query.plan.errors import PlanBug
+from core.query.spec import (
     Derived,
     Dimension,
     Measure,

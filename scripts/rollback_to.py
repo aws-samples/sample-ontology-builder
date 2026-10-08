@@ -99,7 +99,7 @@ def s3_format(bucket: str) -> FormatOf:
     """The form published beside a version's mapping; none published: the first."""
     import json
 
-    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT_FILE
+    from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE
 
     s3 = boto3.client("s3")
 

@@ -322,12 +322,13 @@ def tree_problems(root: Path = ROOT, allowed: Mapping[str, str] = BINARY_ALLOWED
 
 
 def module_of(path: str) -> str | None:
-    """packages/core/src/knoria_core/analysis/link.py -> knoria_core.analysis.link, and an
-    app's (packages/apps/api/src/knoria_api/app.py -> knoria_api.app)"""
-    found = re.match(r"packages/(?:apps/)?[^/]+/src/(.+)\.py$", path)
+    """packages/core/analysis/link.py -> core.analysis.link (a package that is its folder,
+    its tests aside), and an app's (packages/apps/api/src/knoria_api/app.py ->
+    knoria_api.app)"""
+    found = re.match(r"packages/(?:apps/[^/]+/src/(.+)|((?:core)/(?!tests/).+))\.py$", path)
     if not found:
         return None
-    return found.group(1).replace("/", ".").removesuffix(".__init__")
+    return (found.group(1) or found.group(2)).replace("/", ".").removesuffix(".__init__")
 
 
 def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
@@ -361,13 +362,14 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
 
 # What the web app's API types are made from: the API's models and the core's they serve.
 _API_TYPES_FROM = re.compile(
-    r"^(packages/(apps/api|core)/src/|scripts/api_types\.py$|packages/apps/web/src/lib/api/)"
+    r"^(packages/apps/api/src/|packages/core/(?!tests/)|scripts/api_types\.py$"
+    r"|packages/apps/web/src/lib/api/)"
 )
 
 
 # What the mutation gate's tests are derived from: the core's tests, the selection itself.
 _SELECTION_FROM = re.compile(
-    r"^(packages/core/tests/.*\.py$|packages/core/pyproject\.toml$|scripts/mutation_gate\.py$)"
+    r"^(packages/core/tests/.*\.py$|packages/setup\.cfg$|scripts/mutation_gate\.py$)"
 )
 
 
@@ -441,7 +443,7 @@ def warning_for(changed: dict[str, str], folder: Path) -> str:
 def prompt_warning(paths: list[str], folder: Path, root: Path = ROOT) -> str:
     """When the staged change touches the core package, which answer paths' requests it
     alters (no model is called), warned about unless a report measured them."""
-    if not any(p.startswith(f"{CORE}/") for p in paths):
+    if not any(p.startswith(f"{CORE}/") and not p.startswith(f"{CORE}/tests/") for p in paths):
         return ""
     return warning_for(staged_changes(root), folder)
 

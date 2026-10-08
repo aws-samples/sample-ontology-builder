@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import boto3
 import pytest
 
+from core.sources.catalog import Catalog
 from knoria_api.artifacts import InMemoryArtifactStore
 from knoria_api.source_store import save_catalog
-from knoria_core.sources.catalog import Catalog
 
 ROOT = Path(__file__).parents[4]
 sys.path.insert(0, str(ROOT / "packages/core/tests"))

@@ -22,11 +22,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 from model_budget import Budgeted
 from scale_clone import clone, unclone
 
+from core.query import linking, trim
 from knoria_api.analysis import worker_query
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.settings import get_settings
 from knoria_api.workers.analysis_worker import _questions
-from knoria_core.query import linking, trim
 
 
 def tables_of_spec(spec: dict[str, Any]) -> set[str]:

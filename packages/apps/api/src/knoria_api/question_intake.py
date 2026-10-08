@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import HTTPException
 from pydantic import BaseModel, StringConstraints
 
+from core.query.answer import Answer
 from knoria_api.access import Role, require
 from knoria_api.knowledge_store import KnowledgeRepository
 from knoria_api.question_store import (
@@ -25,7 +26,6 @@ from knoria_api.question_store import (
 )
 from knoria_api.repository import ProjectRepository
 from knoria_api.small_talk import reply as small_talk_reply
-from knoria_core.query.answer import Answer
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 

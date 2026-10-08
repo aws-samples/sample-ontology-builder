@@ -11,7 +11,7 @@ from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
-from knoria_core.query.firewall import EVERYTHING, DataScope, Refused
+from core.query.firewall import EVERYTHING, DataScope, Refused
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (

@@ -22,9 +22,9 @@ from datetime import date, timedelta
 import pytest
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
-from knoria_core.query import scan_estimate
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from core.query import scan_estimate
+from core.query.plan import PlanRefusal
+from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 FIRST, NEWEST = date(2026, 5, 25), date(2026, 6, 10)
 DAYS = [FIRST + timedelta(days=n) for n in range((NEWEST - FIRST).days + 1)]

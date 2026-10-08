@@ -8,8 +8,8 @@ from typing import Any, Protocol
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from core.query.firewall import EVERYTHING, DataScope
 from knoria_api.access import Role
-from knoria_core.query.firewall import EVERYTHING, DataScope
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

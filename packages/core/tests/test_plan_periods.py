@@ -7,10 +7,10 @@ from datetime import UTC, date, datetime
 import pytest
 from pydantic import ValidationError
 
-from knoria_core.knowledge.model import MODEL
-from knoria_core.query.plan import periods
-from knoria_core.query.plan.errors import ResolveError
-from knoria_core.query.plan.periods import (
+from core.knowledge.model import MODEL
+from core.query.plan import periods
+from core.query.plan.errors import ResolveError
+from core.query.plan.periods import (
     bucket_start,
     check_quote,
     month_end,
@@ -19,7 +19,7 @@ from knoria_core.query.plan.periods import (
     shifted_period,
     states_year,
 )
-from knoria_core.query.spec import Measure, Period, PlanSpec, QuerySpec, RelativePeriod
+from core.query.spec import Measure, Period, PlanSpec, QuerySpec, RelativePeriod
 
 T = date(2026, 9, 27)  # a Sunday
 

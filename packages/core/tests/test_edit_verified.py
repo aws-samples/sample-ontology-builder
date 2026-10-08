@@ -9,18 +9,18 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.analysis.interpret import Filter, profiled_values
-from knoria_core.analysis.profile import ColumnProfile, ValueCount
-from knoria_core.analysis.unseen import unseen_values
-from knoria_core.knowledge.model import (
+from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.interpret import Filter, profiled_values
+from core.analysis.profile import ColumnProfile, ValueCount
+from core.analysis.unseen import unseen_values
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.verify import edited_metrics, verify_edited
-from knoria_core.query.firewall import Refused, _planned, guard_sql, source_columns
+from core.knowledge.verify import edited_metrics, verify_edited
+from core.query.firewall import Refused, _planned, guard_sql, source_columns
 
 PAY = TableKnowledge(
     id="g.pay", source_id="s", database="g", name="pay", role="event",

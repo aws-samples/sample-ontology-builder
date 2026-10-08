@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from knoria_core.sources.scope_policy import FRESH_FOR, Located, PolicyRefused, session_policy
+from core.sources.scope_policy import FRESH_FOR, Located, PolicyRefused, session_policy
 
 KNOWN = [
     Located("sales", "orders", "s3://lake/sales/orders/"),

@@ -8,8 +8,8 @@ from pydantic import ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel, CacheConfig, Model
 
-from knoria_core.bedrock import drop_foreign_key
-from knoria_core.knowledge.steward import (
+from core.bedrock import drop_foreign_key
+from core.knowledge.steward import (
     LookUp,
     MeasureInput,
     Proposal,
@@ -17,7 +17,7 @@ from knoria_core.knowledge.steward import (
     context_of,
     stamped,
 )
-from knoria_core.query.spec import Condition, Dimension, Measure, Period
+from core.query.spec import Condition, Dimension, Measure, Period
 from knoria_steward.desk import Desk
 
 PROPOSAL_SCHEMA = {k: v for k, v in Proposal.model_json_schema().items() if k != "title"}

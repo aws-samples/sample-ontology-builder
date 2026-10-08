@@ -4,10 +4,10 @@ are two answers, and the read tells them apart whatever the question's words."""
 
 from test_query_semantics import column, compiled, join, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.ratios import ratios
-from knoria_core.query.read import answer_read
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.query.ratios import ratios
+from core.query.read import answer_read
+from core.query.spec import Dimension, Measure, QuerySpec
 
 VISITS = table(
     "club.visits",
@@ -187,7 +187,7 @@ def test_a_population_joined_onto_the_events_still_counts_the_events_rows():
 def test_a_ratio_s_place_among_the_outputs_is_where_the_reader_s_label_is():
     """The SQL names the figure by its alias (m0); the answer's column at its place is how
     the reader knows it, its measure's label (a card titled "m0" leaked the alias)."""
-    from knoria_core.query.plan import compile_plan
+    from core.query.plan import compile_plan
 
     known = SNAPSHOT.model_copy(update={"metrics": [VISITORS, PER_VISITOR]})
     asked = QuerySpec(

@@ -7,7 +7,7 @@
 #   matches that is not an AWS call).
 # Checked both ways: packages/apps/api/tests/test_aws_calls.py (every call the code makes is
 # here, and each line's roles are what its callers' RUNS_AS declare) and
-# packages/infra/test/aws-calls.test.ts (each worker/api line is granted by the
+# packages/infra/tests/aws-calls.test.ts (each worker/api line is granted by the
 # synthesized policies of that role, and nothing is granted that no line needs). A new
 # call is matched to a permission on purpose. An action a service takes as the caller is
 # on the call's line: an Athena query reads the catalog and writes its results as the

@@ -5,10 +5,10 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from knoria_core.analysis.profile import ColumnProfile, PartitionPin, TableProfile, ValueCount
-from knoria_core.knowledge.code_sets import by_scope, code_sets
-from knoria_core.knowledge.edit import CodeSetAttach, CodeSetDetach, EditError, recorded, replay
-from knoria_core.knowledge.model import (
+from core.analysis.profile import ColumnProfile, PartitionPin, TableProfile, ValueCount
+from core.knowledge.code_sets import by_scope, code_sets
+from core.knowledge.edit import CodeSetAttach, CodeSetDetach, EditError, recorded, replay
+from core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
     KnowledgeSnapshot,

@@ -15,6 +15,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from core.analysis.athena import QueryResult
+from core.knowledge.edit import Change, EditError, apply_changes
+from core.knowledge.impact import Asked, Reached, Reread, reached, reread
+from core.query.evaluate import same_result
 from knoria_api.access import require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository
@@ -25,10 +29,6 @@ from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_runner import QuestionRunner
 from knoria_api.question_store import QuestionRepository
 from knoria_api.sources import Artifacts
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.edit import Change, EditError, apply_changes
-from knoria_core.knowledge.impact import Asked, Reached, Reread, reached, reread
-from knoria_core.query.evaluate import same_result
 
 log = logging.getLogger(__name__)
 

@@ -8,6 +8,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from core.documents.model import Document
+from core.sources.athena_glue import AthenaGlueConfig
 from knoria_api.change_store import ChangeSet, DynamoChangeRepository, InMemoryChangeRepository
 from knoria_api.chat_store import DynamoChatRepository, InMemoryChatRepository, KnowledgeChat
 from knoria_api.csv_import import DynamoUploadRepository, InMemoryUploadRepository
@@ -27,8 +29,6 @@ from knoria_api.verified_store import (
     InMemoryVerifiedRepository,
     VerifiedQuery,
 )
-from knoria_core.documents.model import Document
-from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 TABLE = "knoria-contract"
 AT = datetime(2026, 9, 30, tzinfo=UTC)

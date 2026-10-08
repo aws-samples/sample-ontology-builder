@@ -11,8 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
 # What runs when the analyzer analyzes, answers or edits: every file of these sources.
+# core is its folder, its tests/ beside its sources: not what runs.
+CORE_TESTS = ROOT / "packages" / "core" / "tests"
 RUNTIME = [
-    ROOT / "packages" / "core" / "src",
+    ROOT / "packages" / "core",
     *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp", "ocr")),
 ]
 SCORER = ROOT / "scripts" / "knowledge_vs_reference.py"
@@ -43,7 +45,7 @@ def _naming(pattern: re.Pattern[str], files: list[Path]) -> list[str]:
 
 
 def test_nothing_the_analyzer_runs_names_a_path_under_docs_local():
-    files = _files(*RUNTIME)
+    files = [f for f in _files(*RUNTIME) if CORE_TESTS not in f.parents]
     assert len(files) > 100  # the sources were read, not an empty list
     assert _naming(LOCAL, files) == []
 

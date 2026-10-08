@@ -238,7 +238,7 @@ def test_a_source_stored_before_its_settings_existed_reads_as_the_default(monkey
 def test_connection_budget_is_saved_before_the_initial_analysis(
     app, client, project_id, as_user, connection
 ):
-    from knoria_core.sources.athena_glue import AthenaGlueConfig
+    from core.sources.athena_glue import AthenaGlueConfig
 
     config = {**CONFIG, "connection": connection if connection != "current" else "glue"}
     if connection == "s3tables":

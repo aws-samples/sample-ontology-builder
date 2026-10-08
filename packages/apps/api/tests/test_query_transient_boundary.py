@@ -3,8 +3,8 @@ the Lambda. A worker of an earlier release says no kind: its words are read."""
 
 import pytest
 
+from core.analysis.athena import QueryFailed
 from knoria_api import analysis
-from knoria_core.analysis.athena import QueryFailed
 
 
 class Source:
@@ -70,8 +70,8 @@ def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(
     """Stopped while it ran for scanning past its cap, a query answered nothing and was
     billed what it had scanned: the worker says how much, and the API and the worker's own
     runs count it, never as nothing."""
+    from core.analysis.athena import ScanStopped
     from knoria_api.workers import analysis_worker
-    from knoria_core.analysis.athena import ScanStopped
 
     # The worker: run where it is, and said across the Lambda.
     monkeypatch.setattr(analysis, "session_for", lambda source, policy: None)

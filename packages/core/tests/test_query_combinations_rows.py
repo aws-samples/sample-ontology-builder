@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import (
+from core.query.plan import PlanRefusal
+from core.query.spec import (
     ColumnRef,
     Condition,
     Dimension,
@@ -394,7 +394,7 @@ PAID_ROWS = {
 
 
 def _gap(filters=(), own=()):
-    from knoria_core.query.spec import Gap
+    from core.query.spec import Gap
 
     return QuerySpec(
         answerable=True,
@@ -439,7 +439,7 @@ SIGNUPS = table(
 
 
 def test_a_date_picked_among_a_subject_s_rows_is_picked_among_the_rows_its_rules_keep():
-    from knoria_core.query.spec import Window
+    from core.query.spec import Window
 
     rows = {
         "g.accounts": [("u1",)],
@@ -482,7 +482,7 @@ EVENTS = table(
 
 
 def _steps(*names):
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     return QuerySpec(
         answerable=True,
@@ -570,7 +570,7 @@ SEEN_ROWS = {
 
 
 def _funnel(table_id, *steps):
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     return QuerySpec(
         answerable=True,
@@ -711,7 +711,7 @@ def test_a_step_again_after_another_step_is_after_the_first_time_too():
 
 
 def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_says_so():
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     accounts = table(
         "f.accounts",
@@ -766,7 +766,7 @@ DAYS = snapshot([SIGNED, PAID_ON, LOGGED_ON])
 
 
 def _days(*steps):
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     return QuerySpec(
         answerable=True,

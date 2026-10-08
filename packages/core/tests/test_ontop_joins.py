@@ -11,15 +11,15 @@ from r2rml import materialize
 from test_query_semantics import column, join, loaded, table
 from test_query_semantics import snapshot as snapshot_of
 
-from knoria_core.knowledge.ontop import db_metadata
-from knoria_core.knowledge.ontop_rows import (
+from core.knowledge.ontop import db_metadata
+from core.knowledge.ontop_rows import (
     NEWEST,
     day_columns,
     expand,
     newest_relation_name,
     relation_schema,
 )
-from knoria_core.knowledge.rdf import column_property, join_property, mapping_graph
+from core.knowledge.rdf import column_property, join_property, mapping_graph
 
 DAYS = ["2026-07-27", "2026-07-28", "2026-07-29"]
 NEWEST_DAY = DAYS[-1]
@@ -185,8 +185,8 @@ def test_the_compiler_answers_the_same_questions_the_same():
 
     from test_query_semantics import run
 
-    from knoria_core.knowledge.model import MetricKnowledge
-    from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
+    from core.knowledge.model import MetricKnowledge
+    from core.query.spec import Dimension, Measure, Period, QuerySpec
 
     sales = MetricKnowledge(
         id="dw.sales.amt",
@@ -220,7 +220,7 @@ def test_the_compiler_answers_the_same_questions_the_same():
 def test_a_join_whose_days_are_not_written_alike_is_not_mapped_and_says_so(caplog):
     """A DATE child day against a parent partition written 20260729 would meet no row:
     the join is left out of the mapping, the metadata and the vocabulary, with its code."""
-    from knoria_core.query.sparql import vocabulary
+    from core.query.sparql import vocabulary
 
     dated = SALES.model_copy(
         update={
@@ -232,7 +232,7 @@ def test_a_join_whose_days_are_not_written_alike_is_not_mapped_and_says_so(caplo
     )
     compact = DAILY.model_copy(update={"latest_partition": {"base_dt": "20260729"}})
     unlike = snapshot_of([compact, dated, REFUNDS], [SALES_USER, REFUND_USER])
-    with caplog.at_level("WARNING", logger="knoria_core.knowledge.ontop_rows"):
+    with caplog.at_level("WARNING", logger="core.knowledge.ontop_rows"):
         mapping = mapping_graph(unlike).serialize(format="turtle")
         words = vocabulary(unlike)
     assert str(join_property(unlike, SALES_USER.id)) not in mapping

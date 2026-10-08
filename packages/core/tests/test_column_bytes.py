@@ -15,9 +15,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import test_partition_bytes
 from test_partition_bytes import BUCKET, DAYS, catalogued, partition
 
-from knoria_core.analysis.profile import glue_partitions, pin_of
-from knoria_core.analysis.size import FILES, SAMPLED, column_bytes, partition_bytes
-from knoria_core.sources.athena_glue import storage_format
+from core.analysis.profile import glue_partitions, pin_of
+from core.analysis.size import FILES, SAMPLED, column_bytes, partition_bytes
+from core.sources.athena_glue import storage_format
 
 aws = test_partition_bytes.aws  # the same Glue and S3, mocked
 
@@ -147,7 +147,7 @@ def test_a_table_not_measured_says_why_coded_and_never_with_a_footer_s_bytes(
 ):
     import boto3
 
-    from knoria_core.analysis import size
+    from core.analysis import size
 
     text = catalogued("text", location=f"s3://{BUCKET}/text/")
     assert measured(aws, text, why=True) == ({}, "column_bytes.not_columnar")
@@ -254,13 +254,13 @@ def orc_file(tmp_path: Path, rows: int, names: tuple[str, str]) -> bytes:
 
 def orc_sizes(data: bytes) -> list[int]:
     """Each field's bytes in file order, read whole (every stripe)."""
-    from knoria_core.analysis.orc_footer import (
+    from core.analysis.orc_footer import (
         POSTSCRIPT_MAX,
         footer,
         postscript,
         streams,
     )
-    from knoria_core.analysis.orc_footer import (
+    from core.analysis.orc_footer import (
         column_bytes as fields,
     )
 
@@ -279,7 +279,7 @@ def test_an_orc_table_s_columns_are_its_fields_streams_by_name_else_by_position(
     does not name them so (Hive writes _col0, ...): Athena reads ORC by position."""
     import boto3
 
-    from knoria_core.sources.catalog import Column
+    from core.sources.catalog import Column
 
     table = catalogued(f"orc{names[0]}", location=f"s3://{BUCKET}/orc{names[0]}/").model_copy(
         update={
@@ -316,8 +316,8 @@ def test_the_file_layout_is_the_format_and_the_power_of_two_its_median_stripe_is
     each stripe's or row group's bytes."""
     import boto3
 
-    from knoria_core.analysis.size import file_layout
-    from knoria_core.sources.catalog import Column
+    from core.analysis.size import file_layout
+    from core.sources.catalog import Column
 
     table = catalogued(f"lay{fmt}", location=f"s3://{BUCKET}/lay{fmt}/").model_copy(
         update={

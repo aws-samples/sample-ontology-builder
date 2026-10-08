@@ -1,5 +1,5 @@
 /**
- * How an answer was computed, one message per note code (knoria_core/query/notes.py,
+ * How an answer was computed, one message per note code (core/query/notes.py,
  * whose Korean these are). A note's values are filled in; a value that is a phrase is
  * said first, in the same language.
  */

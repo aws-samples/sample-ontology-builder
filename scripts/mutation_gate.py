@@ -1,8 +1,9 @@
 """The plan compiler's mutation gate, a ratchet (COMPILER-DESIGN.md §5.2 item 5).
 
-mutmut changes the plan compiler's code (packages/core/src/knoria_core/query/plan) one
+mutmut changes the plan compiler's code (packages/core/query/plan) one
 mutation at a time and runs the plan's tests that reach the changed function
-([tool.mutmut] in packages/core/pyproject.toml). A mutant no test fails survived: the
+([mutmut] in packages/setup.cfg; mutmut runs from packages/, so a mutant is named by the
+module the tests import: core.query.plan.lower). A mutant no test fails survived: the
 tests do not say what that code is for.
 
 A module's score is its mutants killed (a hang or a crash of the tests too) of those
@@ -24,7 +25,7 @@ gate until it is removed.
                                        they rose (a reviewed change of the JSON)
     ... --report                       the last run's results, nothing run
 
-The tests a mutant runs are every core test module that imports the plan (knoria_core.
+The tests a mutant runs are every core test module that imports the plan (core.
 query.plan or a module of it, as precommit.tests_for reads imports), but those NOT_RUN
 names: test_plan_types, which runs mypy (minutes a mutant, and it judges types, not
 answers); the oracle package, whose surveys run only with KNORIA_ORACLE=1; and the two
@@ -32,22 +33,22 @@ sweeps over the compiler's answers, trino_conformance and figures_metamorphic (1
 run, which each of the thousands of mutants reaching the compilers would run again; the
 normal suite and the oracle hold them), and the golden corpus, the plan's since
 2026-10-07 (310 cases, 2.5 min a run). The list is derived, written to
-[tool.mutmut] (`--write-selection`), and lint and the commit hook fail when it is not the
+[mutmut] (`--write-selection`), and lint and the commit hook fail when it is not the
 derived one (`--check-selection`): a test of the plan left out would kill nothing, silently
 (alike_tables, code_values and row_identity were, each found late). Any change to the list
 makes mutmut run every mutant again.
 
-    ... --write-selection              the derived list written to packages/core/pyproject
+    ... --write-selection              the derived list written to packages/setup.cfg
     ... --check-selection              exit 1 when the written list is not the derived one
 
 A unit that changes a file under plan/ hands off with `--modules` of the plan modules it
 changed at or above their baselines, beside its oracle (d5, 2026-10-05: step 4/5 changed
 single and __init__ unmutated, and the flip found them under their baselines). A test
-module that drives the plan is in the selection ([tool.mutmut]), or its kills are not
+module that drives the plan is in the selection ([mutmut]), or its kills are not
 counted.
 
 A module with no baseline (a new one) holds the target, 90%. mutmut keeps what it ran in
-packages/core/mutants/ and runs again only the mutants of the functions that changed: a
+packages/mutants/ and runs again only the mutants of the functions that changed: a
 run stopped and started again goes on where it stopped. It keeps a verdict whatever its
 tests became, so a full run also judges again each function whose tests changed since
 (mutants/gate-test-digests.json: each function's digest of the tests mutmut's stats say
@@ -57,7 +58,7 @@ named, or changed, is run again whole by mutmut itself.
 Before a shape is switched (d5, 2026-10-03): every module on the switched path, run on
 the commit that switches it (an earlier --full, then the incremental run on that commit);
 the rest of the full run follows and a failure there is a finding, not a block. The
-switched path is wider than what this gate mutates: [tool.mutmut] only_mutate is the plan
+switched path is wider than what this gate mutates: [mutmut] only_mutate is the plan
 package, so the query modules the plan's answers go through (answer routing, render and
 notes, the shared helpers it imports) are not mutated. A known gap, to be closed by
 widening only_mutate with a baseline of its own.
@@ -77,15 +78,16 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = ROOT / "packages" / "core"
-PLAN = "packages/core/src/knoria_core/query/plan"
+# Where mutmut runs: its configuration (setup.cfg) and its results (mutants/).
+MUTMUT = ROOT / "packages"
+PLAN = "packages/core/query/plan"
 BASELINE = ROOT / "scripts" / "mutation_baseline.json"
 EQUIVALENTS = ROOT / "scripts" / "mutation_equivalents.tsv"
 TARGET = 90.0
 # A mutant that hangs or crashes the tests is found as surely as one they fail.
 KILLED = frozenset({"killed", "caught by type check", "timeout", "segfault"})
 NOT_COUNTED = frozenset({"skipped", "not checked", "check was interrupted by user"})
-_PACKAGE = "knoria_core.query.plan."
+_PACKAGE = "core.query.plan."
 
 
 @dataclass(frozen=True)
@@ -117,7 +119,7 @@ class Mutant:
 
 
 def module_of(name: str) -> str:
-    """knoria_core.query.plan.lower.x_lower__mutmut_3 -> lower (the package's own
+    """core.query.plan.lower.x_lower__mutmut_3 -> lower (the package's own
     functions: __init__)."""
     rest = name.removeprefix(_PACKAGE)
     head, dot, _ = rest.partition(".")
@@ -344,41 +346,42 @@ def raised(
 # The tests a mutant runs
 # ======================================================================================
 
-PYPROJECT = CORE / "pyproject.toml"
+CONFIG = MUTMUT / "setup.cfg"
 # Of the tests importing the plan, those a mutant does not run, and why (the docstring).
 NOT_RUN = (
-    "tests/test_plan_types.py",
-    "tests/oracle/",
-    "tests/test_trino_conformance.py",
-    "tests/test_figures_metamorphic.py",
-    "tests/test_golden.py",
+    "core/tests/test_plan_types.py",
+    "core/tests/oracle/",
+    "core/tests/test_trino_conformance.py",
+    "core/tests/test_figures_metamorphic.py",
+    "core/tests/test_golden.py",
 )
-_SELECTION = re.compile(r"(pytest_add_cli_args_test_selection = \[\n)(.*?)(\])", re.S)
+# The list, one indented line a test module (setup.cfg's form of a list).
+_SELECTION = re.compile(r"^(pytest_add_cli_args_test_selection =\n)((?:[ \t]+\S[^\n]*\n)*)", re.M)
 
 
 def selection(root: Path = ROOT) -> list[str]:
-    """Every core test module importing the plan, as mutmut names it from packages/core."""
+    """Every core test module importing the plan, as mutmut names it from packages/."""
     from precommit import tests_for
 
     plan = f"{PLAN}/__init__.py"
-    core = root / "packages" / "core"
+    where = root / "packages"
     return sorted(
         found
         for test in tests_for([plan], root)
         if test.startswith("packages/core/tests/")
-        and not (found := str((root / test).relative_to(core))).startswith(NOT_RUN)
+        and not (found := str((root / test).relative_to(where))).startswith(NOT_RUN)
     )
 
 
 def written_selection(text: str) -> list[str]:
     found = _SELECTION.search(text)
-    assert found, "no pytest_add_cli_args_test_selection in [tool.mutmut]"
-    return re.findall(r'"([^"]+)"', found.group(2))
+    assert found, "no pytest_add_cli_args_test_selection in [mutmut]"
+    return [line.strip() for line in found.group(2).splitlines()]
 
 
 def with_selection(text: str, tests: Sequence[str]) -> str:
-    listed = "".join(f'    "{t}",\n' for t in tests)
-    return _SELECTION.sub(lambda m: m.group(1) + listed + m.group(3), text, count=1)
+    listed = "".join(f"    {t}\n" for t in tests)
+    return _SELECTION.sub(lambda m: m.group(1) + listed, text, count=1)
 
 
 # ======================================================================================
@@ -388,12 +391,12 @@ def with_selection(text: str, tests: Sequence[str]) -> str:
 
 def _run(modules: Sequence[str] | None) -> int:
     names = [] if modules is None else [module_glob(m) for m in sorted(modules)]
-    return subprocess.run([sys.executable, "-m", "mutmut", "run", *names], cwd=CORE).returncode
+    return subprocess.run([sys.executable, "-m", "mutmut", "run", *names], cwd=MUTMUT).returncode
 
 
 def _mutants(modules: set[str] | None) -> list[Mutant]:
     """Every mutant mutmut made of the modules (None: all), with its status and diff."""
-    os.chdir(CORE)  # mutmut reads its config and its results from here
+    os.chdir(MUTMUT)  # mutmut reads its config and its results from here
     from mutmut.mutation.data import SourceFileMutationData
     from mutmut.mutation.diff_apply import get_diff_for_mutant
     from mutmut.stats import status_by_exit_code
@@ -426,7 +429,7 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
 # high), a test added kills no survivor kept (2026-10-06: nodes' own_time_key). Each
 # function's verdicts are kept here with a digest of the test files that reach it, and
 # judged again when they change.
-DIGESTS = "gate-test-digests.json"  # in CORE/mutants/, beside mutmut's own
+DIGESTS = "gate-test-digests.json"  # in MUTMUT/mutants/, beside mutmut's own
 # How a digest is made: digests made otherwise are none to compare (the next run records
 # them), never a reason to judge every function again.
 DIGEST_FORM = 3
@@ -434,7 +437,7 @@ _IMPORTED = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.M)
 
 
 def function_of_key(key: str) -> str:
-    """knoria_core.query.plan.nodes.x_f__mutmut_3 -> knoria_core.query.plan.nodes.x_f, as
+    """core.query.plan.nodes.x_f__mutmut_3 -> core.query.plan.nodes.x_f, as
     mutmut's stats name it."""
     return key.partition("__mutmut_")[0].replace("__init__.", "")
 
@@ -451,7 +454,8 @@ def tests_of(stats: dict[str, Any]) -> dict[str, set[str]]:
 class TestFile:
     """A test file as its tests are judged: each test's own source, and what they share
     (the file's other code, every conftest.py pytest loads for it up to the repository's
-    root, the test package's modules it imports: tests/x.py, tests/x/y.py)."""
+    root, the test package's modules it imports: tests/x.py, tests/x/y.py). Its path is
+    mutmut's, from where mutmut runs (core/tests/x.py)."""
 
     shared: str
     own: dict[str, str]
@@ -459,7 +463,7 @@ class TestFile:
     @classmethod
     def read(cls, core: Path, path: str, seen: frozenset[str] = frozenset()) -> TestFile:
         """`seen`: the test modules on the way here (an import cycle reads each once)."""
-        tests = core / "tests"
+        tests = core / path[: path.index("tests/") + len("tests")]
         found = core / path
         if not found.exists():
             return cls(shared="<gone>", own={})
@@ -533,7 +537,7 @@ def reset(core: Path, functions: set[str]) -> int:
     """Each of those functions' mutants without a verdict, so mutmut tests it again; how
     many."""
     count = 0
-    for meta in sorted((core / "mutants" / "src").rglob("*.py.meta")):
+    for meta in sorted((core / "mutants").rglob("*.py.meta")):
         data = json.loads(meta.read_text())
         codes = data["exit_code_by_key"]
         again = [
@@ -553,7 +557,7 @@ def _stats(core: Path) -> dict[str, Any]:
 
 
 def _kept_digests() -> dict[str, str]:
-    found = CORE / "mutants" / DIGESTS
+    found = MUTMUT / "mutants" / DIGESTS
     kept = json.loads(found.read_text()) if found.exists() else {}
     functions: dict[str, str] = kept.get("functions", {})
     return functions if kept.get("form") == DIGEST_FORM else {}
@@ -562,14 +566,14 @@ def _kept_digests() -> dict[str, str]:
 def _keep_digests(modules: set[str] | None) -> None:
     """The digests of the functions just judged (a run of `modules`, None: all), the
     others' kept as they were: a function not run is not judged by its tests now."""
-    now = digests(CORE, _stats(CORE))
+    now = digests(MUTMUT, _stats(MUTMUT))
     kept = _kept_digests()
     for function, digest in now.items():
         if modules is None or module_of(f"{function}__mutmut_0") in modules:
             kept[function] = digest
     written = {"form": DIGEST_FORM, "functions": kept}
-    if (CORE / "mutants").is_dir():  # none: mutmut has run nothing here
-        (CORE / "mutants" / DIGESTS).write_text(
+    if (MUTMUT / "mutants").is_dir():  # none: mutmut has run nothing here
+        (MUTMUT / "mutants" / DIGESTS).write_text(
             json.dumps(written, indent=1, sort_keys=True) + "\n"
         )
 
@@ -584,17 +588,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check-selection", action="store_true")
     args = parser.parse_args(argv)
     if args.write_selection or args.check_selection:
-        text = PYPROJECT.read_text()
+        text = CONFIG.read_text()
         derived, listed = selection(), written_selection(text)
         if args.write_selection:
-            PYPROJECT.write_text(with_selection(text, derived))
+            CONFIG.write_text(with_selection(text, derived))
             print(f"mutation: {len(derived)} test modules selected")
             return 0
         if derived != listed:
             for t in sorted(set(derived) - set(listed)):
-                print(f"mutation: {t} imports the plan and is not in [tool.mutmut]")
+                print(f"mutation: {t} imports the plan and is not in [mutmut]")
             for t in sorted(set(listed) - set(derived)):
-                print(f"mutation: {t} is in [tool.mutmut] and does not import the plan")
+                print(f"mutation: {t} is in [mutmut] and does not import the plan")
             print("mutation: the selection is derived; run: mise run mutation --write-selection")
             return 1
         return 0
@@ -612,9 +616,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if modules is None:
             # A full run keeps every verdict mutmut has: those whose tests changed are
             # judged again (modules named are run again whole by mutmut itself).
-            again = tests_changed(_kept_digests(), digests(CORE, _stats(CORE)))
+            again = tests_changed(_kept_digests(), digests(MUTMUT, _stats(MUTMUT)))
             if again:
-                n = reset(CORE, again)
+                n = reset(MUTMUT, again)
                 print(f"mutation: {len(again)} functions' tests changed: {n} mutants run again")
         if _run(None if modules is None else sorted(modules)) != 0:
             print("mutation: mutmut run failed (a test failing unmutated fails it too)")
@@ -654,7 +658,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             g = groups[name]
             print(f"group {name:<10} {g.killed:>5} killed {g.lived:>5} lived {g.score:>7.2f}%")
     survivors = sorted(s for c in scores.values() for s in c.survivors)
-    kept = CORE / "mutants" / "survivors.txt"
+    kept = MUTMUT / "mutants" / "survivors.txt"
     kept.write_text("\n".join(survivors) + "\n")
     print(f"mutation: {len(survivors)} survivors in {kept.relative_to(ROOT)} (mutmut show)")
     for s in stale:

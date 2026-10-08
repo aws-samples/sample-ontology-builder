@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from core.analysis.athena import QueryResult
+from core.query.spec import QuerySpec, spec_hash
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.replay import cases_of, replay
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.spec import QuerySpec, spec_hash
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

@@ -11,24 +11,24 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.path import Path as LaterPath
-from knoria_core.query.path import PathAnswer, StatedPeriod
-from knoria_core.query.plan.periods import relative_days
-from knoria_core.query.relative_days import (
+from core.analysis.athena import QueryResult
+from core.query.path import Path as LaterPath
+from core.query.path import PathAnswer, StatedPeriod
+from core.query.plan.periods import relative_days
+from core.query.relative_days import (
     clock_of,
     data_clock,
     days_not_stated,
     resolved,
     stated_for_relative,
 )
-from knoria_core.query.spec import Period, RelativePeriod
+from core.query.spec import Period, RelativePeriod
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country, result_rows
 from test_query_semantics import compiled
 
-from knoria_core.query.plan import PlanRefusal
+from core.query.plan import PlanRefusal
 
 WED, MON, JUL_END, FEB_END = (
     date(2026, 7, 29),
@@ -188,7 +188,7 @@ def test_a_later_path_is_told_the_days_code_found_for_the_question_s_relative_pe
 
 
 def test_the_sql_writer_is_given_the_stated_days_beside_the_question_and_never_without_them():
-    from knoria_core.query.direct import write_sql
+    from core.query.direct import write_sql
 
     written = {"answerable": True, "sql": "SELECT 1", "reason": ""}
     for periods, said in (((StatedPeriod("어제", WED, WED),), True), ((), False)):
@@ -205,7 +205,7 @@ def test_the_sql_writer_is_given_the_stated_days_beside_the_question_and_never_w
 
 
 def test_the_sparql_writer_is_given_the_stated_days_too():
-    from knoria_core.query.sparql import to_sparql
+    from core.query.sparql import to_sparql
 
     model = FakeModel({"answerable": False, "reason": "-", "sparql": ""})
     to_sparql(
@@ -277,7 +277,7 @@ def test_a_range_of_days_without_its_year_is_named_and_found_by_code():
 
 def test_a_spec_given_again_is_not_asked_its_days_again():
     """A replayed spec (written before, stored without a quote) is compiled as it was."""
-    from knoria_core.query.engines import ReplayEngine
+    from core.query.engines import ReplayEngine
 
     stored = by_country(period=Period(start=D(2026, 7, 1), end=D(2026, 7, 29)))
     found = answer(

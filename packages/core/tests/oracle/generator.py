@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypeVar
 
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import (
+from core.analysis.interpret import Filter
+from core.knowledge.model import (
     CodeSet,
     ColumnKnowledge,
     JoinKnowledge,
@@ -29,7 +29,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
     ValueDynamics,
 )
-from knoria_core.query.spec import (
+from core.query.spec import (
     Between,
     ColumnRef,
     Condition,

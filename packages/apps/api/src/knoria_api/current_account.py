@@ -7,6 +7,7 @@ explicit project settings. Existing Glue sources never make grants transitive.
 
 import boto3
 
+from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from knoria_api.access import Role
 from knoria_api.csv_warehouse import project_output
 from knoria_api.repository import DynamoProjectRepository, ProjectRepository
@@ -16,7 +17,6 @@ from knoria_api.source_store import (
     SourceRepository,
     WarehouseCopyConfig,
 )
-from knoria_core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 
 
 def databases(project_id: str, projects: ProjectRepository, sources: SourceRepository) -> list[str]:

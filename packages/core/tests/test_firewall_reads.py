@@ -8,7 +8,7 @@ from pathlib import Path
 import firewall_before
 import pytest
 
-from knoria_core.query.firewall import DataScope, Refused, guard_sql, reads
+from core.query.firewall import DataScope, Refused, guard_sql, reads
 
 TABLES = {
     "dw.sales": {"guid", "amt", "country_cd", "base_dt"},

@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from knoria_core.query.firewall import DataScope, Refused, guard_sql
+from core.query.firewall import DataScope, Refused, guard_sql
 
 TABLES = {
     "dw.sales": {"guid", "amt", "country_cd", "base_dt"},

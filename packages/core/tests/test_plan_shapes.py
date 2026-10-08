@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, Meet, Pick, walk
-from knoria_core.query.spec import (
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.nodes import EveryPartition, Filter, Gaps, Meet, Pick, walk
+from core.query.spec import (
     Between,
     ColumnRef,
     Condition,
@@ -201,8 +201,8 @@ def test_the_days_between_two_dates_pick_the_first_row_the_rules_keep():
     # A rule the person may not see among the rows picked from: checked without it too.
     from dataclasses import fields, replace
 
-    from knoria_core.query.plan import _points
-    from knoria_core.query.plan.nodes import Part
+    from core.query.plan import _points
+    from core.query.plan.nodes import Part
 
     def hide(node):
         if isinstance(node, Filter) and node.scope == "rule":
@@ -279,7 +279,7 @@ def test_a_calendar_of_a_date_past_the_partitions_cover_loses_no_row():
     the partition key, with no period. The calendar is bounded by the partitions' cover
     (to the newest partition), and a row whose own date lies past it kept its bucket in no
     answer: it was lost. The calendar adds buckets; it never takes a row away (D9)."""
-    from knoria_core.query.plan.nodes import TimeSpine
+    from core.query.plan.nodes import TimeSpine
 
     first = SHOP.table("dw.orders").model_copy(
         update={"earliest_partition": {"base_dt": "20260720"}}

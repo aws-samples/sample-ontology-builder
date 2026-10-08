@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.plan.nodes import SemiJoin, walk
-from knoria_core.query.spec import (
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.nodes import SemiJoin, walk
+from core.query.spec import (
     Condition,
     Dimension,
     Measure,

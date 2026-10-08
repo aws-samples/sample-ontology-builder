@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.spec import Dimension, Measure, QuerySpec, RowsIn
+from core.query.spec import Dimension, Measure, QuerySpec, RowsIn
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ

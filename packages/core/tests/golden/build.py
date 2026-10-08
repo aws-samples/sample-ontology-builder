@@ -14,9 +14,9 @@ import json
 import sys
 from datetime import date
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query import plan
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query import plan
+from core.query.spec import QuerySpec
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from harness import key, load, rows_for, run

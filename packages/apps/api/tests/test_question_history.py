@@ -3,9 +3,9 @@ an empty text, which the model refuses with the whole request (2026-09-30)."""
 
 from datetime import UTC, datetime, timedelta
 
+from core.query.answer import Answer
 from knoria_api.conversation_state import _summary, history_of
 from knoria_api.question_store import Question
-from knoria_core.query.answer import Answer
 
 AT = datetime(2026, 9, 30, tzinfo=UTC)
 

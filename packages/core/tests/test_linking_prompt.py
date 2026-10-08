@@ -8,9 +8,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query import intent, linking, trim
-from knoria_core.query.answer import answer
-from knoria_core.query.firewall import DataScope, visible
+from core.query import intent, linking, trim
+from core.query.answer import answer
+from core.query.firewall import DataScope, visible
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_linking import KNOWLEDGE, Picking
@@ -89,7 +89,7 @@ def test_every_question_says_its_whole_prompt_s_size_and_one_near_the_target_war
 ):
     import logging
 
-    caplog.set_level(logging.INFO, logger="knoria_core.query.linking")
+    caplog.set_level(logging.INFO, logger="core.query.linking")
     linking.needed(SNAPSHOT)
     assert "context.size path=intent" in caplog.text and "near_target" not in caplog.text
 

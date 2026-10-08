@@ -5,6 +5,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from core.documents.model import Document
+from core.sources.athena_glue import AthenaGlueConfig
+from core.sources.csv_files import CsvColumn, CsvTableSpec
 from knoria_api import deadlines
 from knoria_api.analysis import AlreadyRunning, start_run
 from knoria_api.analysis_store import AnalysisRun, InMemoryAnalysisRepository
@@ -25,9 +28,6 @@ from knoria_api.source_store import (
     InMemorySourceRepository,
     Source,
 )
-from knoria_core.documents.model import Document
-from knoria_core.sources.athena_glue import AthenaGlueConfig
-from knoria_core.sources.csv_files import CsvColumn, CsvTableSpec
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
@@ -429,8 +429,8 @@ def test_a_failed_import_fails_the_run_it_made_that_never_began():
 def test_a_project_whose_erasure_cannot_start_is_its_owners_again(app, client, as_user):
     from botocore.exceptions import ClientError, ReadTimeoutError
 
+    from core.query.firewall import DataScope
     from knoria_api.access import Role
-    from knoria_core.query.firewall import DataScope
 
     projects = app.state.projects
     project_id = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]

@@ -14,9 +14,9 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from knoria_core.knowledge.model import ColumnKnowledge, JoinKnowledge, TableKnowledge
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.spec import Measure, Period, QuerySpec
+from core.knowledge.model import ColumnKnowledge, JoinKnowledge, TableKnowledge
+from core.query.plan import compile_plan
+from core.query.spec import Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from aliases import repeated_checks

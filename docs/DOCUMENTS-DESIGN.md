@@ -48,7 +48,7 @@
   지식 버전이 바뀌지 않도록 문서 목록은 스냅샷에 넣지 않는다. 대신 문서 레코드가 현재 분석의 요약과
   개념별 개체 수(`concepts`)를 가진다. 개체·언급 같은 **인스턴스 수준**은 문서 분석과 문서별 named graph에 있다.
 
-## 데이터 모델 (`knoria_core/documents/model.py`)
+## 데이터 모델 (`core/documents/model.py`)
 
 - `Document`: id, 이름, 형식, 크기, sha256, 올린 사람·시각, 상태(uploaded/processing/analyzed/failed),
   단계·진행(조각 수, 추출 완료 수), 현재 분석 버전, 오류.

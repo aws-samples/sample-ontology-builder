@@ -181,7 +181,7 @@ def test_every_answer_path_sends_one_request_per_case_on_the_fixture():
 def test_a_partition_distance_put_back_into_the_direct_catalog_changes_the_direct_prompt_alone(
     monkeypatch,
 ):
-    from knoria_core.query import direct
+    from core.query import direct
 
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     base = prompt_ab.requests(inputs, prompt_ab.PATHS)
@@ -255,7 +255,7 @@ def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measu
 def test_an_intent_answer_only_the_plan_answers_is_compiled_by_the_plan_never_refused():
     """A spec carrying a plan-only construct (query/plan_only.py) is refused by phase 1 by
     design: read as compiling where the answer path compiles it, the plan."""
-    from knoria_core.knowledge.model import CodeSet
+    from core.knowledge.model import CodeSet
 
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     stores = CodeSet(
@@ -394,7 +394,7 @@ def test_without_a_gold_more_than_one_question_moving_is_worse_and_one_is_not():
 
 
 def test_an_intent_answer_s_choice_is_its_figures_their_time_and_their_tables():
-    from knoria_core.query.spec import QuerySpec
+    from core.query.spec import QuerySpec
 
     spec = QuerySpec.model_validate(
         {
@@ -576,7 +576,7 @@ def test_the_intent_request_measured_is_the_one_the_answer_path_sends():
     """prompt-ab's intent request and the answer path's (its spec engine's) are the same
     bytes for one question and knowledge: the A/B measures what users get. (2026-10-01:
     a 100% vs 45% split gap looked like drift; it was two texts of one question.)"""
-    from knoria_core.query.engines import ModelSpecEngine, SpecRequest
+    from core.query.engines import ModelSpecEngine, SpecRequest
 
     fixture = Path(__file__).parent / "fixtures" / "prompt_ab"
     inputs = prompt_ab.load_inputs(fixture / "snapshot.json", fixture / "cases.json")
@@ -747,8 +747,8 @@ def test_a_refused_direct_sql_is_written_again_once_and_the_gate_reads_the_secon
 def test_the_rewrite_request_is_the_one_the_product_sends():
     """direct.answer_directly's second request, after a refusal, against prompt-ab's: the
     same messages, the refusal said in the same words."""
-    from knoria_core.query import direct
-    from knoria_core.query.firewall import Refused
+    from core.query import direct
+    from core.query.firewall import Refused
 
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     case = inputs.questions[0]
@@ -776,7 +776,7 @@ def test_an_intent_answer_only_the_plan_answers_is_compiled_by_the_plan_not_refu
         from test_plan_entered import churned, spec
     finally:
         sys.path.pop(0)
-    from knoria_core.query.plan_only import plan_only
+    from core.query.plan_only import plan_only
 
     # The A/B compiles by the plan what the registry calls plan-only (the test above).
     assert plan_only(spec(churned("entries"))) == "entered"

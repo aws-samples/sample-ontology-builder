@@ -8,8 +8,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query.plan_only import plan_only
-from knoria_core.query.spec import ColumnRef, Condition, Measure, QuerySpec, Window
+from core.query.plan_only import plan_only
+from core.query.spec import ColumnRef, Condition, Measure, QuerySpec, Window
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import execute

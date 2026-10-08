@@ -7,7 +7,7 @@ comparison of two variables leaves the table unbounded."""
 import pytest
 from test_ontop_joins import SNAPSHOT, _p
 
-from knoria_core.query.sparql import Unreadable, asked_periods
+from core.query.sparql import Unreadable, asked_periods
 
 AMT, DT = _p("dw.sales", "amt"), _p("dw.sales", "base_dt")
 READ = f"?r {AMT} ?a . ?r {DT} ?d ."

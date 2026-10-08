@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 
-from knoria_core.query.firewall import EVERYTHING
+from core.query.firewall import EVERYTHING
 
 if TYPE_CHECKING:
     from knoria_api.repository import Project, ProjectRepository

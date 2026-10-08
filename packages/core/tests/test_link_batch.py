@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 from test_dense_keys import star, warehouse
 
-from knoria_core.analysis import athena, link
-from knoria_core.analysis.athena import QueryFailed
+from core.analysis import athena, link
+from core.analysis.athena import QueryFailed
 
 
 def outcome(result: link.LinkResult) -> dict:

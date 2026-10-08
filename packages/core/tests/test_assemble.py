@@ -1,5 +1,5 @@
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from knoria_core.knowledge.assemble import name_column
+from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from core.knowledge.assemble import name_column
 
 
 def column(name, values, distinct=None):
@@ -53,8 +53,8 @@ def assembled(profile, columns, partition_keys=()):
     """The knowledge assembled from one table's catalog and profile, nothing interpreted."""
     from datetime import UTC, datetime
 
-    from knoria_core.knowledge.assemble import assemble
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
 
     table = Table(
         database=profile.database,
@@ -75,7 +75,7 @@ def assembled(profile, columns, partition_keys=()):
 
 
 def test_a_dated_table_is_known_with_its_oldest_partition_as_analysed():
-    from knoria_core.analysis.profile import PartitionPin
+    from core.analysis.profile import PartitionPin
 
     pin = PartitionPin(
         values={"part_day": "2026-09-26"},
@@ -104,9 +104,9 @@ def test_a_tables_knowledge_holds_the_profiled_bytes_of_one_partition():
 def test_a_table_the_model_named_nothing_is_named_by_its_own_name_not_a_sentence():
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.interpret import InterpretationResult, TableInterpretation
-    from knoria_core.knowledge.assemble import assemble
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.analysis.interpret import InterpretationResult, TableInterpretation
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
 
     profile = TableProfile(database="d", table="sales_txn", status="profiled")
     table = Table(database="d", name="sales_txn", columns=[Column(name="n", type="string")])
@@ -148,15 +148,15 @@ def test_a_label_the_model_gave_that_names_nothing_is_never_written_and_the_run_
     (the table's, the metric's, the concept's; none for a column), and the run notes it."""
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.interpret import (
+    from core.analysis.interpret import (
         ColumnMeaning,
         InterpretationResult,
         Metric,
         TableInterpretation,
     )
-    from knoria_core.analysis.interpret import Concept as ConceptMeaning
-    from knoria_core.knowledge.assemble import assemble, label_notes
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.analysis.interpret import Concept as ConceptMeaning
+    from core.knowledge.assemble import assemble, label_notes
+    from core.sources.catalog import Catalog, Column, Table
 
     sentence = "게임별 결제 거래를 한 건씩 담는 테이블입니다. 결제일시와 금액이 있다."
     long_name = "결제 거래 " * 9  # no sentence, but 54 characters

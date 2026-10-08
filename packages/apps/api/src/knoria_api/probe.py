@@ -7,11 +7,11 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
+from core.query.intent import catalog
+from core.query.shapes import SHAPES, write_probes
+from core.query.spec import QuerySpec, spec_hash
 from knoria_api.pins import Pins, tables_read
 from knoria_api.question_runner import QuestionRunner
-from knoria_core.query.intent import catalog
-from knoria_core.query.shapes import SHAPES, write_probes
-from knoria_core.query.spec import QuerySpec, spec_hash
 
 
 class ShapeResult(BaseModel):

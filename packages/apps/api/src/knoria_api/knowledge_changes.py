@@ -22,6 +22,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
+from core.knowledge.edit import Change, EditError, apply_changes, recorded
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeBusy, ChangeRepository, ChangeSet, new_change_set
@@ -31,7 +32,6 @@ from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
-from knoria_core.knowledge.edit import Change, EditError, apply_changes, recorded
 
 
 class ChangeInput(BaseModel):

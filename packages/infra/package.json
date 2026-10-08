@@ -8,7 +8,7 @@
     "deploy": "cdk deploy --all --require-approval broadening --outputs-file cdk-outputs.json",
     "typecheck": "tsc",
     "test": "vitest run",
-    "lint": "prettier --check src test"
+    "lint": "prettier --check main.ts stacks constructs tests"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.270.0",

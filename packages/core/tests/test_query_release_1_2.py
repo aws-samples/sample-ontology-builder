@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.answer import Answer, answer
-from knoria_core.query.spec import (
+from core.knowledge.model import MetricKnowledge
+from core.query.answer import Answer, answer
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,
@@ -34,7 +34,7 @@ from test_query import FakeModel, told
 from test_query_semantics import column, join, on_duck, run, snapshot, table
 from test_query_semantics import compiled as plan_compiled
 
-from knoria_core.query.plan import PlanRefusal
+from core.query.plan import PlanRefusal
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
@@ -690,7 +690,7 @@ def test_a_date_picked_among_no_row_is_checked_within_what_the_answer_scanned(ca
         return replace(found, scanned_bytes=4096 if max_scanned_bytes is None else 512)
 
     model = Retrying(_after_first("promotion"), _after_first("promo"))
-    with caplog.at_level(logging.INFO, logger="knoria_core.query.answer"):
+    with caplog.at_level(logging.INFO, logger="core.query.answer"):
         answer(
             "이벤트 뒤 7일 안의 주문",
             MEMBERS_SHOP,
@@ -708,8 +708,8 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
     """The direct path was reading an event table's dated partitions as a snapshot's (its
     newest partition alone, a day of a month). Its catalog says the partition key; the
     measured distance of each date from it misled the model and is not given."""
-    from knoria_core.knowledge.model import PartitionLag
-    from knoria_core.query.direct import SYSTEM, catalog
+    from core.knowledge.model import PartitionLag
+    from core.query.direct import SYSTEM, catalog
 
     lag = PartitionLag(min_days=-2, max_days=0, first="2026-07-16", last="2026-07-29", rows=9)
     sales = table(
@@ -754,7 +754,7 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
 
 
 def _lagged(min_days: int, max_days: int):
-    from knoria_core.knowledge.model import PartitionLag
+    from core.knowledge.model import PartitionLag
 
     lag = PartitionLag(
         min_days=min_days, max_days=max_days, first="2026-07-16", last="2026-07-31", rows=9
@@ -824,7 +824,7 @@ def test_a_lag_beyond_the_partitions_a_table_holds_widens_to_them_and_no_further
     table = _lagged(-800_000, 800_000).model_copy(
         update={"earliest_partition": {"paid_on": "2026-03-28"}}
     )
-    from knoria_core.knowledge.sql import partition_days
+    from core.knowledge.sql import partition_days
 
     days = partition_days(table, "paid_on", ["shipped_on"], date(2026, 7, 1), date(2026, 7, 31))
     assert (days.start, days.end) == (date(2026, 3, 28), date(2026, 7, 31))

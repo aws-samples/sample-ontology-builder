@@ -8,13 +8,13 @@ from pathlib import Path
 
 import sqlglot
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.lag import lag_query, measure_lags
-from knoria_core.analysis.profile import RECENT_PARTITIONS, PartitionPin, TableProfile
-from knoria_core.knowledge.model import PartitionLag
-from knoria_core.query.firewall import DataScope, visible
-from knoria_core.query.spec import Period
-from knoria_core.sqltree import render
+from core.analysis.athena import QueryResult
+from core.analysis.lag import lag_query, measure_lags
+from core.analysis.profile import RECENT_PARTITIONS, PartitionPin, TableProfile
+from core.knowledge.model import PartitionLag
+from core.query.firewall import DataScope, visible
+from core.query.spec import Period
+from core.sqltree import render
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, loaded, snapshot, table
@@ -99,7 +99,7 @@ def test_the_lag_is_measured_exactly_over_the_newest_partitions_rare_late_rows_a
 
 
 def test_a_table_whose_lag_query_fails_is_left_unmeasured():
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     def failing(_sql: str) -> QueryResult:
         raise QueryFailed("no")

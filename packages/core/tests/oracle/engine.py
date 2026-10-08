@@ -15,11 +15,11 @@ from typing import Any
 import duckdb
 from trino_duckdb import to_duckdb
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.plan import answer_rows as plan_rows
-from knoria_core.query.settle import by_sense
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan import answer_rows as plan_rows
+from core.query.settle import by_sense
+from core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret
 
 _TYPES = {

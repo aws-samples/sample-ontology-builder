@@ -2,8 +2,8 @@
 oracle's coverage cells are keyed by (coverage.py). They named the shapes switched to the
 plan one by one until phase 1 went (2026-10-07); only the oracle reads them now."""
 
-from knoria_core.query.plan import PlanCompiled
-from knoria_core.query.plan.nodes import (
+from core.query.plan import PlanCompiled
+from core.query.plan.nodes import (
     Combine,
     Derive,
     Elapsed,

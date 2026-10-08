@@ -4,15 +4,15 @@ table read (query/alike_tables.py). Synthetic tables."""
 
 from datetime import UTC, date, datetime
 
-from knoria_core.knowledge.model import (
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
     TermKnowledge,
     TermRef,
 )
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.query.plan import compile_plan
+from core.query.spec import Dimension, Measure, QuerySpec
 
 LABEL = "공통 회원 원장"
 

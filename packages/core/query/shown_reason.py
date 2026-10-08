@@ -1,0 +1,246 @@
+"""The spec's reason as a person reads it on the answer (d5, 2026-10-05): the model writes
+it in the spec's own words (`period_relative(yesterday)`, `rows_in`, raw table names), and
+the person never sees those.
+
+What is a spec's word is a closed set, each part derived, never listed: the QuerySpec
+schema's field names and its values written as code (last_n_days), walked from the pydantic
+models (a new one is covered as it is added); the names the question is sent with
+(intent.PAYLOAD_KEYS); and the keys of the catalog the model reads (newest_data). The text
+is rewritten from what the spec resolved:
+- a gloss in parentheses that is only such words (`집계(over)한`, `(after=1, grain=day)`)
+  is taken out: the words before it already say it;
+- `period_relative(…)` and a relative period's kind (last_n_days) are the days the spec
+  resolved, `data_until` and `today` are said;
+- a table or column named as the catalog has it is its label;
+- a sentence that still names a field of the spec is dropped whole, so what is left is
+  sentences as the model wrote them.
+Code values (GOOGLE_PLAY) are the data's own and stay.
+"""
+
+import contextlib
+import json
+import re
+import typing
+from functools import cache
+
+from pydantic import BaseModel
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.intent import PAYLOAD_KEYS, fitted_catalog
+from core.query.notes import plain
+from core.query.over_columns import INNER_NAME
+from core.query.spec import QuerySpec, RelativePeriod
+
+_IDENT = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
+# A word of code: a name, dotted or not, not inside another word.
+_TOKEN = re.compile(rf"(?<![A-Za-z0-9_.]){_IDENT}(?![A-Za-z0-9_])")
+_PAREN = re.compile(r"\(([^()]*)\)")
+_CALL = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})\(([^()]*)\)")
+# What a gloss may hold besides names: values given to them, numbers, and the joints.
+_GLOSS_REST = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)|[\d\s,/·:~+\-'"=]|등|및|와|과""")
+_KEY = re.compile(r"[a-z][a-z0-9_]*")
+_SENTENCE = re.compile(r"(?<=[.!?。])\s+|\n+")
+
+_SAID = {
+    "ko": {"data_until": "데이터가 있는 마지막 날", "today": "오늘"},
+    "ja": {"data_until": "データがある最後の日", "today": "今日"},
+    "en": {"data_until": "the last day with data", "today": "today"},
+}
+
+
+@cache
+def spec_words() -> frozenset[str]:
+    """Every field name of the QuerySpec's models, its values written as code (with an
+    underscore: a plain value, `event`, reads as a word), and the names its question is
+    sent with."""
+    words: set[str] = set(PAYLOAD_KEYS)
+
+    def walk(model: type[BaseModel], seen: frozenset[type]) -> None:
+        for name, field in model.model_fields.items():
+            words.add(name)
+            for arg in _types(field.annotation):
+                if isinstance(arg, str) and "_" in arg:
+                    words.add(arg)
+                if isinstance(arg, type) and issubclass(arg, BaseModel) and arg not in seen:
+                    walk(arg, seen | {arg})
+
+    walk(QuerySpec, frozenset({QuerySpec}))
+    return frozenset(words)
+
+
+@cache
+def relative_kinds() -> frozenset[str]:
+    """The kinds a relative period is written as (RelativePeriod.relative)."""
+    return frozenset(
+        a for a in _types(RelativePeriod.model_fields["relative"].annotation) if isinstance(a, str)
+    )
+
+
+def catalog_words(snapshot: KnowledgeSnapshot) -> frozenset[str]:
+    """The keys of the catalog the model reads for this snapshot, as it is sent: its own
+    words (lower snake case), not the data's codes it keys values by (NRU, GOOGLE_PLAY).
+    Fitting the catalog takes a tenth of a second on a large one: kept per version (and
+    the tables a member's scope leaves)."""
+    key = (snapshot.project_id, snapshot.version, tuple(t.id for t in snapshot.tables))
+    if key not in _CATALOG_WORDS:
+        if len(_CATALOG_WORDS) >= 16:
+            _CATALOG_WORDS.pop(next(iter(_CATALOG_WORDS)))
+        _CATALOG_WORDS[key] = _catalog_keys(snapshot)
+    return _CATALOG_WORDS[key]
+
+
+_CATALOG_WORDS: dict[tuple[str, int, tuple[str, ...]], frozenset[str]] = {}
+
+
+def _catalog_keys(snapshot: KnowledgeSnapshot) -> frozenset[str]:
+    keys: set[str] = set()
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            keys.update(k for k in value if isinstance(k, str) and _KEY.fullmatch(k))
+            for v in value.values():
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+
+    for block in fitted_catalog(snapshot).blocks():
+        text = block.get("text", "") if isinstance(block, dict) else ""
+        start = text.find("{")
+        if start >= 0:
+            with contextlib.suppress(ValueError):
+                walk(json.loads(text[start:]))
+    return frozenset(keys)
+
+
+def _types(annotation: object) -> list[object]:
+    """What a field's type is made of: its models and the values of its Literals."""
+    args = typing.get_args(annotation)
+    if not args:
+        return [annotation]
+    return [t for a in args for t in _types(a)]
+
+
+def _language(text: str) -> str:
+    if re.search("[ぁ-んァ-ン]", text):
+        return "ja"
+    return "ko" if re.search("[가-힣]", text) else "en"
+
+
+def _labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, str]:
+    """The catalog's names as the model may write them, each to its label: a table by its
+    id or name, a column by table.column (with or without its database), a metric by its
+    id or name; a column or a metric by its name alone when all of that name read the same."""
+    named: dict[str, str] = {}
+    bare: dict[str, set[str]] = {}
+    for metric in snapshot.metrics:
+        named.setdefault(metric.id, metric.label or metric.name)
+        bare.setdefault(metric.name, set()).add(metric.label or metric.name)
+    for table in snapshot.tables:
+        for key in (table.id, table.name):
+            named.setdefault(key, table.label or table.name)
+        for column in table.columns:
+            label = column.label or column.name
+            named.setdefault(f"{table.id}.{column.name}", label)
+            named.setdefault(f"{table.name}.{column.name}", label)
+            bare.setdefault(column.name, set()).add(label)
+    for name, labels in bare.items():
+        if len(labels) == 1:
+            named.setdefault(name, next(iter(labels)))
+    # A metric the spec measures is the one its name means here, of those so named.
+    by_id = {m.id: m for m in snapshot.metrics}
+    for measure in spec.measures:
+        metric = by_id.get(measure.metric or "")
+        if metric is not None:
+            named[metric.name] = metric.label or metric.name
+    return named
+
+
+def _catalog_names(snapshot: KnowledgeSnapshot) -> set[str]:
+    names = {m.name for m in snapshot.metrics}
+    for table in snapshot.tables:
+        names |= {table.name, *(c.name for c in table.columns)}
+    return names
+
+
+def _period(spec: QuerySpec) -> str:
+    if spec.period is None:
+        return ""
+    start, end = spec.period.start.isoformat(), spec.period.end.isoformat()
+    return start if start == end else f"{start}~{end}"
+
+
+def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
+    """The reason in the person's words: see the module."""
+    text = plain(reason)
+    if not text:
+        return ""
+    lang = _language(text)
+    labels = _labels(snapshot, spec)
+    # A name the catalog holds is the data's, even one the spec also has (reason, base_dt).
+    words = (spec_words() | catalog_words(snapshot)) - _catalog_names(snapshot)
+
+    def is_word(token: str) -> bool:
+        # A spec's word, unless the catalog names something so; in English a plain word
+        # is a word of the sentence unless it is written as code.
+        if token in labels:
+            return False
+        if INNER_NAME.fullmatch(token):
+            return True
+        # QuerySpec.filters, top.n: a dotted name with a part of the spec's is the spec's.
+        parts = token.split(".")
+        if not any(p in words or p == "QuerySpec" for p in parts):
+            return False
+        return lang != "en" or "_" in token or "." in token
+
+    def code(item: str) -> bool:
+        # Only names of the spec's or the catalog's, the values given them and joints.
+        tokens = _TOKEN.findall(item)
+        if not any(is_word(t) or t in labels for t in tokens):
+            return False
+        return not _GLOSS_REST.sub("", _TOKEN.sub("", item))
+
+    def gloss(match: re.Match[str]) -> str:
+        # Of what the parentheses hold, the code goes; the words stay, in them.
+        items = [i for i in re.split(r"\s*,\s*", match.group(1)) if i.strip()]
+        rest = [i for i in items if not code(i)]
+        if len(rest) == len(items):
+            return match.group(0)
+        return f"({', '.join(rest)})" if rest else ""
+
+    text = _PAREN.sub(gloss, text)
+
+    period = _period(spec)
+
+    def call(match: re.Match[str]) -> str:
+        name, args = match.group(1), match.group(2)
+        if name == "period_relative" and period:
+            return period
+        if name in _SAID[lang]:
+            return f"{_SAID[lang][name]}({args})" if args else _SAID[lang][name]
+        return match.group(0)
+
+    text = _CALL.sub(call, text)
+
+    def said_word(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token in labels or (lang == "en" and "_" not in token):
+            return token
+        if token in relative_kinds() and token != "today" and period:
+            return period
+        return _SAID[lang].get(token, token)
+
+    text = _TOKEN.sub(said_word, text)
+    # What still names a field of the spec is not said: its sentence goes, whole.
+    kept = [
+        s.strip()
+        for s in _SENTENCE.split(text)
+        if s.strip() and not any(is_word(t) for t in _TOKEN.findall(s))
+    ]
+    # The catalog's names last, so a label is never read as a spec's word.
+    said = _TOKEN.sub(lambda m: labels.get(m.group(0), m.group(0)), " ".join(kept))
+    # A label beside the gloss it was written with says it once: 매출액(매출액).
+    said = re.sub(r"([^\s(]+(?: [^\s(]+)*)\(\1\)", r"\1", said)
+    said = re.sub(r"\s{2,}", " ", said)
+    said = re.sub(r"\s+([,.)])", r"\1", said)
+    return said.strip()

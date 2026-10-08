@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_api.analysis import Pipeline
 from knoria_api.analysis_store import AnalysisRun
 from knoria_api.artifacts import InMemoryArtifactStore
 from knoria_api.publish_reads import PUBLISH_RESERVE_S, PublishPaused, PublishReads, reads_key
-from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -240,7 +240,7 @@ def test_reads_ending_close_together_are_written_together_and_a_stop_writes_them
 def test_a_stage_budget_read_down_by_kept_reads_starts_its_next_read_within_the_same_cap():
     """What a measuring stage has left (ReadBudget) is read down by each answer's bytes,
     kept or live: resumed, its next read starts within the cap it would have had."""
-    from knoria_core.knowledge.read_budget import ReadBudget
+    from core.knowledge.read_budget import ReadBudget
 
     def stage(reads_, source):
         budget = ReadBudget(10, lambda cap: reads_.factory(source)(None, billing(source), cap))

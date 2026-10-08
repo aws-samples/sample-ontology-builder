@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query import plan
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query import plan
+from core.query.spec import QuerySpec
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE / "golden"))

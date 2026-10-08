@@ -1,0 +1,1081 @@
+"""LogicalPlan: an immutable tree of nodes, each with the spec fields it was made from
+(COMPILER-DESIGN.md §2.2).
+
+Four invariants are types: a constructor refuses the plan that breaks them.
+
+- I2 a measure that takes a period has a time dimension (`TimedAgg.time_dim` is
+  required), and a period it reads on its own is on that dimension.
+- I4 `Limit` is over a `Sort`, whose keys are a `TotalOrder`: they end in the whole
+  grain, so every row has one place.
+- I7 a time-ordered `Window` reads a `SpineAligned` plan (a calendar) only; a figure of
+  the answer's rows (a share, a rank, a comparison) reads a calendar only once the
+  buckets read back are trimmed from it (§2.3's order, by construction).
+- I8 a `Scan` names the days it reads (`days` has no default); a snapshot's are its own.
+
+`consumed(plan)` is every spec field some node was made from: nothing keeps a list of
+the fields used by hand.
+"""
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, fields
+from datetime import date
+from typing import Any, Literal, NoReturn
+
+from core.knowledge.model import PartitionLag
+from core.query.plan.bound import (
+    BoundColumn,
+    BoundGap,
+    BoundHaving,
+    BoundInside,
+    BoundJoin,
+    BoundLater,
+    BoundPeriod,
+    BoundPredicate,
+    BoundRule,
+    BoundSpan,
+    BoundTable,
+    Grain,
+    OwnRule,
+    ParentRule,
+    Shift,
+    SpecPath,
+    TimedMeasure,
+    TimelessMeasure,
+)
+from core.query.plan.errors import PlanBug
+
+
+def _refuse(node: object, why: str) -> NoReturn:
+    raise PlanBug("bug.node", node=type(node).__name__, detail=why)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Part:
+    """A node or a part of one (a grain key, a measure, an output): what it was made from."""
+
+    source: frozenset[SpecPath] = frozenset()
+
+
+# ======================================================================================
+# The days a scan reads (I8)
+# ======================================================================================
+
+
+@dataclass(frozen=True)
+class NotSnapshot:
+    """A table whose rows are events or things, not a state taken each day."""
+
+
+@dataclass(frozen=True)
+class Newest:
+    """A snapshot's newest day."""
+
+
+@dataclass(frozen=True)
+class Within:
+    """A snapshot's days within a period."""
+
+    start: date
+    end: date
+
+
+@dataclass(frozen=True)
+class Each:
+    """Every day a snapshot was taken."""
+
+
+NOT_SNAPSHOT = NotSnapshot()
+DaySelection = NotSnapshot | Newest | Within | Each
+
+
+@dataclass(frozen=True)
+class LastPer:
+    """A snapshot's count reads one day of each bucket (the newest the table was taken on
+    within the bucket and the period), the same day for every group: counted once, not
+    once a day. `bucket`: the grain key it is read per; None: the whole period."""
+
+    day: BoundColumn
+    grain: Grain | None
+    bucket: str | None
+    start: date | None
+    end: date | None
+
+
+# ======================================================================================
+# Predicates
+# ======================================================================================
+
+
+@dataclass(frozen=True)
+class InPeriod:
+    """Rows whose `column` falls on a day from `start` to `end` (both in)."""
+
+    column: BoundColumn
+    start: date
+    end: date
+
+
+@dataclass(frozen=True)
+class AnyInPeriod:
+    """Rows in the period on any of these dates: the figures of one table counted each
+    by its own date keep the rows any of them counts."""
+
+    parts: tuple[InPeriod, ...]
+
+
+@dataclass(frozen=True)
+class InRanges:
+    """§2.3 rule 1's exception: every figure holds a condition on a partition key, which
+    is its period; the question reads the rows inside any figure's, and its groups are of
+    those rows (a range each figure's conditions, all of them)."""
+
+    ranges: tuple[tuple[BoundPredicate, ...], ...]
+
+
+@dataclass(frozen=True)
+class Pin:
+    """The newest partition: every key at its newest value."""
+
+    table: BoundTable
+    values: tuple[tuple[BoundColumn, str], ...]
+
+
+@dataclass(frozen=True)
+class EveryPartition:
+    """Every partition read, said so: a series over all there is (`series`), a snapshot's
+    days read for a period on another of its dates (`period_elsewhere`), or a table whose
+    newest partition is not known (`no_newest`)."""
+
+    table: BoundTable
+    # elsewhere: a rows_in's other table read in full (ever, a period later, a range),
+    # said by its SemiJoin.
+    # gap: every partition read for the row before each (a figure of gaps), the rows
+    # reported cut after.
+    # lag_unmeasured: a period on a date never measured from the partitions it sits in.
+    reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere", "gap", "lag_unmeasured"]
+
+
+@dataclass(frozen=True)
+class Lagged:
+    """A date a period is on, and how far it was measured from the partition day (None:
+    not measured, read as if they were the same day)."""
+
+    column: BoundColumn
+    lag: PartitionLag | None
+
+
+@dataclass(frozen=True)
+class PartitionWindow:
+    """The partitions a period on dates other than the key can be in: from `start` to
+    `end` on the key, widened by each date's measured lag behind its partition."""
+
+    key: BoundColumn
+    start: date
+    end: date
+    dates: tuple[Lagged, ...]
+    # The period's last days whose rows can still arrive (knowledge.sql.late_days).
+    late: int = 0
+
+
+_Predicates = (
+    BoundPredicate
+    | InPeriod
+    | AnyInPeriod
+    | InRanges
+    | Pin
+    | EveryPartition
+    | PartitionWindow
+    | OwnRule
+    | ParentRule
+)
+_RULES = (OwnRule, ParentRule)
+_PARTITION = (Pin, EveryPartition, InPeriod, PartitionWindow)
+
+
+# ======================================================================================
+# Nodes
+# ======================================================================================
+
+
+@dataclass(frozen=True, kw_only=True)
+class Scan(Part):
+    table: BoundTable
+    days: DaySelection
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.days, NotSnapshot | Newest | Within | Each):
+            _refuse(self, "days must be a DaySelection")
+        snapshot = self.table.day_key is not None
+        if snapshot == isinstance(self.days, NotSnapshot):
+            _refuse(self, "a snapshot names its days; any other table is NOT_SNAPSHOT")
+
+
+@dataclass(frozen=True, kw_only=True)
+class JoinN1(Part):
+    """The parent row of each row, through `via` (the chain from the counted table; the
+    last join is this node's): at most one, so no row is multiplied."""
+
+    input: Plan
+    via: tuple[BoundJoin, ...]
+
+    def __post_init__(self) -> None:
+        if not self.via:
+            _refuse(self, "a join names its chain")
+        evidence = self.via[-1].evidence
+        if evidence.cardinality not in ("N:1", "1:1") or evidence.parent_unique is False:
+            _refuse(self, "the parent must be measured to be one row per key")
+
+
+@dataclass(frozen=True, kw_only=True)
+class JoinPeriods(Part):
+    """정의 표 during (each): each row beside every period row of `other` it falls in, of
+    the same subject (`mine` = `theirs`, the row's date inside the period): a row in two
+    periods is two rows, one of none is none. The period's columns are reached through
+    `join` (its id names them, as an N:1 chain names a parent's)."""
+
+    input: Plan
+    other: Plan
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    inside: BoundInside
+    join: BoundJoin
+
+    def __post_init__(self) -> None:
+        if not self.mine or len(self.mine) != len(self.theirs):
+            _refuse(self, "a period is tied by as many columns on each side")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, JoinN1 | Filter):
+                _refuse(self, "the period rows are a table's rows, joined and kept")
+            node = node.input
+        if node.table.id != self.join.parent.id:
+            _refuse(self, "the period rows are the periods table's")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Filter(Part):
+    input: Plan
+    predicate: Predicate
+    scope: Literal["row", "rule", "partition"]
+    hidden: bool = False  # a rule the person may not see (left out of checked_sql)
+
+    def __post_init__(self) -> None:
+        rule = isinstance(self.predicate, _RULES)
+        if rule != (self.scope == "rule"):
+            _refuse(self, "rules and only rules are scope='rule'")
+        if self.scope == "partition" and not isinstance(self.predicate, _PARTITION):
+            _refuse(self, "a partition filter pins, ranges or reads every partition")
+        if self.hidden and not rule:
+            _refuse(self, "only a rule is hidden")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SemiJoin(Part):
+    """Whether a counted row's subject has rows in another table (rows_in, §2.3 D8): the
+    counted row's own columns (`mine`) equal to an `other` row's (`theirs`), and, a period
+    later, its bucket after the row's; over a range, its day within the range after the
+    row's date. The `other` plan is the other table's rows as it counts them: its rules
+    (I10), its conditions, its period. A row whose key is NULL is neither with rows nor
+    without. `use`: the question's rows, one measure's, or a breakdown into two groups."""
+
+    other: Plan
+    table: BoundTable
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    present: bool
+    use: Literal["rows", "measure", "breakdown"]
+    label: str = ""
+    later: BoundLater | None = None
+    span: BoundSpan | None = None
+    # 정의 표 during (once): the row's date inside the other row's period, beside the tie.
+    inside: BoundInside | None = None
+    # 정의 표 rows_in.period: the other rows' own days (their `other` plan reads them).
+    period: BoundPeriod | None = None
+    # 정의 표 rows_in.having: the subjects whose other rows come to so much.
+    having: BoundHaving | None = None
+
+    def __post_init__(self) -> None:
+        if not self.mine or len(self.mine) != len(self.theirs):
+            _refuse(self, "a subject is tied by as many columns on each side")
+        if self.having is not None and (self.later or self.span or self.inside):
+            _refuse(self, "what a subject's rows come to is of its rows, not of each row's days")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, JoinN1 | Filter | Gaps):
+                _refuse(self, "the other rows are a table's rows, joined and kept")
+            node = node.input
+        if node.table.id != self.table.id:
+            _refuse(self, "the other rows are the other table's")
+        if self.use == "breakdown" and not self.present:
+            _refuse(self, "a breakdown by rows elsewhere is of those with rows and those without")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Pick(Part):
+    """A date picked for each counted row (정의 표 point.pick): the earliest (latest)
+    `column` among the `other` rows, another table's rows as it counts them (its rules
+    (I10) and the conditions, every partition), whose `theirs` equal the row's `mine`;
+    NULL when there is none. `moment`: read as a time, else as its day."""
+
+    other: Plan
+    table: BoundTable
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    column: BoundColumn
+    pick: Literal["earliest", "latest"]
+    moment: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.mine or len(self.mine) != len(self.theirs):
+            _refuse(self, "a subject is tied by as many columns on each side")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, JoinN1 | Filter):
+                _refuse(self, "the rows picked among are a table's rows, joined and kept")
+            node = node.input
+        if node.table.id != self.table.id or self.column.table.id != self.table.id:
+            _refuse(self, "the date is picked among its own table's rows")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PointAt(Part):
+    """A date of each counted row: `column`, reached N:1 from it, or `picked`."""
+
+    column: BoundColumn
+    picked: Pick | None = None
+    moment: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class InWindow(Part):
+    """The rows whose date (`column`, reached N:1) is from `start_days` (in) to
+    `end_days` (out) days after the anchor's (정의 표 window); a row of no date, or of no
+    anchor, is not in it."""
+
+    column: BoundColumn
+    anchor: PointAt
+    start_days: int
+    end_days: int
+
+    def __post_init__(self) -> None:
+        # A window tells rows apart: some days (5.1.1), and an anchor that is a day of the
+        # subject or another date, never the row's own date (each row against itself).
+        if self.start_days >= self.end_days:
+            _refuse(self, "a window holds some days")
+        own = (self.column.table.id, self.column.name, self.column.via)
+        anchor = (self.anchor.column.table.id, self.anchor.column.name, self.anchor.column.via)
+        if self.anchor.picked is None and own == anchor:
+            _refuse(self, "a window's anchor is not the row's own date")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Elapsed(Part):
+    """Each row's time from one of its dates to another, in whole units (정의 표
+    between); NULL when either is."""
+
+    start: PointAt
+    end: PointAt
+    unit: Literal["day", "hour", "minute"]
+
+
+Predicate = _Predicates | SemiJoin | InWindow
+
+
+@dataclass(frozen=True, kw_only=True)
+class Gaps(Part):
+    """Each row's time since its subject's row before among the rows below (D13): the
+    rules, the question's conditions and the figure's own come first, every partition is
+    read (the row before may be in an earlier one); the rows reported are cut after. A
+    row of no subject or no time has no gap and is no row before."""
+
+    input: Plan
+    gap: BoundGap
+    name: str = "gap"
+
+
+@dataclass(frozen=True, kw_only=True)
+class InnerRows(Part):
+    """The rows of an inner query (over), as a table the outer question counts: `query`
+    the inner part, or its rows over a calendar when it has a time bucket (D9 by
+    over.inner), its outputs `table`'s columns (d0…, m0…)."""
+
+    query: Project
+    table: BoundTable
+
+    def __post_init__(self) -> None:
+        if not is_part(self.query):
+            spine_of(self.query.input)  # else its rows over a calendar, refused otherwise
+        names = {o.name for o in self.query.outputs}
+        if not {c.name for c in self.table.knowledge.columns} <= names:
+            _refuse(self, "the inner rows' columns are the inner query's outputs")
+
+
+@dataclass(frozen=True, kw_only=True)
+class GrainKey(Part):
+    name: str
+    label: str
+    column: BoundColumn
+    grain: Grain | None
+    dimension: int
+    # A breakdown into those whose subject has rows elsewhere and those without.
+    presence: SemiJoin | None = None
+    # A number's range among these edges (정의 표 dim.bins).
+    bins: tuple[float, ...] = ()
+    # 정의 표 id.per_group: who the row is, shown as two keys, the identifier's value
+    # (`who`: "value") and which identifier it is (`who`: "kind"); `unless`: the column
+    # whose marker leaves this key (a name of that identifier's) empty on the other's rows.
+    who: Literal["value", "kind"] | None = None
+    unless: BoundColumn | None = None
+
+
+@dataclass(frozen=True)
+class Empty:
+    """What an adding figure (sum, count, count_distinct) is in a group it has no rows
+    of (§2.3): 0 where the data covers the group, NULL where it does not. `bucket`: the
+    time bucket coverage is read on, up to `covered_until`; `dated`: the grain keys a
+    group needs a date in to be in any period at all; `covered`: False when the
+    question's period is past the data (NULL, whatever the group)."""
+
+    covered: bool = True
+    bucket: str | None = None
+    covered_until: date | None = None
+    dated: tuple[str, ...] = ()
+    # The question's period runs past the data's newest day: a value there is NULL, and
+    # the answer says so.
+    past_data: date | None = None
+    # The first bucket the data covers (the bucket of its first partition): a bucket
+    # before it is NULL, and `before_data` (that first day, when the period reads before
+    # it) is said.
+    covered_from: date | None = None
+    before_data: date | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class TimedAgg(Part):
+    name: str
+    measure: TimedMeasure
+    time_dim: BoundColumn
+    own: tuple[BoundPredicate, ...] = ()
+    # The period, read on the figure's own time when figures of one table differ in it.
+    period: InPeriod | None = None
+    pick: LastPer | None = None
+    empty: Empty = Empty()
+    shown: bool = True  # False: a denominator, read by an output only
+    # Its own rows_in: the rows it counts are those whose subject has (lacks) rows.
+    presence: tuple[SemiJoin, ...] = ()
+    # Its own window (정의 표 window): it counts only its rows within it.
+    window: InWindow | None = None
+    # Its value is each row's time between two dates (정의 표 between).
+    elapsed: Elapsed | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.time_dim, BoundColumn):
+            _refuse(self, "a measure that takes a period has a time dimension")
+        if self.period is not None and self.period.column != self.time_dim:
+            _refuse(self, "a measure's period is on its own time dimension")
+
+
+def as_of_days(timed: Iterable[TimedAgg], predicate: object) -> bool:
+    """정의 표 snap.as_of: whether a period on a snapshot's day is the days a figure along
+    another of its dates is read on the newest of (its pick), not a figure's period."""
+    return isinstance(predicate, InPeriod) and any(
+        m.pick is not None
+        and m.pick.day.table.id == predicate.column.table.id
+        and m.pick.day.name == predicate.column.name != m.time_dim.name
+        for m in timed
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class TimelessAgg(Part):
+    name: str
+    measure: TimelessMeasure
+    own: tuple[BoundPredicate, ...] = ()
+    empty: Empty = Empty()
+    shown: bool = True
+    presence: tuple[SemiJoin, ...] = ()
+    # Its own window (정의 표 window): it counts only its rows within it.
+    window: InWindow | None = None
+    # Its value is each row's time between two dates (정의 표 between).
+    elapsed: Elapsed | None = None
+
+
+AggMeasure = TimedAgg | TimelessAgg
+
+
+@dataclass(frozen=True, kw_only=True)
+class Aggregate(Part):
+    input: Plan
+    grain: tuple[GrainKey, ...]
+    measures: tuple[AggMeasure, ...]
+
+
+@dataclass(frozen=True)
+class Ratio:
+    above: str
+    below: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Output(Part):
+    name: str
+    label: str
+    sql_type: str
+    # A grain key or a measure of the Aggregate, by name; over a relation (M2), a column
+    # of it by name.
+    value: str | Ratio
+
+
+@dataclass(frozen=True, kw_only=True)
+class Project(Part):
+    """The outputs, each of a declared SQL type (I14): of an Aggregate (the figures of a
+    part), or of a relation made from aggregated figures (M2). `carried`: columns after
+    the outputs that say something beside the answer (the groups only a lookback holds)."""
+
+    input: Aggregate | Relation
+    outputs: tuple[Output, ...]
+    carried: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, (Aggregate, *_RELATIONS)):
+            _refuse(self, "outputs are of an Aggregate or of a relation of its figures")
+        if isinstance(self.input, Aggregate) and self.carried:
+            _refuse(self, "an Aggregate's outputs carry nothing beside them")
+        if not isinstance(self.input, Aggregate) and any(
+            isinstance(o.value, Ratio) for o in self.outputs
+        ):
+            _refuse(self, "a ratio of two measures is an Aggregate's output")
+
+
+def is_part(node: object) -> bool:
+    """A Project of an Aggregate: the figures of one aggregation, typed."""
+    return isinstance(node, Project) and isinstance(node.input, Aggregate)
+
+
+@dataclass(frozen=True)
+class SortKey:
+    output: str
+    desc: bool = False
+    nulls_first: bool = False
+    # Ordered by these values' places, not by the value (a breakdown's ranges).
+    among: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TotalOrder:
+    """Keys that give every row one place: they end in the whole grain."""
+
+    keys: tuple[SortKey, ...]
+    grain: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not set(self.grain) <= {k.output for k in self.keys}:
+            _refuse(self, "an order that leaves ties is not total")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Sort(Part):
+    input: Plan
+    keys: TotalOrder
+    # Over a Limit: the row it read beyond those an answer shows is put first, where the
+    # answer cuts it (sqltree.cut_first).
+    beyond_first: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.keys, TotalOrder):
+            _refuse(self, "a sort's keys are a TotalOrder")
+        if self.beyond_first and not (
+            isinstance(self.input, Limit)
+            and not self.input.offset
+            and not any(k.among for k in (*self.keys.keys, *self.input.input.keys.keys))
+        ):
+            _refuse(self, "the row read beyond is put first over a plain limit only")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Limit(Part):
+    input: Sort
+    n: int
+    offset: int = 0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, Sort):
+            _refuse(self, "a limit cuts a sorted plan only")
+
+
+# ======================================================================================
+# Figures made from aggregated ones (M2): relations of named columns over parts
+# ======================================================================================
+
+
+def _outputs(part: Project) -> tuple[tuple[str, str], ...]:
+    return tuple((o.name, o.sql_type) for o in part.outputs)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Combine(Part):
+    """The rows of parts that compute the same figures by the same grain, one after the
+    other: the question's period first, then the buckets read back before it (a
+    lookback). That they are alike but for their periods is I3 (check)."""
+
+    parts: tuple[Project, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.parts) < 2 or not all(is_part(p) for p in self.parts):
+            _refuse(self, "a Combine joins two or more parts, each a Project of an Aggregate")
+        if len({_outputs(p) for p in self.parts}) != 1:
+            _refuse(self, "the parts of a Combine have the same outputs")
+
+    @property
+    def question(self) -> Project:
+        return self.parts[0]
+
+
+@dataclass(frozen=True)
+class MetFigure:
+    """A figure of one part where the parts meet: in a group that part holds no row of,
+    an adding figure is 0 where its table's data covers the group, else NULL (§2.3):
+    along the trend (`coverage` of the axis bucket), else `covered` (the period's), and
+    never in a group of no date (`dated`: the time buckets a group needs)."""
+
+    name: str
+    adds: bool
+    covered: bool = True
+    coverage: Coverage | None = None
+    dated: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MetRatio:
+    """A figure divided by one of another part, computed once they meet."""
+
+    name: str
+    above: str
+    below: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Meet(Part):
+    """Figures aggregated apart (tables, or dates of one table along a trend), met on the
+    whole grain: every group any part holds, each part's figures where it holds none by
+    §2.3's rule (drill-across). That the parts are alike but for their tables is I3."""
+
+    parts: tuple[Project | Combine, ...]
+    on: tuple[str, ...]
+    axis: str | None
+    figures: tuple[MetFigure, ...]
+    ratios: tuple[MetRatio, ...] = ()
+    tables: tuple[str, ...] = ()  # the tables met, as named (for the note)
+    breakdown: tuple[str, ...] = ()  # the breakdown's labels (for the note)
+    axes: tuple[tuple[str, str, int], ...] = ()
+    # Each part's move of the question's period (정의 표 shift.period), None: not moved.
+    shifts: tuple[Shift | None, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.parts) < 2:
+            _refuse(self, "a Meet joins two or more parts")
+        if self.shifts and len(self.shifts) != len(self.parts):
+            _refuse(self, "a Meet names each part's move of the period")
+        for p in self.parts:
+            if not isinstance(p, Combine) and not is_part(p):
+                _refuse(self, "a Meet joins parts, or a part combined with its lookback")
+        grains = {tuple(o.name for o in _first(p).outputs if o.name in self.on) for p in self.parts}
+        if len(grains) != 1 or set(next(iter(grains))) != set(self.on):
+            _refuse(self, "the parts of a Meet hold the same grain")
+
+    @property
+    def read_back(self) -> bool:
+        return any(isinstance(p, Combine) for p in self.parts)
+
+
+def _first(p: Project | Combine) -> Project:
+    return p.question if isinstance(p, Combine) else p
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """How far a figure's data covers the calendar (§2.3 empty values): from the bucket of
+    `since` (its first partition) to the bucket of `until` (the data's newest day; None:
+    no end), or, for a snapshot read along its day (`taken`), the buckets holding a day
+    it was taken on within `days`."""
+
+    until: date | None = None
+    taken: BoundColumn | None = None
+    days: tuple[tuple[date, date], ...] = ()
+    # The data's first day (its first partition): a bucket ending before it is not covered.
+    since: date | None = None
+
+
+@dataclass(frozen=True)
+class SpineFigure:
+    """A figure on the calendar: in a bucket of none of its rows, an adding figure (sum,
+    count, count_distinct) is 0 where the data covers the bucket and NULL where it does
+    not; any other figure is NULL (§2.3, one rule)."""
+
+    name: str
+    label: str
+    adds: bool
+    coverage: Coverage
+    table: BoundTable
+
+
+@dataclass(frozen=True, kw_only=True)
+class TimeSpine(Part):
+    """Every bucket of a calendar for every group of the question's rows, the figures
+    aligned to it: the one node that makes a plan SpineAligned. `start`, `end`: the first
+    and last buckets (None: the rows' first and last). `question_start`: the buckets
+    before it are read back only (their groups are no answer's, named beside it), from
+    a Combine of the question's part and the lookback's, or from one part reading both
+    (rewrite.share_scans). `back_from_rows`: with no calendar of its own (the rows' first
+    and last), the buckets laid before the rows' first, read back by a window over them
+    and cut away (§2.3 rule 3: a figure's data may cover the bucket before, which no row
+    holds). A row of no date is kept, off the calendar."""
+
+    input: Project | Combine | Meet
+    axis: str
+    grain: Grain
+    start: date | None
+    end: date | None
+    groups: tuple[str, ...]
+    figures: tuple[SpineFigure, ...]
+    question_start: date | None = None
+    # The tables whose first day was never measured: the calendar is the question's
+    # period, or the rows', said (period.spine_from_rows).
+    unmeasured: tuple[str, ...] = ()
+    back_from_rows: int = 0
+
+    @property
+    def taken(self) -> tuple[BoundTable, ...]:
+        """The snapshots read along their days, each once, in the figures' order: how many
+        buckets each was taken in is counted and carried after the answer (snapshot_taken)."""
+        found: dict[str, BoundTable] = {}
+        for f in self.figures:
+            if f.coverage.taken is not None:
+                found.setdefault(f.coverage.taken.table.id, f.coverage.taken.table)
+        return tuple(found.values())
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, Combine | Meet) and not is_part(self.input):
+            _refuse(self, "a calendar aligns a part, a Combine or a Meet of parts")
+        combined = isinstance(self.input, Combine) or (
+            isinstance(self.input, Meet) and self.input.read_back
+        )
+        if combined and self.question_start is None:
+            _refuse(self, "a Combine is of the buckets read back before the question's")
+        if self.question_start is not None and not (
+            self.start is not None and self.start < self.question_start
+        ):
+            _refuse(self, "the buckets read back are before the question's, on the calendar")
+        if (self.start is None) != (self.end is None):
+            _refuse(self, "a calendar has both ends or neither")
+        if self.back_from_rows and self.start is not None:
+            _refuse(self, "the buckets before the rows are laid only on a calendar of the rows")
+
+    @property
+    def read_back(self) -> bool:
+        return self.question_start is not None
+
+    @property
+    def reads_before(self) -> bool:
+        """Buckets laid before the answer's, for windows only: cut away by a Trim."""
+        return self.read_back or self.back_from_rows > 0
+
+
+WindowOp = Literal["previous", "change_rate", "moving_average", "running_total"]
+
+
+@dataclass(frozen=True)
+class WindowFigure:
+    """A figure read along time over the calendar, within each group: the bucket
+    before's value, the change from it, the average of `periods` buckets (only when all
+    of them are covered), or the total so far."""
+
+    name: str
+    op: WindowOp
+    of: str
+    periods: int | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Window(Part):
+    """Figures read along time (I7): over a calendar only."""
+
+    input: SpineAligned
+    figures: tuple[WindowFigure, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, _SPINE_ALIGNED):
+            _refuse(self, "a time-ordered window reads a calendar (SpineAligned)")
+        for f in self.figures:
+            if (f.op == "moving_average") != (f.periods is not None and f.periods >= 1):
+                _refuse(self, "a moving average, and only one, reads a number of periods")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Trim(Part):
+    """The calendar cut to the question's buckets (from `start`; None: from the rows'
+    first): the ones read back before them were for the windows below. Still a
+    calendar."""
+
+    input: SpineAligned
+    start: date | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, _SPINE_ALIGNED):
+            _refuse(self, "a trim cuts a calendar")
+        spine = spine_of(self.input)
+        if self.start is None and not spine.back_from_rows:
+            _refuse(self, "a trim of the rows' first bucket cuts buckets laid before them")
+        if self.start is not None and spine.question_start != self.start:
+            _refuse(self, "a trim cuts the calendar where the question's buckets start")
+
+
+SpineAligned = TimeSpine | Window | Trim
+_SPINE_ALIGNED = (TimeSpine, Window, Trim)
+
+
+def spine_of(node: Part) -> TimeSpine:
+    """The calendar a SpineAligned relation is aligned to."""
+    while not isinstance(node, TimeSpine):
+        inner = getattr(node, "input", None)
+        if not isinstance(inner, Part):
+            _refuse(node, "no calendar below")
+        node = inner
+    return node
+
+
+def _answers_only(node: object, what: Part) -> None:
+    """A figure of the answer's rows (a share, a rank, a comparison) reads no bucket
+    read back only: over a lookback, the calendar is trimmed first (§2.3 order)."""
+    below = node
+    while isinstance(below, Part) and not isinstance(below, TimeSpine | Combine | Meet):
+        if isinstance(below, Trim):
+            return
+        below = getattr(below, "input", None)
+    if isinstance(below, TimeSpine) and below.reads_before:
+        _refuse(what, "the answer's figures read the question's buckets only (Trim first)")
+
+
+DeriveOp = Literal["difference", "sum", "ratio", "change_rate", "share"]
+
+
+@dataclass(frozen=True)
+class DerivedFigure:
+    """A figure of each answer row from its others: of - other, of + other, of / other,
+    (of - other) / other, or of's share of the total of the rows alike in `within`."""
+
+    name: str
+    op: DeriveOp
+    of: str
+    other: str | None = None
+    within: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if (self.op == "share") == (self.other is not None):
+            _refuse(self, "a share reads one figure, the others two")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Derive(Part):
+    input: Relation
+    figures: tuple[DerivedFigure, ...]
+
+    def __post_init__(self) -> None:
+        _answers_only(self.input, self)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rank(Part):
+    """The first n rows by `by` (highest first, no value last) within each `per`, ties
+    broken by the whole grain: every row has one place (I4)."""
+
+    input: Relation
+    by: str
+    per: str
+    n: int
+    grain: tuple[str, ...]
+    # 정의 표 id.per_group: which identifier `per` is, a group of its own with it.
+    per_kind: str | None = None
+
+    def __post_init__(self) -> None:
+        _answers_only(self.input, self)
+        if self.n < 1:
+            _refuse(self, "a rank keeps one row or more")
+
+
+@dataclass(frozen=True)
+class Compared:
+    """A figure compared with another or a number: a row of no value is not kept."""
+
+    measure: str
+    op: str
+    other: str | None
+    value: float | None
+
+    def __post_init__(self) -> None:
+        if (self.other is None) == (self.value is None):
+            _refuse(self, "a figure is compared with another or with a number")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Keep(Part):
+    """The rows whose figures compare so."""
+
+    input: Relation
+    compared: tuple[Compared, ...]
+
+    def __post_init__(self) -> None:
+        _answers_only(self.input, self)
+
+
+@dataclass(frozen=True, kw_only=True)
+class FunnelRows(Part):
+    """One table's rows a funnel's steps read (D7): its rules, the question's conditions
+    and period, each row told apart (`identity`: what the steps read of it, in the table's
+    column order; never the key or a column the question does not read)."""
+
+    rows: Plan
+    table: BoundTable
+    columns: tuple[BoundColumn, ...]
+    identity: tuple[BoundColumn, ...]
+    apart: BoundColumn | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class FunnelStep(Part):
+    """A step: the first row of `rows` (a FunnelRows by index) the filters keep, of each
+    subject, at or after the step before's moment, not a row an earlier step took; after
+    `again` (earlier steps of the same rows alike) strictly."""
+
+    label: str
+    rows: int
+    subject: BoundColumn
+    time: BoundColumn
+    filters: tuple[BoundPredicate, ...]
+    period: InPeriod | None
+    again: tuple[int, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Funnel(Part):
+    """How many subjects reach each step, each after the one before (D7): one row a
+    step (its place, its label, how many, their share of the first step's)."""
+
+    tables: tuple[FunnelRows, ...]
+    steps: tuple[FunnelStep, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.steps) < 2:
+            _refuse(self, "a funnel is of two steps or more")
+        for n, s in enumerate(self.steps):
+            if not 0 <= s.rows < len(self.tables):
+                _refuse(self, "a step reads one of the funnel's tables")
+            if any(j >= n for j in s.again):
+                _refuse(self, "a step repeats a step before it")
+
+
+Relation = Project | Combine | Meet | TimeSpine | Window | Trim | Derive | Rank | Keep | Funnel
+_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Derive, Rank, Keep, Funnel)
+
+Plan = (
+    Scan
+    | InnerRows
+    | Gaps
+    | JoinN1
+    | JoinPeriods
+    | Filter
+    | Aggregate
+    | Project
+    | Sort
+    | Limit
+    | Combine
+    | Meet
+    | TimeSpine
+    | Window
+    | Trim
+    | Derive
+    | Rank
+    | Keep
+    | Funnel
+)
+
+
+def children(node: Part) -> Iterator[Part]:
+    for f in fields(node):
+        value = getattr(node, f.name)
+        if isinstance(value, Part):
+            yield value
+        elif isinstance(value, tuple):
+            yield from (v for v in value if isinstance(v, Part))
+
+
+def walk(node: Part) -> Iterator[Part]:
+    """Every node and part, the root first, then each input in order."""
+    yield node
+    for child in children(node):
+        yield from walk(child)
+
+
+def walk_own(node: Part) -> Iterator[Part]:
+    """walk, not into the other table's rows a rows_in reads (a SemiJoin's `other`): the
+    nodes of the counted rows' own reading."""
+    yield node
+    if isinstance(node, SemiJoin | InnerRows | Pick):
+        return
+    for child in children(node):
+        yield from walk_own(child)
+
+
+def own_time_key(rows: Part, axis: str) -> tuple[GrainKey, GrainKey] | None:
+    """A figure's time bucket `axis` and a key beside it on the column that bucket is on
+    (its raw value, or another bucket of it), which decides the bucket: crossed with a
+    calendar it makes groups no row can be of (COMPILER-DESIGN §2.3). Each figure is
+    bucketed on its own date (rule 1), so any figure's (oracle 4302, 6817)."""
+    for aggregate in (n for n in walk_own(rows) if isinstance(n, Aggregate)):
+        on = next((k for k in aggregate.grain if k.name == axis), None)
+        if on is None:
+            continue
+        column = (on.column.table.id, on.column.name, on.column.via)
+        beside = next(
+            (
+                k
+                for k in aggregate.grain
+                if k is not on
+                and k.presence is None
+                and (k.column.table.id, k.column.name, k.column.via) == column
+            ),
+            None,
+        )
+        if beside is not None:
+            return on, beside
+    return None
+
+
+def consumed(plan: Part) -> frozenset[SpecPath]:
+    return frozenset(path for part in walk(plan) for path in part.source)
+
+
+def covers(consumed_paths: frozenset[SpecPath], path: SpecPath) -> bool:
+    """A field is consumed when it, or a field holding it, is some node's source."""
+    return any(
+        path == s or path.startswith(f"{s}.") or path.startswith(f"{s}[") for s in consumed_paths
+    )
+
+
+def scans(plan: Part) -> list[Scan]:
+    return [n for n in walk(plan) if isinstance(n, Scan)]
+
+
+def own_scans(plan: Part) -> list[Scan]:
+    """The scans of the counted rows, not of the other tables rows_in reads."""
+    return [n for n in walk_own(plan) if isinstance(n, Scan)]
+
+
+def rules_in(rule: BoundRule) -> Iterator[BoundRule]:
+    yield rule
+    if isinstance(rule, ParentRule):
+        for inner in rule.rules:
+            yield from rules_in(inner)

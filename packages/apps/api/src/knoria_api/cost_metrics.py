@@ -1,7 +1,7 @@
 """What each question cost, as metrics of our own: one line in CloudWatch's embedded
 metric format on the worker's log, which CloudWatch reads as metrics in the Knoria
 namespace (no call, no permission). Its tokens by kind (the cache written included, a
-cold question's dearest part) and its dollars at knoria_core.bedrock.PRICES, by the path
+cold question's dearest part) and its dollars at core.bedrock.PRICES, by the path
 that answered. No alarm reads them; `knoria_ops cost` does, when asked."""
 
 import json
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from knoria_core.bedrock import usd
+from core.bedrock import usd
 
 NAMESPACE = "Knoria"
 _TOKENS = {

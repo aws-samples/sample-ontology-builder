@@ -8,6 +8,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from core.query.answer import Answer
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.question_store import (
     INLINE_MOST,
@@ -17,7 +18,6 @@ from knoria_api.question_store import (
     OntopRun,
     Question,
 )
-from knoria_core.query.answer import Answer
 
 TABLE = "knoria-test"
 BUCKET = "knoria-artifacts"
@@ -420,8 +420,8 @@ def test_an_update_that_keeps_meeting_writes_says_so(repo, monkeypatch):
 def test_a_plan_crash_record_is_stored_with_its_answer_and_never_served(repo, rows):
     """Answer.plan_crash (the spec compiled, the plan's frames) is read back by operators
     from the store, inline or from a body in S3; an answer as served has none."""
-    from knoria_core.query.answer import PlanCrash
-    from knoria_core.query.spec import QuerySpec
+    from core.query.answer import PlanCrash
+    from core.query.spec import QuerySpec
 
     crash = PlanCrash(
         spec_hash="h1",

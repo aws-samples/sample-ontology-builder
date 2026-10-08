@@ -1,9 +1,9 @@
 import pytest
 
+from core.documents.model import PageAnalysis
 from knoria_api.access import Role
 from knoria_api.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from knoria_api.document_store import original_key
-from knoria_core.documents.model import PageAnalysis
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -210,7 +210,7 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
 
     from PIL import Image
 
-    from knoria_core.documents.model import Box
+    from core.documents.model import Box
 
     app.state.document_starter._pipeline.read_fn = lambda png, reference: (
         "라이브운영팀은 아스트라리 나이트메어를 운영한다.\n"
@@ -238,7 +238,7 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
 
 
 def test_a_member_kept_to_part_of_the_data_reads_no_documents(app, client, project_id, as_user):
-    from knoria_core.query.firewall import DataScope
+    from core.query.firewall import DataScope
 
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
     base = f"/projects/{project_id}/documents"
@@ -287,7 +287,7 @@ def test_a_batch_whose_extraction_crashed_is_left_out_and_said_the_others_are_pu
 def test_a_batch_extracted_twice_is_counted_once(documents_app):
     from datetime import UTC, datetime
 
-    from knoria_core.documents.model import Document
+    from core.documents.model import Document
 
     documents = documents_app.state.documents
     documents.put(

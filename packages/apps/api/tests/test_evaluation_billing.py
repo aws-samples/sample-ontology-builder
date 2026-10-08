@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.analysis.athena import QueryResult
+from core.query.path import Path, PathAnswer
 from knoria_api.evaluation import (
     CaseResult,
     EngineResult,
@@ -20,8 +22,6 @@ from knoria_api.evaluation import (
     evaluate,
     metered_engine,
 )
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.path import Path, PathAnswer
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_the_stored_report_keeps_the_answer_meter_beside_its_last_query(
 def test_a_refused_or_failed_answer_still_has_its_billed_queries(
     runner, project_id, monkeypatch, status
 ):
-    from knoria_core.query.answer import Answer
+    from core.query.answer import Answer
 
     monkeypatch.setattr(
         runner,
@@ -233,7 +233,7 @@ def test_the_worker_returns_and_stores_each_path_s_own_meter(runner, project_id,
 
 
 def test_a_compound_case_bills_its_parent_and_every_part(runner, project_id, monkeypatch):
-    from knoria_core.query.answer import Answer
+    from core.query.answer import Answer
 
     answers = iter(
         [

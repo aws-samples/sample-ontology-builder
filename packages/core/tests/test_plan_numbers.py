@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.spec import Dimension, InnerQuery, Measure, MeasureCompare, QuerySpec
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.spec import Dimension, InnerQuery, Measure, MeasureCompare, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T

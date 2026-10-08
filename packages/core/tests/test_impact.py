@@ -1,14 +1,14 @@
 from datetime import UTC, datetime
 
-from knoria_core.knowledge.edit import ColumnUpdate, apply_changes
-from knoria_core.knowledge.impact import Asked, reached, reread
-from knoria_core.knowledge.model import (
+from core.knowledge.edit import ColumnUpdate, apply_changes
+from core.knowledge.impact import Asked, reached, reread
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query.spec import Measure, QuerySpec
+from core.query.spec import Measure, QuerySpec
 
 SNAPSHOT = KnowledgeSnapshot(
     project_id="p",

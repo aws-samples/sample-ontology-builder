@@ -1,10 +1,10 @@
 import pytest
 import sqlglot
 
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge
-from knoria_core.knowledge.sql import LiteralError, condition, typed
-from knoria_core.sqltree import render
+from core.analysis.interpret import Filter
+from core.knowledge.model import ColumnKnowledge, TableKnowledge
+from core.knowledge.sql import LiteralError, condition, typed
+from core.sqltree import render
 
 TABLE = TableKnowledge(
     id="dw.user",
@@ -44,8 +44,8 @@ def test_values_that_do_not_fit_are_refused_not_coerced():
 def test_metric_sql_types_filters_and_pins_the_newest_partition():
     from datetime import UTC, datetime
 
-    from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-    from knoria_core.knowledge.sql import metric_sql
+    from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+    from core.knowledge.sql import metric_sql
 
     table = TABLE.model_copy(update={"latest_partition": {"dt": "2026-07-29"}})
     snapshot = KnowledgeSnapshot(
@@ -78,10 +78,10 @@ def test_metric_sql_types_filters_and_pins_the_newest_partition():
 def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.model import KnowledgeSnapshot
-    from knoria_core.knowledge.ontop import db_metadata
-    from knoria_core.knowledge.verify import verify_keys
+    from core.analysis.athena import QueryResult
+    from core.knowledge.model import KnowledgeSnapshot
+    from core.knowledge.ontop import db_metadata
+    from core.knowledge.verify import verify_keys
 
     events = TABLE.model_copy(
         update={
@@ -118,7 +118,7 @@ def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
     assert any("2026-07-29" in sql and '"dt"' in sql for sql in asked)
     # The counted key reaches Ontop, on the rows view's own columns for its parts; a
     # table whose key did not count is not in the mapping at all.
-    from knoria_core.knowledge.ontop_rows import key_columns
+    from core.knowledge.ontop_rows import key_columns
 
     [relation] = db_metadata(verified)["relations"]
     assert relation["name"][1] == '"dw__events"'
@@ -130,9 +130,9 @@ def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
 def test_a_repeating_grain_is_completed_with_another_identifier():
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.model import KnowledgeSnapshot
-    from knoria_core.knowledge.verify import verify_keys
+    from core.analysis.athena import QueryResult
+    from core.knowledge.model import KnowledgeSnapshot
+    from core.knowledge.verify import verify_keys
 
     lines = TABLE.model_copy(
         update={
@@ -165,9 +165,9 @@ def test_a_repeating_grain_is_completed_with_another_identifier():
 def test_a_ratio_metric_divides_two_metrics_each_with_its_own_filters():
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.interpret import Filter
-    from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-    from knoria_core.knowledge.sql import metric_sql
+    from core.analysis.interpret import Filter
+    from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+    from core.knowledge.sql import metric_sql
 
     revenue = MetricKnowledge(
         id="dw.users.revenue",
@@ -214,8 +214,8 @@ def run(sql: str, rows: list[tuple]) -> float:
 def test_ontop_is_told_a_join_key_is_unique_only_when_measured_on_the_whole_parent():
     from datetime import UTC, datetime
 
-    from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
-    from knoria_core.knowledge.ontop import db_metadata
+    from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
+    from core.knowledge.ontop import db_metadata
 
     counted = {"key_columns": ["active_flag"], "key_verified": True}
     orders = TABLE.model_copy(update={"id": "dw.orders", "name": "orders", **counted})
@@ -263,8 +263,8 @@ def test_ontop_is_told_a_join_key_is_unique_only_when_measured_on_the_whole_pare
 def test_a_calendar_spans_the_period_where_the_data_covers_it_both_compilers_alike():
     from datetime import date
 
-    from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge
-    from knoria_core.knowledge.sql import spine_range
+    from core.knowledge.model import ColumnKnowledge, TableKnowledge
+    from core.knowledge.sql import spine_range
 
     def made(**update):
         return TableKnowledge(

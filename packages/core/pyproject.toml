@@ -15,78 +15,21 @@ dependencies = [
     "sqlglot>=30.19.0",
 ]
 
+# The folder is the package: `import core` is packages/core (no src/, no knoria_core/).
+# uv_build cannot say that (its module root must be inside the project), hatchling can:
+# every file here but the tests and this file ships under core/ in the wheel, and an
+# editable install puts packages/ on the path.
 [build-system]
-requires = ["uv_build>=0.12.0,<0.13.0"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.32.4,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+include = ["*"]
+exclude = ["/tests", "/pyproject.toml", "/mutants", "**/__pycache__", "**/.hypothesis"]
+sources = { "" = "core" }
+dev-mode-dirs = [".."]
 
 [dependency-groups]
 dev = [
     "moto[glue,sts]>=5.2.3",
-]
-
-# The mutation gate (mise run mutation): the plan compiler's code mutated one change at a
-# time, each mutant run against the plan's tests that reach it (COMPILER-DESIGN.md §5.2).
-[tool.mutmut]
-source_paths = ["src"]
-only_mutate = ["src/knoria_core/query/plan/*"]
-# Equivalent mutants, not made: a node invariant's refusal text (`_refuse(node, "why")`)
-# is a developer's diagnostic; which invariant refuses is its PlanBug code, the tests'.
-do_not_mutate_patterns = ['^\s*_refuse\(\w+, "[^"]*"\)\s*$']
-# Every core test module importing the plan but those scripts/mutation_gate.py NOT_RUN names
-# (why there): derived, written by `mise run mutation --write-selection`, and checked by
-# lint and the commit hook. Never edited by hand.
-pytest_add_cli_args_test_selection = [
-    "tests/test_alike_tables.py",
-    "tests/test_code_values.py",
-    "tests/test_compare_unknown.py",
-    "tests/test_cover_before_first_partition.py",
-    "tests/test_denominator_missing.py",
-    "tests/test_dense_keys.py",
-    "tests/test_direct_snapshot_days.py",
-    "tests/test_exclusion_scope_row.py",
-    "tests/test_join_days.py",
-    "tests/test_join_path.py",
-    "tests/test_key_days.py",
-    "tests/test_ontop_periods.py",
-    "tests/test_over_columns.py",
-    "tests/test_plan_approval.py",
-    "tests/test_plan_cardinality.py",
-    "tests/test_plan_check.py",
-    "tests/test_plan_code_set.py",
-    "tests/test_plan_compile.py",
-    "tests/test_plan_crash.py",
-    "tests/test_plan_derived.py",
-    "tests/test_plan_entered.py",
-    "tests/test_plan_join_snapshot_day.py",
-    "tests/test_plan_lag.py",
-    "tests/test_plan_nodes.py",
-    "tests/test_plan_note_scope.py",
-    "tests/test_plan_numbers.py",
-    "tests/test_plan_over.py",
-    "tests/test_plan_periods.py",
-    "tests/test_plan_population.py",
-    "tests/test_plan_resolve.py",
-    "tests/test_plan_rewrite.py",
-    "tests/test_plan_routed.py",
-    "tests/test_plan_rows_in.py",
-    "tests/test_plan_rules.py",
-    "tests/test_plan_sense.py",
-    "tests/test_plan_shapes.py",
-    "tests/test_post_aggregation_order.py",
-    "tests/test_query.py",
-    "tests/test_query_combinations_period.py",
-    "tests/test_query_combinations_rows.py",
-    "tests/test_query_combinations_time.py",
-    "tests/test_query_cost_live.py",
-    "tests/test_query_release_1_1.py",
-    "tests/test_query_release_1_2.py",
-    "tests/test_query_semantics.py",
-    "tests/test_ratios.py",
-    "tests/test_refusals.py",
-    "tests/test_relative_days.py",
-    "tests/test_row_identity.py",
-    "tests/test_rule_only.py",
-    "tests/test_subject_tie_callers.py",
-    "tests/test_tie_counted_subject.py",
-    "tests/test_window_anchor.py",
 ]

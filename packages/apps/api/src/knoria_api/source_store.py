@@ -11,10 +11,10 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from core.sources.athena_glue import AthenaGlueConfig
+from core.sources.catalog import Catalog
+from core.sources.csv_files import CsvTableSpec
 from knoria_api.artifacts import ArtifactStore
-from knoria_core.sources.athena_glue import AthenaGlueConfig
-from knoria_core.sources.catalog import Catalog
-from knoria_core.sources.csv_files import CsvTableSpec
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

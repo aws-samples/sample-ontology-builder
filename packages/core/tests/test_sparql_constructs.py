@@ -6,8 +6,8 @@ question with the right labels: refused with a code, and the question passed on.
 
 import pytest
 
-from knoria_core.query.sparql import missing_constructs
-from knoria_core.query.spec import Derived, Dimension, Measure, QuerySpec, TopPerGroup
+from core.query.sparql import missing_constructs
+from core.query.spec import Derived, Dimension, Measure, QuerySpec, TopPerGroup
 
 T = "t.sales"
 PLAIN = """SELECT ?m (SUM(?a) AS ?s) (SUM(?a) AS ?r) WHERE {

@@ -5,11 +5,11 @@ learned as a term the conversation reads, and kept for review as a pending chang
 from collections.abc import Callable
 from typing import Any
 
+from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.query.terms import term_from_option, term_from_text
 from knoria_api.change_store import ChangeRepository, new_change_set
 from knoria_api.question_store import KnowledgeAdded, Question, QuestionRepository
-from knoria_core.knowledge.edit import TermAdd, apply_changes
-from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from knoria_core.query.terms import term_from_option, term_from_text
 
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6

@@ -47,8 +47,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.semantics import measured_columns
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.semantics import measured_columns
 
 HEADERS = {
     "database": "DB명",
@@ -596,7 +596,7 @@ def render(
 
 
 def _bedrock_ask(model: str) -> tuple[Callable[[str], str], dict[str, int]]:
-    from knoria_core.bedrock import model_client
+    from core.bedrock import model_client
 
     client = model_client()
     used = {"input": 0, "output": 0}

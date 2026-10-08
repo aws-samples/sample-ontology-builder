@@ -44,7 +44,7 @@ def test_the_ocr_image_installs_only_what_its_requirements_hash():
 
 
 def test_the_lambda_bundle_installs_each_wheel_by_the_lock_s_hash():
-    text = (ROOT / "packages/infra/src/constructs/python-function.ts").read_text()
+    text = (ROOT / "packages/infra/constructs/python-function.ts").read_text()
     assert "--no-hashes" not in text and "'--require-hashes'" in text
 
 

@@ -86,7 +86,7 @@ def test_added_members_see_the_project_with_their_role(repo):
 
 
 def test_a_members_scope_is_kept_on_their_membership(repo):
-    from knoria_core.query.firewall import EVERYTHING, DataScope
+    from core.query.firewall import EVERYTHING, DataScope
 
     repo.create(project(1), owner_sub="alice")
     repo.add_member("project-001", "vera", Role.VIEWER)
@@ -215,7 +215,7 @@ def test_a_chat_a_newer_release_wrote_loads_and_is_written_back_whole(repo):
 def test_a_closed_project_reopens_with_every_member_and_scope_at_once(repo, others):
     from botocore.exceptions import ClientError
 
-    from knoria_core.query.firewall import DataScope
+    from core.query.firewall import DataScope
 
     repo.create(project(1), owner_sub="alice")
     for i in range(others):

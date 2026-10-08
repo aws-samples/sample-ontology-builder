@@ -12,8 +12,8 @@ from test_plan_code_set import KNOWN as CODED
 from test_plan_entered import KNOWN as DYNAMIC
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.knowledge.semantics import STICKY, shows_dynamics
-from knoria_core.query import direct, intent, sparql
+from core.knowledge.semantics import STICKY, shows_dynamics
+from core.query import direct, intent, sparql
 
 PLAIN = snapshot(
     [

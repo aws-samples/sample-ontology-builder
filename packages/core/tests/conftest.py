@@ -10,7 +10,7 @@ from pathlib import Path
 
 from hypothesis import settings
 
-import knoria_core.query.plan as plan
+import core.query.plan as plan
 
 sys.path.insert(0, str(Path(__file__).parent))
 from aliases import shared_aliases

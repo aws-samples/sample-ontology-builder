@@ -7,11 +7,11 @@ metric is invalid saying why; a failure of the query itself is its verdict, as b
 import sys
 from pathlib import Path
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.analysis.lag import measure_lags
-from knoria_core.analysis.profile import PartitionPin, TableProfile
-from knoria_core.knowledge.model import Filter, MetricKnowledge, PartitionLag
-from knoria_core.knowledge.verify import (
+from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.lag import measure_lags
+from core.analysis.profile import PartitionPin, TableProfile
+from core.knowledge.model import Filter, MetricKnowledge, PartitionLag
+from core.knowledge.verify import (
     UNVERIFIED,
     carry_unverified,
     unverified_counts,
@@ -199,9 +199,9 @@ def joined():
 def test_a_relationship_turned_away_is_said_on_its_child_table_not_failed():
     from datetime import UTC, datetime
 
-    from knoria_core.analysis.link_relationships import Pair, Relationship
-    from knoria_core.knowledge.assemble import assemble
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.analysis.link_relationships import Pair, Relationship
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
 
     tables = [
         Table(database="dw", name=n, columns=[Column(name="user_id", type="string")])

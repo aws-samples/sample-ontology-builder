@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query import refusals
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.errors import CODES, PlanRefusal
-from knoria_core.query.spec import (
+from core.knowledge.model import KnowledgeSnapshot
+from core.query import refusals
+from core.query.plan import compile_plan
+from core.query.plan.errors import CODES, PlanRefusal
+from core.query.spec import (
     Clarification,
     ColumnRef,
     Condition,
@@ -41,7 +41,7 @@ BLOCKS = ("PLAN", "SNAPSHOT", "REVIEW")
 def _met_on_who() -> tuple[KnowledgeSnapshot, QuerySpec]:
     """Sales and returns by an account reference its table knows another identifier for
     (test_row_identity): figures of two tables met on it would meet two persons."""
-    from knoria_core.knowledge.model import SharedAxis
+    from core.knowledge.model import SharedAxis
 
     returns = SALES.model_copy(update={"id": "dw.returns", "name": "returns"})
     axis = SharedAxis(
@@ -305,7 +305,7 @@ def test_each_block_is_written_sorted_by_code():
 
 def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
     """The gate (answer.refused_by_doubt) refuses as review.<difference>, nothing else."""
-    from knoria_core.query.review import REFUSED_KINDS
+    from core.query.review import REFUSED_KINDS
 
     assert set(refusals.REVIEW) == {f"review.{kind}" for kind in REFUSED_KINDS}
     for words in refusals.REVIEW.values():
@@ -313,8 +313,8 @@ def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
 
 
 def _answered(spec: QuerySpec, *, run_sql=None, later=()):
-    from knoria_core.query.answer import answer
-    from knoria_core.query.engines import ReplayEngine
+    from core.query.answer import answer
+    from core.query.engines import ReplayEngine
 
     def never(*_):
         raise AssertionError("a refused spec ran")
@@ -345,8 +345,8 @@ def test_an_answer_the_plan_refused_carries_the_code_its_values_and_its_words():
 
 
 def test_the_plan_s_refusal_of_a_routed_spec_is_carried_alike(monkeypatch):
-    from knoria_core.query import plan as plan_compiler
-    from knoria_core.query.plan import Unsupported
+    from core.query import plan as plan_compiler
+    from core.query.plan import Unsupported
 
     def refused(*_, **__):
         raise Unsupported("plan.unplanned", field="over")
@@ -358,9 +358,9 @@ def test_the_plan_s_refusal_of_a_routed_spec_is_carried_alike(monkeypatch):
 
 
 def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
-    from knoria_core.analysis.athena import QueryFailed
-    from knoria_core.query.path import Path as LaterPath
-    from knoria_core.query.path import PathAnswer
+    from core.analysis.athena import QueryFailed
+    from core.query.path import Path as LaterPath
+    from core.query.path import PathAnswer
 
     def failing(*_):
         raise QueryFailed("boom")

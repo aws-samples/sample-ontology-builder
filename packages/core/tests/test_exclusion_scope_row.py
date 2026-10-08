@@ -11,14 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.edit import ExclusionSet, recorded, replay
-from knoria_core.knowledge.ontop_rows import rows_view
-from knoria_core.knowledge.sql import row_rules
-from knoria_core.query import direct
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.read import answer_read
-from knoria_core.query.spec import Measure, QuerySpec
-from knoria_core.sqltree import render
+from core.knowledge.edit import ExclusionSet, recorded, replay
+from core.knowledge.ontop_rows import rows_view
+from core.knowledge.sql import row_rules
+from core.query import direct
+from core.query.plan import compile_plan
+from core.query.read import answer_read
+from core.query.spec import Measure, QuerySpec
+from core.sqltree import render
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table

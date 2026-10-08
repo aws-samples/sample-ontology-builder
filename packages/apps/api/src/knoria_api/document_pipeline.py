@@ -23,6 +23,34 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from core.analysis.athena import QueryResult
+from core.bedrock import model_client
+from core.documents.extract import (
+    PROMPT_VERSION,
+    Validated,
+    bedrock_invoke,
+    extract,
+    ontology_context,
+    validate,
+)
+from core.documents.layout import align
+from core.documents.lookup import Lookup
+from core.documents.model import (
+    Box,
+    Document,
+    DocumentAnalysis,
+    Outline,
+    OutlineItem,
+    PageAnalysis,
+    Segment,
+)
+from core.documents.pages import analyze_page, with_analysis
+from core.documents.prepare import UnsupportedDocument, prepare
+from core.documents.rdf import document_graph
+from core.documents.resolve import resolve
+from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
+from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
+from core.untrusted import BLOCK
 from knoria_api import lambdas
 from knoria_api.analysis import QueryFactory, source_query
 from knoria_api.artifacts import ArtifactStore
@@ -40,34 +68,6 @@ from knoria_api.document_store import (
 )
 from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
 from knoria_api.source_store import SourceRepository
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.bedrock import model_client
-from knoria_core.documents.extract import (
-    PROMPT_VERSION,
-    Validated,
-    bedrock_invoke,
-    extract,
-    ontology_context,
-    validate,
-)
-from knoria_core.documents.layout import align
-from knoria_core.documents.lookup import Lookup
-from knoria_core.documents.model import (
-    Box,
-    Document,
-    DocumentAnalysis,
-    Outline,
-    OutlineItem,
-    PageAnalysis,
-    Segment,
-)
-from knoria_core.documents.pages import analyze_page, with_analysis
-from knoria_core.documents.prepare import UnsupportedDocument, prepare
-from knoria_core.documents.rdf import document_graph
-from knoria_core.documents.resolve import resolve
-from knoria_core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
-from knoria_core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
-from knoria_core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

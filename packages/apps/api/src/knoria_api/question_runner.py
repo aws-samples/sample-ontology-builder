@@ -10,6 +10,20 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any
 
+from core.bedrock import question_client
+from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.sql import row_rules
+from core.knowledge.steward import Check, MeasureInput, measure
+from core.query import linking
+from core.query.answer import Answer, answer
+from core.query.direct import answer_directly
+from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
+from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from core.sources import scope_policy
+from core.stopping import Cancelled
+from core.stopping import check as check_stopped
 from knoria_api import cost_metrics
 from knoria_api.analysis import QueryFactory, ScopedQuery, Stop, source_query
 from knoria_api.artifacts import ArtifactStore
@@ -35,20 +49,6 @@ from knoria_api.question_terms import TermLearning
 from knoria_api.scoped_sql import Billed, later_sql
 from knoria_api.source_store import SourceRepository
 from knoria_api.verified_store import InMemoryVerifiedRepository, VerifiedRepository, similar
-from knoria_core.bedrock import question_client
-from knoria_core.knowledge.edit import TermAdd, apply_changes
-from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from knoria_core.knowledge.sql import row_rules
-from knoria_core.knowledge.steward import Check, MeasureInput, measure
-from knoria_core.query import linking
-from knoria_core.query.answer import Answer, answer
-from knoria_core.query.direct import answer_directly
-from knoria_core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
-from knoria_core.query.firewall import EVERYTHING, DataScope, visible
-from knoria_core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
-from knoria_core.sources import scope_policy
-from knoria_core.stopping import Cancelled
-from knoria_core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
 # An answer's write, read again as often as others write between: the paths it took
@@ -84,7 +84,7 @@ class QuestionRunner(TermLearning, NewestData):
     models: tuple[str, ...] = ()
     query_factory: QueryFactory = source_query
     # A scoped person's SQL is run in a session held to their tables by the engine
-    # (knoria_core.sources.scope_policy): our firewall's check, and AWS's beside it.
+    # (core.sources.scope_policy): our firewall's check, and AWS's beside it.
     # None: the firewall's alone (locally, in tests).
     scoped_query: ScopedQuery | None = None
     # Each capture's tables and where their data lies, read once (a catalog is immutable).
@@ -101,7 +101,7 @@ class QuestionRunner(TermLearning, NewestData):
     direct: bool = True
     # Whether an answer the QuerySpec gave is read once more against its question.
     review: bool = True
-    # Who writes the QuerySpec (knoria_core.query.engines).
+    # Who writes the QuerySpec (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
     # Whether a question asking independent computations is answered as its parts
     # (Settings.split_questions); off: it is not answered, its parts named.

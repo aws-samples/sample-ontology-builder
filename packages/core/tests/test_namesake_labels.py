@@ -6,10 +6,10 @@ metric whose definition it found unchanged."""
 
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.knowledge.edit import ProposalAccept, ProposalReject, apply_change
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.semantics import propose_labels
+from core.knowledge.edit import ProposalAccept, ProposalReject, apply_change
+from core.knowledge.merge import replace_source
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.semantics import propose_labels
 
 
 def metric(id_, semantics, label="활성 유저 수"):

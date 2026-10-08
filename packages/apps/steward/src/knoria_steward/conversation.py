@@ -18,6 +18,11 @@ from fastapi import HTTPException
 from pydantic import BaseModel, StringConstraints, ValidationError
 from strands.types.exceptions import MaxTokensReachedException
 
+from core.bedrock import tokens_of
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.steward import Check, MeasureInput
+from core.query.firewall import EVERYTHING
+from core.query.notes import texts
 from knoria_api import cost_metrics
 from knoria_api.access import Role, require
 from knoria_api.artifacts import ArtifactStore
@@ -36,11 +41,6 @@ from knoria_api.local_time import LOCAL_ZONE
 from knoria_api.question_store import Question, QuestionRepository
 from knoria_api.repository import ProjectRepository
 from knoria_api.streaming import HEARTBEAT, beating
-from knoria_core.bedrock import tokens_of
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.steward import Check, MeasureInput
-from knoria_core.query.firewall import EVERYTHING
-from knoria_core.query.notes import texts
 from knoria_steward.agent import steward_agent
 from knoria_steward.desk import Desk
 

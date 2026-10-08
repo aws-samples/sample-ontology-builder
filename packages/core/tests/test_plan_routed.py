@@ -7,13 +7,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query import plan as plan_compiler
-from knoria_core.query.answer import answer
-from knoria_core.query.engines import ReplayEngine
-from knoria_core.query.path import Path as LaterPath
-from knoria_core.query.plan import Unsupported, compile_plan
-from knoria_core.query.plan_only import plan_only
-from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
+from core.query import plan as plan_compiler
+from core.query.answer import answer
+from core.query.engines import ReplayEngine
+from core.query.path import Path as LaterPath
+from core.query.plan import Unsupported, compile_plan
+from core.query.plan_only import plan_only
+from core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
@@ -49,7 +49,7 @@ def test_the_plan_answers_it():
 def test_a_plan_crash_on_it_is_the_answer_its_record_kept_and_no_later_path_reads_it(
     monkeypatch,
 ):
-    from knoria_core.query.plan import check
+    from core.query.plan import check
 
     monkeypatch.setattr(check, "unconsumed", lambda plan, spec: ["parts"])
     asked: list[str] = []
@@ -75,8 +75,8 @@ def test_a_base_table_the_knowledge_does_not_hold_is_a_plan_bug():
     it compiles, never at the run."""
     import pytest
 
-    from knoria_core.query.plan import PlanBug, _base_table
-    from knoria_core.query.plan.resolve import resolve
+    from core.query.plan import PlanBug, _base_table
+    from core.query.plan.resolve import resolve
 
     bound = resolve(SHOP, PER_DAY, today=T)
     assert _base_table(SHOP, bound) == "dw.orders"
@@ -151,7 +151,7 @@ def _never_later(asked: list[str]):
 
 
 def test_a_plan_only_answer_that_fails_to_run_or_comes_back_empty_reaches_no_later_path():
-    from knoria_core.analysis.athena import QueryFailed, QueryResult
+    from core.analysis.athena import QueryFailed, QueryResult
 
     def failing(*_):
         raise QueryFailed("boom")

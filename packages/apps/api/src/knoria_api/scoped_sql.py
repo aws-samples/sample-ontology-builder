@@ -10,6 +10,15 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.sql import hidden_rule_reads, row_rules
+from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, source_columns
+from core.query.row_cap import at_most
+from core.query.spec import ROWS_SHOWN
+from core.sources import scope_policy
+from core.sources.athena_glue import AthenaGlueConfig
+from core.stopping import Cancelled
 from knoria_api import current_account
 from knoria_api.analysis import QueryFactory, ScopedQuery, Stop
 from knoria_api.artifacts import ArtifactStore
@@ -23,15 +32,6 @@ from knoria_api.source_store import (
     WarehouseCopyConfig,
     load_catalog,
 )
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
-from knoria_core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, source_columns
-from knoria_core.query.row_cap import at_most
-from knoria_core.query.spec import ROWS_SHOWN
-from knoria_core.sources import scope_policy
-from knoria_core.sources.athena_glue import AthenaGlueConfig
-from knoria_core.stopping import Cancelled
 
 log = logging.getLogger(__name__)
 

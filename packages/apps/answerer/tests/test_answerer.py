@@ -411,7 +411,7 @@ def test_a_model_not_among_the_choices_falls_back_to_the_default_and_says_so(
 def test_a_question_stopped_mid_answer_ends_cancelled_its_query_stopped_and_billed(
     client, services, connected, model
 ):
-    from knoria_core.stopping import Cancelled
+    from core.stopping import Cancelled
 
     model.spec = COUNTED
     services.stop_questions = True

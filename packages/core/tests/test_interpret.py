@@ -1,4 +1,4 @@
-from knoria_core.analysis.interpret import (
+from core.analysis.interpret import (
     ColumnMeaning,
     Filter,
     Metric,
@@ -7,8 +7,8 @@ from knoria_core.analysis.interpret import (
     interpret,
     tool_spec,
 )
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from knoria_core.sources.catalog import Column, Table
+from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from core.sources.catalog import Column, Table
 
 TABLE = Table(
     database="dw",

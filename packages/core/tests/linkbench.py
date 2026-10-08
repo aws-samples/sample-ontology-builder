@@ -19,9 +19,9 @@ import threading
 import duckdb
 import sqlglot
 
-from knoria_core.analysis import link, link_sketches
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.profile import (
+from core.analysis import link, link_sketches
+from core.analysis.athena import QueryResult
+from core.analysis.profile import (
     MAX_VALUE_LENGTH,
     SAMPLE_ROWS,
     VALUES_PER_COLUMN,

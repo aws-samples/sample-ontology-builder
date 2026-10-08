@@ -5,7 +5,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from knoria_core.query.row_cap import at_most
+from core.query.row_cap import at_most
 
 CAP = 1001
 

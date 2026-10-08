@@ -13,11 +13,11 @@ from r2rml import materialize
 from rdflib import RDF, URIRef
 from test_query_semantics import column, join, loaded, run, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.ontop import db_metadata
-from knoria_core.knowledge.ontop_rows import ExpandError, expand, key_columns
-from knoria_core.knowledge.rdf import column_property, join_property, mapping_graph, table_class
-from knoria_core.query.spec import Measure, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.ontop import db_metadata
+from core.knowledge.ontop_rows import ExpandError, expand, key_columns
+from core.knowledge.rdf import column_property, join_property, mapping_graph, table_class
+from core.query.spec import Measure, QuerySpec
 
 DAY = "2026-07-29"
 
@@ -251,7 +251,7 @@ def test_the_mapping_and_the_metadata_name_the_same_relations():
 def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
     """A question about an unmapped table is refused and passed on, not answered from
     another table with a metric of the same name: the model is told which they are."""
-    from knoria_core.query.sparql import SYSTEM, vocabulary
+    from core.query.sparql import SYSTEM, vocabulary
 
     counted = MetricKnowledge(
         id="dw.goods_log.get",
@@ -320,7 +320,7 @@ PREFIX = str(column_property(SNAPSHOT, "dw.sales", "amt")).rsplit("/", 1)[0] + "
 def test_sparql_computing_a_figure_whose_namesake_is_unmapped_is_found(sparql, found):
     """What the model wrote, read from its algebra: the figure it computes has a namesake
     on an unmapped table, so the question may mean that one."""
-    from knoria_core.query.sparql import unmapped_namesakes
+    from core.query.sparql import unmapped_namesakes
 
     assert unmapped_namesakes(SHARED, sparql) == found
     # No namesake: nothing, whatever it computes.
@@ -328,7 +328,7 @@ def test_sparql_computing_a_figure_whose_namesake_is_unmapped_is_found(sparql, f
 
 
 def test_a_synonym_alone_is_no_namesake_and_unreadable_sparql_fails_closed():
-    from knoria_core.query.sparql import Unreadable, unmapped_namesakes
+    from core.query.sparql import Unreadable, unmapped_namesakes
 
     alias = OURS.model_copy(update={"label": "매출", "synonyms": ["획득량"]})
     aliased = SHARED.model_copy(update={"metrics": [alias, THEIRS]})
@@ -348,7 +348,7 @@ def test_sparql_is_parsed_one_at_a_time_across_threads():
 
     script = (
         "from concurrent.futures import ThreadPoolExecutor\n"
-        "from knoria_core.query.sparql import parse\n"
+        "from core.query.sparql import parse\n"
         "q = 'SELECT ?g (SUM(?a) AS ?s) WHERE { ?r <urn:x:a> ?a . ?r <urn:x:g> ?g "
         'FILTER(SUBSTR(?g, 1, 7) = "2026-07") } GROUP BY ?g ORDER BY DESC(?s)\'\n'
         "def one(_):\n"

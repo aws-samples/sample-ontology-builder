@@ -4,6 +4,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from core.analysis.athena import AthenaTarget
 from knoria_api import (
     analyses,
     csp_reports,
@@ -80,7 +81,6 @@ from knoria_api.repository import (
 from knoria_api.settings import Settings, get_settings
 from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository
 from knoria_api.verified_store import DynamoVerifiedRepository, InMemoryVerifiedRepository
-from knoria_core.analysis.athena import AthenaTarget
 
 log = logging.getLogger(__name__)
 

@@ -6,8 +6,8 @@ from datetime import date
 import pytest
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.spec import Dimension, Measure, PlanSpec, QuerySpec, RelativePeriod
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.spec import Dimension, Measure, PlanSpec, QuerySpec, RelativePeriod
 
 KNOWN = snapshot(
     [
@@ -83,8 +83,8 @@ def test_an_entries_refusal_says_the_key_requirement_when_the_condition_is_place
 
 
 def test_a_snapshot_read_whole_names_only_its_own_dates_beside_a_part_of_another_table():
-    from knoria_core.knowledge.model import MetricKnowledge
-    from knoria_core.query.spec import Period
+    from core.knowledge.model import MetricKnowledge
+    from core.query.spec import Period
 
     def counted(name, label, time):
         return MetricKnowledge(

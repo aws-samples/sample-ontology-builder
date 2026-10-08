@@ -10,10 +10,10 @@ from pathlib import Path as FilePath
 import pytest
 from botocore.exceptions import ClientError
 
-from knoria_core.query import context
-from knoria_core.query.answer import answer
-from knoria_core.query.context import ContextTooLarge, converse_within, estimated_tokens
-from knoria_core.query.path import Path, PathAnswer
+from core.query import context
+from core.query.answer import answer
+from core.query.context import ContextTooLarge, converse_within, estimated_tokens
+from core.query.path import Path, PathAnswer
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, result_rows

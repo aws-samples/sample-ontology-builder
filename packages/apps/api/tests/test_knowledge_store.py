@@ -5,6 +5,7 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from moto import mock_aws
 
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_api.artifacts import InMemoryArtifactStore
 from knoria_api.knowledge_store import (
     DynamoKnowledgeRepository,
@@ -14,7 +15,6 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
-from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 
 
 def snapshot(version: int, run: str, *terms: TermKnowledge) -> KnowledgeSnapshot:
@@ -134,8 +134,8 @@ def test_fields_this_code_does_not_know_are_kept_when_it_writes_the_knowledge_ag
 def test_knowledge_a_newer_release_wrote_is_not_written_over_by_this_one():
     import pytest
 
+    from core.knowledge.model import SNAPSHOT_SCHEMA
     from knoria_api.knowledge_store import NewerKnowledge
-    from knoria_core.knowledge.model import SNAPSHOT_SCHEMA
 
     artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     first = publish_version(
