@@ -37,9 +37,24 @@
       "score": 76.5
     },
     "lower": {
-      "equivalent": 157,
-      "killed": 3777,
-      "lived": 576,
+      "score": 86.77
+    },
+    "lower_calendar": {
+      "score": 86.77
+    },
+    "lower_figures": {
+      "score": 86.77
+    },
+    "lower_nodes": {
+      "score": 86.77
+    },
+    "lower_relations": {
+      "score": 86.77
+    },
+    "lower_rows": {
+      "score": 86.77
+    },
+    "lower_values": {
       "score": 86.77
     },
     "nodes": {

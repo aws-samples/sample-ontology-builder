@@ -7,158 +7,158 @@
 # V: another value that comes to the same result on every input.
 # U: a branch no plan reaches: its condition is never true where it is called (the
 # caller graph is named in the reason); kept, for removing it reaches past the module.
-B	lower	_aggregate	return fragment("count(*)")	return fragment("COUNT(*)")	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_along	return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)	return fragment("(cast(:a as double) - :b) / nullif(:b, 0)", a=of, b=before)	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_along	return over(fragment("sum(:a)", a=of), _rows_up_to("UNBOUNDED"))	return over(fragment("sum(:a)", a=of), _rows_up_to("unbounded"))	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_asked	"max(CASE WHEN :t IS NULL OR CAST(:t AS DATE) >= :s THEN 1 ELSE 0 END)",	"max(case when :t is null or cast(:t as date) >= :s then 1 else 0 end)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_asked	kept = _where(ctx, said, exp.EQ(this=col(None, "asked"), expression=number(1)))	kept = _where(ctx, said, exp.EQ(this=col(None, "ASKED"), expression=number(1)))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_asked	this=exp.Window(this=fragment("max(CASE WHEN asked = 0 THEN rk END)")),	this=exp.Window(this=fragment("MAX(CASE WHEN ASKED = 0 THEN RK END)")),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_asked	this=exp.Window(this=fragment("max(CASE WHEN asked = 0 THEN rk END)")),	this=exp.Window(this=fragment("max(case when asked = 0 then rk end)")),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_asked	this=fragment("max(CASE WHEN asked = 0 AND rk = :n THEN g END)", n=number(n + 1))	this=fragment("max(case when asked = 0 and rk = :n then g end)", n=number(n + 1))	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_covered	return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))	return exp.not_(exp.Is(this=col(alias, "D"), expression=exp.Null()))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_day_literal	return cast(string(str(day)), "DATE")	return cast(string(str(day)), "date")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_derived	return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=other)	return fragment("(cast(:a as double) - :b) / nullif(:b, 0)", a=of, b=other)	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_derived	return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=of, b=other)	return fragment("cast(:a as double) / nullif(:b, 0)", a=of, b=other)	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_derived	return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=of, b=total)	return fragment("cast(:a as double) / nullif(:b, 0)", a=of, b=total)	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_elapsed	"CAST(truncate(CAST(date_diff('second', :s, :e) AS DOUBLE) / :u) AS BIGINT)",	"cast(truncate(cast(date_diff('second', :s, :e) as double) / :u) as bigint)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_empty_as_said	else fragment("count(*)")	else fragment("COUNT(*)")	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_empty_as_said	expression=cast(string(str(empty.covered_from)), "DATE"),	expression=cast(string(str(empty.covered_from)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_empty_as_said	expression=cast(string(str(empty.covered_until)), "DATE"),	expression=cast(string(str(empty.covered_until)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_exploded	"CASE WHEN :first THEN concat(:s, :own) ELSE :own END",	"case when :first then concat(:s, :own) else :own end",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_exploded	("hi", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),	("HI", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_exploded	("hi", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),	("hi", exp.Window(this=fragment("max(cast(:d as date))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_exploded	("lo", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),	("LO", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_exploded	("lo", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),	("lo", exp.Window(this=fragment("min(cast(:d as date))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_exploded	.join(unnest, join_type="CROSS")	.join(unnest, join_type="cross")	SQL join or frame keyword case: read in any case
-B	lower	_exploded	aliased(cast(day, "DATE"), axis),	aliased(cast(day, "date"), axis),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_exploded	day = col(unnested, "d")	day = col(unnested, "D")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_exploded	first_row: exp.Expr = exp.EQ(this=col(r, "rn"), expression=number(1))	first_row: exp.Expr = exp.EQ(this=col(r, "RN"), expression=number(1))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_exploded	low, high = col(r, "lo"), col(r, "hi")	low, high = col(r, "LO"), col(r, "hi")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_exploded	low, high = col(r, "lo"), col(r, "hi")	low, high = col(r, "lo"), col(r, "HI")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	after = exp.GTE(this=moment.copy(), expression=col(prior, "s"))	after = exp.GTE(this=moment.copy(), expression=col(prior, "S"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	after: exp.Expr = exp.GTE(this=cast(ref(step.time), "DATE"), expression=since)	after: exp.Expr = exp.GTE(this=cast(ref(step.time), "date"), expression=since)	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_funnel	aliased(number(1), "i"),	aliased(number(1), "I"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	aliased(number(i + 1), "i"),	aliased(number(i + 1), "I"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	aliased(string(step.label), "label"),	aliased(string(step.label), "LABEL"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "I"), col(None, "label"), col(None, "n"), aliased(share, "share")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "i"), col(None, "LABEL"), col(None, "n"), aliased(share, "share")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "i"), col(None, "label"), col(None, "N"), aliased(share, "share")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "SHARE")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	ctes.append((name, reached.where(exp.EQ(this=col(None, "n"), expression=number(1)))))	ctes.append((name, reached.where(exp.EQ(this=col(None, "N"), expression=number(1)))))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	else exp.GT(this=moment.copy(), expression=col(earlier, "s"))	else exp.GT(this=moment.copy(), expression=col(earlier, "S"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	exp.alias_(col(alias, "rid"), "r"),	exp.alias_(col(alias, "RID"), "r"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	exp.alias_(col(alias, "rid"), "r"),	exp.alias_(col(alias, "rid"), "R"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	exp.alias_(first, "s"),	exp.alias_(first, "S"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	exp.alias_(fragment("count(*)"), "n"),	exp.alias_(fragment("COUNT(*)"), "n"),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	exp.alias_(fragment("count(*)"), "n"),	exp.alias_(fragment("count(*)"), "N"),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	exp.alias_(key, "k"),	exp.alias_(key, "K"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	expression=fragment("CAST(:s AS DATE)", s=col(earlier, "s")),	expression=fragment("CAST(:s AS DATE)", s=col(earlier, "S")),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	expression=fragment("CAST(:s AS DATE)", s=col(earlier, "s")),	expression=fragment("cast(:s as date)", s=col(earlier, "s")),	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	first = fragment("greatest(:f, :s)", f=moment, s=col(prior, "s"))	first = fragment("greatest(:f, :s)", f=moment, s=col(prior, "S"))	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	key = cast(ref(step.subject), "VARCHAR")	key = cast(ref(step.subject), "varchar")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_funnel	on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))	on.append(exp.NEQ(this=col(alias, "RID"), expression=col(earlier, "r")))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))	on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "R")))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(	reached = exp.select(col(None, "K"), col(None, "s"), col(None, "r")).from_(	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(	reached = exp.select(col(None, "k"), col(None, "S"), col(None, "r")).from_(	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "R")).from_(	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_funnel	share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")	share = fragment("CAST(N AS DOUBLE) / NULLIF(FIRST_VALUE(N) OVER (ORDER BY I), 0)")	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")	share = fragment("cast(n as double) / nullif(first_value(n) over (order by i), 0)")	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))	since = fragment("CAST(:s AS DATE)", s=col(prior, "S"))	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))	since = fragment("cast(:s as date)", s=col(prior, "s"))	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_funnel	this=cast(ref(step.time), "DATE"),	this=cast(ref(step.time), "date"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_in_window	":d >= date_add('day', :lo, :a) AND :d < date_add('day', :hi, :a)",	":d >= date_add('day', :lo, :a) and :d < date_add('day', :hi, :a)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_join_again	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
-B	lower	_join_on	expression=cast(col(parent, day_parent), "VARCHAR"),	expression=cast(col(parent, day_parent), "varchar"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_join_on	this=cast(col(child, day_child), "VARCHAR"),	this=cast(col(child, day_child), "varchar"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_last_day	items.insert(0, exp.alias_(bucket(pick.grain, as_day(pick.day, day)), "b"))	items.insert(0, exp.alias_(bucket(pick.grain, as_day(pick.day, day)), "B"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_last_day	return exp.EQ(this=q.ref(pick.day), expression=col(alias, "last"))	return exp.EQ(this=q.ref(pick.day), expression=col(alias, "LAST"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_last_day	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
-B	lower	_last_day	this=col(alias, "b"),	this=col(alias, "B"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_met	"CAST(:a AS DOUBLE) / nullif(:b, 0)", a=col(None, r.above), b=col(None, r.below)	"cast(:a as double) / nullif(:b, 0)", a=col(None, r.above), b=col(None, r.below)	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_met	join_type="LEFT",	join_type="left",	SQL join or frame keyword case: read in any case
-B	lower	_met	on=exp.EQ(this=col(alias, "d"), expression=axis_value.copy()),	on=exp.EQ(this=col(alias, "D"), expression=axis_value.copy()),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_met	source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))	source = source.join(exp.Join(this=part, on=on, side="FULL", kind="outer"))	SQL join or frame keyword case: read in any case
-B	lower	_met	source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))	source = source.join(exp.Join(this=part, on=on, side="full", kind="OUTER"))	SQL join or frame keyword case: read in any case
-B	lower	_met	source = source.join(part, join_type="CROSS")	source = source.join(part, join_type="cross")	SQL join or frame keyword case: read in any case
-B	lower	_moment	return cast(as_day(column, ref), "TIMESTAMP")	return cast(as_day(column, ref), "timestamp")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_output	"CAST(:a AS DOUBLE) / nullif(:b, 0)",	"cast(:a as double) / nullif(:b, 0)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_rank	return _where(ctx, ranked, exp.LTE(this=col(None, "rn"), expression=number(node.n)))	return _where(ctx, ranked, exp.LTE(this=col(None, "RN"), expression=number(node.n)))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_rows	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
-B	lower	_rows_on_calendar	.join(subquery(rows.query, r), on=on, join_type="LEFT")	.join(subquery(rows.query, r), on=on, join_type="left")	SQL join or frame keyword case: read in any case
-B	lower	_rows_on_calendar	on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))	on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "D"))	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_rows_on_calendar	on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))	on = exp.EQ(this=cast(col(r, axis), "date"), expression=col(periods, "d"))	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="current row")	SQL join or frame keyword case: read in any case
-B	lower	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="ROWS", start=start, start_side="preceding", end="CURRENT ROW")	SQL join or frame keyword case: read in any case
-B	lower	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="rows", start=start, start_side="PRECEDING", end="CURRENT ROW")	SQL join or frame keyword case: read in any case
-B	lower	_shown	_, source = _over(ctx, below, "w")	_, source = _over(ctx, below, "W")	SQL keyword case: Trino and DuckDB read keywords in any case
-B	lower	_spine	join_type="LEFT",	join_type="left",	SQL join or frame keyword case: read in any case
-B	lower	_spine	on=exp.EQ(this=col(alias, "d"), expression=col(a, axis)),	on=exp.EQ(this=col(alias, "D"), expression=col(a, axis)),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_taken	bucketed = cast(bucket(grain, as_day(day, ref)), "DATE")	bucketed = cast(bucket(grain, as_day(day, ref)), "date")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	_taken	exp.select(aliased(bucketed, "d")).distinct().from_(table_ref(table.database, table.name))	exp.select(aliased(bucketed, "D")).distinct().from_(table_ref(table.database, table.name))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	_with_gaps	"CAST(date_diff('second', :b, :m) AS DOUBLE) / :u",	"cast(date_diff('second', :b, :m) as double) / :u",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	as_day	return cast(ref, "DATE")	return cast(ref, "date")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	in_period	":r >= CAST(:s AS TIMESTAMP) AND :r < CAST(:e AS TIMESTAMP) + INTERVAL '1' DAY",	":R >= CAST(:S AS TIMESTAMP) AND :R < CAST(:E AS TIMESTAMP) + INTERVAL '1' DAY",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	in_period	":r >= CAST(:s AS TIMESTAMP) AND :r < CAST(:e AS TIMESTAMP) + INTERVAL '1' DAY",	":r >= cast(:s as timestamp) and :r < cast(:e as timestamp) + interval '1' day",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
-B	lower	in_period	high=cast(string(str(end)), "DATE"),	high=cast(string(str(end)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	in_period	low=cast(string(str(start)), "DATE"),	low=cast(string(str(start)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	in_period	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "DATE")	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "date")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	in_period	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "DATE")	this=ref, low=cast(string(str(start)), "date"), high=cast(string(str(end)), "DATE")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	typed	return cast(string(value), "DATE")	return cast(string(value), "date")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower	typed	return cast(string(value), "TIMESTAMP")	return cast(string(value), "timestamp")	SQL type name case: Trino and DuckDB read type names in any case
-C	lower	_calendar	unnested = ctx.names("u")	unnested = ctx.names("U")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_calendar	unnested = ctx.names("u")	unnested = ctx.names("XXuXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_calendar	unnested = ctx.names("u")	unnested = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("R"), ctx.names("x")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("XXrXX"), ctx.names("x")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("r"), ctx.names("X")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("r"), ctx.names("XXxXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("r"), ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names(None), ctx.names("x")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	).from_(subquery(counts, ctx.names("c")))	).from_(subquery(counts, ctx.names("C")))	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	).from_(subquery(counts, ctx.names("c")))	).from_(subquery(counts, ctx.names("XXcXX")))	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	).from_(subquery(counts, ctx.names("c")))	).from_(subquery(counts, ctx.names(None)))	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	alias = ctx.names("t")	alias = ctx.names("T")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	alias = ctx.names("t")	alias = ctx.names("XXtXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	alias = ctx.names("t")	alias = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	name = ctx.names("f")	name = ctx.names("F")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	name = ctx.names("f")	name = ctx.names("XXfXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	name = ctx.names("f")	name = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	name = ctx.names("r")	name = ctx.names("R")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	name = ctx.names("r")	name = ctx.names("XXrXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	name = ctx.names("r")	name = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	subquery(picked.where(kept), ctx.names("q"))	subquery(picked.where(kept), ctx.names("Q"))	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	subquery(picked.where(kept), ctx.names("q"))	subquery(picked.where(kept), ctx.names("XXqXX"))	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_funnel	subquery(picked.where(kept), ctx.names("q"))	subquery(picked.where(kept), ctx.names(None))	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_join_again	parent = q.names("t")	parent = q.names("T")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_join_again	parent = q.names("t")	parent = q.names("XXtXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_join_again	parent = q.names("t")	parent = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_last_day	alias = q.names("l")	alias = q.names("L")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_last_day	alias = q.names("l")	alias = q.names("XXlXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_last_day	alias = q.names("l")	alias = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("K")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("XXkXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names("P") for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names("XXpXX") for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names(None) for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows	q.base = q.names("q")	q.base = q.names("Q")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows	q.base = q.names("q")	q.base = q.names("XXqXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows	q.base = q.names("q")	q.base = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("C"), ctx.names("r")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("XXcXX"), ctx.names("r")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("c"), ctx.names("R")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("c"), ctx.names("XXrXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("c"), ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names(None), ctx.names("r")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_spine	a = ctx.names("a")	a = ctx.names("A")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_spine	a = ctx.names("a")	a = ctx.names("XXaXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_spine	a = ctx.names("a")	a = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_spine	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("K")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_spine	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("XXkXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_spine	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_with_gaps	alias = q.names("g")	alias = q.names("G")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_with_gaps	alias = q.names("g")	alias = q.names("XXgXX")	alias prefix: Names makes each alias unique whatever its prefix
-C	lower	_with_gaps	alias = q.names("g")	alias = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+B	lower_figures	_aggregate	return fragment("count(*)")	return fragment("COUNT(*)")	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_figures	_along	return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)	return fragment("(cast(:a as double) - :b) / nullif(:b, 0)", a=of, b=before)	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_figures	_along	return over(fragment("sum(:a)", a=of), _rows_up_to("UNBOUNDED"))	return over(fragment("sum(:a)", a=of), _rows_up_to("unbounded"))	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_asked	"max(CASE WHEN :t IS NULL OR CAST(:t AS DATE) >= :s THEN 1 ELSE 0 END)",	"max(case when :t is null or cast(:t as date) >= :s then 1 else 0 end)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_asked	kept = _where(ctx, said, exp.EQ(this=col(None, "asked"), expression=number(1)))	kept = _where(ctx, said, exp.EQ(this=col(None, "ASKED"), expression=number(1)))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_asked	this=exp.Window(this=fragment("max(CASE WHEN asked = 0 THEN rk END)")),	this=exp.Window(this=fragment("MAX(CASE WHEN ASKED = 0 THEN RK END)")),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_asked	this=exp.Window(this=fragment("max(CASE WHEN asked = 0 THEN rk END)")),	this=exp.Window(this=fragment("max(case when asked = 0 then rk end)")),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_asked	this=fragment("max(CASE WHEN asked = 0 AND rk = :n THEN g END)", n=number(n + 1))	this=fragment("max(case when asked = 0 and rk = :n then g end)", n=number(n + 1))	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_covered	return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))	return exp.not_(exp.Is(this=col(alias, "D"), expression=exp.Null()))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_values	_day_literal	return cast(string(str(day)), "DATE")	return cast(string(str(day)), "date")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_figures	_derived	return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=other)	return fragment("(cast(:a as double) - :b) / nullif(:b, 0)", a=of, b=other)	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_figures	_derived	return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=of, b=other)	return fragment("cast(:a as double) / nullif(:b, 0)", a=of, b=other)	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_figures	_derived	return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=of, b=total)	return fragment("cast(:a as double) / nullif(:b, 0)", a=of, b=total)	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_elapsed	"CAST(truncate(CAST(date_diff('second', :s, :e) AS DOUBLE) / :u) AS BIGINT)",	"cast(truncate(cast(date_diff('second', :s, :e) as double) / :u) as bigint)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_figures	_empty_as_said	else fragment("count(*)")	else fragment("COUNT(*)")	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_figures	_empty_as_said	expression=cast(string(str(empty.covered_from)), "DATE"),	expression=cast(string(str(empty.covered_from)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_figures	_empty_as_said	expression=cast(string(str(empty.covered_until)), "DATE"),	expression=cast(string(str(empty.covered_until)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_calendar	_exploded	"CASE WHEN :first THEN concat(:s, :own) ELSE :own END",	"case when :first then concat(:s, :own) else :own end",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_exploded	("hi", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),	("HI", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_exploded	("hi", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),	("hi", exp.Window(this=fragment("max(cast(:d as date))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_exploded	("lo", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),	("LO", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_exploded	("lo", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),	("lo", exp.Window(this=fragment("min(cast(:d as date))", d=col(None, axis)))),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_calendar	_exploded	.join(unnest, join_type="CROSS")	.join(unnest, join_type="cross")	SQL join or frame keyword case: read in any case
+B	lower_calendar	_exploded	aliased(cast(day, "DATE"), axis),	aliased(cast(day, "date"), axis),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_calendar	_exploded	day = col(unnested, "d")	day = col(unnested, "D")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_exploded	first_row: exp.Expr = exp.EQ(this=col(r, "rn"), expression=number(1))	first_row: exp.Expr = exp.EQ(this=col(r, "RN"), expression=number(1))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_exploded	low, high = col(r, "lo"), col(r, "hi")	low, high = col(r, "LO"), col(r, "hi")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_exploded	low, high = col(r, "lo"), col(r, "hi")	low, high = col(r, "lo"), col(r, "HI")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	after = exp.GTE(this=moment.copy(), expression=col(prior, "s"))	after = exp.GTE(this=moment.copy(), expression=col(prior, "S"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	after: exp.Expr = exp.GTE(this=cast(ref(step.time), "DATE"), expression=since)	after: exp.Expr = exp.GTE(this=cast(ref(step.time), "date"), expression=since)	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_nodes	_funnel	aliased(number(1), "i"),	aliased(number(1), "I"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	aliased(number(i + 1), "i"),	aliased(number(i + 1), "I"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	aliased(string(step.label), "label"),	aliased(string(step.label), "LABEL"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "I"), col(None, "label"), col(None, "n"), aliased(share, "share")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "i"), col(None, "LABEL"), col(None, "n"), aliased(share, "share")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "i"), col(None, "label"), col(None, "N"), aliased(share, "share")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")	col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "SHARE")	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	ctes.append((name, reached.where(exp.EQ(this=col(None, "n"), expression=number(1)))))	ctes.append((name, reached.where(exp.EQ(this=col(None, "N"), expression=number(1)))))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	else exp.GT(this=moment.copy(), expression=col(earlier, "s"))	else exp.GT(this=moment.copy(), expression=col(earlier, "S"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	exp.alias_(col(alias, "rid"), "r"),	exp.alias_(col(alias, "RID"), "r"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	exp.alias_(col(alias, "rid"), "r"),	exp.alias_(col(alias, "rid"), "R"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	exp.alias_(first, "s"),	exp.alias_(first, "S"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	exp.alias_(fragment("count(*)"), "n"),	exp.alias_(fragment("COUNT(*)"), "n"),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	exp.alias_(fragment("count(*)"), "n"),	exp.alias_(fragment("count(*)"), "N"),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	exp.alias_(key, "k"),	exp.alias_(key, "K"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	expression=fragment("CAST(:s AS DATE)", s=col(earlier, "s")),	expression=fragment("CAST(:s AS DATE)", s=col(earlier, "S")),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	expression=fragment("CAST(:s AS DATE)", s=col(earlier, "s")),	expression=fragment("cast(:s as date)", s=col(earlier, "s")),	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	first = fragment("greatest(:f, :s)", f=moment, s=col(prior, "s"))	first = fragment("greatest(:f, :s)", f=moment, s=col(prior, "S"))	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	key = cast(ref(step.subject), "VARCHAR")	key = cast(ref(step.subject), "varchar")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_nodes	_funnel	on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))	on.append(exp.NEQ(this=col(alias, "RID"), expression=col(earlier, "r")))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))	on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "R")))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(	reached = exp.select(col(None, "K"), col(None, "s"), col(None, "r")).from_(	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(	reached = exp.select(col(None, "k"), col(None, "S"), col(None, "r")).from_(	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(	reached = exp.select(col(None, "k"), col(None, "s"), col(None, "R")).from_(	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_funnel	share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")	share = fragment("CAST(N AS DOUBLE) / NULLIF(FIRST_VALUE(N) OVER (ORDER BY I), 0)")	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")	share = fragment("cast(n as double) / nullif(first_value(n) over (order by i), 0)")	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))	since = fragment("CAST(:s AS DATE)", s=col(prior, "S"))	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))	since = fragment("cast(:s as date)", s=col(prior, "s"))	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_funnel	this=cast(ref(step.time), "DATE"),	this=cast(ref(step.time), "date"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_nodes	_in_window	":d >= date_add('day', :lo, :a) AND :d < date_add('day', :hi, :a)",	":d >= date_add('day', :lo, :a) and :d < date_add('day', :hi, :a)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_rows	_join_again	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
+B	lower_rows	_join_on	expression=cast(col(parent, day_parent), "VARCHAR"),	expression=cast(col(parent, day_parent), "varchar"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_rows	_join_on	this=cast(col(child, day_child), "VARCHAR"),	this=cast(col(child, day_child), "varchar"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_rows	_last_day	items.insert(0, exp.alias_(bucket(pick.grain, as_day(pick.day, day)), "b"))	items.insert(0, exp.alias_(bucket(pick.grain, as_day(pick.day, day)), "B"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_rows	_last_day	return exp.EQ(this=q.ref(pick.day), expression=col(alias, "last"))	return exp.EQ(this=q.ref(pick.day), expression=col(alias, "LAST"))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_rows	_last_day	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
+B	lower_rows	_last_day	this=col(alias, "b"),	this=col(alias, "B"),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_met	"CAST(:a AS DOUBLE) / nullif(:b, 0)", a=col(None, r.above), b=col(None, r.below)	"cast(:a as double) / nullif(:b, 0)", a=col(None, r.above), b=col(None, r.below)	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_met	join_type="LEFT",	join_type="left",	SQL join or frame keyword case: read in any case
+B	lower_nodes	_met	on=exp.EQ(this=col(alias, "d"), expression=axis_value.copy()),	on=exp.EQ(this=col(alias, "D"), expression=axis_value.copy()),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_met	source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))	source = source.join(exp.Join(this=part, on=on, side="FULL", kind="outer"))	SQL join or frame keyword case: read in any case
+B	lower_nodes	_met	source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))	source = source.join(exp.Join(this=part, on=on, side="full", kind="OUTER"))	SQL join or frame keyword case: read in any case
+B	lower_nodes	_met	source = source.join(part, join_type="CROSS")	source = source.join(part, join_type="cross")	SQL join or frame keyword case: read in any case
+B	lower_values	_moment	return cast(as_day(column, ref), "TIMESTAMP")	return cast(as_day(column, ref), "timestamp")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_figures	_output	"CAST(:a AS DOUBLE) / nullif(:b, 0)",	"cast(:a as double) / nullif(:b, 0)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_rank	return _where(ctx, ranked, exp.LTE(this=col(None, "rn"), expression=number(node.n)))	return _where(ctx, ranked, exp.LTE(this=col(None, "RN"), expression=number(node.n)))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_nodes	_rows	side="LEFT",	side="left",	SQL join or frame keyword case: read in any case
+B	lower_calendar	_rows_on_calendar	.join(subquery(rows.query, r), on=on, join_type="LEFT")	.join(subquery(rows.query, r), on=on, join_type="left")	SQL join or frame keyword case: read in any case
+B	lower_calendar	_rows_on_calendar	on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))	on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "D"))	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_calendar	_rows_on_calendar	on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))	on = exp.EQ(this=cast(col(r, axis), "date"), expression=col(periods, "d"))	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_figures	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="current row")	SQL join or frame keyword case: read in any case
+B	lower_figures	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="ROWS", start=start, start_side="preceding", end="CURRENT ROW")	SQL join or frame keyword case: read in any case
+B	lower_figures	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="rows", start=start, start_side="PRECEDING", end="CURRENT ROW")	SQL join or frame keyword case: read in any case
+B	lower_nodes	_shown	_, source = _over(ctx, below, "w")	_, source = _over(ctx, below, "W")	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_nodes	_spine	join_type="LEFT",	join_type="left",	SQL join or frame keyword case: read in any case
+B	lower_nodes	_spine	on=exp.EQ(this=col(alias, "d"), expression=col(a, axis)),	on=exp.EQ(this=col(alias, "D"), expression=col(a, axis)),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_calendar	_taken	bucketed = cast(bucket(grain, as_day(day, ref)), "DATE")	bucketed = cast(bucket(grain, as_day(day, ref)), "date")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_calendar	_taken	exp.select(aliased(bucketed, "d")).distinct().from_(table_ref(table.database, table.name))	exp.select(aliased(bucketed, "D")).distinct().from_(table_ref(table.database, table.name))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_rows	_with_gaps	"CAST(date_diff('second', :b, :m) AS DOUBLE) / :u",	"cast(date_diff('second', :b, :m) as double) / :u",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_values	as_day	return cast(ref, "DATE")	return cast(ref, "date")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_values	in_period	":r >= CAST(:s AS TIMESTAMP) AND :r < CAST(:e AS TIMESTAMP) + INTERVAL '1' DAY",	":R >= CAST(:S AS TIMESTAMP) AND :R < CAST(:E AS TIMESTAMP) + INTERVAL '1' DAY",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_values	in_period	":r >= CAST(:s AS TIMESTAMP) AND :r < CAST(:e AS TIMESTAMP) + INTERVAL '1' DAY",	":r >= cast(:s as timestamp) and :r < cast(:e as timestamp) + interval '1' day",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
+B	lower_values	in_period	high=cast(string(str(end)), "DATE"),	high=cast(string(str(end)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_values	in_period	low=cast(string(str(start)), "DATE"),	low=cast(string(str(start)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_values	in_period	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "DATE")	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "date")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_values	in_period	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "DATE")	this=ref, low=cast(string(str(start)), "date"), high=cast(string(str(end)), "DATE")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_values	typed	return cast(string(value), "DATE")	return cast(string(value), "date")	SQL type name case: Trino and DuckDB read type names in any case
+B	lower_values	typed	return cast(string(value), "TIMESTAMP")	return cast(string(value), "timestamp")	SQL type name case: Trino and DuckDB read type names in any case
+C	lower_calendar	_calendar	unnested = ctx.names("u")	unnested = ctx.names("U")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_calendar	unnested = ctx.names("u")	unnested = ctx.names("XXuXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_calendar	unnested = ctx.names("u")	unnested = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("R"), ctx.names("x")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("XXrXX"), ctx.names("x")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("r"), ctx.names("X")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("r"), ctx.names("XXxXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names("r"), ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_exploded	r, unnested = ctx.names("r"), ctx.names("x")	r, unnested = ctx.names(None), ctx.names("x")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	).from_(subquery(counts, ctx.names("c")))	).from_(subquery(counts, ctx.names("C")))	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	).from_(subquery(counts, ctx.names("c")))	).from_(subquery(counts, ctx.names("XXcXX")))	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	).from_(subquery(counts, ctx.names("c")))	).from_(subquery(counts, ctx.names(None)))	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	alias = ctx.names("t")	alias = ctx.names("T")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	alias = ctx.names("t")	alias = ctx.names("XXtXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	alias = ctx.names("t")	alias = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	name = ctx.names("f")	name = ctx.names("F")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	name = ctx.names("f")	name = ctx.names("XXfXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	name = ctx.names("f")	name = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	name = ctx.names("r")	name = ctx.names("R")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	name = ctx.names("r")	name = ctx.names("XXrXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	name = ctx.names("r")	name = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	subquery(picked.where(kept), ctx.names("q"))	subquery(picked.where(kept), ctx.names("Q"))	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	subquery(picked.where(kept), ctx.names("q"))	subquery(picked.where(kept), ctx.names("XXqXX"))	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_funnel	subquery(picked.where(kept), ctx.names("q"))	subquery(picked.where(kept), ctx.names(None))	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_join_again	parent = q.names("t")	parent = q.names("T")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_join_again	parent = q.names("t")	parent = q.names("XXtXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_join_again	parent = q.names("t")	parent = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_last_day	alias = q.names("l")	alias = q.names("L")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_last_day	alias = q.names("l")	alias = q.names("XXlXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_last_day	alias = q.names("l")	alias = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("K")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("XXkXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names("P") for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names("XXpXX") for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names(None) for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_rows	q.base = q.names("q")	q.base = q.names("Q")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_rows	q.base = q.names("q")	q.base = q.names("XXqXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_rows	q.base = q.names("q")	q.base = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("C"), ctx.names("r")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("XXcXX"), ctx.names("r")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("c"), ctx.names("R")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("c"), ctx.names("XXrXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names("c"), ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_calendar	_rows_on_calendar	periods, r = ctx.names("c"), ctx.names("r")	periods, r = ctx.names(None), ctx.names("r")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_spine	a = ctx.names("a")	a = ctx.names("A")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_spine	a = ctx.names("a")	a = ctx.names("XXaXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_spine	a = ctx.names("a")	a = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_spine	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("K")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_spine	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("XXkXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_nodes	_spine	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_with_gaps	alias = q.names("g")	alias = q.names("G")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_with_gaps	alias = q.names("g")	alias = q.names("XXgXX")	alias prefix: Names makes each alias unique whatever its prefix
+C	lower_rows	_with_gaps	alias = q.names("g")	alias = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
 C	lower	lower	alias = ctx.names("s")	alias = ctx.names("S")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower	lower	alias = ctx.names("s")	alias = ctx.names("XXsXX")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower	lower	alias = ctx.names("s")	alias = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix

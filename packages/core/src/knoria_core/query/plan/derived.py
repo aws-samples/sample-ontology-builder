@@ -44,7 +44,7 @@ from knoria_core.query.plan.bound import (
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
-from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY
+from knoria_core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
     AggMeasure,
     Aggregate,

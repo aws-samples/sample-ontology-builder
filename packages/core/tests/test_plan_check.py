@@ -1343,7 +1343,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     assert _bugs() == {c for c in refusal_table.PLAN if c.startswith("bug.")} - {"bug.date_form"}
     # bug.date_form: lower's own guard, behind I9 (a text date of no form never reaches it).
     bound, _ = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
-    from knoria_core.query.plan.lower import as_day
+    from knoria_core.query.plan.lower_values import as_day
 
     with pytest.raises(PlanBug) as guarded:
         as_day(replace(bound.measures[0].time, type="string", form=None), exp.column("x"))
