@@ -4,7 +4,7 @@ conversation, asked at its question's time by its person, read within that perso
 scope exactly as if asked alone (erased with the project like any question:
 test_project_deletion.py)."""
 
-from knoria_api.access import Role
+from application.projects.access import Role
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -108,8 +108,8 @@ def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
     gold read against the parts' answers: matched when every gold is one part's answer.
     A case whose golds outnumber the parts does not match; the report counts both as
     split, neither a fall-through nor a refusal."""
+    from application.questions.evaluation import EvalCase, EvalPart, evaluate
     from core.analysis.athena import QueryResult
-    from knoria_api.evaluation import EvalCase, EvalPart, evaluate
 
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
@@ -143,8 +143,8 @@ def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_fals
 ):
     """A case with one gold whose question the answer splits: not matched, and counted
     apart as a false split (the split path's error on a real question), its parts kept."""
+    from application.questions.evaluation import EvalCase, evaluate
     from core.analysis.athena import QueryResult
-    from knoria_api.evaluation import EvalCase, evaluate
 
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
@@ -214,7 +214,7 @@ def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_afte
     """Each part is its own worker run (start_part), and one question asks the model no
     more at a time than PARTS_AT_ONCE questions would: the question starts the first
     two, and each part, done, starts the part two after it."""
-    from knoria_api.deadlines import PARTS_AT_ONCE
+    from application.analysis.deadlines import PARTS_AT_ONCE
 
     three = "7월 결제 건수, 유저 수, 그리고 환불 건수"
 

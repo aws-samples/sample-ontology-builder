@@ -1,10 +1,10 @@
 """A question's model calls go through the question client (bounded waits, adaptive
 retries), and its later paths start only while the worker's time can hold one more."""
 
+from application.analysis.deadlines import WORKER_TIMEOUT_SECONDS
+from application.questions import question_runner
+from application.questions.question_runner import QuestionRunner
 from core import bedrock
-from knoria_api import question_runner
-from knoria_api.deadlines import WORKER_TIMEOUT_SECONDS
-from knoria_api.question_runner import QuestionRunner
 
 
 def test_the_runner_asks_through_the_question_client():

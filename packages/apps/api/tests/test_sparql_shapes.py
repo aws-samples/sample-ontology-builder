@@ -6,9 +6,9 @@ total for a breakdown: refused before it runs."""
 
 from datetime import date
 
+from application.questions.paths import sparql_path
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.sparql import dropped_projection, named_keys, ungrouped
-from knoria_api.paths import sparql_path
 
 ROWS = "?r <urn:x:d> ?d . ?r <urn:x:a> ?a"
 MONTH = "SUBSTR(STR(?d), 1, 7)"

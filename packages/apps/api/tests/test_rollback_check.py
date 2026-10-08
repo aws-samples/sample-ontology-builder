@@ -5,9 +5,12 @@ release read back to read as stored."""
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 try:
     import mapping_format
+    import older_layouts
     import rollback_check
 finally:
     sys.path.pop(0)
@@ -40,8 +43,9 @@ def test_the_other_tree_s_sources_are_found_in_each_layout(tmp_path):
     ]
     found = rollback_check.source_paths(flat)
     assert str(flat / "packages") in found and str(flat / "packages/apps/api/src") in found
-    assert rollback_check.old_core(first) and rollback_check.old_core(apps)
-    assert not rollback_check.old_core(flat)
+    assert older_layouts.missing_in(first) == {"core", "application", "adapters"}
+    assert older_layouts.missing_in(apps) == {"core", "application", "adapters"}
+    assert older_layouts.missing_in(flat) == {"application", "adapters"}
 
 
 def test_the_mapping_form_is_read_in_either_layout_of_core(tmp_path):
@@ -50,3 +54,34 @@ def test_the_mapping_form_is_read_in_either_layout_of_core(tmp_path):
         (tree / rows).parent.mkdir(parents=True)
         (tree / rows).write_text("MAPPING_FORMAT = 3\nREADS_MAPPING_FORMATS = (2, 3)\n")
         assert mapping_format.written(tree) == 3 and mapping_format.readable(tree) == (2, 3)
+
+
+def test_an_older_name_is_found_for_each_library_the_tree_misses():
+    every = {"core", "application", "adapters"}
+    assert older_layouts.older("core.query.plan", every) == "knoria_core.query.plan"
+    assert older_layouts.older("core.query.plan", {"application"}) == "core.query.plan"
+    question_store = "application.questions.question_store"
+    assert older_layouts.older(question_store, every) == "knoria_api.question_store"
+    assert older_layouts.older(question_store, set()) == question_store
+    assert older_layouts.older("application.questions", every) is None  # a package of them
+
+
+def test_an_older_tree_s_modules_are_read_under_this_tree_s_names(tmp_path, monkeypatch):
+    """The reader imports application.questions.question_store; a tree before the move has
+    it as knoria_api.question_store, the same module object; a name the table does not
+    know is refused rather than read from this tree."""
+    src = tmp_path / "packages/apps/api/src/knoria_api"
+    src.mkdir(parents=True)
+    (src / "__init__.py").write_text("")
+    (src / "question_store.py").write_text("class Question:\n    pass\n")
+    monkeypatch.syspath_prepend(str(src.parent))
+    finder = older_layouts._Alias({"application"})
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    for name in [m for m in sys.modules if m.split(".")[0] in ("application", "knoria_api")]:
+        monkeypatch.delitem(sys.modules, name)
+    import knoria_api.question_store as old
+    from application.questions.question_store import Question
+
+    assert Question is old.Question
+    with pytest.raises(ModuleNotFoundError):
+        import application.questions.not_moved  # noqa: F401

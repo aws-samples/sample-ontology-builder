@@ -4,11 +4,11 @@ reads."""
 
 from datetime import UTC, datetime, timedelta
 
+from application.questions.conversation_state import chosen_of
+from application.questions.question_store import Question, TermAnswer
 from core.knowledge.model import TermRef
 from core.query.answer import Answer
 from core.query.spec import Clarification, Option
-from knoria_api.conversation_state import chosen_of
-from knoria_api.question_store import Question, TermAnswer
 
 T0 = datetime(2026, 10, 5, 3, 0, tzinfo=UTC)
 

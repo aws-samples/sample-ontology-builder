@@ -8,8 +8,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api import change_store
-from knoria_api.change_store import ChangeBusy, ChangeSet, DynamoChangeRepository
+from application.knowledge import change_store
+from application.knowledge.change_store import ChangeBusy, ChangeSet, DynamoChangeRepository
 
 TABLE = "knoria-test"
 
@@ -103,8 +103,8 @@ def test_a_change_written_before_its_status_was_beside_it_is_claimed_only_if_it_
 
 
 def test_a_claim_holds_longer_than_any_request_that_decides_can_live():
-    from knoria_api.change_store import CLAIM_HOLDS
-    from knoria_api.deadlines import API_TIMEOUT_SECONDS
+    from application.analysis.deadlines import API_TIMEOUT_SECONDS
+    from application.knowledge.change_store import CLAIM_HOLDS
 
     assert timedelta(seconds=2 * API_TIMEOUT_SECONDS) <= CLAIM_HOLDS
 

@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from knoria_api.analysis import start_run
-from knoria_api.knowledge_store import (
+from application.analysis.analysis import start_run
+from application.knowledge.knowledge_store import (
     DecisionRefused,
     discard_version,
     find_version,
@@ -313,8 +313,8 @@ def test_the_graph_is_not_loaded_for_a_candidate(
 
 
 def test_a_version_diff_reads_what_the_newest_analysis_of_each_source_measured():
-    from knoria_api.analysis_store import measured_relationships, relationships_path
-    from knoria_api.artifacts import InMemoryArtifactStore
+    from application.analysis.analysis_store import measured_relationships, relationships_path
+    from application.artifacts import InMemoryArtifactStore
 
     store = InMemoryArtifactStore()
 
@@ -332,8 +332,8 @@ def test_a_version_diff_reads_what_the_newest_analysis_of_each_source_measured()
 def _report(project_id, version, cases, paths):
     from datetime import UTC, datetime
 
+    from application.questions.evaluation import CaseResult, EngineResult, EvaluationReport
     from core.query.path import Fallthrough
-    from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
 
     def case(id, spec_match, direct_match, ontop_match=None, passed=False):
         return CaseResult(
@@ -364,7 +364,7 @@ def _report(project_id, version, cases, paths):
 
 
 def test_a_candidate_is_compared_with_the_active_version_with_ontop_left_out_of_both():
-    from knoria_api.comparison import compare_reports, render
+    from application.questions.comparison import compare_reports, render
 
     # The active version's report ran Ontop: case "b" was answered by it in the cascade.
     active = _report(
@@ -394,8 +394,8 @@ def test_a_candidate_is_compared_with_the_active_version_with_ontop_left_out_of_
 
 def _typed(id, spec, ontop=None, passed=False):
     """A case read by type too: `spec` and `ontop` are (match, match_v2)."""
+    from application.questions.evaluation import CaseResult, EngineResult
     from core.query.path import Fallthrough
-    from knoria_api.evaluation import CaseResult, EngineResult
 
     return CaseResult(
         id=id,
@@ -415,7 +415,7 @@ def _typed(id, spec, ontop=None, passed=False):
 def _typed_report(version, cases):
     from datetime import UTC, datetime
 
-    from knoria_api.evaluation import EvaluationReport
+    from application.questions.evaluation import EvaluationReport
 
     return EvaluationReport(
         project_id="p",
@@ -427,7 +427,7 @@ def _typed_report(version, cases):
 
 
 def test_a_comparison_judges_by_the_comparison_by_type_where_the_reports_were_read_so():
-    from knoria_api.comparison import compare_reports, render
+    from application.questions.comparison import compare_reports, render
 
     # "a": v1 matched it in both, v2 only in the candidate. "b": the QuerySpec passed it
     # on and Ontop answered; v1 matched it, v2 did not, in the active version's report.
@@ -462,7 +462,7 @@ def test_a_comparison_judges_by_the_comparison_by_type_where_the_reports_were_re
 
 
 def test_a_comparison_of_reports_kept_before_the_comparison_by_type_is_by_v1_and_says_so():
-    from knoria_api.comparison import compare_reports, render
+    from application.questions.comparison import compare_reports, render
 
     paths = ["queryspec", "ontop", "direct"]
     active = _report("p", 1, [("a", True, True, True), ("b", False, False, True, True)], paths)
@@ -476,7 +476,7 @@ def test_a_comparison_of_reports_kept_before_the_comparison_by_type_is_by_v1_and
 
 
 def test_a_comparison_of_one_report_read_by_type_and_one_not_says_it_is_mixed():
-    from knoria_api.comparison import compare_reports, render
+    from application.questions.comparison import compare_reports, render
 
     paths = ["queryspec", "ontop", "direct"]
     active = _report("p", 1, [("a", True, True, True)], paths)
@@ -491,7 +491,7 @@ def test_a_comparison_of_one_report_read_by_type_and_one_not_says_it_is_mixed():
 
 
 def test_the_cascade_judges_by_v1_unless_asked_to_judge_by_type():
-    from knoria_api.evaluation import cascade, verdict
+    from application.questions.evaluation import cascade, verdict
 
     passed = _typed("b", (False, False), (True, False), passed=True)
     engines = {"ontop": passed.ontop}
@@ -595,7 +595,7 @@ def test_the_versions_list_reads_a_version_never_decided_on_and_one_decided():
     from datetime import UTC, datetime
     from pathlib import Path
 
-    from knoria_api.knowledge_store import KnowledgeVersion, VersionDecision
+    from application.knowledge.knowledge_store import KnowledgeVersion, VersionDecision
 
     sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
     try:
@@ -660,7 +660,7 @@ def test_a_commit_runs_the_tests_of_the_modules_it_changes(tmp_path):
 def test_a_candidate_is_compared_with_ontop_in_both_when_both_ran_it():
     """Ontop serves the version asked for: a candidate's evaluation runs it, and its
     cascade (QuerySpec, then Ontop, then the SQL the model writes) is compared whole."""
-    from knoria_api.comparison import compare_reports, render
+    from application.questions.comparison import compare_reports, render
 
     paths = ["queryspec", "ontop", "direct"]
     active = _report("p", 1, [("a", True, True, True), ("b", False, False, False, True)], paths)
@@ -684,7 +684,7 @@ def test_a_candidate_is_compared_with_ontop_in_both_when_both_ran_it():
 def test_two_runs_asked_on_different_days_are_compared_only_when_the_operator_says_so():
     from datetime import date
 
-    from knoria_api.comparison import compare_reports
+    from application.questions.comparison import compare_reports
 
     cases = [_typed("a", (True, True), (False, False))]
     active = _typed_report(1, cases).model_copy(update={"today": date(2026, 10, 2)})
@@ -717,7 +717,7 @@ def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_s
     """2026-10-05: r72's report named no build, so a form its Ontop wrote could not be
     told the build's or the sampling's. A report says its build; two of different builds
     compare only when said, and the comparison keeps both."""
-    from knoria_api.comparison import compare_reports, render
+    from application.questions.comparison import compare_reports, render
 
     cases = [_typed("a", (True, True), (False, False))]
     active = _typed_report(1, cases).model_copy(update={"commit": "a" * 40})

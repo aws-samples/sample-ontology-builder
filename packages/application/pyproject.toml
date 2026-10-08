@@ -1,0 +1,27 @@
+[project]
+name = "knoria-application"
+version = "0.1.0"
+description = "Knoria's shared flows (questions, knowledge, analysis, documents, projects) and their ports"
+requires-python = ">=3.14"
+dependencies = [
+    "boto3>=1.43.100",
+    "fastapi>=0.141.1",
+    "knoria-core",
+    "pydantic-settings>=2.15.0",
+    "sqlglot>=30.19.0",
+]
+
+[tool.uv.sources]
+knoria-core = { workspace = true }
+
+# The folder is the package: `import application` is packages/application, as core is
+# packages/core (packages/core/pyproject.toml says why hatchling).
+[build-system]
+requires = ["hatchling>=1.32.4,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+include = ["*"]
+exclude = ["/tests", "/pyproject.toml", "**/__pycache__", "**/.hypothesis"]
+sources = { "" = "application" }
+dev-mode-dirs = [".."]

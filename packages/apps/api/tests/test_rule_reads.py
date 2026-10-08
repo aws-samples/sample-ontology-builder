@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from application.questions.scoped_sql import _with_rules
 from core.query.firewall import Refused, guard_sql, source_columns, visible
-from knoria_api.scoped_sql import _with_rules
 
 sys.path.insert(0, str(Path(__file__).parents[3] / "core" / "tests"))
 from test_query_semantics import compiled as plan_compiled
@@ -51,7 +51,7 @@ def test_a_partition_key_is_not_denied_the_table_is_kept_out_instead(monkeypatch
 def test_sql_written_for_a_member_does_not_run_over_a_table_whose_rule_is_hidden(kept):
     from types import SimpleNamespace
 
-    from knoria_api.question_runner import QuestionRunner
+    from application.questions.question_runner import QuestionRunner
 
     ran: list[str] = []
     runner = SimpleNamespace(
@@ -77,9 +77,9 @@ def _ontop_for(kept: str, ontop_sql: str):
     from datetime import date
     from types import SimpleNamespace
 
+    from application.questions.paths import sparql_path
+    from application.questions.question_runner import QuestionRunner
     from core.knowledge.ontop_rows import relation_schema
-    from knoria_api.paths import sparql_path
-    from knoria_api.question_runner import QuestionRunner
 
     counted = WHOLE.model_copy(
         update={

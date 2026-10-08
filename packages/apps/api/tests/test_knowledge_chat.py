@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_api.chat_store import ChatAbout, ChatMessage, ChatProposal, KnowledgeChat
+from application.knowledge.chat_store import ChatAbout, ChatMessage, ChatProposal, KnowledgeChat
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

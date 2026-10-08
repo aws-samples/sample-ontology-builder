@@ -15,11 +15,11 @@
       "neptune-db:DeleteDataViaQuery"
     ],
     "not_made": {
-      "knoria_api.artifacts:S3ArtifactStore": [
+      "application.artifacts:S3ArtifactStore": [
         "s3 PutObject",
         "s3 DeleteObject"
       ],
-      "knoria_api.knowledge_store:DynamoKnowledgeRepository": [
+      "application.knowledge.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb UpdateItem"
       ]
@@ -47,27 +47,27 @@
       "lambda:InvokeFunction"
     ],
     "not_made": {
-      "knoria_api.artifacts:S3ArtifactStore": [
+      "application.artifacts:S3ArtifactStore": [
         "s3 DeleteObject"
       ],
-      "knoria_api.document_store:DynamoDocumentRepository": [
+      "application.documents.document_store:DynamoDocumentRepository": [
         "dynamodb UpdateItem",
         "dynamodb DeleteItem"
       ],
-      "knoria_api.document_store:S3DocumentFiles": [
+      "application.documents.document_store:S3DocumentFiles": [
         "s3 GetObjectVersion",
         "s3 PutObject"
       ],
-      "knoria_api.repository:DynamoProjectRepository": [
+      "application.projects.repository:DynamoProjectRepository": [
         "dynamodb TransactWriteItems"
       ],
-      "knoria_api.source_access:_as_csv_reader": [
+      "application.projects.source_access:_as_csv_reader": [
         "sts AssumeRole"
       ],
-      "knoria_api.source_access:_as_copy_reader": [
+      "application.projects.source_access:_as_copy_reader": [
         "sts AssumeRole"
       ],
-      "knoria_api.source_access:_as_current_reader": [
+      "application.projects.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
       "core.sources.athena_glue:assume": [
@@ -82,11 +82,11 @@
       "core.analysis.athena:_billed_once_stopped": [
         "athena GetQueryExecution"
       ],
-      "knoria_api.project_deletion:S3Prefixes": [
+      "application.projects.project_deletion:S3Prefixes": [
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
       ],
-      "knoria_api.question_store:DynamoQuestionRepository": [
+      "application.questions.question_store:DynamoQuestionRepository": [
         "dynamodb TransactWriteItems"
       ]
     },
@@ -130,13 +130,13 @@
       "lambda:InvokeFunction"
     ],
     "not_made": {
-      "knoria_api.source_access:_as_csv_reader": [
+      "application.projects.source_access:_as_csv_reader": [
         "sts AssumeRole"
       ],
-      "knoria_api.source_access:_as_copy_reader": [
+      "application.projects.source_access:_as_copy_reader": [
         "sts AssumeRole"
       ],
-      "knoria_api.source_access:_as_current_reader": [
+      "application.projects.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
       "core.sources.athena_glue:assume": [

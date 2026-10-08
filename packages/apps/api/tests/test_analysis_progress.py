@@ -7,7 +7,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api.analysis_store import (
+from application.analysis.analysis_store import (
     AnalysisRun,
     DynamoAnalysisRepository,
     InMemoryAnalysisRepository,
@@ -108,9 +108,9 @@ def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
 def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
     app, client, as_user, stage, monkeypatch
 ):
+    from application.analysis.analysis import start_run
+    from application.knowledge.knowledge_store import load_snapshot
     from core.analysis.interpret import TableInterpretation
-    from knoria_api.analysis import start_run
-    from knoria_api.knowledge_store import load_snapshot
 
     pipeline = app.state.analysis_starter._pipeline
     interpret_fn = pipeline.interpret_fn

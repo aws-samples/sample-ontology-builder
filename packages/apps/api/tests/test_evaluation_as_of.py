@@ -6,8 +6,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from application.questions.newest_data import _as_of, _on
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_api.newest_data import _as_of, _on
 
 DAILY = TableKnowledge(
     id="dw.users", source_id="s", database="dw", name="users", role="snapshot",

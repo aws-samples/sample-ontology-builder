@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_api.access import Role
+from application.projects.access import Role
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -121,7 +121,7 @@ def test_only_members_ask_or_read(client, project_id, as_user):
 def test_an_evaluation_runs_each_question_and_its_gold_query(
     app, client, project_id, as_user, model, source_queries
 ):
-    from knoria_api.evaluation import EvalCase, evaluate
+    from application.questions.evaluation import EvalCase, evaluate
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -151,9 +151,9 @@ def test_an_evaluation_runs_each_question_and_its_gold_query(
 def test_an_evaluation_keeps_what_each_answer_and_each_gold_query_scanned(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.questions.evaluation import EvalCase, evaluate
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
-    from knoria_api.evaluation import EvalCase, evaluate
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -473,7 +473,7 @@ def test_every_query_a_question_runs_is_billed_to_its_answer_answered_or_stopped
 
 
 def test_a_query_asked_to_stay_within_fewer_bytes_keeps_the_question_limit_too(monkeypatch):
-    from knoria_api import analysis
+    from application.analysis import analysis
 
     asked = []
     monkeypatch.setattr(
@@ -751,9 +751,9 @@ def test_an_answer_that_cannot_be_stored_leaves_the_question_failed_not_running(
 def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.questions.evaluation import EvalCase, evaluate
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
-    from knoria_api.evaluation import EvalCase, evaluate
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"}
@@ -783,9 +783,9 @@ def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
 def test_an_evaluation_lists_questions_without_gold_and_says_whose_gold_it_scores(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.questions.evaluation import EvalCase, evaluate
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
-    from knoria_api.evaluation import EvalCase, evaluate
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": False, "reason": "환불 사유 컬럼이 없습니다."}
@@ -1048,8 +1048,8 @@ def test_a_greeting_alone_is_replied_to_by_the_api_with_no_worker_and_no_model(
 def test_a_probe_asks_a_question_for_each_shape_and_says_which_held(
     app, client, project_id, as_user, model
 ):
+    from application.questions.probe import probe
     from core.query.shapes import SHAPES
-    from knoria_api.probe import probe
 
     connected(client, project_id, as_user)
     by_tool(
@@ -1107,8 +1107,8 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
 def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.questions.evidence import with_evidence
     from core.documents.evidence import DocumentEvidence
-    from knoria_api.evidence import with_evidence
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
@@ -1183,8 +1183,8 @@ def test_a_scope_naming_data_waits_for_the_knowledge(client, project_id, as_user
 def test_a_query_of_no_table_from_ontop_is_proved_empty_and_passed_on():
     from datetime import date
 
+    from application.questions.paths import sparql_path
     from core.knowledge.model import KnowledgeSnapshot
-    from knoria_api.paths import sparql_path
 
     class Model:
         def converse(self, **_):
@@ -1225,8 +1225,8 @@ def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analy
 ):
     from datetime import UTC, datetime, timedelta
 
+    from application.questions import local_time
     from core.analysis.athena import QueryResult
-    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1326,7 +1326,7 @@ def test_a_partition_value_that_is_no_date_or_after_today_is_not_the_newest(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1352,7 +1352,7 @@ def test_a_table_with_several_dated_keys_is_read_on_a_partition_that_exists(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"load_dt": "2026-07-29", "event_dt": "2026-07-29"})
@@ -1371,7 +1371,7 @@ def test_a_dated_table_s_oldest_partition_is_read_in_the_same_query_as_its_newes
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"part_day": "2026-07-29"})
@@ -1401,7 +1401,7 @@ def test_a_table_with_several_dated_keys_has_an_oldest_partition_that_exists(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"load_day": "2026-07-29", "event_day": "2026-07-29"})
@@ -1426,7 +1426,7 @@ def test_the_oldest_partition_is_kept_with_the_newest_and_follows_the_table(
     import json
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"part_day": "2026-07-29"})
@@ -1462,7 +1462,7 @@ def test_a_table_never_measured_keeps_the_oldest_partition_it_was_analysed_with(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"part_day": "2026-07-29"})
@@ -1489,7 +1489,7 @@ def test_the_newest_partition_kept_is_never_moved_back_from(
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1518,7 +1518,7 @@ def test_a_failed_newest_measurement_is_logged_and_tried_again_soon(
     import logging
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1531,7 +1531,7 @@ def test_a_failed_newest_measurement_is_logged_and_tried_again_soon(
     def newest():
         return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0]
 
-    with caplog.at_level(logging.WARNING, logger="knoria_api.newest_data"):
+    with caplog.at_level(logging.WARNING, logger="application.questions.newest_data"):
         assert newest().latest_partition == {"base_dt": "2026-07-29"}
     [logged] = [r for r in caplog.records if "game_dw.sales_txn" in r.getMessage()]
     assert "$partitions" in logged.getMessage() and "COLUMN_NOT_FOUND" in logged.getMessage()
@@ -1554,7 +1554,7 @@ def test_questions_asked_together_measure_a_table_s_newest_once(
     import time
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1590,8 +1590,8 @@ def test_a_newest_day_after_today_is_not_the_newest(
 ):
     from datetime import UTC, datetime
 
+    from application.questions import local_time
     from core.analysis.athena import QueryResult
-    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1666,7 +1666,7 @@ def test_a_table_the_question_cannot_read_is_not_measured_for_it(
     source_queries.sql.clear()
     # The question is answered over what its person sees: only sales_txn.
     asked = snapshot.model_copy(update={"tables": [read]})
-    with caplog.at_level(logging.INFO, logger="knoria_api.newest_data"):
+    with caplog.at_level(logging.INFO, logger="application.questions.newest_data"):
         assert runner.with_newest(project_id, asked).tables[0].newest_date == "2026-09-26"
     assert [sql for sql in source_queries.sql if "audit_log" in sql] == []
     assert any("sales_txn" in sql for sql in source_queries.sql)
@@ -1679,7 +1679,7 @@ def test_only_the_table_whose_measurement_failed_is_measured_again_soon(
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1718,7 +1718,7 @@ def test_partition_values_written_two_ways_are_ordered_by_the_time_they_name(
 ):
     from datetime import UTC, datetime
 
-    from knoria_api import local_time
+    from application.questions import local_time
 
     connected(client, project_id, as_user)
     runner = dated(app, project_id, {"base_dt": "2026-07-29"})
@@ -1758,8 +1758,8 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
 ):
     from datetime import UTC, datetime, timedelta
 
+    from application.questions import local_time
     from core.analysis.athena import QueryResult
-    from knoria_api import local_time
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -1799,6 +1799,7 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
 def test_ontop_passes_on_a_question_whose_figure_has_an_unmapped_namesake():
     from datetime import date
 
+    from application.questions.paths import sparql_path
     from core.knowledge.model import (
         ColumnKnowledge,
         KnowledgeSnapshot,
@@ -1806,7 +1807,6 @@ def test_ontop_passes_on_a_question_whose_figure_has_an_unmapped_namesake():
         TableKnowledge,
     )
     from core.knowledge.rdf import column_property
-    from knoria_api.paths import sparql_path
 
     def table(name, verified):
         return TableKnowledge(
@@ -1873,10 +1873,10 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
 ):
     from datetime import UTC, datetime
 
+    from application.questions.question_store import OntopRun
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
     from core.query.spec import ROWS_SHOWN
-    from knoria_api.question_store import OntopRun
     from knoria_api.workers import analysis_worker
 
     connected(client, project_id, as_user)
@@ -1935,9 +1935,9 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
 def test_ontops_empty_translation_is_passed_on_but_a_query_finding_no_rows_is_an_answer():
     from datetime import date
 
+    from application.questions.paths import sparql_path
     from core.analysis.athena import QueryResult
     from core.knowledge.model import KnowledgeSnapshot
-    from knoria_api.paths import sparql_path
 
     class Model:
         def converse(self, **_):
@@ -1978,9 +1978,9 @@ def test_ontops_empty_translation_is_passed_on_but_a_query_finding_no_rows_is_an
 def test_ontops_answer_carries_the_engine_types_of_the_sql_it_ran():
     from datetime import date
 
+    from application.questions.paths import sparql_path
     from core.analysis.athena import QueryResult
     from core.knowledge.model import KnowledgeSnapshot
-    from knoria_api.paths import sparql_path
 
     class Model:
         def converse(self, **_):
@@ -2028,9 +2028,9 @@ def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
 ):
     """Six significant digits call a count of 36,799,686 the gold's 36,799,692; the
     comparison by type does not, and the report says which verdicts it turned."""
+    from application.questions.evaluation import EvalCase, evaluate
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
-    from knoria_api.evaluation import EvalCase, evaluate
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -2062,10 +2062,10 @@ def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
 def test_an_evaluation_passes_on_a_later_path_s_sparql_that_cannot_compute_the_asked_figure():
     """As the cascade does: the QuerySpec read a top three per group, and the SPARQL
     ranks nothing; the path is scored as not answering, not as a wrong answer."""
+    from application.questions.evaluation import EvalCase, _engine_case
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
     from core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
-    from knoria_api.evaluation import EvalCase, _engine_case
 
     asked = QuerySpec(
         answerable=True,
@@ -2093,9 +2093,9 @@ GAMES_GOLD = (
 def test_an_evaluation_reads_a_key_s_alternatives_a_name_one_to_one_with_its_code(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.questions.evaluation import EvalCase, evaluate
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
-    from knoria_api.evaluation import EvalCase, evaluate
 
     client.post(
         f"/projects/{project_id}/sources",
@@ -2140,9 +2140,9 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
     import threading
     from datetime import UTC, datetime
 
+    from application.questions import local_time, question_runner
     from core.analysis.athena import QueryResult
     from core.query.answer import Answer
-    from knoria_api import local_time, question_runner
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner
@@ -2202,8 +2202,8 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
     returned while the newest data is still being measured."""
     import threading
 
+    from application.questions import newest_data, question_runner
     from core.query.answer import Answer
-    from knoria_api import newest_data, question_runner
 
     connected(client, project_id, as_user)
     runner = app.state.question_runner

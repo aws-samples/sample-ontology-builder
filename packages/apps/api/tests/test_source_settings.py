@@ -6,8 +6,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api.access import Role
-from knoria_api.source_store import DynamoSourceRepository, Source
+from application.projects.access import Role
+from application.projects.source_store import DynamoSourceRepository, Source
 
 GIB = 1024**3
 TIB = 1024**4

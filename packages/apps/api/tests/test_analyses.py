@@ -1,7 +1,7 @@
 import pytest
 
-from knoria_api.analysis import AlreadyRunning, InlineStarter, Pipeline, start_run
-from knoria_api.settings import Settings
+from application.analysis.analysis import AlreadyRunning, InlineStarter, Pipeline, start_run
+from application.settings import Settings
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -156,7 +156,7 @@ def test_rerun_on_request_and_one_at_a_time(app, client, source, as_user):
 
 
 def test_viewers_see_runs_but_cannot_start_one(app, client, source, as_user):
-    from knoria_api.access import Role
+    from application.projects.access import Role
 
     app.state.projects.add_member(source["project_id"], "vera", Role.VIEWER)
     assert analyses(client, source, as_user, user="vera").status_code == 200
@@ -208,7 +208,7 @@ def test_tables_done_are_counted_as_each_stage_ends(client, as_user):
 def test_an_edit_a_reanalysis_could_not_apply_is_recorded_on_the_run(
     client, source, as_user, monkeypatch
 ):
-    from knoria_api import analysis
+    from application.analysis import analysis
 
     replayed = analysis.replay
     monkeypatch.setattr(
@@ -223,7 +223,7 @@ def test_an_edit_a_reanalysis_could_not_apply_is_recorded_on_the_run(
 def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
     client, source, as_user, monkeypatch
 ):
-    from knoria_api import analysis
+    from application.analysis import analysis
 
     seen = []
     found = analysis.discover
@@ -255,10 +255,10 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
 ):
     """Profiling is counted, never stopped: a run whose profiles used its whole budget
     still measures, within its own cap, and the run says each part and the cap."""
+    from application.analysis import analysis
+    from application.settings import Settings
     from core.analysis.athena import QueryResult
     from core.knowledge.semantics import MovementRead
-    from knoria_api import analysis
-    from knoria_api.settings import Settings
 
     profiler.scanned = Settings.model_fields[
         "analysis_budget_bytes"
@@ -290,10 +290,10 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
 def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_share(
     client, source, as_user, monkeypatch, source_queries
 ):
+    from application.analysis import analysis
     from core.analysis.athena import QueryResult
     from core.knowledge.discriminator import ScopeRead
     from core.knowledge.semantics import MovementRead
-    from knoria_api import analysis
 
     def moved(snapshot, query_within, budget):
         read = MovementRead(
@@ -340,10 +340,10 @@ def test_the_scope_values_are_measured_within_what_the_movements_left_of_their_s
 def test_definition_pairs_are_measured_within_what_the_row_identities_left(
     client, source, as_user, monkeypatch, source_queries
 ):
+    from application.analysis import analysis
     from core.analysis.athena import QueryResult
     from core.knowledge.definitions import PairRead
     from core.knowledge.row_identity import RowIdentityRead
-    from knoria_api import analysis
 
     def identified(snapshot, profiles, query_within, budget, done=None):
         return snapshot, [RowIdentityRead(table="dw.t", scanned_bytes=30, outcome="measured")]
@@ -401,9 +401,9 @@ def test_movement_queries_that_spend_all_of_theirs_leave_the_stages_after_their_
     the family pick and the person key were not measured. The movements may spend half;
     the scope values, then the row identities, then the pairs, read the reserved half and
     whatever the stage before left of it, each read stopped past it as always."""
+    from application.analysis import analysis
     from core.analysis.athena import QueryResult
     from core.knowledge.semantics import MovementRead
-    from knoria_api import analysis
 
     caps = {}
 
@@ -443,9 +443,9 @@ def test_the_row_identities_are_read_at_publish_on_the_knowledge_as_merged(
     one, and no identity was read): the row identities are read in the publish loop, after
     the merge and before the replay (a person's word on them wins), within what the scope
     values left; the scope values leave PUBLISH_SHARE of the reserve to them and the pairs."""
+    from application.analysis import analysis
     from core.knowledge.discriminator import ScopeRead
     from core.knowledge.row_identity import RowIdentityRead
-    from knoria_api import analysis
 
     order, caps, read_on, cached = [], {}, [], []
 
@@ -492,7 +492,7 @@ def test_the_row_identities_are_read_at_publish_on_the_knowledge_as_merged(
 def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
     client, source, as_user, monkeypatch
 ):
-    from knoria_api import analysis
+    from application.analysis import analysis
 
     # The fake's labels are names: none noted.
     assert analyses(client, source, as_user).json()["analyses"][0]["label_notes"] == []
@@ -514,7 +514,7 @@ def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
 def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_run(
     client, source, as_user, monkeypatch
 ):
-    from knoria_api import analysis
+    from application.analysis import analysis
 
     # The two tables the fake interprets are labelled apart: none named.
     assert analyses(client, source, as_user).json()["analyses"][0]["label_collisions"] == []
@@ -536,9 +536,9 @@ def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_
 def test_whether_a_column_holds_time_is_read_on_the_run_s_own_profile():
     from datetime import UTC, datetime
 
+    from application.analysis.analysis import holds_time_on
     from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from core.sources.catalog import Catalog, Column, Table
-    from knoria_api.analysis import holds_time_on
 
     table = Table(
         database="dw",

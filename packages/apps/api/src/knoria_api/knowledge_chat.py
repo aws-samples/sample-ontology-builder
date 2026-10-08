@@ -12,10 +12,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from knoria_api.access import Role, require
+from application.knowledge.change_store import ChangeRepository, ChangeSet, new_change_set
+from application.knowledge.chat_store import (
+    ChatMessage,
+    ChatProposal,
+    ChatRepository,
+    KnowledgeChat,
+)
+from application.projects.access import Role, require
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
-from knoria_api.chat_store import ChatMessage, ChatProposal, ChatRepository, KnowledgeChat
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_changes import _verify, applied_once, decided, pending_set, written
 from knoria_api.projects import Repository as ProjectRepo

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_api.knowledge_store import (
+from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeVersion,
     VersionConflict,

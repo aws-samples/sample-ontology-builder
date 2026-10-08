@@ -1,6 +1,6 @@
 import pytest
 
-from knoria_api.access import Role
+from application.projects.access import Role
 
 SALES = b"guid,payment_amount,base_dt\nu1,100.5,2026-09-01\nu2,7,2026-09-02\n"
 COUNTRY = "국가코드,국가명\nKR,대한민국\nJP,일본\n".encode("cp949")

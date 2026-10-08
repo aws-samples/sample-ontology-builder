@@ -3,7 +3,7 @@ import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import { request } from './api';
 import type { Change } from './knowledge';
 
-// A conversation with the knowledge steward. Mirrors knoria_api/chat_store.py; turns are
+// A conversation with the knowledge steward. Mirrors application/knowledge/chat_store.py; turns are
 // answered by the steward agent (knoria_steward), streamed from `/steward/invocations`.
 
 export type ChatCheck = {

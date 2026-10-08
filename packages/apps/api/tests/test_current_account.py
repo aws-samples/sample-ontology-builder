@@ -8,11 +8,11 @@ import pytest
 from moto import mock_aws
 from pydantic import ValidationError
 
+from application.projects import current_account, source_access
+from application.projects.access import Role
+from application.projects.source_store import Source, WarehouseCopyConfig
+from application.settings import Settings
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
-from knoria_api import current_account, source_access
-from knoria_api.access import Role
-from knoria_api.settings import Settings
-from knoria_api.source_store import Source, WarehouseCopyConfig
 from knoria_api.sources import BotoAthenaGlueConnector, connect
 
 REGION = "ap-northeast-2"

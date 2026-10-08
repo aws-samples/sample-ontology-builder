@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from knoria_api.artifacts import InMemoryArtifactStore
+from application.artifacts import InMemoryArtifactStore
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 try:
@@ -102,7 +102,7 @@ def lambdas(monkeypatch):
     # before load_deployed_settings (2026-10-06: evaluate failed building Settings).
     for name in [n for n in os.environ if n.startswith("KNORIA_")]:
         monkeypatch.delenv(name)
-    from knoria_api.settings import get_settings
+    from application.settings import get_settings
 
     get_settings.cache_clear()
     client = Lambdas()
@@ -116,7 +116,7 @@ def polled(monkeypatch, store):
         assert bucket == "worker-bucket"  # where the invoked function keeps its result
         return store
 
-    monkeypatch.setattr("knoria_api.artifacts.S3ArtifactStore", opened)
+    monkeypatch.setattr("application.artifacts.S3ArtifactStore", opened)
 
 
 def test_an_async_invocation_is_polled_for_its_result_then_cleared(monkeypatch, lambdas):

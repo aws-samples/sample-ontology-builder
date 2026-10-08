@@ -8,14 +8,28 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from core.documents.model import Document
-from core.sources.athena_glue import AthenaGlueConfig
-from knoria_api.change_store import ChangeSet, DynamoChangeRepository, InMemoryChangeRepository
-from knoria_api.chat_store import DynamoChatRepository, InMemoryChatRepository, KnowledgeChat
-from knoria_api.csv_import import DynamoUploadRepository, InMemoryUploadRepository
-from knoria_api.csv_warehouse import Upload
-from knoria_api.document_store import DynamoDocumentRepository, InMemoryDocumentRepository
-from knoria_api.question_store import (
+from application.documents.document_store import (
+    DynamoDocumentRepository,
+    InMemoryDocumentRepository,
+)
+from application.knowledge.change_store import (
+    ChangeSet,
+    DynamoChangeRepository,
+    InMemoryChangeRepository,
+)
+from application.knowledge.chat_store import (
+    DynamoChatRepository,
+    InMemoryChatRepository,
+    KnowledgeChat,
+)
+from application.projects.csv_import import DynamoUploadRepository, InMemoryUploadRepository
+from application.projects.csv_warehouse import Upload
+from application.projects.source_store import (
+    DynamoSourceRepository,
+    InMemorySourceRepository,
+    Source,
+)
+from application.questions.question_store import (
     Conversation,
     DynamoConversationRepository,
     InMemoryConversationRepository,
@@ -23,12 +37,13 @@ from knoria_api.question_store import (
     Question,
     QuestionChanged,
 )
-from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository, Source
-from knoria_api.verified_store import (
+from application.questions.verified_store import (
     DynamoVerifiedRepository,
     InMemoryVerifiedRepository,
     VerifiedQuery,
 )
+from core.documents.model import Document
+from core.sources.athena_glue import AthenaGlueConfig
 
 TABLE = "knoria-contract"
 AT = datetime(2026, 9, 30, tzinfo=UTC)
@@ -238,8 +253,8 @@ def test_uploads_read_back_by_project(kind):
 
 
 def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
-    from knoria_api.artifacts import InMemoryArtifactStore
-    from knoria_api.question_store import DynamoQuestionRepository
+    from application.artifacts import InMemoryArtifactStore
+    from application.questions.question_store import DynamoQuestionRepository
 
     questions = (
         InMemoryQuestionRepository()
@@ -264,7 +279,7 @@ def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
 
 
 def test_an_overdue_run_is_kept_failed_only_while_it_is_as_it_was_read(kind):
-    from knoria_api.analysis_store import (
+    from application.analysis.analysis_store import (
         AnalysisRun,
         DynamoAnalysisRepository,
         InMemoryAnalysisRepository,
@@ -354,7 +369,7 @@ def test_the_index_s_two_readers_never_see_each_other_s_items():
     import boto3
     from moto import mock_aws
 
-    from knoria_api.repository import DynamoProjectRepository, Project
+    from application.projects.repository import DynamoProjectRepository, Project
 
     with mock_aws():
         boto3.setup_default_session(region_name="ap-northeast-2")
@@ -407,7 +422,7 @@ def test_the_index_s_two_readers_never_see_each_other_s_items():
 def test_pending_change_sets_written_before_the_index_are_given_their_entry_once(kind):
     import boto3
 
-    from knoria_api.change_store import index_pending
+    from application.knowledge.change_store import index_pending
 
     table = boto3.resource("dynamodb").Table(TABLE)
     changes = DynamoChangeRepository(TABLE)

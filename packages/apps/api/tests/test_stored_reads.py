@@ -16,15 +16,17 @@ checked from the source, not from a list someone keeps:
 
 import ast
 import importlib
+import sys
 import typing
 from pathlib import Path
 
 from pydantic import BaseModel
 
-import knoria_api
 from core.knowledge.model import Persisted
 
-SOURCES = Path(knoria_api.__file__).parent
+sys.path.insert(0, str(Path(__file__).parent))
+from code_paths import module as module_of
+from code_paths import sources
 
 
 def reaches_persisted(t: object, seen: set[type] | None = None) -> bool:
@@ -44,8 +46,8 @@ def reaches_persisted(t: object, seen: set[type] | None = None) -> bool:
 def stored_reads() -> list[tuple[str, int, ast.Call]]:
     """(module, line, call) of every read of stored data in the API's source."""
     found = []
-    for path in sorted(SOURCES.rglob("*.py")):
-        module = ".".join(("knoria_api", *path.relative_to(SOURCES).with_suffix("").parts))
+    for path, where in sources():
+        module = module_of(where)
         methods = {"model_validate_json"}
         if path.name.endswith("_store.py"):
             methods.add("model_validate")
@@ -61,7 +63,7 @@ def stored_reads() -> list[tuple[str, int, ast.Call]]:
 
 def test_the_scan_finds_the_repositories_reads():
     modules = {m for m, _, _ in stored_reads()}
-    assert {"knoria_api.chat_store", "knoria_api.question_store"} <= modules
+    assert {"application.knowledge.chat_store", "application.questions.question_store"} <= modules
 
 
 def test_every_stored_read_that_reaches_knowledge_is_validated_as_stored():
@@ -80,8 +82,8 @@ def test_every_stored_read_that_reaches_knowledge_is_validated_as_stored():
 
 
 def test_reachability_goes_through_lists_unions_and_nested_models():
-    from knoria_api.chat_store import KnowledgeChat
-    from knoria_api.question_store import Conversation
+    from application.knowledge.chat_store import KnowledgeChat
+    from application.questions.question_store import Conversation
 
     assert reaches_persisted(KnowledgeChat)
     assert reaches_persisted(list[KnowledgeChat] | None)

@@ -18,16 +18,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel, StringConstraints, ValidationError
 from strands.types.exceptions import MaxTokensReachedException
 
-from core.bedrock import tokens_of
-from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.steward import Check, MeasureInput
-from core.query.firewall import EVERYTHING
-from core.query.notes import texts
-from knoria_api import cost_metrics
-from knoria_api.access import Role, require
-from knoria_api.artifacts import ArtifactStore
-from knoria_api.change_store import ChangeRepository
-from knoria_api.chat_store import (
+from application.artifacts import ArtifactStore
+from application.documents.document_store import DocumentRepository
+from application.knowledge.change_store import ChangeRepository
+from application.knowledge.chat_store import (
     ChatAbout,
     ChatMessage,
     ChatProposal,
@@ -36,10 +30,16 @@ from knoria_api.chat_store import (
     load_transcript,
     save_transcript,
 )
-from knoria_api.document_store import DocumentRepository
-from knoria_api.local_time import LOCAL_ZONE
-from knoria_api.question_store import Question, QuestionRepository
-from knoria_api.repository import ProjectRepository
+from application.projects.access import Role, require
+from application.projects.repository import ProjectRepository
+from application.questions import cost_metrics
+from application.questions.local_time import LOCAL_ZONE
+from application.questions.question_store import Question, QuestionRepository
+from core.bedrock import tokens_of
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.steward import Check, MeasureInput
+from core.query.firewall import EVERYTHING
+from core.query.notes import texts
 from knoria_api.streaming import HEARTBEAT, beating
 from knoria_steward.agent import steward_agent
 from knoria_steward.desk import Desk

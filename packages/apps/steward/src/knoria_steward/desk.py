@@ -10,6 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from application.artifacts import ArtifactStore
+from application.documents.document_store import DocumentRepository, load_analysis
+from application.knowledge.change_store import ChangeRepository, ChangeSet
 from core.documents.model import DocumentAnalysis
 from core.knowledge.edit import EditError, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
@@ -21,9 +24,6 @@ from core.knowledge.steward import (
     Question,
     look_up,
 )
-from knoria_api.artifacts import ArtifactStore
-from knoria_api.change_store import ChangeRepository, ChangeSet
-from knoria_api.document_store import DocumentRepository, load_analysis
 
 MAX_DOCUMENTS = 30
 MAX_ITEMS = 60

@@ -4,8 +4,8 @@ answered. No alarm reads it; `knoria_ops cost` does, when asked."""
 
 import json
 
+from application.questions import cost_metrics
 from core.bedrock import usd
-from knoria_api import cost_metrics
 
 TOKENS = {"input": 1_000, "cached": 50_000, "written": 20_000, "output": 300}
 

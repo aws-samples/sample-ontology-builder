@@ -6,13 +6,13 @@ import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
+from application.documents.document_store import InMemoryDocumentRepository
+from application.projects import project_deletion
+from application.projects.csv_import import glue_database_for
+from application.projects.project_deletion import OURS, InMemoryRecords, ProjectEraser
+from application.projects.repository import InMemoryProjectRepository, Project
+from application.projects.source_store import CsvConfig, InMemorySourceRepository, Source
 from core.sources.athena_glue import AthenaGlueConfig
-from knoria_api import project_deletion
-from knoria_api.csv_import import glue_database_for
-from knoria_api.document_store import InMemoryDocumentRepository
-from knoria_api.project_deletion import OURS, InMemoryRecords, ProjectEraser
-from knoria_api.repository import InMemoryProjectRepository, Project
-from knoria_api.source_store import CsvConfig, InMemorySourceRepository, Source
 
 P = "project-0000000000e1"
 NOW = datetime.now(UTC)
@@ -105,7 +105,7 @@ def test_a_warehouse_source_s_databases_are_never_dropped_whatever_they_are_name
 def test_a_database_not_of_knoria_s_making_is_refused_whatever_named_it(caplog):
     projects, _, eraser, dropped, _ = world()
     projects.close(P)
-    caplog.set_level(logging.ERROR, logger="knoria_api.project_deletion")
+    caplog.set_level(logging.ERROR, logger="application.projects.project_deletion")
 
     eraser.erase(P, ["customer_db", "knoria_source_0000000000c9", "Knoria_Upper"])
 

@@ -6,7 +6,8 @@ import types
 
 from fastapi.routing import APIRoute
 
-from knoria_api import comparison, evaluation, knowledge_store, probe, replay
+from application.knowledge import knowledge_store
+from application.questions import comparison, evaluation, probe, replay
 from knoria_api.workers import analysis_worker
 
 OPERATOR_ACTIONS = {"promote_version", "discard_version", "replay", "evaluate", "probe"}
@@ -31,7 +32,9 @@ def _codes(code: types.CodeType):
 def _ours(value) -> bool:
     """This code base's, and this test's own (its check of the walk)."""
     module = getattr(value, "__module__", "") or ""
-    return module.startswith(("knoria_api", "core")) or module == __name__
+    return module.startswith(("knoria_api", "application", "adapters", "core")) or (
+        module == __name__
+    )
 
 
 def _reached(function) -> tuple[set, set[str]]:

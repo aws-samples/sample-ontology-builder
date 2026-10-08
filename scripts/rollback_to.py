@@ -80,7 +80,7 @@ def _items(table_name: str, prefix: str) -> list[dict[str, Any]]:
 
 def waiting(table_name: str) -> list[Any]:
     """Every project's candidate versions still waiting."""
-    from knoria_api.knowledge_store import KnowledgeVersion
+    from application.knowledge.knowledge_store import KnowledgeVersion
 
     found = [
         KnowledgeVersion.model_validate_json(i["knowledge"])
@@ -117,7 +117,7 @@ def s3_format(bucket: str) -> FormatOf:
 def unreadable(table_name: str, reads: tuple[int, ...], format_of: FormatOf) -> list[str]:
     """For each project whose active version's mapping the release does not read, what
     to do first: promote its newest earlier published version of a form it reads."""
-    from knoria_api.knowledge_store import KnowledgeVersion
+    from application.knowledge.knowledge_store import KnowledgeVersion
 
     versions = [
         KnowledgeVersion.model_validate_json(i["knowledge"])
@@ -156,8 +156,8 @@ def running_candidates(table_name: str) -> list[Any]:
     """Candidate analyses still running: each would publish a candidate later."""
     from datetime import UTC, datetime
 
-    from knoria_api import deadlines
-    from knoria_api.analysis_store import AnalysisRun
+    from application.analysis import deadlines
+    from application.analysis.analysis_store import AnalysisRun
 
     runs = [AnalysisRun.model_validate_json(i["run"]) for i in _items(table_name, "ANALYSIS#")]
     # Read as the API reads it: one past its deadline stopped for certain and publishes
@@ -170,7 +170,7 @@ def running_candidates(table_name: str) -> list[Any]:
 
 def discard_waiting(table_name: str, ref: str, *, dry_run: bool = False) -> list[Any]:
     """Every waiting candidate discarded (or, `dry_run`, only listed): the ones it found."""
-    from knoria_api.knowledge_store import DynamoKnowledgeRepository, discard_version
+    from application.knowledge.knowledge_store import DynamoKnowledgeRepository, discard_version
 
     running = running_candidates(table_name)
     if running:
@@ -265,7 +265,7 @@ def main() -> int:
         print(f"rollback-to refused: {error}", file=sys.stderr)
         return 1
     load_deployed_settings()
-    from knoria_api.settings import get_settings
+    from application.settings import get_settings
 
     settings = get_settings()
     try:

@@ -9,13 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from application.analysis import analysis
+from application.projects.source_store import CaptureSummary, Source
+from application.questions.question_runner import QuestionRunner
 from core.query.firewall import DataScope, Refused
 from core.sources import athena_glue, scope_policy
 from core.sources.athena_glue import AthenaGlueConfig
 from core.sources.catalog import Catalog, Column, Table
-from knoria_api import analysis
-from knoria_api.question_runner import QuestionRunner
-from knoria_api.source_store import CaptureSummary, Source
 
 NOW = datetime.now(UTC)
 CONFIG = AthenaGlueConfig(
@@ -146,7 +146,7 @@ def test_a_scope_the_engine_cannot_hold_is_refused_by_its_code_before_any_query(
 def test_a_source_glue_does_not_guard_is_the_firewall_s_alone(caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="knoria_api.scoped_sql")
+    caplog.set_level(logging.INFO, logger="application.questions.scoped_sql")
     held, ran = runner(source(connection="jdbc"))
 
     QuestionRunner.sql_runner(held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"})))(
@@ -202,7 +202,7 @@ def test_the_policy_only_names_tables_the_source_holds():
 
 
 def test_the_owner_is_told_whether_the_engine_holds_the_scope_they_set(app, client, as_user):
-    from knoria_api.repository import Role
+    from application.projects.repository import Role
 
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     connected = client.post(
@@ -233,9 +233,9 @@ def test_the_owner_is_told_whether_the_engine_holds_the_scope_they_set(app, clie
 def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_policy(
     monkeypatch,
 ):
-    from knoria_api import source_access
-    from knoria_api.settings import get_settings
-    from knoria_api.source_store import CsvConfig
+    from application.projects import source_access
+    from application.projects.source_store import CsvConfig
+    from application.settings import get_settings
 
     monkeypatch.setenv(
         "KNORIA_CSV_SCOPED_READER_ROLE_ARN", "arn:aws:iam::123456789012:role/CsvScopedReader"
@@ -271,8 +271,8 @@ def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_
 
 
 def test_the_scope_probe_reads_inside_and_is_refused_outside_saying_what_aws_took(monkeypatch):
+    from application.settings import get_settings
     from core.analysis.athena import QueryFailed, QueryResult
-    from knoria_api.settings import get_settings
     from knoria_api.workers import analysis_worker
 
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
@@ -330,9 +330,9 @@ def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reade
 ):
     """2026-10-06: a query naming a partition's values is read by glue:GetPartition; the
     probe asks one, as a scoped person's would be, on a copied warehouse too."""
+    from application.projects.source_store import WarehouseCopyConfig
+    from application.settings import get_settings
     from core.analysis.athena import QueryFailed, QueryResult
-    from knoria_api.settings import get_settings
-    from knoria_api.source_store import WarehouseCopyConfig
     from knoria_api.workers import analysis_worker
 
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
@@ -393,11 +393,13 @@ def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reade
 def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypatch):
     from pathlib import Path
 
-    api = Path(analysis.__file__).parent
+    monkeypatch.syspath_prepend(str(Path(__file__).parent))
+    from code_paths import sources
+
     named = [
-        f.name
-        for f in api.rglob("*.py")
-        if "scope_probe" in f.read_text() and f.name != "analysis_worker.py"
+        where
+        for f, where in sources()
+        if "scope_probe" in f.read_text() and where != "knoria_api/workers/analysis_worker.py"
     ]
     assert named == []
     # The API's one worker event for a source: a query, whatever it is asked.
@@ -416,8 +418,8 @@ def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypa
 def test_the_owner_sees_whether_the_engine_holds_each_member_s_scope_where_scopes_are_kept(
     app, client, as_user
 ):
+    from application.projects.repository import Role
     from core.query.firewall import DataScope
-    from knoria_api.repository import Role
 
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     connected = client.post(
@@ -530,8 +532,8 @@ def test_a_refusal_that_names_no_table_is_left_as_it_came():
 
 
 def test_current_account_scope_keeps_engine_restrictions(monkeypatch):
-    from knoria_api import scoped_sql
-    from knoria_api.settings import Settings
+    from application.questions import scoped_sql
+    from application.settings import Settings
 
     settings = Settings(
         auth_mode="dev",

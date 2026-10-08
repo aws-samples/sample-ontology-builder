@@ -1,9 +1,9 @@
 import pytest
 
+from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
+from application.documents.document_store import original_key
+from application.projects.access import Role
 from core.documents.model import PageAnalysis
-from knoria_api.access import Role
-from knoria_api.document_pipeline import DocumentPipeline, InlineDocumentStarter
-from knoria_api.document_store import original_key
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -262,7 +262,7 @@ def test_a_batch_whose_extraction_crashed_is_left_out_and_said_the_others_are_pu
 ):
     """As the state machine's Map catches an item (a worker timed out): that batch is
     failed with the error, the document is analyzed from the others and says which."""
-    from knoria_api import document_pipeline
+    from application.documents import document_pipeline
 
     monkeypatch.setattr(document_pipeline, "BATCH_SEGMENTS", 1)  # one segment a batch
     pipeline = documents_app.state.document_starter._pipeline
@@ -313,7 +313,7 @@ def test_a_reanalysis_with_a_batch_that_crashed_keeps_the_analysis_before_it(
     """The document's graph is one per analysis, and batches are cut anew each time: a
     batch's facts cannot be carried alone. So a re-analysis a batch failed publishes
     nothing: the analysis before stays, and the document says which batches failed."""
-    from knoria_api import document_pipeline
+    from application.documents import document_pipeline
 
     monkeypatch.setattr(document_pipeline, "BATCH_SEGMENTS", 1)
     document_id = upload(documents_app, client, project_id, as_user)
@@ -416,7 +416,7 @@ def test_a_scanned_page_is_read_once_so_a_run_cut_short_goes_on_from_where_it_wa
     """Each page is read on its own (the state machine's ReadPages, a Map): a run whose
     worker died after two pages reads the third alone when it is asked again, and an
     analysis again reads none."""
-    from knoria_api import document_pipeline
+    from application.documents import document_pipeline
 
     monkeypatch.setattr(document_pipeline, "READ_WORKERS", 1)  # the pages in order
     pipeline = documents_app.state.document_starter._pipeline
@@ -444,7 +444,7 @@ def test_a_scanned_page_is_read_once_so_a_run_cut_short_goes_on_from_where_it_wa
 def test_a_document_past_the_pages_it_may_have_is_refused_by_its_code(
     documents_app, client, project_id, as_user, monkeypatch
 ):
-    from knoria_api import document_pipeline
+    from application.documents import document_pipeline
 
     monkeypatch.setattr(document_pipeline, "MOST_PAGES", 2)
     document_id = upload_scan(documents_app, client, project_id, as_user, pages=3)
@@ -463,7 +463,7 @@ def test_a_page_read_by_another_reader_or_of_another_file_is_read_again(
     the same: an upgrade reaches the documents analysed before it."""
     import logging
 
-    from knoria_api import document_pipeline
+    from application.documents import document_pipeline
 
     pipeline = documents_app.state.document_starter._pipeline
     read = []
@@ -475,7 +475,7 @@ def test_a_page_read_by_another_reader_or_of_another_file_is_read_again(
     client.post(f"{base}/reanalyze", headers=as_user("alice"))
     assert len(read) == 2  # the same reader, the same file: kept
 
-    caplog.set_level(logging.INFO, logger="knoria_api.document_pipeline")
+    caplog.set_level(logging.INFO, logger="application.documents.document_pipeline")
     monkeypatch.setattr(document_pipeline, "OCR_READER", "ocr-2")
     client.post(f"{base}/reanalyze", headers=as_user("alice"))
     assert len(read) == 4

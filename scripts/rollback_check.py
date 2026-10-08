@@ -510,7 +510,7 @@ def _plan_answered() -> Any:
 
 def _write() -> dict[str, Any]:
     """Every kind of object this tree keeps, stored as its stores store it."""
-    from knoria_api.analysis_store import (
+    from application.analysis.analysis_store import (
         AnalysisRun,
         DynamoAnalysisRepository,
         TableResult,
@@ -518,9 +518,10 @@ def _write() -> dict[str, Any]:
         relationships_key,
         save_profile,
     )
-    from knoria_api.artifacts import S3ArtifactStore
-    from knoria_api.change_store import DynamoChangeRepository, new_change_set
-    from knoria_api.chat_store import (
+    from application.artifacts import S3ArtifactStore
+    from application.documents.document_store import DynamoDocumentRepository
+    from application.knowledge.change_store import DynamoChangeRepository, new_change_set
+    from application.knowledge.chat_store import (
         ChatAbout,
         ChatMessage,
         ChatProposal,
@@ -528,33 +529,32 @@ def _write() -> dict[str, Any]:
         KnowledgeChat,
         save_transcript,
     )
-    from knoria_api.document_store import DynamoDocumentRepository
-    from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
-    from knoria_api.knowledge_store import (
+    from application.knowledge.knowledge_store import (
         DynamoKnowledgeRepository,
         discard_version,
         load_snapshot,
         publish_version,
     )
+    from application.questions.evaluation import CaseResult, EngineResult, EvaluationReport
 
     # The reader runs in the deployed release's tree too, from before questions.py was
     # split (2026-10-06): its names are read from wherever that tree keeps them.
     try:
-        from knoria_api.pins import Pins, TablePin
-        from knoria_api.question_runner import QuestionRunner
+        from application.questions.pins import Pins, TablePin
+        from application.questions.question_runner import QuestionRunner
     except ModuleNotFoundError:
         from knoria_api.questions import (  # type: ignore[attr-defined,no-redef]
             Pins,
             QuestionRunner,
             TablePin,
         )
-    from core.analysis.interpret import (
-        ColumnMeaning,
-        InterpretationResult,
-        Issue,
-        TableInterpretation,
+    from application.projects.source_store import (
+        DynamoSourceRepository,
+        Source,
+        catalog_key,
+        save_catalog,
     )
-    from knoria_api.question_store import (
+    from application.questions.question_store import (
         Conversation,
         DynamoConversationRepository,
         DynamoQuestionRepository,
@@ -562,8 +562,13 @@ def _write() -> dict[str, Any]:
         OntopRun,
         Question,
     )
-    from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
-    from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
+    from application.questions.verified_store import DynamoVerifiedRepository, VerifiedQuery
+    from core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        Issue,
+        TableInterpretation,
+    )
 
     # Likewise from before link.py was split (2026-10-07).
     try:
@@ -1104,26 +1109,29 @@ def _stored(sk: str, attribute: str) -> str:
 
 def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     """(object, read) pairs: each read as the release's stores and screens read it."""
-    from knoria_api.analysis_store import (
+    from application.analysis.analysis_store import (
         DynamoAnalysisRepository,
         interpretation_key,
         profile_key,
         relationships_key,
     )
-    from knoria_api.artifacts import S3ArtifactStore
-    from knoria_api.change_store import DynamoChangeRepository
-    from knoria_api.chat_store import DynamoChatRepository, load_transcript
-    from knoria_api.document_store import DynamoDocumentRepository
-    from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+    from application.artifacts import S3ArtifactStore
+    from application.documents.document_store import DynamoDocumentRepository
+    from application.knowledge.change_store import DynamoChangeRepository
+    from application.knowledge.chat_store import DynamoChatRepository, load_transcript
+    from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
 
     try:  # the deployed release's tree, from before the split (see above)
-        from knoria_api.question_runner import QuestionRunner
+        from application.questions.question_runner import QuestionRunner
     except ModuleNotFoundError:
         from knoria_api.questions import QuestionRunner  # type: ignore[attr-defined]
+    from application.projects.source_store import DynamoSourceRepository, load_catalog
+    from application.questions.question_store import (
+        DynamoConversationRepository,
+        DynamoQuestionRepository,
+    )
+    from application.questions.verified_store import DynamoVerifiedRepository
     from core.analysis.interpret import InterpretationResult
-    from knoria_api.question_store import DynamoConversationRepository, DynamoQuestionRepository
-    from knoria_api.source_store import DynamoSourceRepository, load_catalog
-    from knoria_api.verified_store import DynamoVerifiedRepository
 
     try:  # the deployed release's tree, from before link.py was split (see above)
         from core.analysis.link_axes import Axis
@@ -1268,7 +1276,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         return f"{len(waiting)} beside the active v{active.version}, their snapshots read{lost}"
 
     def evaluation_report() -> str:
-        from knoria_api.evaluation import EvaluationReport
+        from application.questions.evaluation import EvaluationReport
 
         stored = artifacts.get_json(written["evaluation"])
         got = EvaluationReport.model_validate_json(stored)
@@ -1367,11 +1375,10 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
 
 def _read(out: Path, tree: Path) -> None:
-    if old_core(tree):
-        sys.path.insert(0, str(Path(__file__).parent))
-        from core_alias import read_old_core_as_core
+    sys.path.insert(0, str(Path(__file__).parent))
+    from older_layouts import missing_in, read_older_names
 
-        read_old_core_as_core()
+    read_older_names(missing_in(tree))
     import core
     import knoria_api
 
@@ -1418,12 +1425,6 @@ def _archive(ref: str, into: Path) -> Path:
     with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
         archive.extractall(into, filter="data")
     return into
-
-
-def old_core(tree: Path) -> bool:
-    """Whether a tree is from before core was its own folder: packages/core/src/knoria_core,
-    read as `core` (core_alias)."""
-    return (tree / "packages" / "core" / "src" / "knoria_core").is_dir()
 
 
 def source_paths(tree: Path) -> list[str]:

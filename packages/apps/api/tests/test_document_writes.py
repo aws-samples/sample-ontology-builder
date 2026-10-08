@@ -8,8 +8,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from application.documents.document_store import DocumentBusy, DynamoDocumentRepository
 from core.documents.model import Document
-from knoria_api.document_store import DocumentBusy, DynamoDocumentRepository
 
 
 @pytest.fixture

@@ -30,8 +30,9 @@ from typing import Any, Literal, Self
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError, model_validator
 
-from knoria_api.knowledge_store import KnowledgeRepository
-from knoria_api.question_intake import (
+from application.knowledge.knowledge_store import KnowledgeRepository
+from application.projects.repository import ProjectRepository
+from application.questions.question_intake import (
     ClarificationReply,
     ModelId,
     QuestionInput,
@@ -39,9 +40,12 @@ from knoria_api.question_intake import (
     cancel_question,
     replied,
 )
-from knoria_api.question_runner import QuestionRunner
-from knoria_api.question_store import ConversationRepository, Question, QuestionRepository
-from knoria_api.repository import ProjectRepository
+from application.questions.question_runner import QuestionRunner
+from application.questions.question_store import (
+    ConversationRepository,
+    Question,
+    QuestionRepository,
+)
 from knoria_api.streaming import HEARTBEAT, beating
 
 log = logging.getLogger(__name__)

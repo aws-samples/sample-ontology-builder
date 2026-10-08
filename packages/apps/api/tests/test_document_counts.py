@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 import boto3
 from moto import mock_aws
 
+from application.documents.document_store import DynamoDocumentRepository
 from core.documents.model import Document
-from knoria_api.document_store import DynamoDocumentRepository
 
 
 def test_a_batch_counted_twice_in_the_table_is_counted_once(monkeypatch):

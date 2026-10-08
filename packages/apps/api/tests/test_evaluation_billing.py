@@ -9,9 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.analysis.athena import QueryResult
-from core.query.path import Path, PathAnswer
-from knoria_api.evaluation import (
+from application.questions.evaluation import (
     CaseResult,
     EngineResult,
     EvalCase,
@@ -22,6 +20,8 @@ from knoria_api.evaluation import (
     evaluate,
     metered_engine,
 )
+from core.analysis.athena import QueryResult
+from core.query.path import Path, PathAnswer
 
 
 @pytest.fixture
@@ -275,7 +275,7 @@ def test_a_compound_case_bills_its_parent_and_every_part(runner, project_id, mon
 def test_the_pick_s_bill_is_in_the_case_total_and_a_lost_pick_makes_it_unknown(
     runner, project_id, monkeypatch
 ):
-    from knoria_api import evaluation
+    from application.questions import evaluation
 
     picked = evaluation.AfterPick(status="answered", match=True, billed_bytes=17)
     monkeypatch.setattr(evaluation, "_after_pick", lambda *a: picked)

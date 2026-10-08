@@ -163,7 +163,7 @@ export interface AppStackProps extends StackProps {
   localOrigins: string[];
 }
 
-/** How many rounds an analysis's publish runs in at most (knoria_api/deadlines.py). */
+/** How many rounds an analysis's publish runs in at most (application/analysis/deadlines.py). */
 export const PUBLISH_ROUNDS = 6;
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
@@ -447,8 +447,8 @@ export class AppStack extends Stack {
 
     // A large source's publish reads for longer than one worker invocation: a read that
     // would not end within it is not started, and the publish returns "continue" with what
-    // it read kept (knoria_api/publish_reads.py). It is run again, the next round, up to
-    // PUBLISH_ROUNDS rounds in all (knoria_api/deadlines.py: they fit the machine's
+    // it read kept (application/analysis/publish_reads.py). It is run again, the next round, up to
+    // PUBLISH_ROUNDS rounds in all (application/analysis/deadlines.py: they fit the machine's
     // timeout), then the run fails, said why.
     const publish = stage(
       'Publish',
@@ -1483,11 +1483,11 @@ function imageContext(root: string, packages: string[]): string[] {
 }
 
 export function stewardContext(root: string): string[] {
-  return imageContext(root, ['core', 'apps/api', 'apps/steward']);
+  return imageContext(root, ['core', 'application', 'apps/api', 'apps/steward']);
 }
 
 export function answererContext(root: string): string[] {
-  return imageContext(root, ['core', 'apps/api', 'apps/answerer']);
+  return imageContext(root, ['core', 'application', 'apps/api', 'apps/answerer']);
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */

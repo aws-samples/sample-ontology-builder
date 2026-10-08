@@ -10,11 +10,8 @@ from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from core.documents.model import Document, DocumentAnalysis, Outline, Segment
-from knoria_api.access import Role, require_whole_data
-from knoria_api.auth import CurrentPrincipal
-from knoria_api.deadlines import START_FAILED
-from knoria_api.document_store import (
+from application.analysis.deadlines import START_FAILED
+from application.documents.document_store import (
     DocumentBusy,
     DocumentFiles,
     DocumentRepository,
@@ -25,6 +22,9 @@ from knoria_api.document_store import (
     outline_key,
     page_key,
 )
+from application.projects.access import Role, require_whole_data
+from core.documents.model import Document, DocumentAnalysis, Outline, Segment
+from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
 from knoria_api.projects import Repository as ProjectRepo
 

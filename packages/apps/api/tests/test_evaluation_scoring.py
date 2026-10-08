@@ -8,8 +8,14 @@ from datetime import date
 
 import pytest
 
+from application.questions.evaluation import (
+    EvalAlternative,
+    EvalCase,
+    StoredResult,
+    evaluate,
+    gold_key,
+)
 from core.analysis.athena import QueryResult
-from knoria_api.evaluation import EvalAlternative, EvalCase, StoredResult, evaluate, gold_key
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -115,7 +121,7 @@ def test_a_stored_report_s_ask_backs_are_scored_again_and_nothing_else_moves():
     as it did."""
     from datetime import UTC, datetime
 
-    from knoria_api.evaluation import CaseResult, EvaluationReport, clarify_rescored
+    from application.questions.evaluation import CaseResult, EvaluationReport, clarify_rescored
 
     def kept(case_id: str, status: str, match: bool) -> CaseResult:
         return CaseResult(

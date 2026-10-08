@@ -9,10 +9,10 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from application.analysis.analysis_store import AnalysisRun, DynamoAnalysisRepository
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.knowledge_store import DynamoKnowledgeRepository, publish_version
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from knoria_api.analysis_store import AnalysisRun, DynamoAnalysisRepository
-from knoria_api.artifacts import InMemoryArtifactStore
-from knoria_api.knowledge_store import DynamoKnowledgeRepository, publish_version
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 import rollback_to
@@ -298,7 +298,7 @@ def test_deployed_app_moves_to_the_ref_only_once_its_deploy_succeeded(table, tre
 
 def test_a_candidate_analysis_past_its_deadline_does_not_hold_the_rollback(table, tree):
     """It stopped for certain (deadlines.py): read as failed, it publishes nothing later."""
-    from knoria_api.deadlines import PIPELINE_DEADLINE
+    from application.analysis.deadlines import PIPELINE_DEADLINE
 
     DynamoAnalysisRepository(table).put(
         AnalysisRun(

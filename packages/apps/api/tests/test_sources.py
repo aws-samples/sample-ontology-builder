@@ -1,6 +1,6 @@
 import pytest
 
-from knoria_api.access import Role
+from application.projects.access import Role
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -132,8 +132,8 @@ def test_unknown_source_is_404(client, project_id, as_user):
 
 
 def test_a_table_bucket_source_queries_its_own_catalog(client, project_id, as_user, settings):
-    from knoria_api.source_access import target_for
-    from knoria_api.source_store import Source
+    from application.projects.source_access import target_for
+    from application.projects.source_store import Source
 
     response = client.post(
         f"/projects/{project_id}/sources",
@@ -148,8 +148,8 @@ def test_a_table_bucket_source_queries_its_own_catalog(client, project_id, as_us
 def test_a_catalog_made_in_athena_is_where_its_source_queries(
     client, project_id, as_user, settings
 ):
-    from knoria_api.source_access import target_for
-    from knoria_api.source_store import Source
+    from application.projects.source_access import target_for
+    from application.projects.source_store import Source
 
     response = client.post(
         f"/projects/{project_id}/sources",
@@ -171,7 +171,8 @@ def test_the_external_id_is_the_projects_and_editors_see_it(app, client, project
 
 
 def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):
-    from knoria_api import lambdas, sources
+    from application import lambdas
+    from knoria_api import sources
 
     calls = []
 

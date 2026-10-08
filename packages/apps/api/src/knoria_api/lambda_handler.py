@@ -13,9 +13,9 @@ import logging
 
 from mangum import Mangum
 
+from application.settings import get_settings
 from knoria_api import logs
 from knoria_api.app import create_app
-from knoria_api.settings import get_settings
 
 logs.configure()
 log = logging.getLogger(__name__)

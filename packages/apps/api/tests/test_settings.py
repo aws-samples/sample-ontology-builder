@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from knoria_api.settings import Settings
+from application.settings import Settings
 
 
 def test_cognito_mode_requires_its_configuration(monkeypatch):

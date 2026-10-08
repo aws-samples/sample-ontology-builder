@@ -1,6 +1,7 @@
 [tool.uv.workspace]
 members = [
     "packages/core",
+    "packages/application",
     "packages/apps/api",
     "packages/apps/steward",
     "packages/apps/answerer",
@@ -49,7 +50,7 @@ files = [
     "packages/core/analysis/link_relationships.py",
     "packages/core/analysis/link_sketches.py",
     "packages/apps/answerer/src/knoria_answerer",
-    "packages/apps/api/src/knoria_api/question_intake.py",
+    "packages/application/questions/question_intake.py",
     "packages/apps/api/src/knoria_api/deployed_runner.py",
     "packages/apps/api/src/knoria_api/streaming.py",
     "scripts",
@@ -68,6 +69,7 @@ ignore_missing_imports = true
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "application",
     "core",
     "knoria_api",
     "knoria_steward",

@@ -9,8 +9,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api.document_store import InMemoryDocumentRepository
-from knoria_api.project_deletion import (
+from application.documents.document_store import InMemoryDocumentRepository
+from application.projects.project_deletion import (
     REDRIVE_AFTER,
     STUCK_AFTER,
     DynamoRecords,
@@ -18,12 +18,12 @@ from knoria_api.project_deletion import (
     ProjectEraser,
     redrive,
 )
-from knoria_api.repository import (
+from application.projects.repository import (
     DynamoProjectRepository,
     InMemoryProjectRepository,
     Project,
 )
-from knoria_api.source_store import InMemorySourceRepository
+from application.projects.source_store import InMemorySourceRepository
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
 
@@ -123,7 +123,7 @@ def test_an_erasure_that_fails_is_counted_and_said_stuck_at_last(monkeypatch, ca
         raise Broken("the store refused")
 
     monkeypatch.setattr(eraser, "erase", broken)
-    caplog.set_level("INFO", logger="knoria_api.project_deletion")
+    caplog.set_level("INFO", logger="application.projects.project_deletion")
     for sweep in range(STUCK_AFTER):
         [line] = redrive(eraser, mode="on", now=NOW, remaining_s=lambda: 900)
         assert (line["ok"], line["attempts"]) == (False, sweep)

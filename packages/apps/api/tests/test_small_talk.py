@@ -3,7 +3,7 @@ replied to with a fixed reply; anything more is a question."""
 
 import pytest
 
-from knoria_api.small_talk import REPLIES, WORDS, normalized, reply, small_talk
+from application.questions.small_talk import REPLIES, WORDS, normalized, reply, small_talk
 
 
 @pytest.mark.parametrize(

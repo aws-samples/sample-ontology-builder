@@ -36,7 +36,7 @@ from botocore.exceptions import ClientError
 from prompt_ab import unnamed
 from strands.models import BedrockModel
 
-import knoria_api.document_pipeline as document_pipeline
+import application.documents.document_pipeline as document_pipeline
 import knoria_steward.agent as steward
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
@@ -59,6 +59,7 @@ from knoria_steward.desk import Desk
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [
     ROOT / "packages" / "core",  # the folder is the package; its tests/ are not sources
+    ROOT / "packages" / "application",
     *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp")),
 ]
 MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with_response_stream"}

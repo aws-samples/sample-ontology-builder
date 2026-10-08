@@ -6,8 +6,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api.document_store import S3DocumentFiles
-from knoria_api.project_deletion import S3Prefixes
+from application.documents.document_store import S3DocumentFiles
+from application.projects.project_deletion import S3Prefixes
 
 BUCKET = "documents"
 

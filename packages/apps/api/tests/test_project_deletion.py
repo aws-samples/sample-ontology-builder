@@ -4,9 +4,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api.access import Role
-from knoria_api.leftovers import Deleter, Stores, discover, render
-from knoria_api.project_deletion import (
+from application.projects.access import Role
+from application.projects.leftovers import Deleter, Stores, discover, render
+from application.projects.project_deletion import (
     DynamoRecords,
     Execution,
     Place,
@@ -14,7 +14,7 @@ from knoria_api.project_deletion import (
     glue_dropper,
     project_places,
 )
-from knoria_api.repository import DynamoProjectRepository, Project
+from application.projects.repository import DynamoProjectRepository, Project
 
 TABLE = "knoria-test"
 
@@ -233,7 +233,7 @@ def test_a_folder_of_an_unversioned_bucket_goes_too(aws):
 
 
 def test_a_project_id_is_a_folder_name_or_nothing_is_erased():
-    from knoria_api.project_deletion import checked, folder
+    from application.projects.project_deletion import checked, folder
 
     assert folder("projects/", "project-ab") == "projects/project-ab/"
     for bad in ("", "project-ab/", "../x", "project*", " project-ab"):
@@ -247,9 +247,13 @@ QID = [f"{n:08x}-0000-4000-8000-00000000000{n}" for n in range(1, 6)]
 
 
 def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywhere(aws):
-    from knoria_api.document_store import InMemoryDocumentRepository
-    from knoria_api.project_deletion import ProjectActive, ProjectEraser, SharedQueryResults
-    from knoria_api.source_store import InMemorySourceRepository
+    from application.documents.document_store import InMemoryDocumentRepository
+    from application.projects.project_deletion import (
+        ProjectActive,
+        ProjectEraser,
+        SharedQueryResults,
+    )
+    from application.projects.source_store import InMemorySourceRepository
 
     repo = DynamoProjectRepository(TABLE)
     table = boto3.resource("dynamodb").Table(TABLE)
@@ -328,11 +332,11 @@ def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywher
 
 
 def test_csv_queries_write_their_results_in_the_projects_folder(monkeypatch):
+    from application.projects import csv_warehouse
+    from application.projects.source_access import target_for
+    from application.projects.source_store import CsvConfig, Source
+    from application.settings import Settings
     from core.analysis.athena import AthenaTarget, QueryResult
-    from knoria_api import csv_warehouse
-    from knoria_api.settings import Settings
-    from knoria_api.source_access import target_for
-    from knoria_api.source_store import CsvConfig, Source
 
     settings = Settings(csv_query_output="s3://lake/athena-results/", auth_mode="dev")
     now = datetime(2026, 9, 25, tzinfo=UTC)
@@ -538,8 +542,8 @@ def test_a_manifest_of_another_account_is_refused(stores):
 def test_a_split_question_and_its_parts_are_held_by_their_conversation_and_erased_with_it(aws):
     """A part is a question of its conversation (question_ids, written with it) and of its
     project: erasing the project takes the question, its parts and the conversation."""
-    from knoria_api.artifacts import InMemoryArtifactStore
-    from knoria_api.question_store import (
+    from application.artifacts import InMemoryArtifactStore
+    from application.questions.question_store import (
         Conversation,
         DynamoConversationRepository,
         DynamoQuestionRepository,

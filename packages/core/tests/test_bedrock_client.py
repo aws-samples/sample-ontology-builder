@@ -9,14 +9,14 @@ import pytest
 from core import bedrock
 
 ROOT = Path(__file__).parents[3]
-CORE = ROOT / "packages" / "core"
+# The packages that are their folders: their sources, not their tests.
+FLAT = [ROOT / "packages" / name for name in ("core", "application")]
 SOURCES = [
     p
     for p in [
         *ROOT.glob("packages/*/src/**/*.py"),
         *ROOT.glob("packages/apps/*/src/**/*.py"),
-        # core is its folder: its sources, not its tests
-        *(p for p in CORE.glob("**/*.py") if "tests" not in p.relative_to(CORE).parts),
+        *(p for f in FLAT for p in f.glob("**/*.py") if "tests" not in p.relative_to(f).parts),
         *ROOT.glob("scripts/*.py"),
     ]
     if "cdk.out" not in p.parts

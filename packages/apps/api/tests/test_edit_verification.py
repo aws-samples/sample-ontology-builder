@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from application.knowledge.knowledge_store import load_snapshot, next_version, publish_version
+from application.projects.access import Role
 from core.analysis.athena import QueryFailed, QueryResult
 from core.query.firewall import Refused
 from knoria_api import edit_verification
-from knoria_api.access import Role
-from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_knowledge_chat import chat_with
@@ -236,9 +236,7 @@ def test_only_a_verification_may_ask_for_a_plan_sql_a_model_writes_may_not(
     run("game_dw.sales_txn", planned, plan=True)
     assert source_queries.sql == [planned]
     # And the one caller that asks for one is the verification.
-    asking = [
-        path.name
-        for path in sorted(Path(edit_verification.__file__).parent.rglob("*.py"))
-        if "plan=True" in path.read_text(encoding="utf-8")
-    ]
-    assert asking == ["edit_verification.py"]
+    from code_paths import sources
+
+    asking = [where for path, where in sources() if "plan=True" in path.read_text(encoding="utf-8")]
+    assert asking == ["knoria_api/edit_verification.py"]

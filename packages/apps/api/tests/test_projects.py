@@ -41,7 +41,7 @@ def test_unknown_project_is_404(client, as_user):
 
 
 def test_an_editor_renames_a_project_and_a_viewer_cannot(client, as_user):
-    from knoria_api.access import Role
+    from application.projects.access import Role
 
     project = client.post("/projects", json={"name": "a"}, headers=as_user("alice")).json()
     client.app.state.projects.add_member(project["id"], "bob", Role.VIEWER)

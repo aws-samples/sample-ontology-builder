@@ -7,7 +7,7 @@ names another table, whether as an id, a name or inside a sentence.
 import json
 import re
 
-from knoria_api.access import Role
+from application.projects.access import Role
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

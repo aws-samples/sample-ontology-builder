@@ -599,7 +599,7 @@ def test_prompt_ab_asks_the_sparql_path_byte_for_byte_as_an_answer_asks_it():
     bytes for the same question and knowledge, so a measurement is never of another."""
     import contextlib
 
-    from knoria_api.paths import sparql_path
+    from application.questions.paths import sparql_path
 
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     for case in inputs.cases("sparql")[:3]:

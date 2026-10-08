@@ -8,19 +8,25 @@ here. Fake tables cannot show eventual consistency, so the reads' arguments are 
 in the code, and on the calls a repository makes."""
 
 import ast
+import sys
 from pathlib import Path
 from typing import Any
 
-from knoria_api.document_store import DynamoDocumentRepository
-from knoria_api.source_store import DynamoSourceRepository
+from application.documents.document_store import DynamoDocumentRepository
+from application.projects.source_store import DynamoSourceRepository
 
-SOURCE = Path(__file__).parents[1] / "src" / "knoria_api"
+sys.path.insert(0, str(Path(__file__).parent))
+from code_paths import sources
+
 READS = {"get_item", "query", "batch_get_item", "scan", "transact_get_items"}
 # Strongly consistent by DynamoDB's own rule, with no argument to say so.
 CONSISTENT_ALWAYS = {"transact_get_items"}
 # The readers of GSI1, eventually consistent by DynamoDB's own rule: a change set waiting
 # for review and the projects of a member are listed a moment late at worst.
-INDEXED = {("change_store.py", "_pending"), ("repository.py", "list_for")}
+INDEXED = {
+    ("application/knowledge/change_store.py", "_pending"),
+    ("application/projects/repository.py", "list_for"),
+}
 
 
 def _dicts(function: ast.AST) -> dict[str, ast.Dict]:
@@ -49,7 +55,7 @@ def _reads() -> list[tuple[str, str, int, set[str]]]:
     """Every read of a DynamoDB table in the API (a store's, a sweep's scan): file,
     function, line, what it passes."""
     reads = []
-    for path in sorted(SOURCE.rglob("*.py")):
+    for path, rel in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for function in ast.walk(tree):
             if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -74,7 +80,6 @@ def _reads() -> list[tuple[str, str, int, set[str]]]:
                         passed |= _keys(named[value.id])
                     elif isinstance(value, ast.Dict):
                         passed |= _keys(value)
-                rel = str(path.relative_to(SOURCE))
                 reads.append((rel, function.name, call.lineno, passed))
     return reads
 
