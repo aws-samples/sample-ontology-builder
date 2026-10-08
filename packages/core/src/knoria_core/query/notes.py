@@ -331,6 +331,9 @@ KO = {
         "기간 없이 읽다가 스캔 상한에 닿아 멈췄습니다({spent} 읽음). 기간을 정하거나 조건을 "
         "더해 다시 물어 주세요."
     ),
+    # The source a query runs on not reached (athena_glue.SourceUnreachable: its role, its
+    # catalog), in the error's own words, which are safe to show.
+    "source.unreachable": "데이터 원본에 접속하지 못해 질문을 실행하지 못했습니다. {reason}",
     "answer.retried_relative_days": (
         "첫 해석이 질문이 날짜로 말하지 않은 기간의 날짜를 직접 적어, 다시 해석했습니다."
     ),

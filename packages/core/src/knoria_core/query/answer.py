@@ -53,6 +53,7 @@ from knoria_core.query.shown_reason import shown_reason
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
+from knoria_core.sources.athena_glue import SourceUnreachable
 from knoria_core.stopping import Stopped
 from knoria_core.stopping import check as check_stopped
 
@@ -552,6 +553,9 @@ def _spec_path(
         except QueryFailed as error:
             failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
             continue
+        except SourceUnreachable as error:
+            # The source not reached: no reading again runs it (source.unreachable).
+            return _unreachable(result, error)
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
         own, said = compiled.rows(rows.rows)
         # The types of the columns `rows` kept: those of the carried ones taken off.
@@ -749,7 +753,8 @@ _DOUBTED = (
 # would write SQL for what the knowledge does not hold.
 # A construct only the plan answers that it did not (plan_only.py, _held): a later path
 # would answer it by the reading ruled wrong, so the plan's refusal is the answer.
-_FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate"}
+# A source not reached (source.unreachable): a later path runs its SQL on the same source.
+_FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate", "source.unreachable"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
 
@@ -785,6 +790,17 @@ def _capped(result: Answer, spec: QuerySpec, error: ScanStopped) -> tuple[Answer
         update={"status": "not_answerable", "message": message, "notes": [*result.notes, said]}
     )
     return stopped, _fell("cost.cap", message, sql=result.sql)
+
+
+def _unreachable(result: Answer, error: SourceUnreachable) -> tuple[Answer, Fallthrough]:
+    """A question whose query could not reach its source (its role, its catalog): said in
+    the error's own words, coded, and final (source.unreachable). Raised past the path, it
+    was a crash, said as the path's own mistake (2026-10-08: an AssumeRole denied)."""
+    said = note("source.unreachable", reason=str(error))
+    failed = result.model_copy(
+        update={"status": "failed", "message": said.text, "notes": [*result.notes, said]}
+    )
+    return failed, _fell("source.unreachable", said.text, sql=result.sql)
 
 
 def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough | None]:

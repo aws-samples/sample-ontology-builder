@@ -258,6 +258,9 @@ export default {
     cap_whole:
       'Stopped at the scan limit reading with no period ({{spent}} read). Ask again with a period or another condition.',
   },
+  source: {
+    unreachable: 'Could not reach the data source, so the question was not run. {{reason}}',
+  },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:
