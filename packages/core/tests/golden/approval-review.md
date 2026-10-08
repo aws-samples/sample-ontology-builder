@@ -347,7 +347,8 @@ the definition rows:
   population's table, conditions, days and figure.
 - 374259176ae6a7e9: those without a figure of a period that runs past the data's newest
   day: `rows_in.period_partial` beside `rows_in.no_subject` (present=false, a nullable tie).
-- Eight refusals, one per code: rows_in.having_days (a snapshot's state summed over two of
+- Nine refusals, one per code: rows_in.having_days (a snapshot's state summed over two of
   its days), rows_in.period_no_data, rows_in.period_with, rows_in.period_no_time,
-  rows_in.having_number, rows_in.having_column, period.from_day_range,
-  period.from_day_named; each code's values were compared with its spec.
+  rows_in.having_number, rows_in.having_column, rows_in.period_unquoted (its own days
+  with no words of the question), period.from_day_range, period.from_day_named; each
+  code's values were compared with its spec.
