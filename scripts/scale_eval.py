@@ -26,7 +26,7 @@ from adapters.execution.analysis import worker_query
 from application.questions.evaluation import EvalCase, evaluate
 from application.settings import get_settings
 from core.query import linking, trim
-from knoria_api.workers.analysis_worker import _questions
+from knoria_worker.analysis_worker import _questions
 
 
 def tables_of_spec(spec: dict[str, Any]) -> set[str]:

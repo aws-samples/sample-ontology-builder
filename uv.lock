@@ -15,6 +15,7 @@ members = [
     "knoria-core",
     "knoria-mcp",
     "knoria-steward",
+    "knoria-worker",
 ]
 
 [manifest.dependency-groups]
@@ -982,6 +983,27 @@ requires-dist = [
     { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
     { name = "strands-agents", specifier = ">=1.50.2" },
+]
+
+[[package]]
+name = "knoria-worker"
+version = "0.1.0"
+source = { editable = "packages/apps/worker" }
+dependencies = [
+    { name = "boto3" },
+    { name = "knoria-adapters" },
+    { name = "knoria-application" },
+    { name = "knoria-core" },
+    { name = "rdflib" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.43.100" },
+    { name = "knoria-adapters", editable = "packages/adapters" },
+    { name = "knoria-application", editable = "packages/application" },
+    { name = "knoria-core", editable = "packages/core" },
+    { name = "rdflib", specifier = ">=7.6.0" },
 ]
 
 [[package]]

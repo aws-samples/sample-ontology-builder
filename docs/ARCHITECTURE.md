@@ -41,8 +41,8 @@ scripts/, docs/
 | 1a | 앱 패키지를 packages/apps/로 (git mv, import 이름 유지) | 027eb67b |
 | 1b | core를 평평하게(import `core`, knoria_core 전부 기계적으로 바꿈), infra의 src/를 평평하게, test/를 tests/로 | c9a93191 |
 | 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | 298f28b7, b4e38cbe |
-| 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | restructure-adapters |
-| 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*와 logs.py가 옮겨 간다 | |
+| 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | 1a8ba428 |
+| 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*가 옮겨 가고, 두 앱이 함께 쓰던 logs와 deployed_runner는 adapters/execution으로 간다 | restructure-worker |
 | 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | |
 | 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | |
 
@@ -65,10 +65,10 @@ scripts/, docs/
 | edit_verification.py | stays | API의 편집 라우트만 부르고, API의 coded 거절로 답한다. application 에러 타입이 생기면 application/knowledge로 |
 | analyses.py, csv_sources.py, documents.py, knowledge.py, knowledge_changes.py, knowledge_chat.py, knowledge_impact.py, projects.py, questions.py, sources.py | stays | 라우터(APIRouter): 요청 받기, 권한 확인 후 흐름 호출 |
 | streaming.py | stays | AgentCore 스트림의 전송 형식. 두 앱(steward, answerer)이 함께 쓰는 전송이지 업무 흐름이 아니다 |
-| deployed_runner.py | stays | 배포된 runner의 조립(composition root): worker와 answerer가 Dynamo·S3·Lambda 어댑터를 끼운다 |
-| logs.py | stays → 4단계 apps/worker와 공유 | Lambda 로그 형식 |
-| workers/analysis_worker.py, graph_loader.py, graph_reader.py, ontop_translator.py | stays → 4단계 apps/worker | worker Lambda 진입점 |
-| sources.py `_current_catalog`, `BotoAthenaGlueConnector` | stays (라우터 모듈 안) → 3단계 adapters/warehouse | Glue 카탈로그 읽기 구현. worker도 부른다 |
+| deployed_runner.py | adapters/execution (4단계) | 배포된 runner의 조립: application의 QuestionRunner에 배포된 저장소와 Lambda를 끼운다. worker와 answerer, 두 앱이 함께 쓴다 |
+| logs.py | adapters/execution (4단계) | 우리 Lambda들의 로그 형식(CloudWatch Logs Insights용 JSON). API와 worker가 함께 쓴다 |
+| workers/analysis_worker.py, graph_loader.py, graph_reader.py, ontop_translator.py | apps/worker (knoria_worker, 4단계) | worker Lambda 진입점. 핸들러가 `knoria_worker.<module>.handler`가 된다 |
+| sources.py의 카탈로그 연결부 | 4단계: AthenaGlueConnector → application/projects/source_catalog.py, BotoAthenaGlueConnector와 `_current_catalog` → adapters/warehouse/source_catalog.py, WorkerAthenaGlueConnector와 connect → adapters/execution/source_catalog.py | 라우터 모듈 안에 있던 카탈로그 포트와 그 구현. worker도 부른다 |
 
 ### application으로 가는 것
 
@@ -187,6 +187,21 @@ scripts/, docs/
 - **규칙 상수:** adapters.persistence의 analysis_store와 change_store는 SOURCE_HELD_FOR와 CLAIM_HOLDS를 application 모듈의 속성으로 호출할 때 읽는다. 규칙은 application에 하나만 두고, 테스트가 그 값을 바꿀 수 있게 하기 위해서다.
 - **RUNS_AS:** csv_import의 CsvImportPipeline과 InlineCsvImportStarter 항목을 지웠다. 모듈 글에 boto3가 있어서 스캔이 잘못 잡던 이름이다. 그 AWS 호출은 AwsCsvWarehouse(adapters, 자기 RUNS_AS가 있음)가 한다.
 
+## 4단계에서 바뀐 것
+
+- **핸들러:** Lambda 4개의 Handler가 바뀐다. 배포하면 동작이 바뀌는 지점이다.
+  - AnalysisWorker: `knoria_api.workers.analysis_worker.handler` → `knoria_worker.analysis_worker.handler`
+  - GraphLoader: `knoria_api.workers.graph_loader.handler` → `knoria_worker.graph_loader.handler`
+  - GraphReader: `knoria_api.workers.graph_reader.handler` → `knoria_worker.graph_reader.handler`
+  - Ontop 스택의 Translator: `knoria_api.workers.ontop_translator.handler` → `knoria_worker.ontop_translator.handler`
+  - 네 함수는 uv 패키지 knoria-worker로 묶인다. 묶음에 knoria_api는 없다. API 함수의 묶음에는 knoria_worker가 없다.
+  - IAM 리소스와 역할은 그대로다(construct ID가 같다).
+- **narrow-roles:** graph 역할의 `entry`가 `knoria_worker/graph_loader.py`가 된다. aws_sites의 worker ENTRY는 `knoria_worker/analysis_worker.py`다.
+- **이름 정리:** adapters가 import하던 application의 private 이름을 공개 이름으로 바꿨다.
+  - `_ids` → `run_ids`(analysis), `source_ids`(csv_import)
+  - `_settled` → `settle_if_unchanged`(question_store)
+- **Ontop 이미지:** packages/apps/ontop/.dockerignore가 `__pycache__`와 `*.pyc`를 build context에서 뺀다. CDK가 stack의 exclude와 함께 읽는다. 이 파일이 생긴 것 때문에 이미지 해시가 한 번 바뀐다.
+
 ## core에 남은 AWS 호출 (다음 단계)
 
 core가 아직 AWS SDK를 import한다.
@@ -202,7 +217,5 @@ core가 아직 AWS SDK를 import한다.
   - 쓰는 코드는 없다. 다만 오타가 조용히 빈 namespace가 될 수 있다.
   - 좁히려면 라이브러리 셋만 담은 폴더를 경로에 올리거나, hatchling의 dev-mode-exact를 써야 한다.
   - dev-mode-exact는 `sources` 경로 재작성과 함께 쓸 수 없다(hatchling이 거절한다). 그래서 지금은 두었다.
-- **adapters가 application의 private 이름을 import한다:** 예: question_store의 `_settled`, analysis의 `_ids`. 같은 규칙을 두 층이 쓰는 자리다. 공개 이름으로 바꿀지 정한다.
 - **application의 fastapi 의존:** access.py와 question_intake.py가 HTTPException으로 거절한다. application의 거절 타입을 만들고, apps가 그것을 HTTP로 바꾸게 한다.
 - **Settings:** application/settings.py에 API 인증 필드(cognito, origin, dev)도 함께 있다. 흐름이 읽는 설정과 앱의 인증 설정을 나눈다.
-- **packages/apps/ontop/__pycache__:** 테스트가 만들고, Ontop 이미지 context에 들어가 해시를 바꾼다(context exclude는 tests뿐). 이전부터 있던 문제다.

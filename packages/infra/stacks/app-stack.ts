@@ -288,8 +288,8 @@ export class AppStack extends Stack {
     const worker = new PythonFunction(this, 'AnalysisWorker', {
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
-      uvPackage: 'knoria-api',
-      handler: 'knoria_api.workers.analysis_worker.handler',
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.analysis_worker.handler',
       role: workerRole,
       logGroup: workerLogs,
       timeout: Duration.minutes(15),
@@ -372,8 +372,8 @@ export class AppStack extends Stack {
     const graphLoader = new PythonFunction(this, 'GraphLoader', {
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
-      uvPackage: 'knoria-api',
-      handler: 'knoria_api.workers.graph_loader.handler',
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.graph_loader.handler',
       logGroup: graphLogs,
       timeout: Duration.minutes(10),
       memorySize: 2048,
@@ -410,8 +410,8 @@ export class AppStack extends Stack {
     const graphReader = new PythonFunction(this, 'GraphReader', {
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
-      uvPackage: 'knoria-api',
-      handler: 'knoria_api.workers.graph_reader.handler',
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.graph_reader.handler',
       logGroup: new LogGroup(this, 'GraphReaderLogs', {
         retention: RetentionDays.ONE_MONTH,
         removalPolicy: RemovalPolicy.DESTROY,

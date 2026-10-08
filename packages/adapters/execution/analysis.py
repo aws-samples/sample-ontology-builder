@@ -8,7 +8,7 @@ import boto3
 
 from adapters.execution import lambdas
 from adapters.warehouse.analysis import _within
-from application.analysis.analysis import QueryFactory, ScopedQuery, Stop, _ids
+from application.analysis.analysis import QueryFactory, ScopedQuery, Stop, run_ids
 from application.analysis.analysis_store import (
     AnalysisRun,
 )
@@ -102,5 +102,5 @@ class StepFunctionsStarter:
 
     def start(self, run: AnalysisRun) -> None:
         self._sfn.start_execution(
-            stateMachineArn=self._arn, name=run.id, input=json.dumps(_ids(run))
+            stateMachineArn=self._arn, name=run.id, input=json.dumps(run_ids(run))
         )

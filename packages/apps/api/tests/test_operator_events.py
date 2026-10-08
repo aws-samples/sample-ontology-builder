@@ -8,7 +8,7 @@ import ast
 import sys
 from pathlib import Path
 
-from knoria_api.workers.analysis_worker import ACTIONS
+from knoria_worker.analysis_worker import ACTIONS
 
 sys.path.insert(0, str(Path(__file__).parent))
 from code_paths import sources
@@ -25,7 +25,7 @@ def _events() -> list[tuple[str, int, ast.Dict]]:
     """Every dict literal with an "action" key outside the worker: an event it is sent."""
     found = []
     for path, where in sources():
-        if where.startswith("knoria_api/workers/"):
+        if where.startswith("knoria_worker/"):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Dict) and any(
@@ -131,4 +131,4 @@ def test_no_request_path_can_pin_the_data_clock_only_the_operator_s_cases_do():
             for node in ast.walk(tree)
         ):
             runs.add(where)
-    assert runs == {"knoria_api/workers/analysis_worker.py"}, runs
+    assert runs == {"knoria_worker/analysis_worker.py"}, runs

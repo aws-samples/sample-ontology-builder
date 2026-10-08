@@ -216,7 +216,7 @@ def test_a_stop_reaches_a_query_running_in_the_worker_by_the_question_s_id(monke
 
 
 def test_the_worker_stops_a_question_s_query_its_asker_stopped(monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     asked: dict[str, object] = {}
 

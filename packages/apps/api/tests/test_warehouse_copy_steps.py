@@ -34,7 +34,7 @@ DAYS = ("2026-09-01", "2026-09-02")
 @pytest.fixture
 def worker(aws, monkeypatch):
     from adapters.warehouse import source_access as warehouse_access
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     boto3.client("s3").create_bucket(
         Bucket=COPIES, CreateBucketConfiguration={"LocationConstraint": aws.region_name}

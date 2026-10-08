@@ -3,8 +3,8 @@ import logging
 
 import pytest
 
+from adapters.execution.logs import JsonLines
 from knoria_api.csp_reports import MAX_BODY_BYTES, TokenBucket, blocked_origin
-from knoria_api.logs import JsonLines
 
 LEGACY = {
     "csp-report": {

@@ -13,12 +13,12 @@ from typing import Any
 
 from rdflib import Graph
 
+from adapters.execution import logs
 from adapters.persistence import graph
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from application.settings import get_settings
 from core.documents.evidence import document_graph_name, graph_name
-from knoria_api import logs
 
 log = logging.getLogger(__name__)
 

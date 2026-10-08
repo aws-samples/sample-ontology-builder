@@ -1,5 +1,5 @@
-"""Where this code base's Python sources are, and each file's module: the API's
-(packages/apps/api/src/knoria_api) and the libraries that are their folders
+"""Where this code base's Python sources are, and each file's module: the API's and the
+worker's (packages/apps/{api,worker}/src) and the libraries that are their folders
 (packages/application, packages/adapters; docs/ARCHITECTURE.md). The guards that read the
 sources read them all, wherever a module moved."""
 
@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[4]
 FOLDERS = [
     ROOT / "packages/apps/api/src/knoria_api",
+    ROOT / "packages/apps/worker/src/knoria_worker",
     ROOT / "packages/application",
     ROOT / "packages/adapters",
 ]
@@ -26,5 +27,5 @@ def sources() -> list[tuple[Path, str]]:
 
 
 def module(where: str) -> str:
-    """knoria_api/workers/graph_loader.py -> knoria_api.workers.graph_loader"""
+    """knoria_worker/graph_loader.py -> knoria_worker.graph_loader"""
     return where.removesuffix(".py").removesuffix("/__init__").replace("/", ".")

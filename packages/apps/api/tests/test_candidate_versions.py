@@ -211,7 +211,7 @@ def test_a_discarded_candidate_keeps_its_files_and_is_never_made_active(
 
 @pytest.fixture
 def worker(app, settings, monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
@@ -292,7 +292,7 @@ def test_the_worker_promotes_and_discards_and_says_why_it_refuses(
 def test_the_graph_is_not_loaded_for_a_candidate(
     app, client, project_id, as_user, connector, settings
 ):
-    from knoria_api.workers import graph_loader
+    from knoria_worker import graph_loader
 
     candidate(app, client, project_id, as_user, connector)
     loaded: list[str] = []

@@ -163,7 +163,7 @@ describe('app', () => {
     const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
     const [worker] = Object.entries(
       app.findResources('AWS::Lambda::Function', {
-        Properties: { Handler: 'knoria_api.workers.analysis_worker.handler' },
+        Properties: { Handler: 'knoria_worker.analysis_worker.handler' },
       }),
     );
     expect(worker[1].Properties.Timeout).toBe(limit('WORKER_TIMEOUT_SECONDS'));
@@ -186,7 +186,7 @@ describe('app', () => {
   test('projects left deleting are erased again by the worker every half hour', () => {
     const [worker] = Object.keys(
       app.findResources('AWS::Lambda::Function', {
-        Properties: { Handler: 'knoria_api.workers.analysis_worker.handler' },
+        Properties: { Handler: 'knoria_worker.analysis_worker.handler' },
       }),
     );
     app.hasResourceProperties('AWS::Events::Rule', {
@@ -290,7 +290,7 @@ describe('app', () => {
 
   test('the answer path has one compiler: no switch or shadow of it in the environment', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
         Variables: Match.objectLike({
           KNORIA_PLAN_SHADOW: Match.absent(),
@@ -302,7 +302,7 @@ describe('app', () => {
 
   test('the erasure sweep says what it would erase unless local.env turns it on', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Handler: 'knoria_worker.analysis_worker.handler',
       Environment: { Variables: Match.objectLike({ KNORIA_ERASE_REDRIVE: 'dry_run' }) },
     });
   });
@@ -340,7 +340,7 @@ describe('app', () => {
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
     ]);
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
         Variables: Match.objectLike({
           KNORIA_QUESTION_MODELS: 'global.anthropic.claude-sonnet-5,global.anthropic.claude-opus-5',
@@ -353,7 +353,7 @@ describe('app', () => {
   test('questions are not split unless local.env turns it on', () => {
     for (const handler of [
       'knoria_api.lambda_handler.handler',
-      'knoria_api.workers.analysis_worker.handler',
+      'knoria_worker.analysis_worker.handler',
     ]) {
       app.hasResourceProperties('AWS::Lambda::Function', {
         Handler: handler,
@@ -441,7 +441,7 @@ describe('app', () => {
       expect(variables[name]).toEqual(value);
     }
     const worker = Object.entries(app.findResources('AWS::Lambda::Function')).find(
-      ([, f]) => f.Properties.Handler === 'knoria_api.workers.analysis_worker.handler',
+      ([, f]) => f.Properties.Handler === 'knoria_worker.analysis_worker.handler',
     )!;
     expect(variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: worker[0] });
     expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toEqual(expect.anything());
@@ -466,8 +466,8 @@ describe('app', () => {
       .filter((s) => [s.Action].flat().includes('lambda:InvokeFunction'))
       .flatMap((s) => [s.Resource].flat());
     expect(invoked).toEqual([
-      { 'Fn::GetAtt': [idOf('knoria_api.workers.analysis_worker.handler'), 'Arn'] },
-      { 'Fn::GetAtt': [idOf('knoria_api.workers.graph_reader.handler'), 'Arn'] },
+      { 'Fn::GetAtt': [idOf('knoria_worker.analysis_worker.handler'), 'Arn'] },
+      { 'Fn::GetAtt': [idOf('knoria_worker.graph_reader.handler'), 'Arn'] },
     ]);
     // It writes and deletes only a question's body and the newest data it measured.
     const writes = statements
@@ -513,13 +513,11 @@ describe('app', () => {
       );
       return JSON.stringify(fn.Properties.Role);
     };
-    expect(roleOf('knoria_api.workers.analysis_worker.handler')).toContain(
-      'role/text2sql-api-role',
-    );
+    expect(roleOf('knoria_worker.analysis_worker.handler')).toContain('role/text2sql-api-role');
     // The internet-facing API and the graph loader run as roles of their own.
     for (const handler of [
       'knoria_api.lambda_handler.handler',
-      'knoria_api.workers.graph_loader.handler',
+      'knoria_worker.graph_loader.handler',
     ]) {
       expect(roleOf(handler)).not.toContain('text2sql-api-role');
     }
@@ -585,7 +583,7 @@ describe('app', () => {
     expect(definition).toContain('\\"MaxConcurrency\\":8');
     expect(definition).toContain('\\"MaxConcurrency\\":16');
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Handler: 'knoria_worker.analysis_worker.handler',
       Timeout: 900,
       Environment: {
         Variables: Match.objectLike({
@@ -717,7 +715,7 @@ describe('app', () => {
 
   test('the graph loader runs inside the graph VPC with Neptune data access', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.graph_loader.handler',
+      Handler: 'knoria_worker.graph_loader.handler',
       VpcConfig: Match.objectLike({ SecurityGroupIds: Match.anyValue() }),
     });
     const statements = Object.values(app.findResources('AWS::IAM::Policy')).flatMap(
@@ -728,7 +726,7 @@ describe('app', () => {
 
   test('answers read the graph through a reader that may only read it', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.graph_reader.handler',
+      Handler: 'knoria_worker.graph_reader.handler',
       VpcConfig: Match.objectLike({ SecurityGroupIds: Match.anyValue() }),
     });
     const reader = Object.values(app.findResources('AWS::IAM::Policy')).filter((p) =>
@@ -739,7 +737,7 @@ describe('app', () => {
     expect(actions).not.toContain('WriteDataViaQuery');
     expect(actions).not.toContain('DeleteDataViaQuery');
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
         Variables: Match.objectLike({ KNORIA_GRAPH_READER_FUNCTION_NAME: Match.anyValue() }),
       },
@@ -785,7 +783,7 @@ describe('app', () => {
       },
     });
     const worker = Object.values(app.findResources('AWS::Lambda::Function')).find(
-      (f) => f.Properties.Handler === 'knoria_api.workers.analysis_worker.handler',
+      (f) => f.Properties.Handler === 'knoria_worker.analysis_worker.handler',
     );
     expect(Object.keys(worker!.Properties.Environment.Variables)).not.toContain(
       'KNORIA_ORIGIN_SECRET',
@@ -817,7 +815,7 @@ describe('app', () => {
 
   test('the worker knows the OCR image it reads pages with, by its sources', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
-      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Handler: 'knoria_worker.analysis_worker.handler',
       Environment: { Variables: Match.objectLike({ KNORIA_OCR_READER: ocrReader(repoRoot) }) },
     });
     expect(ocrReader(repoRoot)).toMatch(/^ocr-[0-9a-f]{12}$/);

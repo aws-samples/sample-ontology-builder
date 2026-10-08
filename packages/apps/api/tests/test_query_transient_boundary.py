@@ -33,7 +33,7 @@ def test_a_failure_from_a_worker_that_says_no_kind_is_read_by_its_words(monkeypa
 
 @pytest.mark.parametrize("transient", [True, False])
 def test_the_worker_says_the_kind_of_the_failure(monkeypatch, transient):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     class Runner:
         class sources:
@@ -72,7 +72,7 @@ def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(
     billed what it had scanned: the worker says how much, and the API and the worker's own
     runs count it, never as nothing."""
     from core.analysis.athena import ScanStopped
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     # The worker: run where it is, and said across the Lambda.
     monkeypatch.setattr(warehouse_analysis, "session_for", lambda source, policy: None)
@@ -118,7 +118,7 @@ def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(
 def test_a_query_stopped_at_its_time_is_counted_for_what_it_scanned_on_each_side(monkeypatch):
     """Every byte a query we started scanned is charged: one stopped at its timeout, or
     failed after reading, as one stopped at its cap is (2026-10-06)."""
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setattr(warehouse_analysis, "session_for", lambda source, policy: None)
     monkeypatch.setattr(warehouse_analysis, "target_for", lambda source, settings: None)

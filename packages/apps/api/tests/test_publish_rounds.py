@@ -263,7 +263,7 @@ def test_a_stage_budget_read_down_by_kept_reads_starts_its_next_read_within_the_
 
 
 def test_the_worker_tells_a_publish_what_is_left_of_its_invocation(monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     told = []
     stub = SimpleNamespace(publish=lambda event, remaining_s: told.append(remaining_s()) or {})

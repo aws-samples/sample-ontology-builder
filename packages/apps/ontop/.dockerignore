@@ -1,0 +1,4 @@
+# What the build context leaves out (CDK reads this beside the stack's exclude): the router's
+# tests' bytecode, which a test run leaves here, would make a new image of nothing new.
+**/__pycache__
+*.pyc

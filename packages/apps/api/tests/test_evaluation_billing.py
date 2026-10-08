@@ -187,7 +187,7 @@ def test_parallel_paths_do_not_share_a_meter_and_count_a_failed_run():
 
 
 def test_the_worker_returns_and_stores_each_path_s_own_meter(runner, project_id, monkeypatch):
-    from knoria_api.workers import analysis_worker as worker
+    from knoria_worker import analysis_worker as worker
 
     runner.translate = lambda *args: "SELECT 1"
     monkeypatch.setattr(worker, "_runner_at", lambda *args: runner)

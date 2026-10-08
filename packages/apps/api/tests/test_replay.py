@@ -119,7 +119,7 @@ def test_a_probe_report_is_replayed_by_its_shapes(app, project_id):
 def test_the_worker_replays_over_a_named_version_and_the_ops_script_prints_it(
     app, project_id, settings, source_queries, monkeypatch
 ):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)

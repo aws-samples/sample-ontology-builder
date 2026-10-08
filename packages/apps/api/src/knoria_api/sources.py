@@ -2,18 +2,12 @@
 
 import contextlib
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any
 
-import boto3
-from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from adapters.execution import lambdas
-from adapters.persistence.current_account import deployed_databases
 from adapters.warehouse.source_access import own_region
 from application.analysis.analysis import start_run
 from application.artifacts import ArtifactStore
@@ -21,6 +15,7 @@ from application.knowledge.knowledge_store import load_snapshot
 from application.projects import current_account
 from application.projects.access import Role, require, require_whole_data
 from application.projects.source_access import databases_of
+from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import (
     CaptureSummary,
     Source,
@@ -29,115 +24,12 @@ from application.projects.source_store import (
     load_catalog,
     save_catalog,
 )
-from application.settings import Settings, get_settings
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.sources import athena_glue
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from core.sources.catalog import Catalog
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
-
-RUNS_AS = {"_current_catalog": ("worker",)}
-
-
-def _current_catalog(access: AthenaGlueAccess, databases: list[str]) -> Catalog:
-    session = boto3.Session(region_name=access.region)
-    if access.catalog:
-        return athena_glue.capture_catalog_metadata(session, access.catalog, databases)
-    catalog_id = None
-    if access.table_bucket:
-        try:
-            account = session.client("sts").get_caller_identity()["Account"]
-        except (ClientError, BotoCoreError) as error:
-            raise SourceUnreachable("현재 AWS 계정을 확인하지 못했습니다.") from error
-        catalog_id = f"{account}:s3tablescatalog/{access.table_bucket}"
-    return athena_glue.capture_catalog(session, databases, catalog_id)
-
-
-class AthenaGlueConnector(Protocol):
-    def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]: ...
-    def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog: ...
-
-
-@dataclass
-class BotoAthenaGlueConnector:
-    """Reaches the customer's catalog through their role, which must admit the project
-    alone (athena_glue.require_bound) unless the deployment trusts it as it is."""
-
-    trusted_roles: Mapping[str, str] = field(default_factory=dict)
-    current_databases: Callable[[str], list[str]] = deployed_databases
-    settings: Settings = field(default_factory=get_settings)
-
-    def current_grant(self, access: AthenaGlueAccess, project_id: str) -> AthenaGlueConfig:
-        return current_account.grant(
-            access,
-            project_id,
-            self.current_databases(project_id),
-            self.settings,
-            region=own_region(),
-        )
-
-    def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
-        if access.account_mode == "current":
-            granted = self.current_grant(access, project_id)
-            # Probe granted databases only; never enumerate the shared account.
-            _current_catalog(access, granted.databases)
-            return granted.databases
-        session = athena_glue.assume(access, project_id)
-        athena_glue.require_bound(access, project_id, self.trusted_roles)
-        if access.catalog:
-            return athena_glue.list_catalog_databases(session, access.catalog)
-        return athena_glue.list_databases(session, access.glue_catalog_id)
-
-    def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog:
-        if config.account_mode == "current":
-            self.current_grant(config, project_id)
-            return _current_catalog(config, config.databases)
-        session = athena_glue.assume(config, project_id)
-        athena_glue.require_bound(config, project_id, self.trusted_roles)
-        if config.catalog:
-            return athena_glue.capture_catalog_metadata(session, config.catalog, config.databases)
-        return athena_glue.capture_catalog(session, config.databases, config.glue_catalog_id)
-
-
-class WorkerAthenaGlueConnector:
-    """The same, run in the worker: the API's own role cannot reach customer accounts."""
-
-    def __init__(self, function_name: str) -> None:
-        self._name = function_name
-
-    def _call(self, op: str, project_id: str, config: AthenaGlueAccess) -> Any:
-        body = lambdas.call(
-            self._name,
-            {
-                "action": "athena_glue",
-                "op": op,
-                "project_id": project_id,
-                "config": config.model_dump(mode="json"),
-            },
-        )
-        if "unreachable" in body:
-            raise SourceUnreachable(body["unreachable"])
-        return body["result"]
-
-    def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
-        return self._call("list_databases", project_id, access)
-
-    def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog:
-        return Catalog.model_validate(self._call("capture", project_id, config))
-
-
-def connect(connector: AthenaGlueConnector, event: dict[str, Any]) -> dict[str, Any]:
-    """The worker's side of WorkerAthenaGlueConnector."""
-    try:
-        if event["op"] == "list_databases":
-            access = AthenaGlueAccess.model_validate(event["config"])
-            return {"result": connector.list_databases(access, event["project_id"])}
-        config = AthenaGlueConfig.model_validate(event["config"])
-        return {"result": connector.capture(config, event["project_id"]).model_dump(mode="json")}
-    except SourceUnreachable as error:
-        return {"unreachable": str(error)}
-
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 

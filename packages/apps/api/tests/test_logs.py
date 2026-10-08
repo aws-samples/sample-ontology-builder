@@ -1,7 +1,7 @@
 import json
 import logging
 
-from knoria_api.logs import JsonLines
+from adapters.execution.logs import JsonLines
 
 
 def test_a_log_is_one_json_line_with_what_happened(caplog):

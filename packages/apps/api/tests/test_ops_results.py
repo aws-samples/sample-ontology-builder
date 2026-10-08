@@ -21,7 +21,7 @@ finally:
 
 @pytest.fixture
 def store(monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     kept = InMemoryArtifactStore()
     monkeypatch.setattr(analysis_worker, "S3ArtifactStore", lambda bucket: kept)
@@ -33,7 +33,7 @@ def store(monkeypatch):
 
 
 def test_a_result_asked_for_is_kept_under_ops_results(store):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     done = analysis_worker.handler({"action": "echo", "a": 1, "result_key": "ops-results/x"}, None)
     assert done == {"got": {"a": 1}}
@@ -41,7 +41,7 @@ def test_a_result_asked_for_is_kept_under_ops_results(store):
 
 
 def test_what_the_worker_raised_is_kept_not_raised(store):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     done = analysis_worker.handler({"action": "nothing", "result_key": "ops-results/y"}, None)
     assert done["raised"] and "unknown action" in done["failed"]
@@ -49,14 +49,14 @@ def test_what_the_worker_raised_is_kept_not_raised(store):
 
 
 def test_a_result_is_kept_under_ops_results_alone(store):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     with pytest.raises(ValueError, match="ops-results/"):
         analysis_worker.handler({"action": "echo", "result_key": "projects/p/x.json"}, None)
 
 
 def test_without_a_result_key_the_worker_raises_as_before(store):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     with pytest.raises(ValueError, match="unknown action"):
         analysis_worker.handler({"action": "nothing"}, None)

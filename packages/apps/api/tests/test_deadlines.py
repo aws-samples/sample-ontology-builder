@@ -285,7 +285,7 @@ def test_every_job_the_api_serves_is_read_through_its_deadline(app):
 
 def test_the_worker_reads_questions_through_their_deadline(monkeypatch):
     from application.settings import get_settings
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
@@ -490,7 +490,7 @@ def test_a_project_whose_erasure_cannot_start_is_its_owners_again(app, client, a
 
 
 def test_a_comparison_is_begun_once_and_not_at_all_after_its_deadline(app, monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     runner = app.state.question_runner
     monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
