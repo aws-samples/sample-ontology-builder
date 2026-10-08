@@ -105,6 +105,31 @@ def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
     assert rows == [(6, 300.0)]
 
 
+def test_an_inner_figure_of_gaps_is_said_by_its_label():
+    from knoria_core.query.spec import Gap
+
+    gaps = InnerQuery(
+        measures=[
+            Measure(
+                table="dw.pay",
+                aggregation="avg",
+                label="결제 간격",
+                gap=Gap(by="paid_on", per="guid", unit="day"),
+            )
+        ],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+        period=PAY_DAYS,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=gaps,
+        measures=[Measure(table="over", aggregation="avg", column="m0", label="평균 간격")],
+    )
+    c = compile_plan(PAYING, spec, today_is=date(2026, 9, 27))
+    [said] = [n for n in c.notes if n.code == "measure.gap"]
+    assert said.params["measure"] == "결제 간격"
+
+
 def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar():
     """(e5's ruling Q2, D9's own-time rule) Payers by the day of their last payment: the
     bucket is of a value of the inner rows, not any figure's own time, so it groups those

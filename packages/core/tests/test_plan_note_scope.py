@@ -80,3 +80,48 @@ def test_an_entries_refusal_says_the_key_requirement_when_the_condition_is_place
     assert refused.value.params == {"column": "user_type"}
     assert "날짜 파티션" in refused.value.text
     assert "검증된 대상 키" in refused.value.text
+
+
+def test_a_snapshot_read_whole_names_only_its_own_dates_beside_a_part_of_another_table():
+    from knoria_core.knowledge.model import MetricKnowledge
+    from knoria_core.query.spec import Period
+
+    def counted(name, label, time):
+        return MetricKnowledge(
+            id=f"club.members.{name}",
+            name=name,
+            label=label,
+            table="club.members",
+            aggregation="count",
+            target_column=None,
+            time_column=time,
+        )
+
+    members = table(
+        "club.members",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("joined_on", "date", "time"),
+            column("left_on", "date", "time"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-07-29"},
+    )
+    known = snapshot(
+        [members, *KNOWN.tables],
+        metrics=[counted("joined", "가입", "joined_on"), counted("left", "탈퇴", "left_on")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="club.members.joined", label="가입"),
+            Measure(metric="club.members.left", label="탈퇴"),
+            FIGURES[0],
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    compiled = compile_plan(known, spec, today_is=date(2026, 9, 27))
+    [said] = [n for n in compiled.notes if n.code == "scan.all_partitions"]
+    # visited_on is the visits part's date, not the members snapshot's.
+    assert said.params == {"table": "members", "column": "joined_on, left_on", "key": "base_dt"}

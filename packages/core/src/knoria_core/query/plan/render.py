@@ -385,11 +385,13 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     for aggregate in (n for n in walk(plan) if isinstance(n, Aggregate)):
         for key in aggregate.grain:
             grouped.setdefault(id(key), set()).update(m.measure.index for m in aggregate.measures)
-    # The partitions and period of rows read elsewhere are said by their SemiJoin.
+    # The partitions and period of rows read elsewhere are said by the node reading them:
+    # a rows_in or a picked date by its SemiJoin or Pick, the periods of a during (each
+    # too) by its during note.
     elsewhere = {
         id(n)
         for s in walk(plan)
-        if isinstance(s, SemiJoin | Pick)
+        if isinstance(s, SemiJoin | Pick | JoinPeriods)
         for n in walk(s.other)
         if isinstance(n, Filter)
         and n.scope in ("partition", "row")
@@ -413,8 +415,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 timed = timed or not by_day
             continue
         if isinstance(n, Gaps):
-            m = next((x for x in spec.measures if x.gap == n.gap), None)
-            label = m.label if m else n.name
+            # The figure the gaps are of: the question's, or an inner query's (over).
+            among = (*spec.measures, *(spec.inner.measures if spec.inner else ()))
+            label = next(x.label for x in among if x.gap == n.gap)
             per = _column_label(n.gap.per)
             said.add(
                 n, note("measure.gap", measure=label, per=per, unit=note(f"unit.{n.gap.unit}"))
@@ -505,7 +508,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 elif p.reason == "lag_unmeasured":
                     said.add(n, note("period.lag_unmeasured", table=p.table.label or p.table.name))
                 else:
-                    columns = sorted({t.label for t in _period_columns(plan)})
+                    # The dates of this table the period is on (a part met beside it
+                    # counts its own table on its own).
+                    columns = sorted(
+                        {t.label for t in _period_columns(plan) if t.table.id == p.table.id}
+                    )
                     said.add(
                         n,
                         note(
