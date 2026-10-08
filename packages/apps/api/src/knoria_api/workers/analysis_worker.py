@@ -1,0 +1,957 @@
+"""Worker Lambda. `action` selects a stage of analysis, CSV import or document analysis,
+or answers a question."""
+
+import json
+import logging
+import math
+import os
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, date, datetime
+from functools import cache
+from typing import Any
+
+import boto3
+
+from knoria_api import logs
+from knoria_api.analysis import Pipeline, capped_query, scoped_query, source_query
+from knoria_api.analysis_store import DynamoAnalysisRepository
+from knoria_api.artifacts import S3ArtifactStore
+from knoria_api.change_store import DynamoChangeRepository
+from knoria_api.comparison import compare_reports
+from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
+from knoria_api.csv_warehouse import AwsCsvWarehouse
+from knoria_api.deployed_runner import deployed_runner
+from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
+from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
+from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate, metered_engine
+from knoria_api.knowledge_store import (
+    DecisionRefused,
+    DynamoKnowledgeRepository,
+    discard_version,
+    promote_version,
+)
+from knoria_api.local_time import LOCAL_ZONE, today_here
+from knoria_api.ontop_engine import ontop_engine
+from knoria_api.paths import sparql_path
+from knoria_api.probe import probe
+from knoria_api.project_deletion import (
+    DynamoRecords,
+    Place,
+    ProjectEraser,
+    S3Prefixes,
+    SharedQueryResults,
+    athena_executions,
+    glue_dropper,
+    glue_existence,
+    graph_counter,
+    graph_dropper,
+    project_places,
+    redrive,
+    split_s3,
+)
+from knoria_api.question_runner import FINISH_TRIES, QuestionRunner
+from knoria_api.question_starters import LambdaQuestionStarter, comparing, graph_loader
+from knoria_api.question_store import (
+    DynamoQuestionRepository,
+    OntopRun,
+    Question,
+    QuestionChanged,
+    update,
+)
+from knoria_api.replay import ReplayCase, replay
+from knoria_api.repository import DynamoProjectRepository
+from knoria_api.scoped_sql import later_sql
+from knoria_api.settings import get_settings
+from knoria_api.source_access import target_for
+from knoria_api.source_store import DynamoSourceRepository
+from knoria_api.sources import BotoAthenaGlueConnector, connect
+from knoria_core.analysis.athena import (
+    AthenaTarget,
+    QueryFailed,
+    QueryResult,
+    ScanStopped,
+    run_query,
+)
+from knoria_core.knowledge.model import STORED
+from knoria_core.knowledge.steward import MeasureInput
+from knoria_core.query.evaluate import same_result
+from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
+from knoria_core.query.notes import TRUNCATED
+from knoria_core.query.spec import ROWS_SHOWN
+from knoria_core.sources import athena_glue
+from knoria_core.sources.athena_glue import AthenaGlueConfig
+from knoria_core.stopping import Cancelled
+
+# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "_scope_probe": ("worker",),
+    "_copy_manifest": ("worker",),
+}
+
+
+log = logging.getLogger(__name__)
+logs.configure()
+
+
+@cache
+def _analysis() -> Pipeline:
+    settings = get_settings()
+    return Pipeline(
+        runs=DynamoAnalysisRepository(settings.table_name),
+        sources=DynamoSourceRepository(settings.table_name),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        semantics_budget_share=settings.semantics_budget_share,
+        questions=DynamoQuestionRepository(
+            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+        ),
+    )
+
+
+@cache
+def _csv_import() -> CsvImportPipeline:
+    settings = get_settings()
+    return CsvImportPipeline(
+        sources=DynamoSourceRepository(settings.table_name),
+        uploads=DynamoUploadRepository(settings.table_name),
+        warehouse=AwsCsvWarehouse(
+            settings.datalake_bucket,
+            AthenaTarget(
+                workgroup=settings.csv_workgroup, output_location=settings.csv_query_output
+            ),
+        ),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        runs=DynamoAnalysisRepository(settings.table_name),
+        default_budget_bytes=settings.analysis_budget_bytes,
+    )
+
+
+@cache
+def _documents() -> DocumentPipeline:
+    settings = get_settings()
+    return DocumentPipeline(
+        documents=DynamoDocumentRepository(settings.table_name),
+        files=S3DocumentFiles(settings.document_bucket),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        changes=DynamoChangeRepository(settings.table_name),
+        model_id=settings.llm_model_id,
+        graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
+        sources=DynamoSourceRepository(settings.table_name),
+        ocr_fn=lambda_ocr(settings.ocr_function_name),
+    )
+
+
+def _part_starter(configured: str) -> Callable[[Question], None] | None:
+    """This worker invoking itself for a part: its name as configured, else its own."""
+    name = configured or os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+    return LambdaQuestionStarter(name).start if name else None
+
+
+@cache
+def _questions() -> QuestionRunner:
+    settings = get_settings()
+    # The SQL runs here: the worker's role is the one customer accounts trust.
+    return deployed_runner(
+        settings,
+        query_factory=capped_query(settings.question_scan_limit_bytes),
+        scoped_query=(
+            scoped_query(settings.question_scan_limit_bytes) if settings.scope_engine else None
+        ),
+        # A part of a split question is a run of this worker of its own (its own time).
+        start_part=_part_starter(settings.question_function_name),
+        project_open=project_open,
+    )
+
+
+def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
+    """The question runner over knowledge `version`; None, or the active one: as users'
+    questions are answered. Another is read only: nothing it answers is kept as a
+    question, and no knowledge is written."""
+    runner = _questions()
+    active = runner.knowledge.active(project_id)
+    if version is None or (active is not None and active.version == version):
+        return runner
+    return runner.at(int(version))
+
+
+def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3.
+
+    `version`: the knowledge to evaluate (default: the active one), a candidate before it
+    is promoted. Ontop serves the mapping of the version asked for, a candidate's too.
+    `split`: whether compound questions are split in parts for this run (default: the
+    deployed setting). `model_id`: the model it is asked with, one of the choices
+    (default: the deployment's); the report says which."""
+    project_id = event["project_id"]
+    cases = [EvalCase.model_validate(c) for c in event["cases"]]
+    settings = get_settings()
+    runner = _runner_at(project_id, event.get("version"))
+    if event.get("split") is not None:
+        # The operator's for this run alone (a flag change measured before it is made): a
+        # copy, the runner the worker keeps for users' questions as it is.
+        runner = replace(runner, split_questions=bool(event["split"]))
+    if event.get("model_id"):
+        if event["model_id"] not in runner.choices:
+            # An operator's typo is said, not measured as the default.
+            raise ValueError(f"model {event['model_id']!r} is not one of {runner.choices}")
+        runner = runner.with_model(event["model_id"])
+    # One day for the run, every path's (the operator's `today`, else the run's first day
+    # where the users are): two runs asked on different days are not compared as alike.
+    day = date.fromisoformat(event["today"]) if event.get("today") else today_here()
+
+    def later_at(asked: date) -> dict[str, Any]:
+        """The later paths as a case of `asked` is asked them (its `as_of`, its today)."""
+        paths: dict[str, Any] = {}
+        if runner.translate is not None:
+            paths["ontop"] = metered_engine(
+                lambda billed: ontop_engine(
+                    runner, project_id, settings.ontop_function_name, today=asked, billed=billed
+                )
+            )
+        paths["direct"] = metered_engine(
+            lambda billed: next(
+                p.run
+                for p in runner.later(project_id, EVERYTHING, today=asked, billed=billed)
+                if p.engine == "direct"
+            )
+        )
+        return paths
+
+    report = evaluate(
+        runner, project_id, cases, today=day, later_at=later_at, commit=settings.commit
+    )
+    # Named by the version too: an operator evaluates the active one and a candidate.
+    key = (
+        f"projects/{project_id}/evaluations/"
+        f"{report.started_at:%Y%m%dT%H%M%S}-v{report.knowledge_version:04d}.json"
+    )
+    runner.artifacts.put_json(key, report.model_dump_json())
+    return {
+        "key": key,
+        "matched": report.matched,
+        "ontop_matched": report.ontop_matched if runner.translate is not None else None,
+        "direct_matched": report.direct_matched,
+        "cascade_matched": report.cascade_matched,
+        "matched_v2": report.matched_v2,
+        "ontop_matched_v2": report.ontop_matched_v2 if runner.translate is not None else None,
+        "direct_matched_v2": report.direct_matched_v2,
+        "cascade_matched_v2": report.cascade_matched_v2,
+        "cascade_v2": report.cascade_v2,
+        "flipped_v2": report.flipped_v2,
+        "by_path": report.by_path,
+        "scored": report.scored,
+        # Asked back where the case allows it (right, apart from answers), and asked back
+        # in a report kept before the options were stored (likely right, not checked).
+        "today": report.today.isoformat() if report.today else None,
+        "clarify_matched": report.clarify_matched,
+        "answered_after_pick": report.answered_after_pick,
+        "clarify_unverified": report.clarify_unverified,
+        # Split where the gold is one question: wrong, counted apart.
+        "false_splits": report.false_splits,
+        "gold_reruns": report.gold_reruns,
+        "gold_by": report.gold_by,
+        "scanned_bytes": report.scanned_bytes,
+        **report.model_dump(mode="json"),
+    }
+
+
+@cache
+def _eraser() -> ProjectEraser:
+    settings = get_settings()
+    places = project_places(
+        settings.artifact_bucket,
+        settings.document_bucket,
+        settings.datalake_bucket,
+        settings.csv_query_output,
+    )
+    lake = S3Prefixes(settings.datalake_bucket)
+    return ProjectEraser(
+        sources=DynamoSourceRepository(settings.table_name),
+        documents=DynamoDocumentRepository(settings.table_name),
+        records=DynamoRecords(settings.table_name),
+        files=[(S3Prefixes(p.bucket), p.parent) for p in places],
+        drop_database=glue_dropper(),
+        lake_sources=lambda p: lake.children(f"csv/{p}/"),
+        shared_results=SharedQueryResults(
+            Place(*split_s3(settings.csv_query_output)),
+            settings.datalake_bucket,
+            lambda: athena_executions(settings.csv_workgroup),
+        )
+        if settings.csv_query_output
+        else None,
+        drop_graphs=(
+            graph_dropper(settings.graph_loader_function_name)
+            if settings.graph_loader_function_name
+            else None
+        ),
+        glue_exists=glue_existence(),
+        count_graphs=(
+            graph_counter(settings.graph_loader_function_name)
+            if settings.graph_loader_function_name
+            else None
+        ),
+    )
+
+
+def _redrive_erasures(
+    event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
+) -> dict[str, Any]:
+    """The schedule's sweep of projects left deleting (project_deletion.redrive), within
+    this invocation's own time."""
+    lines = redrive(
+        _eraser(),
+        mode=get_settings().erase_redrive,
+        now=datetime.now(UTC),
+        remaining_s=remaining_s,
+    )
+    return {"redriven": lines}
+
+
+def _delete_project(event: dict[str, Any]) -> dict[str, Any]:
+    """A project its owner deleted: erased everywhere, every version of every file.
+    Safe to run again if it stops; an active project is refused."""
+    return {"erased": _eraser().erase(event["project_id"])}
+
+
+def _measure(event: dict[str, Any]) -> dict[str, Any]:
+    """A measurement the steward asked for, run where the customer's data is reachable."""
+    check = _questions().measure(
+        event["project_id"], event["user"], MeasureInput.model_validate(event["request"])
+    )
+    return check.model_dump(mode="json")
+
+
+def _compare(event: dict[str, Any]) -> dict[str, Any]:
+    """Answer a question through Ontop too, and say whether it agrees with the answer.
+
+    Over what its person may see, as the answer itself was: their knowledge, their scope.
+    """
+    runner = _questions()
+    question = runner.questions.get(event["project_id"], event["question_id"])
+    if question is None or question.ontop is None or question.ontop.status != "running":
+        # Delivered again (an async invoke is at least once), or read past its deadline
+        # after waiting in Lambda's queue: compared once, or not at all.
+        return {"status": question.ontop.status if question and question.ontop else "missing"}
+    # Its deadline counts from now (deadlines.py): read within it, it is not past.
+    begun = question.ontop.model_copy(update={"started_at": datetime.now(UTC)})
+    started = update(
+        runner.questions,
+        question.project_id,
+        question.id,
+        lambda q: q.model_copy(update={"ontop": begun}) if comparing(q) else None,
+    )
+    if started is None:
+        return {"status": "skipped"}
+    question = started
+    started = time.monotonic()
+    try:
+        if runner.translate is None:
+            raise LookupError("Ontop이 배포되지 않았습니다.")
+        scope = runner.scopes(question.project_id, question.asked_by)
+        snapshot = runner.snapshot(question.project_id, question.asked_by)
+        engine = sparql_path(
+            project_id=question.project_id,
+            client=runner.model_client(),
+            model_id=runner.model_id,
+            today=datetime.now(LOCAL_ZONE).date(),
+            translate=runner.translate,
+            run_sql=runner.later_runner(question.project_id, scope),
+        )
+        got = engine(question.question, snapshot)
+        answer = question.answer
+        # Read as the answer paths read: to one row beyond those shown.
+        truncated = len(got.rows) > ROWS_SHOWN
+        cut = answer is not None and any(n.code in TRUNCATED for n in answer.notes)
+        found = QueryResult(got.columns, got.rows, 0) if got.status == "answered" else None
+        # Either side cut: the rows shown are not the result, and are not compared.
+        same = (
+            same_result(found, QueryResult(answer.columns, answer.rows, 0))
+            if found is not None and answer is not None and not truncated and not cut
+            else None
+        )
+        run = OntopRun(
+            status=got.status,
+            sparql=got.source,
+            sql=later_sql(got.sql) if got.sql else "",
+            columns=got.columns,
+            column_types=got.column_types,
+            rows=got.rows[:ROWS_SHOWN],
+            message=got.message or " ".join(got.notes),
+            same_as_answer=same,
+            truncated=truncated,
+        )
+    except Exception as error:
+        log.exception("_compare failed")
+        run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+    run.elapsed_ms = int((time.monotonic() - started) * 1000)
+    run.started_at = begun.started_at
+    # The comparison's field alone, over the question as it is now (its answer is not
+    # this step's to write), read again as often as an answer's is.
+    try:
+        update(
+            runner.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"ontop": run}),
+            tries=FINISH_TRIES,
+        )
+    except QuestionChanged:
+        log.error("question.compare_lost question=%s", question.id)
+        return {"status": "lost"}
+    return {"status": run.status}
+
+
+def _probe(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py probe): the report is also kept in S3.
+    `version`: as for `evaluate`."""
+    project_id = event["project_id"]
+    runner = _runner_at(project_id, event.get("version"))
+    report = probe(runner, project_id, questions=event.get("questions"))
+    key = (
+        f"projects/{project_id}/probes/"
+        f"{report.started_at:%Y%m%dT%H%M%S}-v{report.knowledge_version:04d}.json"
+    )
+    runner.artifacts.put_json(key, report.model_dump_json())
+    return {
+        "key": key,
+        "held": report.held,
+        "asked": report.asked,
+        **report.model_dump(mode="json"),
+    }
+
+
+def _replay(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py replay): the specs a report kept, compiled by
+    this release over knowledge `version` (default: the active one) and run, each within
+    the question scan limit. The report is also kept in S3."""
+    project_id = event["project_id"]
+    runner = _runner_at(project_id, event.get("version"))
+    cases = [ReplayCase.model_validate(c, context=STORED) for c in event["cases"]]
+    report = replay(runner, project_id, cases, replayed=event.get("replayed", ""))
+    key = (
+        f"projects/{project_id}/replays/"
+        f"{report.started_at:%Y%m%dT%H%M%S}-v{report.knowledge_version:04d}.json"
+    )
+    runner.artifacts.put_json(key, report.model_dump_json())
+    return {
+        "key": key,
+        "same_spec_different_result": report.same_spec_different_result,
+        "regressions": report.regressions,
+        "unpinned_cases": report.unpinned_cases,
+        "scanned_bytes": report.scanned_bytes,
+        **report.model_dump(mode="json"),
+    }
+
+
+def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py promote): make a version active, recorded,
+    and load its graph. Promoting the version it replaced rolls it back."""
+    runner = _questions()
+    project_id = event["project_id"]
+    evaluations = list(event.get("evaluations") or [])
+    comparison = None
+    if event.get("compare"):
+        # [the active version's report, the candidate's]: scored under one condition.
+        active_key, candidate_key = event["compare"]
+        stored = [
+            EvaluationReport.model_validate_json(runner.artifacts.get_json(k), context=STORED)
+            for k in (active_key, candidate_key)
+        ]
+        try:
+            comparison = compare_reports(
+                *stored,
+                active_key=active_key,
+                candidate_key=candidate_key,
+                other_days=bool(event.get("other_days")),
+                other_builds=bool(event.get("other_builds")),
+            ).model_dump(mode="json")
+        except ValueError as error:  # another project, or days the operator did not say
+            return {"refused": str(error)}
+        evaluations = [*dict.fromkeys([*evaluations, candidate_key])]
+    try:
+        promoted = promote_version(
+            runner.artifacts,
+            runner.knowledge,
+            project_id,
+            int(event["version"]),
+            by=event.get("by") or "ops",
+            reason=event.get("reason") or "",
+            evaluations=evaluations,
+            force=bool(event.get("force")),
+            comparison=comparison,
+        )
+    except DecisionRefused as error:
+        return {"refused": str(error)}
+    graph_loader(get_settings().graph_loader_function_name)(project_id, promoted.version)
+    return {"version": promoted.version, **promoted.decisions[-1].model_dump(mode="json")}
+
+
+def _discard_version(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py discard): a candidate marked discarded,
+    recorded; its files are kept."""
+    runner = _questions()
+    try:
+        discarded = discard_version(
+            runner.knowledge,
+            event["project_id"],
+            int(event["version"]),
+            by=event.get("by") or "ops",
+            reason=event.get("reason") or "",
+            evaluations=list(event.get("evaluations") or []),
+            measurement_defect=bool(event.get("measurement_defect")),
+        )
+    except DecisionRefused as error:
+        return {"refused": str(error)}
+    return {"version": discarded.version, **discarded.decisions[-1].model_dump(mode="json")}
+
+
+def _athena_glue(event: dict[str, Any]) -> dict[str, Any]:
+    """A connection test or a catalog capture the API asked for: only the worker's role
+    reaches customer accounts."""
+    return connect(BotoAthenaGlueConnector(get_settings().trusted_roles), event)
+
+
+def _scope_probe(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only: whether the engine holds a scope on this source. A session held to
+    `inside` alone, by the policy a scoped person's questions are held to (its kind's:
+    the customer's role, or our copy reader), reads one row of it; with `partition`
+    ({key: value}), one row of that partition too, named by its values (Athena reads it
+    by glue:GetPartition, not GetPartitions); and is asked one of `outside`: what AWS
+    took of the policy, and whether each read ran or was refused, by its code. Read only;
+    nothing is kept."""
+    from knoria_api.source_store import WarehouseCopyConfig, load_catalog
+    from knoria_core.analysis.profile import PartitionPin, partition_filter
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": "a captured source is needed"}
+    if isinstance(source.config, AthenaGlueConfig):
+        region = source.config.region
+        if source.config.account_mode == "current":
+            from knoria_api.current_account import reader_role
+
+            request = {"RoleArn": reader_role(source.config, source.project_id, get_settings())}
+        else:
+            request = {
+                "RoleArn": source.config.role_arn,
+                "ExternalId": athena_glue.external_id(source.project_id),
+            }
+    elif isinstance(source.config, WarehouseCopyConfig):
+        region = os.environ.get("AWS_REGION", "ap-northeast-2")
+        request = {"RoleArn": get_settings().copy_scoped_reader_role_arn}
+    else:
+        return {"failed": "a warehouse source or a copied one is needed"}
+    policy = runner.policy_for(source, {event["inside"]})
+    if policy is None:
+        return {"failed": "the engine holds no scope on this source"}
+    said: dict[str, Any] = {"policy_chars": len(policy)}
+    request |= {
+        "RoleSessionName": (athena_glue.SESSION_PREFIX + source.project_id)[:64],
+        "DurationSeconds": 900,
+        "Policy": policy,
+    }
+    assumed = boto3.client("sts", region_name=region).assume_role(**request)
+    said["packed_percent"] = assumed.get("PackedPolicySize")
+    credentials = assumed["Credentials"]
+    session = boto3.Session(
+        aws_access_key_id=credentials["AccessKeyId"],
+        aws_secret_access_key=credentials["SecretAccessKey"],
+        aws_session_token=credentials["SessionToken"],
+        region_name=region,
+    )
+    target = target_for(source, get_settings())
+    sqls = {side: f"SELECT 1 FROM {_quoted(event[side])} LIMIT 1" for side in ("inside", "outside")}
+    if event.get("partition"):
+        table = next(
+            t
+            for t in load_catalog(runner.artifacts, source.capture.catalog_key).tables
+            if f"{t.database}.{t.name}" == event["inside"]
+        )
+        pin = PartitionPin(values=event["partition"], partition_count=1, first={}, last={})
+        where = partition_filter(table, pin)
+        sqls["inside_partition"] = f"SELECT 1 FROM {_quoted(event['inside'])}{where} LIMIT 1"
+    for side, sql in sqls.items():
+        try:
+            run_query(session, target, sql, max_rows=1)
+            said[side] = "read"
+        except QueryFailed as error:
+            said[side] = f"refused: {str(error)[:200]}"
+    log.info("scope.probe %s", json.dumps(said))
+    return said
+
+
+def _quoted(name: str) -> str:
+    database, table = name.split(".", 1)
+    return f'"{database}"."{table}"'
+
+
+def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py inventory): what a source's tables hold in S3,
+    counted with the session its analysis reads with (analysis/inventory.py): objects and
+    bytes per table and partition, the encryption, the region. No object is read."""
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.inventory import inventory
+    from knoria_core.analysis.profile import glue_partitions
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    tables = [
+        inventory(session, t, glue_partitions(session, t) if t.partition_keys else [])
+        for t in catalog.tables
+    ]
+    return {"tables": [t.model_dump(mode="json") for t in tables]}
+
+
+def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): every object a source's tables hold, as
+    the engine reads them, listed with the customer's session and written as the import's
+    manifest in our copies bucket (one JSON object a line). Counts said; no object read."""
+    import json
+
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import clients, listed
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    customer_s3, _ = clients(session)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    lines, objects, size = [], 0, 0
+    for table in catalog.tables:
+        parts = glue_partitions(session, table) if table.partition_keys else []
+        locations = [p.get("StorageDescriptor", {}).get("Location", "") for p in parts]
+        for location in locations or [table.location]:
+            for o in listed(customer_s3, location):
+                lines.append(json.dumps({"table": table.qualified_name, **o.model_dump()}))
+                objects, size = objects + 1, size + o.size
+    key = f"{event['import_id']}/manifest.jsonl"
+    boto3.client("s3").put_object(
+        Bucket=get_settings().copies_bucket, Key=key, Body="\n".join(lines).encode()
+    )
+    return {"manifest": key, "objects": objects, "bytes": size}
+
+
+def _copy_objects(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): a batch of the manifest's objects copied
+    (warehouse_copy.copy_object): read with the customer's session, written with ours."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from knoria_api.source_access import session_for
+    from knoria_core.sources.warehouse_copy import SourceObject, clients, copy_object
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None:
+        return {"failed": f"소스 {event['source_id']}가 없습니다."}
+    customer_s3, our_s3 = clients(session_for(source))
+    bucket, import_id = get_settings().copies_bucket, event["import_id"]
+    objects = [SourceObject.model_validate(o) for o in event["objects"]]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = list(
+            pool.map(lambda o: copy_object(customer_s3, our_s3, o, bucket, import_id), objects)
+        )
+    return {"objects": [d.model_dump() for d in done]}
+
+
+def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy): a source's tables made again in our
+    Glue database for the import (kcopy_<import>): the same definitions, read with the
+    customer's session, their locations the copy's, every partition registered."""
+    from knoria_api.source_access import session_for
+    from knoria_api.source_store import load_catalog
+    from knoria_core.analysis.profile import glue_partitions
+    from knoria_core.sources.warehouse_copy import copy_catalog, glue_clients
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    session = session_for(source)
+    customer_glue, our_glue = glue_clients(session)
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    tables = [
+        (t.database, t.name, glue_partitions(session, t) if t.partition_keys else [])
+        for t in catalog.tables
+    ]
+    return copy_catalog(
+        customer_glue,
+        our_glue,
+        tables,
+        get_settings().copies_bucket,
+        event["import_id"],
+        f"kcopy_{event['import_id']}",
+    )
+
+
+def _copy_counts(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy verify): each table's rows, per partition,
+    counted by Athena in the source's own account (the customer's, or our copy's), by SQL
+    made here from the catalog, never a person's: the copy is verified against the source
+    to the row. Each query held to `max_scanned_bytes`."""
+    from knoria_api.analysis import source_query
+    from knoria_api.source_store import load_catalog
+    from knoria_core.sources.warehouse_copy import count_sql
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": f"소스 {event['source_id']}의 카탈로그가 없습니다."}
+    catalog = load_catalog(runner.artifacts, source.capture.catalog_key)
+    run = source_query(source, lambda _: None, event.get("max_scanned_bytes"))
+    counts, scanned = {}, 0
+    for table in catalog.tables:
+        try:
+            result = run(count_sql(table))
+        except QueryFailed as error:
+            counts[table.name] = {"failed": str(error)[:300]}
+            continue
+        scanned += result.scanned_bytes
+        counts[table.name] = {"/".join(str(v) for v in r[:-1]): int(r[-1]) for r in result.rows}
+    return {"counts": counts, "scanned_bytes": scanned}
+
+
+def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy connect): a new project, its owner the
+    copied project's, whose one source is the copy (warehouse_copy, read with our role),
+    its catalog captured; analysed as any source then."""
+    import uuid
+
+    from knoria_api.repository import Project, Role
+    from knoria_api.source_store import (
+        CaptureSummary,
+        Source,
+        WarehouseCopyConfig,
+        catalog_key,
+        save_catalog,
+    )
+    from knoria_core.sources import athena_glue
+
+    runner = _questions()
+    projects = DynamoProjectRepository(get_settings().table_name)
+    owners = [m.sub for m in projects.members(event["project_id"]) if m.role == Role.OWNER]
+    if not owners:
+        return {"failed": "복사한 프로젝트의 소유자가 없습니다."}
+    now = datetime.now(UTC)
+    project = Project(
+        id=f"project-{uuid.uuid4().hex[:12]}",
+        name=event["name"],
+        description=event.get("description", ""),
+        created_at=now,
+        updated_at=now,
+    )
+    projects.create(project, owners[0])
+    config = WarehouseCopyConfig(
+        import_id=event["import_id"], glue_database=f"kcopy_{event['import_id']}"
+    )
+    catalog = athena_glue.capture_catalog(boto3.Session(), [config.glue_database])
+    source_id = f"source-{uuid.uuid4().hex[:12]}"
+    key = catalog_key(project.id, source_id, catalog.captured_at)
+    save_catalog(runner.artifacts, key, catalog)
+    runner.sources.put(
+        Source(
+            id=source_id,
+            project_id=project.id,
+            kind="warehouse_copy",
+            name=event["name"],
+            config=config,
+            capture=CaptureSummary(
+                captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
+            ),
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    return {"project_id": project.id, "source_id": source_id, "tables": len(catalog.tables)}
+
+
+def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops warehouse-copy delete): what the copy made, removed (its
+    objects and its Glue database); the customer's side is never touched."""
+    from knoria_core.sources.warehouse_copy import delete_copy, our_clients
+
+    our_s3, our_glue = our_clients()
+    import_id = event["import_id"]
+    return delete_copy(
+        our_s3, our_glue, get_settings().copies_bucket, import_id, f"kcopy_{import_id}"
+    )
+
+
+def _source_query(event: dict[str, Any]) -> dict[str, Any]:
+    """A query the API asked for (an edit's effect measured before it is applied), or
+    the answerer for a question (`question_id`: stopped here when its asker stops it).
+    The caller guarded it over its person's scope; here it must still read only that
+    source's tables and columns the active knowledge holds."""
+    runner = _questions()
+    project_id, source_id = event["project_id"], event["source_id"]
+    source = runner.sources.get(project_id, source_id)
+    if source is None:
+        return {"failed": f"소스 {source_id}가 없습니다."}
+    asking = event.get("question_id")
+    try:
+        guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
+        result = source_query(
+            source,
+            lambda _: None,
+            event.get("max_scanned_bytes"),
+            policy=event.get("policy"),
+            stop=runner.stop_of(project_id, asking) if asking else None,
+        )(event["sql"])
+    except Cancelled as stopped:
+        return {
+            "failed": "question.cancelled",
+            "cancelled": True,
+            "scanned_bytes": stopped.scanned_bytes,
+        }
+    except ScanStopped as error:
+        return {
+            "failed": str(error)[:1000],
+            "transient": False,
+            "stopped_bytes": error.scanned_bytes,
+        }
+    except QueryFailed as error:
+        return {
+            "failed": str(error)[:1000],
+            "transient": error.transient,
+            "scanned_bytes": error.scanned_bytes,
+        }
+    return {
+        "columns": result.columns,
+        "rows": result.rows,
+        "scanned_bytes": result.scanned_bytes,
+        "truncated": result.truncated,
+        "types": list(result.types),
+    }
+
+
+ACTIONS = {
+    "prepare": lambda: _analysis().prepare,
+    "profile": lambda: _analysis().profile,
+    "profile_failed": lambda: _analysis().profile_failed,
+    "link": lambda: _analysis().link,
+    "interpret": lambda: _analysis().interpret,
+    "interpret_failed": lambda: _analysis().interpret_failed,
+    "publish": lambda: _analysis().publish,
+    "finalize": lambda: _analysis().finalize,
+    "fail": lambda: _analysis().fail,
+    "csv_prepare": lambda: _csv_import().prepare,
+    "csv_import_table": lambda: _csv_import().import_table,
+    "csv_finalize": lambda: _csv_import().finalize,
+    "csv_fail": lambda: _csv_import().fail,
+    "document_prepare": lambda: _documents().prepare,
+    "document_read_page": lambda: _documents().read_page,
+    "document_batches": lambda: _documents().batches,
+    "document_extract": lambda: _documents().extract,
+    "document_extract_failed": lambda: _documents().extract_failed,
+    "document_publish": lambda: _documents().publish,
+    "document_fail": lambda: _documents().fail,
+    "ask": lambda: _questions().run,
+    "measure": lambda: _measure,
+    "delete_project": lambda: _delete_project,
+    "redrive_erasures": lambda: _redrive_erasures,
+    "compare": lambda: _compare,
+    "evaluate": lambda: _evaluate,
+    "probe": lambda: _probe,
+    "replay": lambda: _replay,
+    "promote_version": lambda: _promote_version,
+    "discard_version": lambda: _discard_version,
+    "athena_glue": lambda: _athena_glue,
+    "source_query": lambda: _source_query,
+    "source_inventory": lambda: _source_inventory,
+    "copy_manifest": lambda: _copy_manifest,
+    "copy_objects": lambda: _copy_objects,
+    "copy_catalog": lambda: _copy_catalog,
+    "copy_counts": lambda: _copy_counts,
+    "copy_connect": lambda: _copy_connect,
+    "copy_delete": lambda: _copy_delete,
+    "scope_probe": lambda: _scope_probe,
+}
+
+
+# The actions that act on a deleted project: its erasure, and the sweep.
+_UNFENCED = {"delete_project", "redrive_erasures"}
+# The actions that end within the invocation's own time, told what is left of it.
+_TIMED = {"redrive_erasures", "publish"}
+
+
+def _remaining(context: Any) -> Callable[[], float]:
+    """Seconds left of this invocation (none told, outside Lambda: no end)."""
+    if context is None:
+        return lambda: math.inf
+    return lambda: context.get_remaining_time_in_millis() / 1000
+
+
+@cache
+def _records() -> DynamoRecords:
+    return DynamoRecords(get_settings().table_name)
+
+
+def project_open(project_id: str) -> bool:
+    """Whether the project is not deleted (nor being deleted): a job for one stops.
+    Run where app.py keeps records in memory (no table, outside Lambda) there is no
+    record to read: open. A deployed worker without its table is a fault, not open."""
+    if not get_settings().table_name:
+        if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+            raise RuntimeError("the worker runs without KNORIA_TABLE_NAME")
+        return True
+    return _records().state(project_id) == "active"
+
+
+# Where an operator's asynchronous invocation keeps its result (knoria_ops invoke_async):
+# no long synchronous response to lose (2026-10-06: a 10-minute one was dropped).
+RESULTS = "ops-results/"
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    kept = event.pop("result_key", None)
+    if kept is not None and not (isinstance(kept, str) and kept.startswith(RESULTS)):
+        raise ValueError(f"a result is kept under {RESULTS} alone")
+    if kept is None:
+        return _handle(event, context)
+    # Kept, not raised: an asynchronous invocation that raised would be run again.
+    try:
+        done = _handle(event, context)
+    except Exception as error:
+        done = {"failed": f"{type(error).__name__}: {error}"[:1000], "raised": True}
+    S3ArtifactStore(get_settings().artifact_bucket).put_json(kept, json.dumps(done, default=str))
+    return done
+
+
+def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    action = event.pop("action", None)
+    if action not in ACTIONS:
+        raise ValueError(f"unknown action: {action!r}")
+    said = {"action": action, "project": event.get("project_id", "")}
+    project = event.get("project_id")
+    if project and action not in _UNFENCED and not project_open(project):
+        # Its owner deleted it: nothing of this job is written (what a write that
+        # lands after the erasure leaves is erased again by the sweep).
+        log.info("action", extra=said | {"outcome": "project.deleted"})
+        return {"skipped": "project.deleted"}
+    started = time.monotonic()
+    try:
+        run = ACTIONS[action]()
+        # The sweep and a publish read how long this invocation has left.
+        done = run(event, _remaining(context)) if action in _TIMED else run(event)
+    except Exception:
+        log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})
+        raise
+    log.info("action", extra=said | {"ms": _since(started), "outcome": "done"})
+    return done
+
+
+def _since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)

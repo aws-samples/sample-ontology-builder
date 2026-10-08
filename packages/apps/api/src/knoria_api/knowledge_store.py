@@ -1,0 +1,546 @@
+"""Knowledge versions of a project and the pointer to the active one.
+
+Each version is immutable (a snapshot and its RDF in S3). Publishing first claims its
+number, with a condition that no version holds it, then writes its files, then moves
+the pointer with a condition on the version it replaces: two publishes at once cannot
+write over each other's files, and neither moves the pointer from under the other.
+
+A candidate is published without moving the pointer: questions keep the active version
+while an operator evaluates it, then promotes it (the pointer moves to it) or discards
+it. Promotion moves the pointer only between neighbours, a version and the one it was
+made from: a candidate over the version it was made from (nothing published since is
+missing from it), or back from a version to the one it was made from (a rollback).
+"""
+
+import builtins
+import json
+import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import BaseModel, ConfigDict
+
+from knoria_api.artifacts import ArtifactStore
+from knoria_core.knowledge.concepts import derive_concepts
+from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
+from knoria_core.knowledge.ontop import db_metadata
+from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
+from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
+
+# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoKnowledgeRepository": ("answerer", "api", "steward", "worker"),
+}
+
+
+log = logging.getLogger(__name__)
+
+
+class NewerKnowledge(RuntimeError):
+    """The active knowledge was written by a newer release; this one does not write over it."""
+
+
+class VersionDecision(BaseModel):
+    """An operator's promotion or discarding of a version: who, when, why, on what."""
+
+    model_config = ConfigDict(extra="allow")
+
+    action: str  # "promote" | "discard"
+    by: str
+    at: datetime
+    reason: str
+    # The evaluation and probe reports (S3 keys) of this version it was decided on.
+    evaluations: list[str] = []
+    # A promotion: the version that was active, the point to roll back to.
+    replaced: int | None = None
+    # A promotion over versions published since this one was made, dropping them.
+    forced: bool = False
+    # A discard for a defect of its measurements (its sizes or bounds were wrong): the scan
+    # floor's samples measured under it are dropped from every pool (scan_floor.py).
+    measurement_defect: bool = False
+    # The active version's evaluation and this one's, scored under one condition
+    # (knoria_api.comparison): the condition, both scores, the cases that flipped.
+    comparison: dict[str, Any] | None = None
+
+
+class KnowledgeVersion(BaseModel):
+    # A field a newer release added to the record is kept when this one writes it again.
+    model_config = ConfigDict(extra="allow")
+
+    project_id: str
+    version: int
+    created_at: datetime
+    # How it came about: the analysis run that produced it, applied automatically or approved.
+    origin: str
+    applied: str  # "automatic" | "approved"
+    snapshot_key: str
+    ontology_key: str
+    mapping_key: str
+    tables: int
+    joins: int
+    metrics: int
+    valid_metrics: int
+    graph_loaded: bool = False
+    graph_error: str = ""
+    # The knowledge schema of the release that published it (SNAPSHOT_SCHEMA).
+    schema_version: int = 1
+    # "published": made active when published (or promoted since); "candidate": published
+    # beside the active version, for an operator to evaluate; "discarded": never active.
+    status: str = "published"
+    # The active version it was made from; None: the first, or published before this was.
+    base_version: int | None = None
+    decisions: list[VersionDecision] = []
+
+
+class VersionConflict(Exception):
+    pass
+
+
+class DecisionRefused(ValueError):
+    """A promotion or discarding that would lose knowledge, or has nothing to act on."""
+
+
+class KnowledgeRepository(Protocol):
+    def active(self, project_id: str) -> KnowledgeVersion | None: ...
+    def claim(self, version: KnowledgeVersion) -> None:
+        """Record `version` if no version holds its number yet, or VersionConflict."""
+
+    def release(self, version: KnowledgeVersion) -> None:
+        """Forget a claimed version whose files could not be written."""
+
+    def put_version(self, version: KnowledgeVersion) -> None:
+        """Record what became of a version (loaded into the graph); its number is its own."""
+
+    def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
+        """Point at `version` if the active version is still `replaces`."""
+
+    def pointer(self, project_id: str) -> int | None:
+        """The active version's number as last written (a strongly consistent read)."""
+
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]: ...
+
+    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
+        """One version by its number, read by its key (not every version listed)."""
+
+
+def version_prefix(project_id: str, version: int) -> str:
+    return f"projects/{project_id}/knowledge/v{version:04d}"
+
+
+def find_version(
+    knowledge: KnowledgeRepository, project_id: str, number: int
+) -> KnowledgeVersion | None:
+    return knowledge.get(project_id, number)
+
+
+def next_version(knowledge: KnowledgeRepository, project_id: str) -> int:
+    """The number a new version takes: after every version, a candidate waiting above
+    the active one or one discarded included."""
+    return max((v.version for v in knowledge.list(project_id)), default=0) + 1
+
+
+def load_snapshot(store: ArtifactStore, version: KnowledgeVersion) -> KnowledgeSnapshot:
+    snapshot = KnowledgeSnapshot.model_validate_json(
+        store.get_json(version.snapshot_key), context=STORED
+    )
+    unknown = sorted(set(_unknown(snapshot)))
+    if unknown:
+        log.warning(
+            "knowledge v%s holds fields this release does not know, kept as they are: %s",
+            version.version,
+            ", ".join(unknown[:20]),
+        )
+    return snapshot
+
+
+def _unknown(model: BaseModel, at: str = "") -> list[str]:
+    found = [f"{at}{k}" for k in (model.model_extra or {})]
+    for name in type(model).model_fields:
+        value = getattr(model, name)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, BaseModel):
+                found += _unknown(item, f"{at}{name}.")
+    return found
+
+
+class InMemoryKnowledgeRepository:
+    def __init__(self) -> None:
+        self._versions: dict[tuple[str, int], KnowledgeVersion] = {}
+        self._active: dict[str, int] = {}
+
+    def active(self, project_id: str) -> KnowledgeVersion | None:
+        number = self._active.get(project_id)
+        return self._versions[(project_id, number)] if number else None
+
+    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
+        return self._versions.get((project_id, number))
+
+    def claim(self, version: KnowledgeVersion) -> None:
+        if (version.project_id, version.version) in self._versions:
+            raise VersionConflict(version.project_id)
+        self.put_version(version)
+
+    def release(self, version: KnowledgeVersion) -> None:
+        self._versions.pop((version.project_id, version.version), None)
+
+    def put_version(self, version: KnowledgeVersion) -> None:
+        self._versions[(version.project_id, version.version)] = version
+
+    def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
+        if self._active.get(version.project_id) != replaces:
+            raise VersionConflict(version.project_id)
+        self._active[version.project_id] = version.version
+
+    def pointer(self, project_id: str) -> int | None:
+        return self._active.get(project_id)
+
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
+        return sorted(
+            (v for (p, _), v in self._versions.items() if p == project_id),
+            key=lambda v: v.version,
+        )
+
+
+class DynamoKnowledgeRepository:
+    """PK PROJECT#{p}: SK KNOWLEDGE#v{n} per version, SK KNOWLEDGE#active the pointer."""
+
+    def __init__(self, table_name: str) -> None:
+        self._table = boto3.resource("dynamodb").Table(table_name)
+
+    def _get(self, project_id: str, sk: str) -> dict[str, Any] | None:
+        return self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": sk}, ConsistentRead=True
+        ).get("Item")
+
+    def active(self, project_id: str) -> KnowledgeVersion | None:
+        pointer = self._get(project_id, "KNOWLEDGE#active")
+        if not pointer:
+            return None
+        item = self._get(project_id, f"KNOWLEDGE#v{int(pointer['version']):06d}")
+        if item is None:
+            # The invariant broken (the pointer names a version not kept): said, not read
+            # as a project that has no knowledge yet.
+            log.error(
+                "knowledge.pointer_dangling %s",
+                json.dumps({"project": project_id, "version": int(pointer["version"])}),
+            )
+            return None
+        return KnowledgeVersion.model_validate_json(item["knowledge"])
+
+    def pointer(self, project_id: str) -> int | None:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": "KNOWLEDGE#active"}, ConsistentRead=True
+        ).get("Item")
+        return int(item["version"]) if item else None
+
+    def _item(self, version: KnowledgeVersion) -> dict[str, Any]:
+        return {
+            "PK": f"PROJECT#{version.project_id}",
+            "SK": f"KNOWLEDGE#v{version.version:06d}",
+            "knowledge": version.model_dump_json(),
+        }
+
+    def claim(self, version: KnowledgeVersion) -> None:
+        try:
+            self._table.put_item(
+                Item=self._item(version), ConditionExpression="attribute_not_exists(PK)"
+            )
+        except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
+            raise VersionConflict(version.project_id) from error
+
+    def release(self, version: KnowledgeVersion) -> None:
+        self._table.delete_item(
+            Key={"PK": f"PROJECT#{version.project_id}", "SK": f"KNOWLEDGE#v{version.version:06d}"}
+        )
+
+    def put_version(self, version: KnowledgeVersion) -> None:
+        self._table.put_item(Item=self._item(version))
+
+    def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
+        condition = "attribute_not_exists(PK)" if replaces is None else "version = :replaces"
+        values: dict[str, Any] = {":v": version.version}
+        if replaces is not None:
+            values[":replaces"] = replaces
+        try:
+            self._table.update_item(
+                Key={"PK": f"PROJECT#{version.project_id}", "SK": "KNOWLEDGE#active"},
+                UpdateExpression="SET version = :v",
+                ConditionExpression=condition,
+                ExpressionAttributeValues=values,
+            )
+        except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
+            raise VersionConflict(version.project_id) from error
+
+    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"KNOWLEDGE#v{number:06d}"},
+            ConsistentRead=True,
+        ).get("Item")
+        return KnowledgeVersion.model_validate_json(item["knowledge"]) if item else None
+
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
+        query: dict[str, Any] = {
+            "ConsistentRead": True,
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with("KNOWLEDGE#v"),
+        }
+        found: builtins.list[KnowledgeVersion] = []
+        while True:
+            page = self._table.query(**query)
+            found += [KnowledgeVersion.model_validate_json(i["knowledge"]) for i in page["Items"]]
+            if "LastEvaluatedKey" not in page:
+                return found
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
+    """The same knowledge, whenever and by whichever run it was made."""
+    ignored = {"version", "created_at", "analysis_runs"}
+    return a.model_dump(exclude=ignored) == b.model_dump(exclude=ignored)
+
+
+def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
+    """The form of the version's Ontop mapping, as published beside it; none: the first."""
+    key = f"{version_prefix(version.project_id, version.version)}/{MAPPING_FORMAT_FILE}"
+    try:
+        return int(json.loads(artifacts.get_json(key))["format"])
+    except KeyError:
+        return 1
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return 1
+        raise
+
+
+def publish_version(
+    artifacts: ArtifactStore,
+    knowledge: KnowledgeRepository,
+    snapshot: KnowledgeSnapshot,
+    *,
+    origin: str,
+    applied: str,
+    replaces: int | None,
+    candidate: bool = False,
+) -> KnowledgeVersion:
+    """Write `snapshot` as a new version (JSON, RDF, Ontop metadata) and make it active.
+
+    Every change goes this way, an analysis or a word a user defined, so each version
+    is complete and the pointer moves only from the version the change started from.
+    A change that leaves the knowledge as it is makes no version: the active one is
+    returned, so versions count changes, not publishes.
+
+    `candidate`: written the same way, made from `replaces`, but not made active.
+    """
+    active = knowledge.active(snapshot.project_id)
+    if active is not None and active.schema_version > SNAPSHOT_SCHEMA:
+        raise NewerKnowledge(
+            f"지식 v{active.version}은(는) 더 새로운 배포가 쓴 것이라 이 배포는 덮어쓰지 않습니다. "
+            "새 배포로 돌아간 뒤에 바꿔 주세요."
+        )
+    # What concepts are, where they appear and how they relate follows from the rest.
+    snapshot = derive_concepts(snapshot).model_copy(update={"schema_version": SNAPSHOT_SCHEMA})
+    if (
+        active is not None
+        and active.version == replaces
+        and _same(load_snapshot(artifacts, active), snapshot)
+        # The same knowledge in a mapping of an older form is published again, in this
+        # release's: its Ontop path reads the form it writes.
+        and mapping_form(artifacts, active) == MAPPING_FORMAT
+    ):
+        return active
+    prefix = version_prefix(snapshot.project_id, snapshot.version)
+    version = KnowledgeVersion(
+        project_id=snapshot.project_id,
+        version=snapshot.version,
+        created_at=snapshot.created_at,
+        origin=origin,
+        applied=applied,
+        snapshot_key=f"{prefix}/snapshot.json",
+        ontology_key=f"{prefix}/ontology.ttl",
+        mapping_key=f"{prefix}/mapping.ttl",
+        tables=len(snapshot.tables),
+        joins=len(snapshot.joins),
+        metrics=len(snapshot.metrics),
+        valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
+        schema_version=SNAPSHOT_SCHEMA,
+        status="candidate" if candidate else "published",
+        base_version=replaces,
+    )
+    # The number first: another publish of the same number stops here, before any file.
+    knowledge.claim(version)
+    try:
+        artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
+        artifacts.put_json(
+            version.ontology_key, ontology_graph(snapshot).serialize(format="turtle")
+        )
+        artifacts.put_json(version.mapping_key, mapping_graph(snapshot).serialize(format="turtle"))
+        # Beside the mapping: what Ontop needs to translate without reading the database.
+        artifacts.put_json(
+            f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
+        )
+        # The mapping's form: what a release rolled back to must read (rollback-to checks).
+        artifacts.put_json(
+            f"{prefix}/{MAPPING_FORMAT_FILE}", json.dumps({"format": MAPPING_FORMAT})
+        )
+    except Exception:
+        # Nothing made active: the number is free again for the next publish.
+        knowledge.release(version)
+        raise
+    if not candidate:
+        try:
+            knowledge.activate(version, replaces)
+        except (VersionConflict, ClientError, BotoCoreError) as error:
+            _settle_activate(knowledge, version, error)
+    return version
+
+
+def _settle_activate(
+    knowledge: KnowledgeRepository, version: KnowledgeVersion, error: Exception
+) -> None:
+    """An activation that answered with an error may have been made all the same (a
+    read timed out after the write; a retry refused because the first attempt had
+    moved the pointer). The pointer, read again, says: pointing at `version`, it was
+    made, and the version is kept (the call succeeds); at another, it was not, and the
+    number is released. Unreadable, nothing is released: a version record nothing
+    points at is harmless, an active one deleted is the project's knowledge gone."""
+    try:
+        now = knowledge.pointer(version.project_id)
+    except Exception:
+        log.exception("knowledge.activate_unsettled: pointer unreadable, version kept")
+        raise error from None
+    if now == version.version:
+        log.warning(
+            "knowledge.activate_ambiguous_committed %s",
+            json.dumps({"project": version.project_id, "version": version.version}),
+        )
+        return
+    knowledge.release(version)
+    raise error
+
+
+def promote_version(
+    artifacts: ArtifactStore,
+    knowledge: KnowledgeRepository,
+    project_id: str,
+    number: int,
+    *,
+    by: str,
+    reason: str,
+    evaluations: Sequence[str] = (),
+    force: bool = False,
+    comparison: dict[str, Any] | None = None,
+) -> KnowledgeVersion:
+    """Make version `number` active, recorded; the version it replaces stays as it is,
+    the point to roll back to (by promoting it again).
+
+    The pointer moves only between a version and the one it was made from, so nothing
+    published in between is lost: people's edits applied while a candidate waited are
+    in the active version, not in the candidate. The candidate is then republished from
+    the active version (knoria_ops.py republish), which replays them over its analysis.
+    `force` moves the pointer anyway, dropping those versions' changes, and says so.
+    `comparison`: the evaluations it was decided on, of the version it replaces and of
+    this one (knoria_api.comparison), kept with the decision.
+    """
+    if not reason.strip():
+        raise DecisionRefused("이유를 적어 주세요.")
+    target = find_version(knowledge, project_id, number)
+    if target is None:
+        raise DecisionRefused(f"지식 v{number}이(가) 없습니다.")
+    if target.status == "discarded":
+        raise DecisionRefused(f"v{number}은(는) 폐기된 버전입니다.")
+    active = knowledge.active(project_id)
+    if active is not None and active.version == number:
+        raise DecisionRefused(f"v{number}은(는) 이미 적용된 버전입니다.")
+    for key in evaluations:
+        try:
+            report = json.loads(artifacts.get_json(key))
+        except Exception as error:  # a key mistyped: said, not raised past the operator
+            raise DecisionRefused(f"평가 {key}을(를) 읽지 못했습니다: {error}") from error
+        if report.get("project_id") != project_id or report.get("knowledge_version") != number:
+            raise DecisionRefused(
+                f"{key}은(는) v{number}의 평가가 아닙니다 (v{report.get('knowledge_version')})."
+            )
+    if comparison is not None:
+        compared = (comparison["active"]["version"], comparison["candidate"]["version"])
+        if compared != (active.version if active else None, number):
+            raise DecisionRefused(
+                f"비교한 평가는 v{compared[0]}과 v{compared[1]}의 것입니다. "
+                f"지금 버전 v{active.version if active else '-'}과 v{number}을(를) 비교해 주세요."
+            )
+    # A candidate over the version it was made from, or back to the one the active
+    # version was made from.
+    neighbours = (
+        active is None or number == active.base_version or (target.base_version == active.version)
+    )
+    if not neighbours and not force:
+        assert active is not None
+        made = f"v{target.base_version}에서" if target.base_version else "기준을 알 수 없이"
+        raise DecisionRefused(
+            f"v{number}은(는) {made} 만들어졌고 지금은 v{active.version}이 적용되어 있습니다. "
+            f"그 사이에 적용된 변경(사람의 수정 포함)이 v{number}에 없습니다. 후보의 분석을 "
+            "지금 버전 위에 다시 게시한 뒤(knoria_ops.py republish) 승격하거나, 그 변경을 "
+            "버리려면 force로 승격하세요."
+        )
+    knowledge.activate(target, active.version if active else None)
+    decision = VersionDecision(
+        action="promote",
+        by=by,
+        at=datetime.now(UTC),
+        reason=reason,
+        evaluations=list(evaluations),
+        replaced=active.version if active else None,
+        forced=not neighbours,
+        comparison=comparison,
+    )
+    # Read again: the graph loader may have written the record since it was listed.
+    current = find_version(knowledge, project_id, number) or target
+    promoted = current.model_copy(
+        update={"status": "published", "decisions": [*current.decisions, decision]}
+    )
+    knowledge.put_version(promoted)
+    return promoted
+
+
+def discard_version(
+    knowledge: KnowledgeRepository,
+    project_id: str,
+    number: int,
+    *,
+    by: str,
+    reason: str,
+    evaluations: Sequence[str] = (),
+    measurement_defect: bool = False,
+) -> KnowledgeVersion:
+    """Mark candidate `number` discarded, recorded; its files stay, to be looked at.
+    `measurement_defect`: discarded because its measurements were wrong, not its answers."""
+    if not reason.strip():
+        raise DecisionRefused("이유를 적어 주세요.")
+    target = find_version(knowledge, project_id, number)
+    if target is None:
+        raise DecisionRefused(f"지식 v{number}이(가) 없습니다.")
+    if target.status != "candidate":
+        raise DecisionRefused(f"v{number}은(는) 후보가 아닙니다 ({target.status}).")
+    decision = VersionDecision(
+        action="discard",
+        by=by,
+        at=datetime.now(UTC),
+        reason=reason,
+        evaluations=list(evaluations),
+        measurement_defect=measurement_defect,
+    )
+    discarded = target.model_copy(
+        update={"status": "discarded", "decisions": [*target.decisions, decision]}
+    )
+    knowledge.put_version(discarded)
+    return discarded
+
+
+def version_status(version: KnowledgeVersion, active: KnowledgeVersion | None) -> str:
+    """How an operator reads a version: active, candidate, discarded, or published (an
+    earlier one, to roll back to)."""
+    return "active" if active is not None and active.version == version.version else version.status

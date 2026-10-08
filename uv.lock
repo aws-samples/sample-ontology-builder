@@ -810,7 +810,7 @@ wheels = [
 [[package]]
 name = "knoria-answerer"
 version = "0.1.0"
-source = { editable = "packages/answerer" }
+source = { editable = "packages/apps/answerer" }
 dependencies = [
     { name = "bedrock-agentcore" },
     { name = "knoria-api" },
@@ -820,14 +820,14 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
-    { name = "knoria-api", editable = "packages/api" },
+    { name = "knoria-api", editable = "packages/apps/api" },
     { name = "knoria-core", editable = "packages/core" },
 ]
 
 [[package]]
 name = "knoria-api"
 version = "0.1.0"
-source = { editable = "packages/api" }
+source = { editable = "packages/apps/api" }
 dependencies = [
     { name = "boto3" },
     { name = "fastapi" },
@@ -901,7 +901,7 @@ dev = [{ name = "moto", extras = ["glue", "sts"], specifier = ">=5.2.3" }]
 [[package]]
 name = "knoria-mcp"
 version = "0.1.0"
-source = { editable = "packages/mcp" }
+source = { editable = "packages/apps/mcp" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },
@@ -916,7 +916,7 @@ requires-dist = [
 [[package]]
 name = "knoria-steward"
 version = "0.1.0"
-source = { editable = "packages/steward" }
+source = { editable = "packages/apps/steward" }
 dependencies = [
     { name = "bedrock-agentcore" },
     { name = "knoria-api" },
@@ -927,7 +927,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
-    { name = "knoria-api", editable = "packages/api" },
+    { name = "knoria-api", editable = "packages/apps/api" },
     { name = "knoria-core", editable = "packages/core" },
     { name = "strands-agents", specifier = ">=1.50.2" },
 ]

@@ -21,7 +21,7 @@ from knoria_api.app import create_app
 from knoria_api.settings import Settings
 
 ROOT = Path(__file__).parents[1]
-SCHEMA = ROOT / "packages/web/src/lib/api/openapi.json"
+SCHEMA = ROOT / "packages/apps/web/src/lib/api/openapi.json"
 TYPES = SCHEMA.parent / "schema.gen.ts"
 
 

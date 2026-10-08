@@ -9,7 +9,7 @@ import { GraphStack } from './stacks/graph-stack.js';
 import { OntopStack } from './stacks/ontop-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const webAssetPath = path.join(repoRoot, 'packages/web/dist');
+const webAssetPath = path.join(repoRoot, 'packages/apps/web/dist');
 if (!existsSync(path.join(webAssetPath, 'index.html'))) {
   throw new Error(`Web build not found at ${webAssetPath}. Run "mise run build" first.`);
 }

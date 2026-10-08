@@ -57,7 +57,10 @@ from knoria_core.sources.catalog import Column, Table
 from knoria_steward.desk import Desk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SOURCES = [ROOT / "packages" / p / "src" for p in ("api", "core", "steward", "mcp")]
+SOURCES = [
+    ROOT / "packages" / "core" / "src",
+    *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp")),
+]
 MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with_response_stream"}
 TODAY = date(2026, 7, 31)
 

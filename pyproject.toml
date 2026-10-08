@@ -1,10 +1,10 @@
 [tool.uv.workspace]
 members = [
     "packages/core",
-    "packages/api",
-    "packages/steward",
-    "packages/answerer",
-    "packages/mcp",
+    "packages/apps/api",
+    "packages/apps/steward",
+    "packages/apps/answerer",
+    "packages/apps/mcp",
 ]
 
 [dependency-groups]
@@ -48,14 +48,14 @@ files = [
     "packages/core/src/knoria_core/analysis/link_keys.py",
     "packages/core/src/knoria_core/analysis/link_relationships.py",
     "packages/core/src/knoria_core/analysis/link_sketches.py",
-    "packages/answerer/src/knoria_answerer",
-    "packages/api/src/knoria_api/question_intake.py",
-    "packages/api/src/knoria_api/deployed_runner.py",
-    "packages/api/src/knoria_api/streaming.py",
+    "packages/apps/answerer/src/knoria_answerer",
+    "packages/apps/api/src/knoria_api/question_intake.py",
+    "packages/apps/api/src/knoria_api/deployed_runner.py",
+    "packages/apps/api/src/knoria_api/streaming.py",
     "scripts",
 ]
 # scripts/ is no package: its modules import one another by their bare names.
-mypy_path = "packages/core/src,packages/api/src,packages/steward/src,packages/answerer/src,scripts"
+mypy_path = "packages/core/src,packages/apps/api/src,packages/apps/steward/src,packages/apps/answerer/src,scripts"
 explicit_package_bases = true
 # Modules around it are read for their types, their own errors not reported.
 follow_imports = "silent"

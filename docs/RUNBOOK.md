@@ -4,7 +4,7 @@
 
 ## API 원점 비밀 (OriginVerify)
 
-CloudFront는 `/api/*` 원점 요청에 `x-knoria-origin` 헤더를 붙인다. API Lambda 진입점(`packages/api/src/knoria_api/lambda_handler.py`)은 이 헤더가 없거나 다른 요청을 403으로 거절한다. 두 쪽 모두 배포할 때 Secrets Manager의 `OriginVerify`를 동적 참조로 받는다.
+CloudFront는 `/api/*` 원점 요청에 `x-knoria-origin` 헤더를 붙인다. API Lambda 진입점(`packages/apps/api/src/knoria_api/lambda_handler.py`)은 이 헤더가 없거나 다른 요청을 403으로 거절한다. 두 쪽 모두 배포할 때 Secrets Manager의 `OriginVerify`를 동적 참조로 받는다.
 
 ### 처음 켤 때
 
@@ -77,11 +77,11 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## 빌드 고정값 갱신 (supply-pins)
 
-빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `packages/api/tests/test_supply_chain.py`가 이것을 지킨다.
+빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `packages/apps/api/tests/test_supply_chain.py`가 이것을 지킨다.
 
 1. **베이스 이미지:**
    - `docker buildx imagetools inspect <image:tag>`를 실행하고 `Digest:` 값을 각 Dockerfile의 `@sha256:`에 넣는다.
-   - 대상은 `packages/ocr`, `packages/ontop`, `packages/steward`, `packages/answerer`의 Dockerfile이다. steward와 answerer는 `COPY --from=ghcr.io/astral-sh/uv:<v>@...`도 바꾼다.
+   - 대상은 `packages/apps/ocr`, `packages/apps/ontop`, `packages/apps/steward`, `packages/apps/answerer`의 Dockerfile이다. steward와 answerer는 `COPY --from=ghcr.io/astral-sh/uv:<v>@...`도 바꾼다.
 2. **uv:**
    - `mise.toml`의 `uv = "<v>"`와 steward, answerer Dockerfile의 `uv:<v>`를 함께 바꾼다. 테스트가 셋이 같은지 본다.
    - 그 뒤 `uv lock`을 실행한다.
@@ -90,9 +90,9 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
    - 파일을 받아 `shasum -a 256`으로 계산한 값을 `*_SHA256`에 넣는다.
    - Trino는 Maven Central의 `.jar.sha256`과 같은지 확인한다. Ontop은 공개된 체크섬이 없으므로 받은 날짜를 주석에 적는다.
 4. **OCR 이미지:**
-   - `packages/ocr/requirements.in`의 버전을 바꾼다. 오늘 해석되는 버전을 알려면 고정된 베이스 이미지에서 `pip install --dry-run`을 실행한다.
+   - `packages/apps/ocr/requirements.in`의 버전을 바꾼다. 오늘 해석되는 버전을 알려면 고정된 베이스 이미지에서 `pip install --dry-run`을 실행한다.
    - 그 뒤 `uv pip compile requirements.in --override overrides.txt --generate-hashes --python-platform aarch64-manylinux_2_28 --python-version 3.14 -o requirements.txt`를 실행한다.
-   - `docker build --platform linux/arm64 packages/ocr`를 실행한다. 이 빌드가 엔진을 불러오는 것까지가 확인이다.
+   - `docker build --platform linux/arm64 packages/apps/ocr`를 실행한다. 이 빌드가 엔진을 불러오는 것까지가 확인이다.
 5. **Lambda 번들:** `uv.lock`이 곧 고정값이다. `uv lock --upgrade-package <p>`로 올리면 해시도 함께 바뀐다.
 6. **CI:**
    - GitLab 이미지는 digest로 고정한다. `docker buildx imagetools inspect jdxcode/mise:<v>`의 `Digest:`를 `.gitlab-ci.yml`에 넣는다.
@@ -106,7 +106,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 - **어디서 돌리나:** GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`이 돈다.
 - **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise.toml`의 작업만 부른다. 정의는 `mise.toml` 한 곳에 있다.
   - 작업들은 병렬 job으로 나뉜다: `lint`, `hooks`(push된 커밋의 훅 점검, `tree-check`, `rollback-ref-check`), `test-core-a`, `test-core-b`, `test-others`, `test-js`, `e2e`. 각 job은 필요한 `ci-setup-*`만 설치한다.
-  - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `packages/api/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
+  - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `packages/apps/api/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
   - 로컬의 `mise run ci`는 같은 작업을 한 번에 차례로 돈다.
   - main의 파이프라인은 뒤이은 push로 취소되지 않는다(`workflow:rules`의 `auto_cancel: on_new_commit: none`). 배포가 기다리는 것은 배포할 커밋 자신의 판정이기 때문이다. 머지 리퀘스트의 파이프라인은 새 push가 오면 취소된다.
   - 캐시: uv 캐시, pnpm store, Playwright 브라우저를 `.ci-cache/` 아래에 두고 lockfile과 `mise.toml`로 키를 잡는다. 셋을 모두 설치하는 `e2e`만 쓰고(`pull-push`) 나머지 job은 읽기만 한다(`pull`). mise 데이터는 이미지의 것을 그대로 쓴다. 이미지가 digest로 고정한 CPython과 Node가 거기 있기 때문이다.
@@ -195,5 +195,5 @@ GitLab CI(`.gitlab-ci.yml`, `mise run ci`의 작업을 병렬 job으로)가 전�
 인자다. 각 stem 뒤에 `-1..3`이 붙는다.
 실패는 한 번 재시도하고, 종료 코드와 새 보고서를 모두 확인한다. 자식 하나라도
 실패하면 전체 태스크도 실패한다. 실제 병합·배포·평가 없이 검증하려면
-`mise exec -- uv run pytest -q packages/api/tests/test_release_scripts.py`를 실행한다.
+`mise exec -- uv run pytest -q packages/apps/api/tests/test_release_scripts.py`를 실행한다.
 이 검사는 PATH의 가짜 명령만 실행하며 합성 프로젝트를 사용한다.

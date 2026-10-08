@@ -1415,6 +1415,14 @@ def _archive(ref: str, into: Path) -> Path:
     return into
 
 
+def source_paths(tree: Path) -> list[str]:
+    """The Python source folders of a tree, in either layout: a release from before the apps
+    moved holds packages/api/src, one after packages/apps/api/src; knoria_core is
+    packages/core/src in both."""
+    found = [*(tree / "packages").glob("*/src"), *(tree / "packages").glob("apps/*/src")]
+    return sorted(str(p) for p in found if p.is_dir())
+
+
 def check(ref: str, tree: Path | None) -> int:
     with tempfile.TemporaryDirectory(prefix="rollback-check-") as tmp:
         work = Path(tmp)
@@ -1428,8 +1436,10 @@ def check(ref: str, tree: Path | None) -> int:
             written = _write()
             (work / "stored.json").write_text(json.dumps(_dump(), ensure_ascii=False))
         (work / "written.json").write_text(json.dumps(written, ensure_ascii=False))
-        paths = sorted(str(p) for p in (other / "packages").glob("*/src") if p.is_dir())
-        env = os.environ | {"PYTHONPATH": os.pathsep.join(paths), "PYTHONSAFEPATH": "1"}
+        env = os.environ | {
+            "PYTHONPATH": os.pathsep.join(source_paths(other)),
+            "PYTHONSAFEPATH": "1",
+        }
         subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--read", str(work), str(other)],
             check=True,

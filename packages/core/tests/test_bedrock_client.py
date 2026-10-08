@@ -11,7 +11,11 @@ from knoria_core import bedrock
 ROOT = Path(__file__).parents[3]
 SOURCES = [
     p
-    for p in [*ROOT.glob("packages/*/src/**/*.py"), *ROOT.glob("scripts/*.py")]
+    for p in [
+        *ROOT.glob("packages/*/src/**/*.py"),
+        *ROOT.glob("packages/apps/*/src/**/*.py"),
+        *ROOT.glob("scripts/*.py"),
+    ]
     if "cdk.out" not in p.parts
 ]
 

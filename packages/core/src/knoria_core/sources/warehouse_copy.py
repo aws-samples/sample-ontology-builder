@@ -19,7 +19,7 @@ from typing import Any
 import boto3
 from pydantic import BaseModel
 
-# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
 RUNS_AS = {
     "_source_part": ("customer",),
     "_listed": ("customer",),

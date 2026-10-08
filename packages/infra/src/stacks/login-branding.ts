@@ -1,6 +1,6 @@
 /**
  * The hosted sign-in's look (Cognito Managed Login): Knoria's own palette, from the web's
- * tokens (packages/web/src/styles/tokens.css), dark as the app is. Eight-digit RGBA. No
+ * tokens (packages/apps/web/src/styles/tokens.css), dark as the app is. Eight-digit RGBA. No
  * logo: an enabled logo slot with no asset uploaded renders as a black box, and the
  * page's name is the app's own landing's to say. The light-mode values are the dark ones:
  * the page is fixed to dark (colorSchemeMode) and the app has no light theme to match.
