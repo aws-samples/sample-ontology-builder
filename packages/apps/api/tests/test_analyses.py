@@ -1,5 +1,7 @@
 import pytest
 
+from adapters.models.analysis import interpret_with_bedrock
+from adapters.warehouse.analysis import profile_source_table, source_query
 from application.analysis.analysis import AlreadyRunning, InlineStarter, Pipeline, start_run
 from application.settings import Settings
 
@@ -167,7 +169,14 @@ def test_viewers_see_runs_but_cannot_start_one(app, client, source, as_user):
 
 
 def test_pipeline_failure_is_recorded_on_the_run(app, source):
-    pipeline = Pipeline(app.state.analyses, app.state.sources, app.state.artifacts)
+    pipeline = Pipeline(
+        app.state.analyses,
+        app.state.sources,
+        app.state.artifacts,
+        profile_fn=profile_source_table,
+        query_factory=source_query,
+        interpret_fn=interpret_with_bedrock,
+    )
     # A stage of the whole run: a table's own stage failing fails that table alone
     # (test_analysis_progress.py).
     pipeline.profile_fn = app.state.analysis_starter._pipeline.profile_fn

@@ -13,13 +13,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cache
 from typing import Any, Protocol
 
-import boto3
-from botocore.config import Config
-
-from application import lambdas
 from application.analysis.analysis_store import (
     AnalysisRepository,
     AnalysisRun,
@@ -42,31 +37,24 @@ from application.knowledge.knowledge_store import (
     next_version,
     publish_version,
 )
-from application.projects.source_access import session_for, target_for
 from application.projects.source_store import Source, SourceRepository, load_catalog
 from application.questions.question_store import QuestionRepository
-from application.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
+from application.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE
 from core.analysis.athena import (
-    QueryFailed,
     QueryResult,
-    ScanStopped,
     every_row,
     retrying,
-    run_query,
 )
 from core.analysis.interpret import (
     InterpretationResult,
-    bedrock_invoke,
     holds_time,
-    interpret,
 )
 from core.analysis.lag import measure_lags
 from core.analysis.link import discover
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import Markers
 from core.analysis.link_relationships import Relationship
-from core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
-from core.bedrock import model_client
+from core.analysis.profile import ScanMeter, TableProfile, partition_filter
 from core.knowledge.assemble import assemble, label_notes
 from core.knowledge.code_sets import by_scope
 from core.knowledge.definitions import measure_definition_pairs
@@ -88,13 +76,9 @@ from core.knowledge.verify import (
     verify_metrics,
 )
 from core.sources.catalog import Catalog, Table
-from core.stopping import Cancelled, Stopped
+from core.stopping import Stopped
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "StepFunctionsStarter": ("api",),
-}
 
 
 log = logging.getLogger(__name__)
@@ -132,88 +116,6 @@ class QueryFactory(Protocol):
     ) -> Callable[[str], QueryResult]: ...
 
 
-def _within(limit: int | None, asked: int | None) -> int | None:
-    return min(c for c in (limit, asked) if c is not None) if limit or asked else None
-
-
-def profile_source_table(source: Source, table: Table, meter: ScanMeter) -> TableProfile:
-    return profile_table(session_for(source), target_for(source, get_settings()), table, meter)
-
-
-def interpret_with_bedrock(
-    table: Table,
-    profile: TableProfile,
-    relationships: list[Relationship],
-    neighbours: dict[str, Table],
-) -> InterpretationResult:
-    model_id = get_settings().llm_model_id
-    return interpret(
-        table,
-        profile,
-        relationships,
-        neighbours,
-        bedrock_invoke(_bedrock(), model_id),
-        model_id,
-    )
-
-
-@cache
-def _bedrock() -> Any:
-    # Every table is interpreted at once; a throttled call waits and tries again.
-    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))
-
-
-def source_query(
-    source: Source,
-    consume: Callable[[int], None],
-    max_scanned_bytes: int | None = None,
-    *,
-    policy: str | None = None,
-    stop: Stop | None = None,
-) -> Callable[[str], QueryResult]:
-    """`policy`: the session policy a scoped person's queries are held to by the engine
-    (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
-    session = session_for(source, policy)
-    target = target_for(source, get_settings())
-
-    def query(sql: str) -> QueryResult:
-        try:
-            result = run_query(
-                session,
-                target,
-                sql,
-                max_rows=50_000,
-                max_scanned_bytes=max_scanned_bytes,
-                stopped=stop.requested if stop is not None else None,
-            )
-        except (QueryFailed, Cancelled) as error:
-            # Billed though it answered nothing: stopped at its cap, its time or by its
-            # asker, or failed.
-            consume(error.scanned_bytes)
-            raise
-        consume(result.scanned_bytes)
-        return result
-
-    return query
-
-
-def capped_query(max_scanned_bytes: int) -> QueryFactory:
-    """source_query that stops a query scanning past `max_scanned_bytes`: for the SQL
-    written at question time (an answer, SQL the model wrote, a measurement)."""
-
-    def factory(
-        source: Source,
-        consume: Callable[[int], None],
-        asked: int | None = None,
-        /,
-        *,
-        stop: Stop | None = None,
-    ) -> Callable[[str], QueryResult]:
-        return source_query(source, consume, _within(max_scanned_bytes, asked), stop=stop)
-
-    return factory
-
-
 class ScopedQuery(Protocol):
     """source_query held to a scoped person's session policy."""
 
@@ -226,88 +128,6 @@ class ScopedQuery(Protocol):
         *,
         stop: Stop | None = None,
     ) -> Callable[[str], QueryResult]: ...
-
-
-def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
-    """capped_query's, held to `policy`."""
-
-    def factory(
-        source: Source, policy: str, asked: int | None = None, /, *, stop: Stop | None = None
-    ) -> Callable[[str], QueryResult]:
-        return source_query(
-            source, lambda _: None, _within(max_scanned_bytes, asked), policy=policy, stop=stop
-        )
-
-    return factory
-
-
-def worker_scoped_query(function_name: str, max_scanned_bytes: int | None = None) -> ScopedQuery:
-    """scoped_query, run in the worker (the API's own role cannot reach customer accounts)."""
-    run = worker_query(function_name, max_scanned_bytes)
-
-    def factory(
-        source: Source, policy: str, asked: int | None = None, /, *, stop: Stop | None = None
-    ) -> Callable[[str], QueryResult]:
-        return run(source, lambda _: None, asked, policy, stop=stop)
-
-    return factory
-
-
-def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> QueryFactory:
-    """source_query, run in the worker: the API's own role cannot reach customer accounts.
-    A query for a question (`stop`) names it: the worker reads whether it was stopped."""
-
-    def factory(
-        source: Source,
-        consume: Callable[[int], None],
-        asked: int | None = None,
-        policy: str | None = None,
-        /,
-        *,
-        stop: Stop | None = None,
-    ) -> Callable[[str], QueryResult]:
-        def query(sql: str) -> QueryResult:
-            body = lambdas.call(
-                function_name,
-                {
-                    "action": "source_query",
-                    "project_id": source.project_id,
-                    "source_id": source.id,
-                    "sql": sql,
-                    "max_scanned_bytes": _within(max_scanned_bytes, asked),
-                    **({"policy": policy} if policy else {}),
-                    **({"question_id": stop.question_id} if stop is not None else {}),
-                },
-                read_timeout=300,
-            )
-            if body.get("cancelled"):  # its question stopped: billed though it answered nothing
-                consume(body.get("scanned_bytes", 0))
-                raise Cancelled(body.get("scanned_bytes", 0))
-            if "failed" in body:
-                if "stopped_bytes" in body:  # stopped at its cap: billed though it answered nothing
-                    consume(body["stopped_bytes"])
-                    raise ScanStopped(body["failed"], body["stopped_bytes"])
-                # Failed or stopped at its time: what it scanned is billed too.
-                billed = body.get("scanned_bytes", 0)
-                consume(billed)
-                # A worker of an earlier release says no kind: read from its words.
-                raise QueryFailed(
-                    body["failed"], transient=body.get("transient"), scanned_bytes=billed
-                )
-            result = QueryResult(
-                body["columns"],
-                body["rows"],
-                body["scanned_bytes"],
-                truncated=body.get("truncated", False),
-                # Absent from a worker before types were said: none.
-                types=tuple(body.get("types", ())),
-            )
-            consume(result.scanned_bytes)
-            return result
-
-        return query
-
-    return factory
 
 
 # How many times a publish is merged over a newer active version before the run fails.
@@ -361,10 +181,13 @@ class Pipeline:
     runs: AnalysisRepository
     sources: SourceRepository
     artifacts: ArtifactStore
-    profile_fn: ProfileFn = profile_source_table
-    query_factory: QueryFactory = source_query
+    # The source's warehouse and the model, as the app assembles them (adapters.warehouse
+    # .analysis profile_source_table and source_query, adapters.models.analysis
+    # interpret_with_bedrock, or a test's own).
+    profile_fn: ProfileFn = field(kw_only=True)
+    query_factory: QueryFactory = field(kw_only=True)
     knowledge: KnowledgeRepository = field(default_factory=InMemoryKnowledgeRepository)
-    interpret_fn: InterpretFn = interpret_with_bedrock
+    interpret_fn: InterpretFn = field(kw_only=True)
     # What share of a run's budget its time-semantics measurement may scan.
     semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
     # The project's questions, whose answers' scans are samples of the scan floor.
@@ -899,17 +722,6 @@ def _failure_message(error: dict[str, Any]) -> str:
 
 class Starter(Protocol):
     def start(self, run: AnalysisRun) -> None: ...
-
-
-class StepFunctionsStarter:
-    def __init__(self, state_machine_arn: str) -> None:
-        self._arn = state_machine_arn
-        self._sfn = boto3.client("stepfunctions")
-
-    def start(self, run: AnalysisRun) -> None:
-        self._sfn.start_execution(
-            stateMachineArn=self._arn, name=run.id, input=json.dumps(_ids(run))
-        )
 
 
 def _table_id(event: dict[str, Any]) -> str:

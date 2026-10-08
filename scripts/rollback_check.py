@@ -510,27 +510,28 @@ def _plan_answered() -> Any:
 
 def _write() -> dict[str, Any]:
     """Every kind of object this tree keeps, stored as its stores store it."""
+    from adapters.persistence.analysis_store import DynamoAnalysisRepository
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.chat_store import DynamoChatRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.analysis.analysis_store import (
         AnalysisRun,
-        DynamoAnalysisRepository,
         TableResult,
         interpretation_key,
         relationships_key,
         save_profile,
     )
-    from application.artifacts import S3ArtifactStore
-    from application.documents.document_store import DynamoDocumentRepository
-    from application.knowledge.change_store import DynamoChangeRepository, new_change_set
+    from application.knowledge.change_store import new_change_set
     from application.knowledge.chat_store import (
         ChatAbout,
         ChatMessage,
         ChatProposal,
-        DynamoChatRepository,
         KnowledgeChat,
         save_transcript,
     )
     from application.knowledge.knowledge_store import (
-        DynamoKnowledgeRepository,
         discard_version,
         load_snapshot,
         publish_version,
@@ -548,21 +549,20 @@ def _write() -> dict[str, Any]:
             QuestionRunner,
             TablePin,
         )
-    from application.projects.source_store import (
-        DynamoSourceRepository,
-        Source,
-        catalog_key,
-        save_catalog,
-    )
-    from application.questions.question_store import (
-        Conversation,
+    from adapters.persistence.question_store import (
         DynamoConversationRepository,
         DynamoQuestionRepository,
+    )
+    from adapters.persistence.source_store import DynamoSourceRepository
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.projects.source_store import Source, catalog_key, save_catalog
+    from application.questions.question_store import (
+        Conversation,
         KnowledgeAdded,
         OntopRun,
         Question,
     )
-    from application.questions.verified_store import DynamoVerifiedRepository, VerifiedQuery
+    from application.questions.verified_store import VerifiedQuery
     from core.analysis.interpret import (
         ColumnMeaning,
         InterpretationResult,
@@ -1109,28 +1109,31 @@ def _stored(sk: str, attribute: str) -> str:
 
 def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     """(object, read) pairs: each read as the release's stores and screens read it."""
+    from adapters.persistence.analysis_store import DynamoAnalysisRepository
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.chat_store import DynamoChatRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.analysis.analysis_store import (
-        DynamoAnalysisRepository,
         interpretation_key,
         profile_key,
         relationships_key,
     )
-    from application.artifacts import S3ArtifactStore
-    from application.documents.document_store import DynamoDocumentRepository
-    from application.knowledge.change_store import DynamoChangeRepository
-    from application.knowledge.chat_store import DynamoChatRepository, load_transcript
-    from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+    from application.knowledge.chat_store import load_transcript
+    from application.knowledge.knowledge_store import load_snapshot
 
     try:  # the deployed release's tree, from before the split (see above)
         from application.questions.question_runner import QuestionRunner
     except ModuleNotFoundError:
         from knoria_api.questions import QuestionRunner  # type: ignore[attr-defined]
-    from application.projects.source_store import DynamoSourceRepository, load_catalog
-    from application.questions.question_store import (
+    from adapters.persistence.question_store import (
         DynamoConversationRepository,
         DynamoQuestionRepository,
     )
-    from application.questions.verified_store import DynamoVerifiedRepository
+    from adapters.persistence.source_store import DynamoSourceRepository
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.projects.source_store import load_catalog
     from core.analysis.interpret import InterpretationResult
 
     try:  # the deployed release's tree, from before link.py was split (see above)

@@ -15,11 +15,11 @@
       "neptune-db:DeleteDataViaQuery"
     ],
     "not_made": {
-      "application.artifacts:S3ArtifactStore": [
+      "adapters.persistence.artifacts:S3ArtifactStore": [
         "s3 PutObject",
         "s3 DeleteObject"
       ],
-      "application.knowledge.knowledge_store:DynamoKnowledgeRepository": [
+      "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb UpdateItem"
       ]
@@ -47,27 +47,27 @@
       "lambda:InvokeFunction"
     ],
     "not_made": {
-      "application.artifacts:S3ArtifactStore": [
+      "adapters.persistence.artifacts:S3ArtifactStore": [
         "s3 DeleteObject"
       ],
-      "application.documents.document_store:DynamoDocumentRepository": [
+      "adapters.persistence.document_store:DynamoDocumentRepository": [
         "dynamodb UpdateItem",
         "dynamodb DeleteItem"
       ],
-      "application.documents.document_store:S3DocumentFiles": [
+      "adapters.persistence.document_store:S3DocumentFiles": [
         "s3 GetObjectVersion",
         "s3 PutObject"
       ],
-      "application.projects.repository:DynamoProjectRepository": [
+      "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb TransactWriteItems"
       ],
-      "application.projects.source_access:_as_csv_reader": [
+      "adapters.warehouse.source_access:_as_csv_reader": [
         "sts AssumeRole"
       ],
-      "application.projects.source_access:_as_copy_reader": [
+      "adapters.warehouse.source_access:_as_copy_reader": [
         "sts AssumeRole"
       ],
-      "application.projects.source_access:_as_current_reader": [
+      "adapters.warehouse.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
       "core.sources.athena_glue:assume": [
@@ -82,11 +82,11 @@
       "core.analysis.athena:_billed_once_stopped": [
         "athena GetQueryExecution"
       ],
-      "application.projects.project_deletion:S3Prefixes": [
+      "adapters.persistence.project_deletion:S3Prefixes": [
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
       ],
-      "application.questions.question_store:DynamoQuestionRepository": [
+      "adapters.persistence.question_store:DynamoQuestionRepository": [
         "dynamodb TransactWriteItems"
       ]
     },
@@ -130,13 +130,13 @@
       "lambda:InvokeFunction"
     ],
     "not_made": {
-      "application.projects.source_access:_as_csv_reader": [
+      "adapters.warehouse.source_access:_as_csv_reader": [
         "sts AssumeRole"
       ],
-      "application.projects.source_access:_as_copy_reader": [
+      "adapters.warehouse.source_access:_as_copy_reader": [
         "sts AssumeRole"
       ],
-      "application.projects.source_access:_as_current_reader": [
+      "adapters.warehouse.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
       "core.sources.athena_glue:assume": [

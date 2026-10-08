@@ -14,17 +14,11 @@ import os
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cache
 from typing import Any, Protocol
 
-import boto3
-from botocore.config import Config
-from botocore.exceptions import ClientError
-
-from application import lambdas
-from application.analysis.analysis import QueryFactory, source_query
+from application.analysis.analysis import QueryFactory
 from application.artifacts import ArtifactStore
 from application.documents.document_store import (
     DocumentFiles,
@@ -39,9 +33,9 @@ from application.documents.document_store import (
 )
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
+from application.outside_errors import answered
 from application.projects.source_store import SourceRepository
 from core.analysis.athena import QueryResult
-from core.bedrock import model_client
 from core.documents.extract import (
     PROMPT_VERSION,
     Validated,
@@ -70,11 +64,6 @@ from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "StepFunctionsDocumentStarter": ("api",),
-    "read_with_bedrock": ("api", "worker"),
-}
 
 
 log = logging.getLogger(__name__)
@@ -109,53 +98,7 @@ READ_PROMPT = """이 페이지 이미지에 쓰인 글을 빠짐없이, 쓰인 �
 ReadFn = Callable[[bytes, str], str]
 
 
-def read_with_bedrock(model_id: str) -> ReadFn:
-    def read(png: bytes, reference: str) -> str:
-        prompt = READ_PROMPT + (f"\n<ocr>\n{reference}\n</ocr>" if reference else "")
-        response = _bedrock().converse(
-            modelId=model_id,
-            system=[BLOCK],
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"image": {"format": "png", "source": {"bytes": png}}},
-                        {"text": prompt},
-                    ],
-                }
-            ],
-            inferenceConfig={"maxTokens": 8000},
-        )
-        blocks = response["output"]["message"]["content"]
-        return "\n".join(b["text"] for b in blocks if "text" in b).strip()
-
-    return read
-
-
-@cache
-def _bedrock() -> Any:
-    # Many pages at once; a throttled call waits and tries again.
-    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))
-
-
 OcrFn = Callable[[str], list[tuple[Box, str]]]
-
-
-def lambda_ocr(function_name: str) -> OcrFn | None:
-    if not function_name:
-        return None
-
-    def detect(key: str) -> list[tuple[Box, str]]:
-        body = lambdas.call(function_name, {"key": key})
-        return [
-            (
-                Box(**dict(zip(("left", "top", "width", "height"), line["box"], strict=True))),
-                line["text"],
-            )
-            for line in body["lines"]
-        ]
-
-    return detect
 
 
 class GraphLoader(Protocol):
@@ -164,21 +107,6 @@ class GraphLoader(Protocol):
     ) -> None:
         """Load the document's graph of analysis `version` from `key` into the graph
         store, replacing the versions before; `key` None drops the document's graphs."""
-
-
-def lambda_graph_loader(function_name: str) -> GraphLoader | None:
-    if not function_name:
-        return None
-
-    def load(
-        project_id: str, document_id: str, key: str | None, version: int | None = None
-    ) -> None:
-        lambdas.start(
-            function_name,
-            {"project_id": project_id, "document_id": document_id, "key": key, "version": version},
-        )
-
-    return load
 
 
 def batches(segments: list[Segment]) -> list[list[int]]:
@@ -233,7 +161,11 @@ class DocumentPipeline:
     ocr_fn: OcrFn | None = None
     # Where the knowledge's tables live, to look a document's names up in them.
     sources: SourceRepository | None = None
-    query_factory: QueryFactory = source_query
+    # Where the knowledge's tables are queried, and the model client its pages and batches
+    # are read with, as the app assembles them (adapters.warehouse.analysis source_query,
+    # adapters.models.document_pipeline document_client and read_with_bedrock).
+    query_factory: QueryFactory = field(kw_only=True)
+    model_client: Callable[[], Any] = field(kw_only=True)
 
     def _document(self, event: dict[str, Any]) -> Document:
         document = self.documents.get(event["project_id"], event["document_id"])
@@ -298,8 +230,10 @@ class DocumentPipeline:
     def _segment(self, document: Document, index: int) -> Segment | None:
         try:
             return load_segment(self.files, document.project_id, document.id, index)
-        except KeyError, FileNotFoundError, ClientError:
-            return None
+        except Exception as error:
+            if isinstance(error, KeyError | FileNotFoundError) or answered(error):
+                return None
+            raise
 
     def read_page(self, event: dict[str, Any]) -> dict[str, Any]:
         """One page without a text layer, its words read by the vision model where OCR
@@ -309,7 +243,9 @@ class DocumentPipeline:
         segment = load_segment(self.files, document.project_id, document.id, event["index"])
         if not segment.unread:
             return {"index": segment.index, "read": False}
-        read = self.read_fn or read_with_bedrock(self.model_id)
+        read = self.read_fn
+        if read is None:
+            raise RuntimeError("DocumentPipeline: no read_fn assembled")
         detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
         image = self.files.read(segment.image_key) if segment.image_key else b""
         text = read(image, "\n".join(line for _, line in detected))
@@ -352,7 +288,7 @@ class DocumentPipeline:
             load_segment(self.files, document.project_id, document.id, i) for i in event["segments"]
         ]
         segments = self._read_pages(document, segments)
-        invoke = self.invoke or bedrock_invoke(_bedrock(), self.model_id)
+        invoke = self.invoke or bedrock_invoke(self.model_client(), self.model_id)
         extraction = extract(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
@@ -389,7 +325,9 @@ class DocumentPipeline:
     def _read_pages(self, document: Document, segments: list[Segment]) -> list[Segment]:
         """Each page read as a whole, its pictures included; kept with the segment."""
         read = self.page_fn or (
-            lambda segment, image: analyze_page(segment, image, _bedrock().converse, self.model_id)
+            lambda segment, image: analyze_page(
+                segment, image, self.model_client().converse, self.model_id
+            )
         )
 
         def one(segment: Segment) -> Segment:
@@ -635,16 +573,3 @@ class InlineDocumentStarter:
 
     def start(self, document: Document) -> None:
         self._pipeline.run(document)
-
-
-class StepFunctionsDocumentStarter:
-    def __init__(self, state_machine_arn: str) -> None:
-        self._arn = state_machine_arn
-        self._sfn = boto3.client("stepfunctions")
-
-    def start(self, document: Document) -> None:
-        self._sfn.start_execution(
-            stateMachineArn=self._arn,
-            name=f"{document.id}-{datetime.now(UTC):%H%M%S%f}"[:80],
-            input=json.dumps({"project_id": document.project_id, "document_id": document.id}),
-        )

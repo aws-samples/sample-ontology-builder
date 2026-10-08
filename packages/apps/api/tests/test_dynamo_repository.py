@@ -4,8 +4,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from adapters.persistence.repository import DynamoProjectRepository
 from application.projects.access import Role
-from application.projects.repository import DynamoProjectRepository, Project
+from application.projects.repository import Project
 
 TABLE = "knoria-test"
 
@@ -120,11 +121,8 @@ def test_rename_keeps_everything_else_and_misses_an_unknown_project(repo):
 def test_a_knowledge_version_number_is_claimed_once(repo):
     from datetime import UTC, datetime
 
-    from application.knowledge.knowledge_store import (
-        DynamoKnowledgeRepository,
-        KnowledgeVersion,
-        VersionConflict,
-    )
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_store import KnowledgeVersion, VersionConflict
 
     knowledge = DynamoKnowledgeRepository(TABLE)
     version = KnowledgeVersion(
@@ -153,7 +151,7 @@ def test_a_knowledge_version_number_is_claimed_once(repo):
 def test_a_chat_a_newer_release_wrote_loads_and_is_written_back_whole(repo):
     import json
 
-    from application.knowledge.chat_store import DynamoChatRepository
+    from adapters.persistence.chat_store import DynamoChatRepository
 
     term = {
         "term": "주요 국가",

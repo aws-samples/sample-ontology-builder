@@ -326,7 +326,7 @@ def module_of(path: str) -> str | None:
     its tests aside), and an app's (packages/apps/api/src/knoria_api/app.py ->
     knoria_api.app)"""
     found = re.match(
-        r"packages/(?:apps/[^/]+/src/(.+)|((?:core|application)/(?!tests/).+))\.py$", path
+        r"packages/(?:apps/[^/]+/src/(.+)|((?:core|application|adapters)/(?!tests/).+))\.py$", path
     )
     if not found:
         return None
@@ -364,7 +364,7 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
 
 # What the web app's API types are made from: the API's models and the core's they serve.
 _API_TYPES_FROM = re.compile(
-    r"^(packages/apps/api/src/|packages/(core|application)/(?!tests/)|scripts/api_types\.py$"
+    r"^(packages/apps/api/src/|packages/(core|application|adapters)/(?!tests/)|scripts/api_types\.py$"
     r"|packages/apps/web/src/lib/api/)"
 )
 

@@ -63,7 +63,7 @@ def stored_reads() -> list[tuple[str, int, ast.Call]]:
 
 def test_the_scan_finds_the_repositories_reads():
     modules = {m for m, _, _ in stored_reads()}
-    assert {"application.knowledge.chat_store", "application.questions.question_store"} <= modules
+    assert {"adapters.persistence.chat_store", "adapters.persistence.question_store"} <= modules
 
 
 def test_every_stored_read_that_reaches_knowledge_is_validated_as_stored():

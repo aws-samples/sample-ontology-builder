@@ -304,7 +304,7 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
     for (2026-10-06: a 10-minute synchronous response was lost with the worker done)."""
     import uuid
 
-    from application.artifacts import S3ArtifactStore
+    from adapters.persistence.artifacts import S3ArtifactStore
 
     key = f"ops-results/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.json"
     body = json.dumps({**payload, "result_key": key}).encode()
@@ -337,12 +337,9 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
 def lost_in_candidate(project_id: str, active: int, candidate: int, settings: Any) -> int:
     """Read only: the person edits of version `active` that `candidate` lost, each named;
     1 if any (a re-analysis that dropped a person's ruling is not handed off)."""
-    from application.artifacts import S3ArtifactStore
-    from application.knowledge.knowledge_store import (
-        DynamoKnowledgeRepository,
-        find_version,
-        load_snapshot,
-    )
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_store import find_version, load_snapshot
     from core.knowledge.edit import lost_edits
 
     repo = DynamoKnowledgeRepository(settings.table_name)
@@ -500,8 +497,8 @@ def asked_questions(project: str | None, since: int) -> list[Any]:
     of every project (read only)."""
     from boto3.dynamodb.conditions import Attr
 
-    from application.artifacts import S3ArtifactStore
-    from application.questions.question_store import DynamoQuestionRepository
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.question_store import DynamoQuestionRepository
     from application.settings import get_settings as deployed_settings
 
     load_deployed_settings()
@@ -594,14 +591,10 @@ def ignored(path: str) -> None:
 
 
 def leftover_command(args: argparse.Namespace) -> None:
-    from application import lambdas
-    from application.projects.leftovers import Deleter, Stores, discover, load_manifest, render
-    from application.projects.project_deletion import (
-        Place,
-        athena_executions,
-        project_places,
-        split_s3,
-    )
+    from adapters.execution import lambdas
+    from adapters.persistence.leftovers import Deleter, Stores, discover, load_manifest, render
+    from adapters.warehouse.project_deletion import athena_executions
+    from application.projects.project_deletion import Place, project_places, split_s3
     from application.settings import get_settings
 
     settings = get_settings()
@@ -994,7 +987,7 @@ def main() -> None:
         # (pending_by): the pending ones written before are given their entry.
         from boto3.dynamodb.conditions import Attr as ChangeAttr
 
-        from application.knowledge.change_store import index_pending
+        from adapters.persistence.change_store import index_pending
         from application.settings import get_settings as deployed_settings
 
         load_deployed_settings()
@@ -1016,7 +1009,7 @@ def main() -> None:
         # (question_ids): the questions asked before are given to theirs. Again is free.
         from boto3.dynamodb.conditions import Attr as HeldAttr
 
-        from application.questions.question_store import hold_in_conversations
+        from adapters.persistence.question_store import hold_in_conversations
         from application.settings import get_settings as deployed_settings
 
         load_deployed_settings()
@@ -1226,11 +1219,13 @@ def main() -> None:
         return
     from boto3.dynamodb.conditions import Attr
 
+    from adapters.execution.analysis import StepFunctionsStarter
+    from adapters.persistence.analysis_store import DynamoAnalysisRepository
+    from adapters.persistence.source_store import DynamoSourceRepository
     from application.analysis import deadlines
-    from application.analysis.analysis import StepFunctionsStarter, start_run
-    from application.analysis.analysis_store import DynamoAnalysisRepository
+    from application.analysis.analysis import start_run
     from application.analysis.deadlines import Overdue
-    from application.projects.source_store import DynamoSourceRepository, Source
+    from application.projects.source_store import Source
     from application.settings import get_settings
 
     settings = get_settings()
@@ -1242,8 +1237,9 @@ def main() -> None:
     if args.command == "ask":
         import uuid
 
-        from application.artifacts import S3ArtifactStore
-        from application.questions.question_store import DynamoQuestionRepository, Question
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.question_store import DynamoQuestionRepository
+        from application.questions.question_store import Question
 
         questions = DynamoQuestionRepository(
             settings.table_name, S3ArtifactStore(settings.artifact_bucket)
@@ -1290,7 +1286,7 @@ def main() -> None:
         return
 
     if args.command == "compare-versions":
-        from application.artifacts import S3ArtifactStore
+        from adapters.persistence.artifacts import S3ArtifactStore
         from application.questions.comparison import compare_reports, render
         from application.questions.evaluation import EvaluationReport
         from core.knowledge.model import STORED
@@ -1353,10 +1349,10 @@ def main() -> None:
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
         from application.analysis.analysis_store import measured_relationships
-        from application.artifacts import S3ArtifactStore
         from application.knowledge.knowledge_store import (
-            DynamoKnowledgeRepository,
             find_version,
             load_snapshot,
             version_status,
@@ -1390,9 +1386,10 @@ def main() -> None:
         # The specs real questions were read as, each with the knowledge it ran on: a corpus
         # for packages/core/tests/golden/build.py. It names the customer's tables: keep it
         # under docs/local.
-        from application.artifacts import S3ArtifactStore
-        from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from application.questions.question_store import DynamoQuestionRepository
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+        from adapters.persistence.question_store import DynamoQuestionRepository
+        from application.knowledge.knowledge_store import load_snapshot
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -1435,10 +1432,12 @@ def main() -> None:
     if args.command == "accept-proposal":
         # Take the definition an analysis proposed for a metric, as an editor's change set
         # applied through the same code as the API: a new version, loaded into the graph.
-        from application.artifacts import S3ArtifactStore
-        from application.knowledge.change_store import DynamoChangeRepository, new_change_set
-        from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from application.questions.question_starters import graph_loader
+        from adapters.execution.question_starters import graph_loader
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.change_store import DynamoChangeRepository
+        from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+        from application.knowledge.change_store import new_change_set
+        from application.knowledge.knowledge_store import load_snapshot
         from core.knowledge.edit import ProposalAccept
         from knoria_api.edit_verification import proposals_verified
         from knoria_api.knowledge_changes import apply_sets
@@ -1484,10 +1483,12 @@ def main() -> None:
 
         from pydantic import TypeAdapter
 
-        from application.artifacts import S3ArtifactStore
-        from application.knowledge.change_store import DynamoChangeRepository, new_change_set
-        from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from application.questions.question_starters import graph_loader
+        from adapters.execution.question_starters import graph_loader
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.change_store import DynamoChangeRepository
+        from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+        from application.knowledge.change_store import new_change_set
+        from application.knowledge.knowledge_store import load_snapshot
         from core.knowledge.edit import Change, apply_changes
         from core.knowledge.verify import edited_metrics
         from knoria_api.knowledge_changes import apply_sets
@@ -1540,12 +1541,9 @@ def main() -> None:
         import uuid
         from pathlib import Path
 
-        from application.documents.document_pipeline import StepFunctionsDocumentStarter
-        from application.documents.document_store import (
-            DynamoDocumentRepository,
-            S3DocumentFiles,
-            original_key,
-        )
+        from adapters.execution.document_pipeline import StepFunctionsDocumentStarter
+        from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+        from application.documents.document_store import original_key
         from core.documents.model import Document
         from knoria_api.documents import media_type_of
 

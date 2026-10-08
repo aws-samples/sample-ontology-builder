@@ -4,69 +4,58 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from adapters.execution import question_starters as lambda_starters
+from adapters.execution.analysis import StepFunctionsStarter, worker_query, worker_scoped_query
+from adapters.execution.csv_import import StepFunctionsCsvImportStarter
+from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
+from adapters.execution.project_deletion import LambdaEraseStarter
+from adapters.models.analysis import interpret_with_bedrock
+from adapters.models.document_pipeline import document_client, read_with_bedrock
+from adapters.persistence.analysis_store import DynamoAnalysisRepository
+from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.change_store import DynamoChangeRepository
+from adapters.persistence.chat_store import DynamoChatRepository
+from adapters.persistence.csv_import import DynamoUploadRepository
+from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.question_store import (
+    DynamoConversationRepository,
+    DynamoQuestionRepository,
+)
+from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.source_store import DynamoSourceRepository
+from adapters.persistence.verified_store import DynamoVerifiedRepository
+from adapters.warehouse.analysis import profile_source_table, source_query
+from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
 from application.analysis import deadlines
-from application.analysis.analysis import (
-    InlineStarter,
-    Pipeline,
-    Starter,
-    StepFunctionsStarter,
-    worker_query,
-    worker_scoped_query,
-)
-from application.analysis.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
+from application.analysis.analysis import InlineStarter, Pipeline, Starter
+from application.analysis.analysis_store import InMemoryAnalysisRepository
 from application.analysis.deadlines import Overdue
-from application.artifacts import InMemoryArtifactStore, S3ArtifactStore
-from application.documents.document_pipeline import (
-    DocumentPipeline,
-    InlineDocumentStarter,
-    StepFunctionsDocumentStarter,
-    lambda_graph_loader,
-)
-from application.documents.document_store import (
-    DynamoDocumentRepository,
-    InMemoryDocumentFiles,
-    InMemoryDocumentRepository,
-    S3DocumentFiles,
-)
-from application.knowledge.change_store import DynamoChangeRepository, InMemoryChangeRepository
-from application.knowledge.chat_store import DynamoChatRepository, InMemoryChatRepository
+from application.artifacts import InMemoryArtifactStore
+from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
+from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
+from application.knowledge.change_store import InMemoryChangeRepository
+from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.knowledge_store import (
-    DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
     NewerKnowledge,
     VersionConflict,
 )
 from application.projects.csv_import import (
     CsvImportPipeline,
-    DynamoUploadRepository,
     InlineCsvImportStarter,
     InMemoryUploadRepository,
-    StepFunctionsCsvImportStarter,
 )
-from application.projects.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
-from application.projects.project_deletion import (
-    InlineEraseStarter,
-    InMemoryRecords,
-    LambdaEraseStarter,
-    ProjectEraser,
-)
-from application.projects.repository import (
-    DynamoProjectRepository,
-    InMemoryProjectRepository,
-    ProjectRepository,
-)
-from application.projects.source_store import DynamoSourceRepository, InMemorySourceRepository
+from application.projects.csv_warehouse import CsvWarehouse
+from application.projects.project_deletion import InlineEraseStarter, InMemoryRecords, ProjectEraser
+from application.projects.repository import InMemoryProjectRepository, ProjectRepository
+from application.projects.source_store import InMemorySourceRepository
 from application.questions import question_runner, question_starters
 from application.questions.question_store import (
-    DynamoConversationRepository,
-    DynamoQuestionRepository,
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
 )
-from application.questions.verified_store import (
-    DynamoVerifiedRepository,
-    InMemoryVerifiedRepository,
-)
+from application.questions.verified_store import InMemoryVerifiedRepository
 from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
 from knoria_api import (
@@ -159,16 +148,13 @@ def create_app(
             app.state.analyses,
             app.state.sources,
             app.state.artifacts,
+            profile_fn=profile_fn or profile_source_table,
+            query_factory=query_factory or source_query,
+            interpret_fn=interpret_fn or interpret_with_bedrock,
             knowledge=app.state.knowledge,
             semantics_budget_share=settings.semantics_budget_share,
             questions=app.state.questions,
         )
-        if profile_fn:
-            pipeline.profile_fn = profile_fn
-        if query_factory:
-            pipeline.query_factory = query_factory
-        if interpret_fn:
-            pipeline.interpret_fn = interpret_fn
         starter = InlineStarter(pipeline)
     app.state.analysis_starter = starter
 
@@ -203,7 +189,7 @@ def create_app(
     else:
         app.state.csv_import_starter = None
 
-    graph_loader = question_starters.graph_loader(settings.graph_loader_function_name)
+    graph_loader = lambda_starters.graph_loader(settings.graph_loader_function_name)
     app.state.graph_loader = graph_loader
     runner = question_runner.QuestionRunner(
         app.state.questions,
@@ -211,6 +197,7 @@ def create_app(
         app.state.artifacts,
         app.state.sources,
         settings.llm_model_id,
+        query_factory=source_query,
         models=settings.model_choices,
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
@@ -235,7 +222,7 @@ def create_app(
     # Whether a person may stop a question while it runs (Settings.stop_questions).
     app.state.stop_questions = settings.stop_questions
     app.state.question_starter = (
-        question_starters.LambdaQuestionStarter(settings.question_function_name)
+        lambda_starters.LambdaQuestionStarter(settings.question_function_name)
         if settings.question_function_name
         else question_starters.InlineQuestionStarter(runner)
     )
@@ -259,8 +246,11 @@ def create_app(
                 app.state.knowledge,
                 app.state.knowledge_changes,
                 settings.llm_model_id,
+                read_fn=read_with_bedrock(settings.llm_model_id),
                 graph_loader=app.state.document_graph_loader,
                 sources=app.state.sources,
+                query_factory=source_query,
+                model_client=document_client,
             )
         )
 

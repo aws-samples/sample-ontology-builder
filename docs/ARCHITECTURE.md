@@ -40,8 +40,8 @@ scripts/, docs/
 |---|---|---|
 | 1a | 앱 패키지를 packages/apps/로 (git mv, import 이름 유지) | 027eb67b |
 | 1b | core를 평평하게(import `core`, knoria_core 전부 기계적으로 바꿈), infra의 src/를 평평하게, test/를 tests/로 | c9a93191 |
-| 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | restructure-application |
-| 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | |
+| 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | 298f28b7, b4e38cbe |
+| 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | restructure-adapters |
 | 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*와 logs.py가 옮겨 간다 | |
 | 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | |
 | 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | |
@@ -86,7 +86,8 @@ scripts/, docs/
 | question_store.py | application/questions | Question/Conversation 모델과 포트, InMemory, 갱신 규칙 | DynamoQuestionRepository, DynamoConversationRepository, hold_in_conversations → adapters/persistence |
 | verified_store.py | application/questions | 확인된 질문(예시) 포트와 유사도 | DynamoVerifiedRepository → adapters/persistence |
 | question_starters.py | application/questions | QuestionStarter 포트와 inline 실행 | LambdaQuestionStarter, graph_loader → adapters/execution |
-| evaluation.py, comparison.py, replay.py, probe.py, ontop_engine.py | application/questions | 사례 위에서 runner를 돌리는 평가 흐름(승격 판단) | - |
+| evaluation.py, comparison.py, replay.py, probe.py | application/questions | 사례 위에서 runner를 돌리는 평가 흐름(승격 판단) | - |
+| ontop_engine.py | application/questions(2단계) → adapters/execution(3단계) | 평가용 Ontop 경로의 조립. 번역기 Lambda를 직접 묶는다 | 모듈 전체 |
 | knowledge_store.py | application/knowledge | 지식 버전 포트, publish/promote/discard 흐름 | DynamoKnowledgeRepository → adapters/persistence |
 | change_store.py | application/knowledge | 편집 세트 포트와 claim 규칙 | DynamoChangeRepository, index_pending → adapters/persistence |
 | chat_store.py | application/knowledge | steward 대화 기록 포트 | DynamoChatRepository → adapters/persistence |
@@ -98,10 +99,11 @@ scripts/, docs/
 | document_store.py | application/documents | 문서 모델·포트(DocumentRepository, DocumentFiles) | DynamoDocumentRepository, S3DocumentFiles → adapters/persistence |
 | repository.py | application/projects | 프로젝트·멤버 포트 | DynamoProjectRepository → adapters/persistence |
 | access.py | application/projects | 역할을 강제하는 한 곳. HTTPException으로 거절한다(후속: application 에러) | - |
-| project_deletion.py, leftovers.py | application/projects | 프로젝트 삭제·잔여물 흐름 | DynamoRecords, S3Prefixes, delete_keys → adapters/persistence. athena_executions, glue_dropper, glue_existence → adapters/warehouse |
+| project_deletion.py | application/projects | 프로젝트 삭제 흐름(ProjectEraser, redrive)과 Records/Prefixes/SharedResults 포트 | DynamoRecords, S3Prefixes, SharedQueryResults, delete_keys → adapters/persistence. athena_executions, glue_dropper, glue_existence → adapters/warehouse. graph_counter, graph_dropper, LambdaEraseStarter → adapters/execution |
+| leftovers.py | application/projects(2단계) → adapters/persistence(3단계) | 지운 프로젝트의 잔여물을 S3·DynamoDB에서 직접 훑고 지우는 운영 도구 | 모듈 전체 |
 | source_store.py | application/projects | 소스 모델·포트, 카탈로그 키 | DynamoSourceRepository → adapters/persistence |
 | source_access.py | application/projects | target_for, copy_output, databases_of(규칙) | session_for, `_as_*_reader`(STS) → adapters/warehouse |
-| current_account.py | application/projects | 현재 계정 카탈로그 부여 규칙 | deployed_databases(Dynamo 저장소를 직접 만든다) → adapters/persistence |
+| current_account.py | application/projects | 현재 계정 카탈로그 부여 규칙. 리전은 호출하는 쪽이 넘긴다(`region=`, adapters.warehouse.source_access.own_region) | deployed_databases(Dynamo 저장소를 직접 만든다) → adapters/persistence |
 | csv_warehouse.py | application/projects | CsvWarehouse 포트, Upload, project_output | AwsCsvWarehouse → adapters/warehouse |
 | csv_import.py | application/projects | CSV 가져오기 파이프라인 | DynamoUploadRepository → adapters/persistence. StepFunctionsCsvImportStarter → adapters/execution |
 | graph.py | adapters/persistence (3단계, worker만 씀) | Neptune SPARQL(IAM 서명) | 모듈 전체 |
@@ -171,12 +173,36 @@ scripts/, docs/
 - **synth:** origin/main과 비교해 asset 해시와 경로만 달라야 한다. IAM이나 리소스가 바뀌면 그 목록을 보고한다.
 - **OCR:** handler.py의 바이트가 OCR reader의 식별자(KNORIA_OCR_READER)다. 그 파일은 주석도 바꾸지 않는다(바뀌면 모든 페이지를 다시 읽는다).
 
+## 3단계에서 순수 이동이 아니었던 곳
+
+아래는 이동만으로는 application이 AWS를 모르게 할 수 없어서 고친 곳이다. 운영에서의 동작은 같다.
+
+- **조립으로 넘긴 기본값:** application의 흐름이 dataclass 기본값이나 fallback으로 AWS 구현을 쥐고 있었다. 이 필드들을 keyword-only 필수 필드로 바꾸고, 앱이 adapters의 구현을 넘긴다.
+  - `Pipeline.profile_fn`, `query_factory`, `interpret_fn` (app.py, analysis_worker, test_analyses)
+  - `QuestionRunner.query_factory` (app.py, steward main. deployed_runner는 이미 넘기고 있었다)
+  - `DocumentPipeline.query_factory`, `model_client`, 그리고 `read_fn`. read_fn이 없으면 Bedrock 대신 거절한다 (app.py, analysis_worker, test_documents)
+- **SDK 예외 읽기:** application이 botocore의 ClientError와 BotoCoreError를 잡던 네 곳(mapping_form, publish_version의 activate, project_deletion의 late writes, document_pipeline의 `_segment`)은 `application/outside_errors.py`로 읽는다. SDK를 import하지 않고 오류 코드(`response["Error"]["Code"]`)와 botocore의 클래스 이름으로 판단한다. 잡는 범위는 전과 같다.
+- **current_account.grant:** `boto3.Session().region_name` 대신 `region=`을 받는다. 라우터가 adapters.warehouse.source_access.own_region()을 넘긴다.
+- **ProjectEraser.shared_results:** 타입이 SharedQueryResults(S3 구현)에서 SharedResults 포트(Protocol)로 바뀌었다.
+- **규칙 상수:** adapters.persistence의 analysis_store와 change_store는 SOURCE_HELD_FOR와 CLAIM_HOLDS를 application 모듈의 속성으로 호출할 때 읽는다. 규칙은 application에 하나만 두고, 테스트가 그 값을 바꿀 수 있게 하기 위해서다.
+- **RUNS_AS:** csv_import의 CsvImportPipeline과 InlineCsvImportStarter 항목을 지웠다. 모듈 글에 boto3가 있어서 스캔이 잘못 잡던 이름이다. 그 AWS 호출은 AwsCsvWarehouse(adapters, 자기 RUNS_AS가 있음)가 한다.
+
+## core에 남은 AWS 호출 (다음 단계)
+
+core가 아직 AWS SDK를 import한다.
+
+- 모듈: analysis/athena.py(run_query), analysis/inventory.py, analysis/profile.py(glue_partitions), analysis/size.py(S3 footer 읽기), bedrock.py(model_client, question_client), query/context.py(converse_within), sources/athena_glue.py(assume, 카탈로그 capture), sources/warehouse_copy.py
+- client를 받아 `.converse`를 부르지만 SDK를 import하지 않는 모듈: analysis/interpret.py, documents/extract.py, query/review.py, query/shapes.py
+- 이것들을 core의 포트와 adapters 구현으로 나누는 것이 5단계다.
+- 경계 테스트는 core에 대해 지금은 application, adapters, 앱만 막는다. 5단계가 끝나면 AWS_SDK도 막는다.
+
 ## 남은 일 (이동과 별개)
 
 - **dev-mode-dirs:** `[".."]`는 packages/ 전체를 sys.path에 올린다. 그래서 `apps`, `infra`, `mutants`(mutmut 결과)도 namespace 이름으로 import된다.
   - 쓰는 코드는 없다. 다만 오타가 조용히 빈 namespace가 될 수 있다.
   - 좁히려면 라이브러리 셋만 담은 폴더를 경로에 올리거나, hatchling의 dev-mode-exact를 써야 한다.
   - dev-mode-exact는 `sources` 경로 재작성과 함께 쓸 수 없다(hatchling이 거절한다). 그래서 지금은 두었다.
+- **adapters가 application의 private 이름을 import한다:** 예: question_store의 `_settled`, analysis의 `_ids`. 같은 규칙을 두 층이 쓰는 자리다. 공개 이름으로 바꿀지 정한다.
 - **application의 fastapi 의존:** access.py와 question_intake.py가 HTTPException으로 거절한다. application의 거절 타입을 만들고, apps가 그것을 HTTP로 바꾸게 한다.
 - **Settings:** application/settings.py에 API 인증 필드(cognito, origin, dev)도 함께 있다. 흐름이 읽는 설정과 앱의 인증 설정을 나눈다.
 - **packages/apps/ontop/__pycache__:** 테스트가 만들고, Ontop 이미지 context에 들어가 해시를 바꾼다(context exclude는 tests뿐). 이전부터 있던 문제다.

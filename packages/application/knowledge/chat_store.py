@@ -10,20 +10,13 @@ import json
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
-import boto3
-from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel
 
 from application.artifacts import ArtifactStore
 from core.knowledge.edit import Change
-from core.knowledge.model import STORED
 from core.knowledge.steward import Check, Question
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "DynamoChatRepository": ("api", "steward"),
-}
 
 
 class ChatProposal(BaseModel):
@@ -98,46 +91,6 @@ class InMemoryChatRepository:
     def list(self, project_id: str, user: str) -> builtins.list[KnowledgeChat]:
         mine = [c for (p, _), c in self._items.items() if p == project_id and c.started_by == user]
         return sorted(mine, key=lambda c: c.updated_at, reverse=True)
-
-
-class DynamoChatRepository:
-    """PK PROJECT#{project}, SK CHAT#{id}."""
-
-    def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
-
-    def put(self, chat: KnowledgeChat) -> None:
-        self._table.put_item(
-            Item={
-                "PK": f"PROJECT#{chat.project_id}",
-                "SK": f"CHAT#{chat.id}",
-                "started_by": chat.started_by,
-                "chat": chat.model_dump_json(),
-            }
-        )
-
-    def get(self, project_id: str, chat_id: str) -> KnowledgeChat | None:
-        item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"CHAT#{chat_id}"}, ConsistentRead=True
-        ).get("Item")
-        return KnowledgeChat.model_validate_json(item["chat"], context=STORED) if item else None
-
-    def list(self, project_id: str, user: str) -> builtins.list[KnowledgeChat]:
-        query: dict[str, Any] = {
-            "ConsistentRead": True,
-            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("CHAT#"),
-            "FilterExpression": Attr("started_by").eq(user),
-        }
-        found: builtins.list[KnowledgeChat] = []
-        while True:
-            page = self._table.query(**query)
-            found += [
-                KnowledgeChat.model_validate_json(i["chat"], context=STORED) for i in page["Items"]
-            ]
-            if "LastEvaluatedKey" not in page:
-                return sorted(found, key=lambda c: c.updated_at, reverse=True)
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
 def transcript_key(project_id: str, chat_id: str) -> str:

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from adapters.warehouse import source_access as warehouse_access
 from application.projects import source_access
 from application.projects.source_store import CsvConfig, Source, WarehouseCopyConfig
 from application.settings import get_settings
@@ -38,9 +39,9 @@ def test_it_is_read_with_our_role_and_no_customer_role(monkeypatch):
     def assumed(*_a, **_k):
         raise AssertionError("no customer role is assumed for a copy")
 
-    monkeypatch.setattr(source_access.athena_glue, "assume", assumed)
+    monkeypatch.setattr(warehouse_access.athena_glue, "assume", assumed)
     copy = _source({"import_id": "imp1", "glue_database": "kcopy_imp1"})
-    session = source_access.session_for(copy)
+    session = warehouse_access.session_for(copy)
     assert session.region_name is None or isinstance(session.region_name, str)
     assert source_access.databases_of(copy) == ["kcopy_imp1"]
 
@@ -58,9 +59,9 @@ def test_a_scoped_member_reads_it_as_the_copy_reader_held_to_their_policy(monkey
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     monkeypatch.setenv("KNORIA_COPY_SCOPED_READER_ROLE_ARN", "arn:aws:iam::111122223333:role/copy")
     get_settings.cache_clear()
-    monkeypatch.setattr(source_access.boto3, "client", lambda name, **_: Sts())
+    monkeypatch.setattr(warehouse_access.boto3, "client", lambda name, **_: Sts())
     try:
-        source_access.session_for(_source({"import_id": "i", "glue_database": "kcopy_i"}), "{}")
+        warehouse_access.session_for(_source({"import_id": "i", "glue_database": "kcopy_i"}), "{}")
     finally:
         get_settings.cache_clear()
     [call] = calls

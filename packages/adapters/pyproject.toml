@@ -1,0 +1,26 @@
+[project]
+name = "knoria-adapters"
+version = "0.1.0"
+description = "Knoria's ports implemented on AWS: DynamoDB, S3, Neptune, Athena, Glue, STS, Bedrock, Step Functions, Lambda"
+requires-python = ">=3.14"
+dependencies = [
+    "boto3>=1.43.100",
+    "knoria-application",
+    "knoria-core",
+]
+
+[tool.uv.sources]
+knoria-application = { workspace = true }
+knoria-core = { workspace = true }
+
+# The folder is the package: `import adapters` is packages/adapters, as core is
+# packages/core (packages/core/pyproject.toml says why hatchling).
+[build-system]
+requires = ["hatchling>=1.32.4,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+include = ["*"]
+exclude = ["/tests", "/pyproject.toml", "**/__pycache__", "**/.hypothesis"]
+sources = { "" = "adapters" }
+dev-mode-dirs = [".."]

@@ -309,8 +309,9 @@ def test_the_runtime_refuses_a_request_without_a_token(monkeypatch):
 def test_deployed_the_answerer_reads_customer_data_only_through_the_worker(monkeypatch):
     """Its SQL, a scoped member's included, and a part of a split question go to the
     worker: the runtime's own role reaches no customer account."""
-    from application import lambdas, settings
-    from application.analysis import analysis
+    from adapters.execution import lambdas
+    from adapters.warehouse import analysis as warehouse_analysis
+    from application import settings
     from application.projects.source_store import Source
     from knoria_answerer import main
 
@@ -333,7 +334,9 @@ def test_deployed_the_answerer_reads_customer_data_only_through_the_worker(monke
         ),
     )
     monkeypatch.setattr(
-        analysis, "source_query", lambda *a, **k: pytest.fail("ran SQL itself, not in the worker")
+        warehouse_analysis,
+        "source_query",
+        lambda *a, **k: pytest.fail("ran SQL itself, not in the worker"),
     )
     started: list[str] = []
 

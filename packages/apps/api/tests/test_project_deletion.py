@@ -4,17 +4,13 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from adapters.persistence.leftovers import Deleter, Stores, discover, render
+from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes
+from adapters.persistence.repository import DynamoProjectRepository
+from adapters.warehouse.project_deletion import glue_dropper
 from application.projects.access import Role
-from application.projects.leftovers import Deleter, Stores, discover, render
-from application.projects.project_deletion import (
-    DynamoRecords,
-    Execution,
-    Place,
-    S3Prefixes,
-    glue_dropper,
-    project_places,
-)
-from application.projects.repository import DynamoProjectRepository, Project
+from application.projects.project_deletion import Execution, Place, project_places
+from application.projects.repository import Project
 
 TABLE = "knoria-test"
 
@@ -247,12 +243,9 @@ QID = [f"{n:08x}-0000-4000-8000-00000000000{n}" for n in range(1, 6)]
 
 
 def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywhere(aws):
+    from adapters.persistence.project_deletion import SharedQueryResults
     from application.documents.document_store import InMemoryDocumentRepository
-    from application.projects.project_deletion import (
-        ProjectActive,
-        ProjectEraser,
-        SharedQueryResults,
-    )
+    from application.projects.project_deletion import ProjectActive, ProjectEraser
     from application.projects.source_store import InMemorySourceRepository
 
     repo = DynamoProjectRepository(TABLE)
@@ -332,7 +325,7 @@ def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywher
 
 
 def test_csv_queries_write_their_results_in_the_projects_folder(monkeypatch):
-    from application.projects import csv_warehouse
+    from adapters.warehouse import csv_warehouse as aws_csv
     from application.projects.source_access import target_for
     from application.projects.source_store import CsvConfig, Source
     from application.settings import Settings
@@ -353,14 +346,12 @@ def test_csv_queries_write_their_results_in_the_projects_folder(monkeypatch):
 
     ran: list[AthenaTarget] = []
     monkeypatch.setattr(
-        csv_warehouse,
+        aws_csv,
         "run_query",
         lambda s, target, sql: ran.append(target) or QueryResult([], [], 0),
     )
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
-    warehouse = csv_warehouse.AwsCsvWarehouse(
-        "lake", AthenaTarget("knoria", "s3://lake/athena-results/")
-    )
+    warehouse = aws_csv.AwsCsvWarehouse("lake", AthenaTarget("knoria", "s3://lake/athena-results/"))
     warehouse.query("SELECT 1", "project-ab")
     assert ran[0].output_location == "s3://lake/athena-results/project-ab/"
 
@@ -542,13 +533,12 @@ def test_a_manifest_of_another_account_is_refused(stores):
 def test_a_split_question_and_its_parts_are_held_by_their_conversation_and_erased_with_it(aws):
     """A part is a question of its conversation (question_ids, written with it) and of its
     project: erasing the project takes the question, its parts and the conversation."""
-    from application.artifacts import InMemoryArtifactStore
-    from application.questions.question_store import (
-        Conversation,
+    from adapters.persistence.question_store import (
         DynamoConversationRepository,
         DynamoQuestionRepository,
-        Question,
     )
+    from application.artifacts import InMemoryArtifactStore
+    from application.questions.question_store import Conversation, Question
 
     repo = DynamoProjectRepository(TABLE)
     repo.create(project(1), "alice")

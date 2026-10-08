@@ -7,11 +7,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from application.analysis.analysis_store import (
-    AnalysisRun,
-    DynamoAnalysisRepository,
-    InMemoryAnalysisRepository,
-)
+from adapters.persistence.analysis_store import DynamoAnalysisRepository
+from application.analysis.analysis_store import AnalysisRun, InMemoryAnalysisRepository
 
 TABLE = "knoria-test"
 

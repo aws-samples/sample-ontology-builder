@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from model_budget import Budgeted
 from scale_clone import clone, unclone
 
-from application.analysis.analysis import worker_query
+from adapters.execution.analysis import worker_query
 from application.questions.evaluation import EvalCase, evaluate
 from application.settings import get_settings
 from core.query import linking, trim

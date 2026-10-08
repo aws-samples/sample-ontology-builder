@@ -8,15 +8,12 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from application.artifacts import S3ArtifactStore
-from application.questions.question_store import (
-    INLINE_MOST,
-    Conversation,
+from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
-    OntopRun,
-    Question,
 )
+from application.questions.question_store import INLINE_MOST, Conversation, OntopRun, Question
 from core.query.answer import Answer
 
 TABLE = "knoria-test"
@@ -305,7 +302,7 @@ def test_a_conversation_written_again_keeps_the_questions_it_holds(repo):
 
 
 def test_questions_written_before_conversations_held_them_are_given_to_theirs(repo):
-    from application.questions.question_store import hold_in_conversations
+    from adapters.persistence.question_store import hold_in_conversations
 
     DynamoConversationRepository(TABLE).put(conversation("c"))
     question = answered(wide(1), question_id="question-1")

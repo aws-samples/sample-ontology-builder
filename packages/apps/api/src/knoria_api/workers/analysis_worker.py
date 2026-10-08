@@ -14,57 +14,50 @@ from typing import Any
 
 import boto3
 
-from application.analysis.analysis import Pipeline, capped_query, scoped_query, source_query
-from application.analysis.analysis_store import DynamoAnalysisRepository
-from application.artifacts import S3ArtifactStore
-from application.documents.document_pipeline import (
-    DocumentPipeline,
-    lambda_graph_loader,
-    lambda_ocr,
+from adapters.execution.document_pipeline import lambda_graph_loader, lambda_ocr
+from adapters.execution.ontop_engine import ontop_engine
+from adapters.execution.project_deletion import graph_counter, graph_dropper
+from adapters.execution.question_starters import LambdaQuestionStarter, graph_loader
+from adapters.models.analysis import interpret_with_bedrock
+from adapters.models.document_pipeline import document_client, read_with_bedrock
+from adapters.persistence.analysis_store import DynamoAnalysisRepository
+from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.change_store import DynamoChangeRepository
+from adapters.persistence.csv_import import DynamoUploadRepository
+from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
+from adapters.persistence.question_store import DynamoQuestionRepository
+from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.source_store import DynamoSourceRepository
+from adapters.warehouse.analysis import (
+    capped_query,
+    profile_source_table,
+    scoped_query,
+    source_query,
 )
-from application.documents.document_store import DynamoDocumentRepository, S3DocumentFiles
-from application.knowledge.change_store import DynamoChangeRepository
-from application.knowledge.knowledge_store import (
-    DecisionRefused,
-    DynamoKnowledgeRepository,
-    discard_version,
-    promote_version,
-)
-from application.projects.csv_import import CsvImportPipeline, DynamoUploadRepository
-from application.projects.csv_warehouse import AwsCsvWarehouse
+from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
+from adapters.warehouse.project_deletion import athena_executions, glue_dropper, glue_existence
+from application.analysis.analysis import Pipeline
+from application.documents.document_pipeline import DocumentPipeline
+from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
+from application.projects.csv_import import CsvImportPipeline
 from application.projects.project_deletion import (
-    DynamoRecords,
     Place,
     ProjectEraser,
-    S3Prefixes,
-    SharedQueryResults,
-    athena_executions,
-    glue_dropper,
-    glue_existence,
-    graph_counter,
-    graph_dropper,
     project_places,
     redrive,
     split_s3,
 )
-from application.projects.repository import DynamoProjectRepository
 from application.projects.source_access import target_for
-from application.projects.source_store import DynamoSourceRepository
 from application.questions.comparison import compare_reports
 from application.questions.evaluation import EvalCase, EvaluationReport, evaluate, metered_engine
 from application.questions.local_time import LOCAL_ZONE, today_here
-from application.questions.ontop_engine import ontop_engine
 from application.questions.paths import sparql_path
 from application.questions.probe import probe
 from application.questions.question_runner import FINISH_TRIES, QuestionRunner
-from application.questions.question_starters import LambdaQuestionStarter, comparing, graph_loader
-from application.questions.question_store import (
-    DynamoQuestionRepository,
-    OntopRun,
-    Question,
-    QuestionChanged,
-    update,
-)
+from application.questions.question_starters import comparing
+from application.questions.question_store import OntopRun, Question, QuestionChanged, update
 from application.questions.replay import ReplayCase, replay
 from application.questions.scoped_sql import later_sql
 from application.settings import get_settings
@@ -107,6 +100,9 @@ def _analysis() -> Pipeline:
         runs=DynamoAnalysisRepository(settings.table_name),
         sources=DynamoSourceRepository(settings.table_name),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
+        profile_fn=profile_source_table,
+        query_factory=source_query,
+        interpret_fn=interpret_with_bedrock,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         semantics_budget_share=settings.semantics_budget_share,
         questions=DynamoQuestionRepository(
@@ -143,9 +139,12 @@ def _documents() -> DocumentPipeline:
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
+        read_fn=read_with_bedrock(settings.llm_model_id),
         graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
         sources=DynamoSourceRepository(settings.table_name),
         ocr_fn=lambda_ocr(settings.ocr_function_name),
+        query_factory=source_query,
+        model_client=document_client,
     )
 
 
@@ -598,7 +597,7 @@ def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py inventory): what a source's tables hold in S3,
     counted with the session its analysis reads with (analysis/inventory.py): objects and
     bytes per table and partition, the encryption, the region. No object is read."""
-    from application.projects.source_access import session_for
+    from adapters.warehouse.source_access import session_for
     from application.projects.source_store import load_catalog
     from core.analysis.inventory import inventory
     from core.analysis.profile import glue_partitions
@@ -622,7 +621,7 @@ def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
     manifest in our copies bucket (one JSON object a line). Counts said; no object read."""
     import json
 
-    from application.projects.source_access import session_for
+    from adapters.warehouse.source_access import session_for
     from application.projects.source_store import load_catalog
     from core.analysis.profile import glue_partitions
     from core.sources.warehouse_copy import clients, listed
@@ -654,7 +653,7 @@ def _copy_objects(event: dict[str, Any]) -> dict[str, Any]:
     (warehouse_copy.copy_object): read with the customer's session, written with ours."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from application.projects.source_access import session_for
+    from adapters.warehouse.source_access import session_for
     from core.sources.warehouse_copy import SourceObject, clients, copy_object
 
     runner = _questions()
@@ -675,7 +674,7 @@ def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (knoria_ops warehouse-copy): a source's tables made again in our
     Glue database for the import (kcopy_<import>): the same definitions, read with the
     customer's session, their locations the copy's, every partition registered."""
-    from application.projects.source_access import session_for
+    from adapters.warehouse.source_access import session_for
     from application.projects.source_store import load_catalog
     from core.analysis.profile import glue_partitions
     from core.sources.warehouse_copy import copy_catalog, glue_clients
@@ -706,7 +705,7 @@ def _copy_counts(event: dict[str, Any]) -> dict[str, Any]:
     counted by Athena in the source's own account (the customer's, or our copy's), by SQL
     made here from the catalog, never a person's: the copy is verified against the source
     to the row. Each query held to `max_scanned_bytes`."""
-    from application.analysis.analysis import source_query
+    from adapters.warehouse.analysis import source_query
     from application.projects.source_store import load_catalog
     from core.sources.warehouse_copy import count_sql
 

@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "knoria-adapters",
     "knoria-answerer",
     "knoria-api",
     "knoria-application",
@@ -809,11 +810,29 @@ wheels = [
 ]
 
 [[package]]
+name = "knoria-adapters"
+version = "0.1.0"
+source = { editable = "packages/adapters" }
+dependencies = [
+    { name = "boto3" },
+    { name = "knoria-application" },
+    { name = "knoria-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.43.100" },
+    { name = "knoria-application", editable = "packages/application" },
+    { name = "knoria-core", editable = "packages/core" },
+]
+
+[[package]]
 name = "knoria-answerer"
 version = "0.1.0"
 source = { editable = "packages/apps/answerer" }
 dependencies = [
     { name = "bedrock-agentcore" },
+    { name = "knoria-adapters" },
     { name = "knoria-api" },
     { name = "knoria-application" },
     { name = "knoria-core" },
@@ -822,6 +841,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
+    { name = "knoria-adapters", editable = "packages/adapters" },
     { name = "knoria-api", editable = "packages/apps/api" },
     { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
@@ -834,6 +854,7 @@ source = { editable = "packages/apps/api" }
 dependencies = [
     { name = "boto3" },
     { name = "fastapi" },
+    { name = "knoria-adapters" },
     { name = "knoria-application" },
     { name = "knoria-core" },
     { name = "mangum" },
@@ -852,6 +873,7 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.43.100" },
     { name = "fastapi", specifier = ">=0.141.1" },
+    { name = "knoria-adapters", editable = "packages/adapters" },
     { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
     { name = "mangum", specifier = ">=0.22.0" },
@@ -945,6 +967,7 @@ version = "0.1.0"
 source = { editable = "packages/apps/steward" }
 dependencies = [
     { name = "bedrock-agentcore" },
+    { name = "knoria-adapters" },
     { name = "knoria-api" },
     { name = "knoria-application" },
     { name = "knoria-core" },
@@ -954,6 +977,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
+    { name = "knoria-adapters", editable = "packages/adapters" },
     { name = "knoria-api", editable = "packages/apps/api" },
     { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },

@@ -473,15 +473,15 @@ def test_every_query_a_question_runs_is_billed_to_its_answer_answered_or_stopped
 
 
 def test_a_query_asked_to_stay_within_fewer_bytes_keeps_the_question_limit_too(monkeypatch):
-    from application.analysis import analysis
+    from adapters.warehouse import analysis as warehouse_analysis
 
     asked = []
     monkeypatch.setattr(
-        analysis,
+        warehouse_analysis,
         "source_query",
         lambda source, consume, limit=None, stop=None: asked.append(limit),
     )
-    capped = analysis.capped_query(20)
+    capped = warehouse_analysis.capped_query(20)
     capped("source", print)
     capped("source", print, 4)
     capped("source", print, 40)

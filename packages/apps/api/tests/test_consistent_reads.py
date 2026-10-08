@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from application.documents.document_store import DynamoDocumentRepository
-from application.projects.source_store import DynamoSourceRepository
+from adapters.persistence.document_store import DynamoDocumentRepository
+from adapters.persistence.source_store import DynamoSourceRepository
 
 sys.path.insert(0, str(Path(__file__).parent))
 from code_paths import sources
@@ -24,8 +24,8 @@ CONSISTENT_ALWAYS = {"transact_get_items"}
 # The readers of GSI1, eventually consistent by DynamoDB's own rule: a change set waiting
 # for review and the projects of a member are listed a moment late at worst.
 INDEXED = {
-    ("application/knowledge/change_store.py", "_pending"),
-    ("application/projects/repository.py", "list_for"),
+    ("adapters/persistence/change_store.py", "_pending"),
+    ("adapters/persistence/repository.py", "list_for"),
 }
 
 

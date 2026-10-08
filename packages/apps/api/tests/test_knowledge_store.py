@@ -5,9 +5,9 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from moto import mock_aws
 
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.knowledge_store import (
-    DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
     VersionConflict,
     find_version,

@@ -14,7 +14,7 @@ const BUNDLING = 'uv-no-cache-2';
 
 // The libraries every app's bundle installs beside the app: packages/<name>, each its
 // folder (docs/ARCHITECTURE.md).
-const LIBRARIES = ['core', 'application'];
+const LIBRARIES = ['core', 'application', 'adapters'];
 
 /** Where a uv workspace package lives: a library in packages/<name>, an app's in packages/apps. */
 function packageDir(pkg: string): string {

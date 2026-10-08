@@ -8,7 +8,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from application.documents.document_store import DocumentBusy, DynamoDocumentRepository
+from adapters.persistence.document_store import DynamoDocumentRepository
+from application.documents.document_store import DocumentBusy
 from core.documents.model import Document
 
 

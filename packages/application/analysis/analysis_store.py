@@ -6,9 +6,6 @@ import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
-import boto3
-from boto3.dynamodb.conditions import Attr, Key
-from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
 from application.artifacts import ArtifactStore
@@ -19,10 +16,6 @@ from core.knowledge.row_identity import RowIdentityRead
 from core.knowledge.semantics import MovementRead
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "DynamoAnalysisRepository": ("api", "worker"),
-}
 
 
 RunStatus = Literal["running", "succeeded", "failed"]
@@ -255,151 +248,6 @@ class InMemoryAnalysisRepository:
         done.add(table)
         run = self._runs[(project_id, run_id)]
         setattr(run, f"{stage}_done", getattr(run, f"{stage}_done") + 1)
-
-
-class DynamoAnalysisRepository:
-    """PK PROJECT#{project}, SK ANALYSIS#{run}. scanned_bytes and the per-table progress
-    counts are also top-level numbers so parallel workers can ADD to them without
-    rewriting the record."""
-
-    def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
-
-    @staticmethod
-    def _key(project_id: str, run_id: str) -> dict[str, str]:
-        return {"PK": f"PROJECT#{project_id}", "SK": f"ANALYSIS#{run_id}"}
-
-    def hold_source(self, run: AnalysisRun) -> None:
-        now = datetime.now(UTC)
-        try:
-            self._table.put_item(
-                Item={
-                    "PK": f"PROJECT#{run.project_id}",
-                    "SK": f"RUNLOCK#{run.source_id}",
-                    "run_id": run.id,
-                    "until": (now + SOURCE_HELD_FOR).isoformat(),
-                },
-                ConditionExpression="attribute_not_exists(SK) OR #until < :now OR run_id = :run",
-                ExpressionAttributeNames={"#until": "until"},
-                ExpressionAttributeValues={":now": now.isoformat(), ":run": run.id},
-            )
-        except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                raise SourceBusy(run.source_id) from error
-            raise
-
-    def _let_go(self, run: AnalysisRun) -> None:
-        try:
-            self._table.delete_item(
-                Key={"PK": f"PROJECT#{run.project_id}", "SK": f"RUNLOCK#{run.source_id}"},
-                ConditionExpression="run_id = :run",
-                ExpressionAttributeValues={":run": run.id},
-            )
-        except ClientError as error:
-            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                raise
-
-    def put(self, run: AnalysisRun) -> None:
-        if run.status != "running":
-            self._let_go(run)
-        # scanned_bytes belongs to add_scanned: create it if missing, never overwrite it,
-        # so a worker's ADD cannot be lost to a concurrent put.
-        self._table.update_item(
-            Key=self._key(run.project_id, run.id),
-            UpdateExpression=(
-                "SET #run = :run, source_id = :source "
-                "ADD scanned_bytes :zero, profiled_done :zero, interpreted_done :zero, "
-                + ", ".join(f"scanned_{stage} :zero" for stage in SCAN_STAGES)
-            ),
-            ExpressionAttributeNames={"#run": "run"},
-            ExpressionAttributeValues={
-                ":run": run.model_dump_json(),
-                ":source": run.source_id,
-                ":zero": 0,
-            },
-        )
-
-    def settle_overdue(self, read: AnalysisRun, settled: AnalysisRun) -> bool:
-        """`settled` (a run read past its deadline, failed) kept, only while the stored run
-        still is as `read` was: its status and when it began, as its JSON says them (a
-        result that came late is not taken back). Whether it was kept."""
-        try:
-            self._table.update_item(
-                Key=self._key(read.project_id, read.id),
-                UpdateExpression="SET #run = :run",
-                ConditionExpression="contains(#run, :status) AND contains(#run, :started)",
-                ExpressionAttributeNames={"#run": "run"},
-                ExpressionAttributeValues={
-                    ":run": settled.model_dump_json(),
-                    **as_json(read, status=":status", started_at=":started"),
-                },
-            )
-        except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return False
-            raise
-        self._let_go(settled)
-        return True
-
-    def _load(self, item: dict[str, Any]) -> AnalysisRun:
-        run = AnalysisRun.model_validate_json(item["run"])
-        return run.model_copy(
-            update={
-                **{
-                    name: int(item.get(name, 0))
-                    for name in ("scanned_bytes", "profiled_done", "interpreted_done")
-                },
-                "scanned_by_stage": {
-                    stage: int(item[f"scanned_{stage}"])
-                    for stage in SCAN_STAGES
-                    if f"scanned_{stage}" in item
-                },
-            }
-        )
-
-    def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
-        item = self._table.get_item(Key=self._key(project_id, run_id), ConsistentRead=True).get(
-            "Item"
-        )
-        return self._load(item) if item else None
-
-    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]:
-        query: dict[str, Any] = {
-            "ConsistentRead": True,
-            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("ANALYSIS#"),
-            "FilterExpression": Attr("source_id").eq(source_id),
-        }
-        runs: builtins.list[AnalysisRun] = []
-        while True:
-            page = self._table.query(**query)
-            runs += [self._load(i) for i in page["Items"]]
-            if "LastEvaluatedKey" not in page:
-                return runs
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-
-    def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
-        response = self._table.update_item(
-            Key=self._key(project_id, run_id),
-            UpdateExpression="ADD scanned_bytes :n" + (f", scanned_{stage} :n" if stage else ""),
-            ExpressionAttributeValues={":n": scanned},
-            ReturnValues="UPDATED_NEW",
-        )
-        return int(response["Attributes"]["scanned_bytes"])
-
-    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
-        # The count and the tables counted move together, only for a table not counted
-        # yet: `{stage}_tables` is beside the count, which every release reads as before.
-        try:
-            self._table.update_item(
-                Key=self._key(project_id, run_id),
-                UpdateExpression=f"ADD {stage}_done :one, {stage}_tables :table",
-                ConditionExpression=f"NOT contains({stage}_tables, :id)",
-                ExpressionAttributeValues={":one": 1, ":table": {table}, ":id": table},
-            )
-        except ClientError as error:
-            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                raise
 
 
 def as_json(record: BaseModel, **fields: str) -> dict[str, str]:

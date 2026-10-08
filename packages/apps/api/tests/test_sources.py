@@ -171,7 +171,7 @@ def test_the_external_id_is_the_projects_and_editors_see_it(app, client, project
 
 
 def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):
-    from application import lambdas
+    from adapters.execution import lambdas
     from knoria_api import sources
 
     calls = []

@@ -38,6 +38,7 @@ from strands.models import BedrockModel
 
 import application.documents.document_pipeline as document_pipeline
 import knoria_steward.agent as steward
+from adapters.models import document_pipeline as model_reading
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, pages
@@ -60,6 +61,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [
     ROOT / "packages" / "core",  # the folder is the package; its tests/ are not sources
     ROOT / "packages" / "application",
+    ROOT / "packages" / "adapters",
     *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp")),
 ]
 MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with_response_stream"}
@@ -293,7 +295,7 @@ def paths(model: str) -> list[Path]:
 
     def read_page(client: Recorder, model_id: str) -> Any:
         with mock.patch.object(document_pipeline, "_bedrock", lambda: client):
-            return document_pipeline.read_with_bedrock(model_id)(png(), PAGE_TEXT)
+            return model_reading.read_with_bedrock(model_id)(png(), PAGE_TEXT)
 
     return [
         Path(

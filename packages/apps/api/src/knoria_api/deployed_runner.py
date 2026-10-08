@@ -8,19 +8,21 @@ runs its SQL through the worker and starts a part in it (deployed_runner's argum
 
 from collections.abc import Callable
 
+from adapters.execution.evidence import graph_evidence
+from adapters.execution.paths import lambda_translator
+from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.change_store import DynamoChangeRepository
+from adapters.persistence.document_store import DynamoDocumentRepository
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.question_store import DynamoQuestionRepository
+from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.source_store import DynamoSourceRepository
+from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.analysis.analysis import QueryFactory, ScopedQuery
 from application.analysis.deadlines import Overdue, question
-from application.artifacts import S3ArtifactStore
-from application.documents.document_store import DynamoDocumentRepository
-from application.knowledge.change_store import DynamoChangeRepository
-from application.knowledge.knowledge_store import DynamoKnowledgeRepository
-from application.projects.repository import DynamoProjectRepository
-from application.projects.source_store import DynamoSourceRepository
-from application.questions.evidence import graph_evidence, with_evidence
-from application.questions.paths import lambda_translator
+from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
-from application.questions.question_store import DynamoQuestionRepository, Question
-from application.questions.verified_store import DynamoVerifiedRepository
+from application.questions.question_store import Question
 from application.settings import Settings
 
 

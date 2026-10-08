@@ -17,6 +17,7 @@ SOURCES = [
     ROOT / "packages/apps/api/src",
     ROOT / "packages/core",
     ROOT / "packages/application",
+    ROOT / "packages/adapters",
     ROOT / "packages/apps/steward/src",
     ROOT / "packages/apps/answerer/src",
 ]

@@ -16,17 +16,18 @@ from typing import Any
 import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
+from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.change_store import DynamoChangeRepository
+from adapters.persistence.chat_store import DynamoChatRepository
+from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.question_store import DynamoQuestionRepository
+from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.source_store import DynamoSourceRepository
+from adapters.warehouse.analysis import source_query
 from application.analysis import deadlines
 from application.analysis.deadlines import Overdue
-from application.artifacts import S3ArtifactStore
-from application.documents.document_store import DynamoDocumentRepository, S3DocumentFiles
-from application.knowledge.change_store import DynamoChangeRepository
-from application.knowledge.chat_store import DynamoChatRepository
-from application.knowledge.knowledge_store import DynamoKnowledgeRepository
-from application.projects.repository import DynamoProjectRepository
-from application.projects.source_store import DynamoSourceRepository
 from application.questions.question_runner import QuestionRunner
-from application.questions.question_store import DynamoQuestionRepository
 from application.settings import get_settings
 from core.knowledge.steward import Check, MeasureInput
 from knoria_api.auth import Unauthenticated, build_authenticator
@@ -91,6 +92,7 @@ def services() -> Services:
         artifacts,
         Overdue(DynamoSourceRepository(table), deadlines.source),
         settings.llm_model_id,
+        query_factory=source_query,
         changes=changes,
         scopes=projects.scope_of,
     )

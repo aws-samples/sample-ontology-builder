@@ -618,12 +618,9 @@ def _bedrock_ask(model: str) -> tuple[Callable[[str], str], dict[str, int]]:
 def _load(project_id: str, version: int | None) -> KnowledgeSnapshot:
     from knoria_ops import load_deployed_settings
 
-    from application.artifacts import S3ArtifactStore
-    from application.knowledge.knowledge_store import (
-        DynamoKnowledgeRepository,
-        find_version,
-        load_snapshot,
-    )
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_store import find_version, load_snapshot
     from application.settings import get_settings
 
     # The deployed settings, read first: Settings built before them fails (Cognito's

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import boto3
 from moto import mock_aws
 
-from application.documents.document_store import DynamoDocumentRepository
+from adapters.persistence.document_store import DynamoDocumentRepository
 from core.documents.model import Document
 
 
