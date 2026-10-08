@@ -14,10 +14,19 @@ async function deleted(request: APIRequestContext, project: { id: string; name: 
   expect(gone.ok()).toBe(true);
 }
 
+const analysisBudget = {
+  bytes: 1024 ** 4,
+  default_bytes: 1024 ** 4,
+  is_default: true,
+  min_bytes: 10 * 1024 ** 3,
+  max_bytes: 10 * 1024 ** 4,
+};
+
 test('every Athena connection offers current or external AWS accounts', async ({
   page,
   request,
-}) => {
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const created = await request.post('/api/projects', { data: { name: 'e2e current account' } });
   const { id } = await created.json();
   made.push({ id, name: 'e2e current account' });
@@ -28,6 +37,8 @@ test('every Athena connection offers current or external AWS accounts', async ({
         databases: ['allowed_db'],
         workgroup: 'knoria-copy',
         output_location: 's3://results/project/',
+        analysis_budget: analysisBudget,
+        can_manage_budget: true,
       },
     });
   });
@@ -50,6 +61,27 @@ test('every Athena connection offers current or external AWS accounts', async ({
     await dialog.getByRole('button', { name: '목록 가져오기', exact: true }).click();
     await expect(dialog.getByLabel('allowed_db')).toBeChecked();
     await expect(dialog.getByLabel('Athena workgroup')).toHaveValue('knoria-copy');
+    if (method === 'AWS Glue Data Catalog') {
+      await expect(dialog.getByRole('searchbox')).toHaveCount(0);
+      const region = await dialog.getByLabel('리전', { exact: true }).boundingBox();
+      const refresh = await dialog.getByRole('button', { name: '목록 새로고침' }).boundingBox();
+      expect(Math.abs(region!.y + region!.height - refresh!.y - refresh!.height)).toBeLessThan(2);
+      await dialog.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await dialog.screenshot({ path: testInfo.outputPath('compact-connect.png') });
+      await expect(dialog.getByRole('button', { name: '연결하고 가져오기' })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+    const budget = dialog.getByRole('group', { name: '분석 예산', exact: true });
+    await expect(budget.getByLabel('한 번의 분석이 읽을 수 있는 양')).toHaveValue('1');
+    await budget.getByRole('button', { name: '100 GiB', exact: true }).click();
+    await expect(budget.getByLabel('한 번의 분석이 읽을 수 있는 양')).toHaveValue('100');
+    await expect(budget.getByLabel('단위')).toHaveValue('GiB');
+    if (method === 'AWS Glue Data Catalog') {
+      await budget.screenshot({ path: testInfo.outputPath('initial-budget.png') });
+    }
     await dialog.getByRole('button', { name: '이전', exact: true }).click();
     await dialog.getByRole('button', { name: /다른 AWS 계정/ }).click();
     await expect(dialog.getByLabel('IAM 역할 ARN')).toBeVisible();
@@ -76,6 +108,8 @@ test('a large database list stays bounded and keeps selections while searching',
         databases,
         workgroup: 'analytics',
         output_location: 's3://results/project/',
+        analysis_budget: analysisBudget,
+        can_manage_budget: true,
       },
     }),
   );

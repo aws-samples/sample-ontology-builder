@@ -4,6 +4,15 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { waitUntil } from '../../test-wait';
+import { GIB, TIB } from '../../lib/budget';
+
+const DEFAULT_BUDGET = {
+  bytes: TIB,
+  default_bytes: TIB,
+  is_default: true,
+  min_bytes: 10 * GIB,
+  max_bytes: 10 * TIB,
+};
 
 type Handler = (body: unknown) => [number, unknown];
 
@@ -20,7 +29,11 @@ function serve(routes: Record<string, Handler>) {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ path, body });
       const [status, payload] = routes[path](body);
-      return new Response(JSON.stringify(payload), { status });
+      const result =
+        path.endsWith('/athena-glue/databases') && status === 200
+          ? { analysis_budget: DEFAULT_BUDGET, can_manage_budget: true, ...(payload as object) }
+          : payload;
+      return new Response(JSON.stringify(result), { status });
     }),
   );
   return calls;
@@ -259,4 +272,69 @@ test('refreshing the database list keeps valid selections and drops removed data
   expect(screen.getByLabelText('dw')).toBeChecked();
   expect(screen.queryByLabelText('old')).not.toBeInTheDocument();
   expect(screen.getByText('전체 3개 · 1개 선택')).toBeInTheDocument();
+});
+
+test('sets the initial analysis budget in the create request and blocks out-of-range values', async () => {
+  const calls = serve({
+    '/projects/p1/sources/athena-glue/databases': () => [
+      200,
+      {
+        databases: ['dw'],
+        analysis_budget: { ...DEFAULT_BUDGET, bytes: 2 * TIB, default_bytes: 2 * TIB },
+      },
+    ],
+    '/projects/p1/sources': () => [201, { id: 'budget-source' }],
+  });
+  const { saved, chosen } = renderDialog();
+  await chosen;
+  await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
+  const amount = await screen.findByLabelText('한 번의 분석이 읽을 수 있는 양');
+  expect(amount).toHaveValue(2);
+  expect(screen.getByLabelText('단위')).toHaveValue('TiB');
+  expect(screen.getByText(/첫 분석부터 적용/)).toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText('소스 이름'), '예산 지정');
+  await userEvent.type(screen.getByLabelText('쿼리 결과 위치'), 's3://results/');
+  await userEvent.clear(amount);
+  expect(screen.getByRole('button', { name: '연결하고 가져오기' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '100 GiB' }));
+  await userEvent.clear(amount);
+  await userEvent.type(amount, '9');
+  expect(screen.getByRole('button', { name: '연결하고 가져오기' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '500 GiB' }));
+  await userEvent.click(screen.getByRole('button', { name: '연결하고 가져오기' }));
+  await waitUntil(() => expect(saved).toHaveBeenCalledWith('budget-source'));
+  expect(calls.at(-1)?.body).toMatchObject({ analysis_budget_bytes: 500 * GIB });
+});
+
+test('returning to the deployment default omits a source-specific budget', async () => {
+  const calls = serve({
+    '/projects/p1/sources/athena-glue/databases': () => [200, { databases: ['dw'] }],
+    '/projects/p1/sources': () => [201, { id: 'default-source' }],
+  });
+  const { saved, chosen } = renderDialog();
+  await chosen;
+  await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
+  await userEvent.click(await screen.findByRole('button', { name: '500 GiB' }));
+  await userEvent.click(screen.getByRole('button', { name: '기본값으로 (1 TiB)' }));
+  await userEvent.type(screen.getByLabelText('소스 이름'), '기본 예산');
+  await userEvent.type(screen.getByLabelText('쿼리 결과 위치'), 's3://results/');
+  await userEvent.click(screen.getByRole('button', { name: '연결하고 가져오기' }));
+  await waitUntil(() => expect(saved).toHaveBeenCalledWith('default-source'));
+  expect(calls.at(-1)?.body).not.toHaveProperty('analysis_budget_bytes');
+});
+
+test('an editor sees the default budget without controls to change it', async () => {
+  serve({
+    '/projects/p1/sources/athena-glue/databases': () => [
+      200,
+      { databases: ['dw'], can_manage_budget: false },
+    ],
+  });
+  await renderDialog().chosen;
+  await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
+  expect(await screen.findByText(/프로젝트 소유자만 바꿀 수 있습니다/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('한 번의 분석이 읽을 수 있는 양')).not.toBeInTheDocument();
 });

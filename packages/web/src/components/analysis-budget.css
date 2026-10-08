@@ -1,0 +1,95 @@
+.budget-form {
+  display: grid;
+  gap: 12px;
+}
+
+.budget-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.budget-presets button {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  transition:
+    color var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out),
+    background var(--dur-quick) var(--ease-out);
+}
+
+.budget-presets button:hover {
+  color: var(--ink);
+}
+
+.budget-presets button[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--ink);
+}
+
+.budget-input {
+  display: grid;
+  grid-template-columns: 1fr 7em;
+  gap: 10px;
+}
+
+.budget-input input[aria-invalid='true'] {
+  border-color: var(--danger-border);
+}
+
+.budget-unit-select {
+  position: relative;
+  display: block;
+}
+
+.budget-unit-select select {
+  appearance: none;
+  padding-right: 36px;
+}
+
+.budget-unit-select > svg {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.budget-estimate,
+.budget-standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.budget-estimate strong,
+.budget-standing strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.budget-invalid {
+  color: var(--danger-ink);
+}
+
+.budget-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.budget-saved {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+}

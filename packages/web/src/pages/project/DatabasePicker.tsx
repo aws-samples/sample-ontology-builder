@@ -21,9 +21,11 @@ export function DatabasePicker({
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [page, setPage] = useState(0);
   const chosen = new Set(selected);
-  const query = search.trim().toLowerCase();
+  const searchable = databases.length > 8;
+  const query = searchable ? search.trim().toLowerCase() : '';
   const matches = databases.filter(
-    (name) => name.toLowerCase().includes(query) && (!selectedOnly || chosen.has(name)),
+    (name) =>
+      name.toLowerCase().includes(query) && (!searchable || !selectedOnly || chosen.has(name)),
   );
   const pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
   const shownPage = Math.min(page, pages - 1);
@@ -45,52 +47,60 @@ export function DatabasePicker({
 
   return (
     <div className="database-picker">
-      <label className="field">
-        {t('connect.searchDatabases', { unit })}
-        <input
-          type="search"
-          value={search}
-          placeholder={t('connect.searchPlaceholder')}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setPage(0);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.preventDefault();
-          }}
-        />
-      </label>
-      <div className="database-picker-summary">
-        <span role="status">
-          {t('connect.selectionCount', { total: databases.length, count: selected.length })}
-        </span>
-        <label>
+      {searchable && (
+        <label className="field">
+          {t('connect.searchDatabases', { unit })}
           <input
-            type="checkbox"
-            checked={selectedOnly}
+            type="search"
+            value={search}
+            placeholder={t('connect.searchPlaceholder')}
             onChange={(event) => {
-              setSelectedOnly(event.target.checked);
+              setSearch(event.target.value);
               setPage(0);
             }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.preventDefault();
+            }}
           />
-          {t('connect.selectedOnly')}
         </label>
-      </div>
-      <div className="database-picker-tools">
-        <span>{t('connect.matchCount', { count: matches.length })}</span>
-        <Button variant="ghost" disabled={matches.length === 0} onClick={toggleMatches}>
-          {t(
-            query
-              ? allChosen
-                ? 'connect.clearMatches'
-                : 'connect.selectMatches'
-              : allChosen
-                ? 'connect.clearAll'
-                : 'connect.selectAll',
-            { count: matches.length },
+      )}
+      {databases.length > 1 && (
+        <div className="database-picker-summary">
+          <span role="status">
+            {t('connect.selectionCount', { total: databases.length, count: selected.length })}
+          </span>
+          {searchable && (
+            <label>
+              <input
+                type="checkbox"
+                checked={selectedOnly}
+                onChange={(event) => {
+                  setSelectedOnly(event.target.checked);
+                  setPage(0);
+                }}
+              />
+              {t('connect.selectedOnly')}
+            </label>
           )}
-        </Button>
-      </div>
+        </div>
+      )}
+      {searchable && (
+        <div className="database-picker-tools">
+          <span>{t('connect.matchCount', { count: matches.length })}</span>
+          <Button variant="ghost" disabled={matches.length === 0} onClick={toggleMatches}>
+            {t(
+              query
+                ? allChosen
+                  ? 'connect.clearMatches'
+                  : 'connect.selectMatches'
+                : allChosen
+                  ? 'connect.clearAll'
+                  : 'connect.selectAll',
+              { count: matches.length },
+            )}
+          </Button>
+        </div>
+      )}
       <fieldset className="connect-databases" key={`${query}/${selectedOnly}/${shownPage}`}>
         <legend className="visually-hidden">{unit}</legend>
         {visible.length === 0 ? (

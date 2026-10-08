@@ -136,7 +136,9 @@ test("a connected warehouse's settings show how it is reached, the External ID a
   expect(row(connection, 'Glue 데이터베이스')).toHaveTextContent('sample_salessample_ref');
   expect(row(connection, 'Athena 워크그룹')).toHaveTextContent('sample-wg');
   expect(row(connection, '쿼리 결과 위치')).toHaveTextContent('s3://sample-results/athena/');
-  expect(await within(connection).findByText('knoria-p1')).toBeInTheDocument();
+  await userEvent.click(within(connection).getByText('접속 상세 정보'));
+  expect(await within(connection).findByText('knoria-p1')).toBeVisible();
+  await userEvent.click(screen.getByText('기록', { exact: true }));
   expect(row(section('기록'), '연결한 때')).toHaveTextContent('sample-owner');
 });
 
@@ -153,10 +155,11 @@ test('a reader who may not see the role is told so, not shown blanks', () => {
   expect(calls.some((c) => c.url.endsWith('/trust'))).toBe(false);
 });
 
-test("a CSV source's settings list its database and each file with when it was uploaded", () => {
+test("a CSV source's settings list its database and each file with when it was uploaded", async () => {
   show(csv);
   const connection = section('연결 정보');
   expect(row(connection, 'Glue 데이터베이스')).toHaveTextContent('knoria_sample');
+  await userEvent.click(within(connection).getByText('파일 목록 · 1개'));
   const file = within(connection).getByRole('row', { name: /orders-sample\.csv/ });
   expect(within(file).getByText('orders')).toBeInTheDocument();
   expect(within(file).getAllByRole('cell')[2].textContent).not.toBe('');

@@ -135,23 +135,20 @@ def connect(connector: AthenaGlueConnector, event: dict[str, Any]) -> dict[str, 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
 
-class DatabaseList(BaseModel):
-    databases: list[str]
-    workgroup: str | None = None
-    output_location: str | None = None
-
-
-class SourceInput(BaseModel):
-    name: Name
-    config: AthenaGlueConfig
-
-
 GIB = 1024**3
 TIB = 1024**4
 # What one analysis of a source may be set to scan: below this a profile reads too little
 # of a warehouse to learn from; above it one run costs more than anyone means to spend.
 MIN_ANALYSIS_BUDGET = 10 * GIB
 MAX_ANALYSIS_BUDGET = 10 * TIB
+AnalysisBudgetBytes = Annotated[int, Field(ge=MIN_ANALYSIS_BUDGET, le=MAX_ANALYSIS_BUDGET)]
+
+
+class SourceInput(BaseModel):
+    name: Name
+    config: AthenaGlueConfig
+    # Omitted or null: use the deployment default, including for the initial analysis.
+    analysis_budget_bytes: AnalysisBudgetBytes | None = None
 
 
 class AnalysisBudget(BaseModel):
@@ -162,6 +159,14 @@ class AnalysisBudget(BaseModel):
     default_bytes: int
     min_bytes: int = MIN_ANALYSIS_BUDGET
     max_bytes: int = MAX_ANALYSIS_BUDGET
+
+
+class DatabaseList(BaseModel):
+    databases: list[str]
+    workgroup: str | None = None
+    output_location: str | None = None
+    analysis_budget: AnalysisBudget
+    can_manage_budget: bool
 
 
 class SourceOut(Source):
@@ -187,9 +192,7 @@ class SourceSettingsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # null: the deployment's default again.
-    analysis_budget_bytes: (
-        Annotated[int, Field(ge=MIN_ANALYSIS_BUDGET, le=MAX_ANALYSIS_BUDGET)] | None
-    ) = None
+    analysis_budget_bytes: AnalysisBudgetBytes | None = None
 
 
 class SourceList(BaseModel):
@@ -259,9 +262,10 @@ def list_databases(
     projects: ProjectRepo,
     connector: Connector,
     sources: Sources,
+    default_budget: DefaultBudget,
 ) -> DatabaseList:
     """Connection test: can we reach the customer's catalog, and which databases are there."""
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    _, role = require(projects, project_id, principal.sub, Role.EDITOR)
     try:
         granted = None
         if body.account_mode == "current":
@@ -272,7 +276,13 @@ def list_databases(
                 current_account.databases(project_id, projects, sources),
                 request.app.state.connection_settings,
             )
-        result = DatabaseList(databases=connector.list_databases(body, project_id))
+        result = DatabaseList(
+            databases=connector.list_databases(body, project_id),
+            analysis_budget=AnalysisBudget(
+                bytes=default_budget, is_default=True, default_bytes=default_budget
+            ),
+            can_manage_budget=role == Role.OWNER,
+        )
         if granted is not None:
             result.databases = [d for d in result.databases if d in granted.databases]
             result.workgroup = granted.workgroup
@@ -300,6 +310,8 @@ def create_source(
     another source of the project reads would name the same tables, so it is refused.
     """
     require(projects, project_id, principal.sub, Role.EDITOR)
+    if body.analysis_budget_bytes is not None:
+        require(projects, project_id, principal.sub, Role.OWNER)
     held = {d.lower() for s in sources.list(project_id) for d in databases_of(s)}
     shared = sorted(d for d in body.config.databases if d.lower() in held)
     if shared:
@@ -330,6 +342,9 @@ def create_source(
         updated_at=now,
         capture=capture,
         created_by=principal.username,
+        analysis_budget_bytes=body.analysis_budget_bytes,
+        settings_changed_by=principal.username if body.analysis_budget_bytes is not None else "",
+        settings_changed_at=now if body.analysis_budget_bytes is not None else None,
     )
     sources.put(source)
     # The initial analysis starts on its own; a failure to start is recorded on the run

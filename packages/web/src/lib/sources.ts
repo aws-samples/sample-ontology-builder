@@ -146,17 +146,25 @@ export const sourcesApi = {
   trust: (projectId: string) =>
     request<{ external_id: string }>(`${base(projectId)}/athena-glue/trust`),
   listDatabases: (projectId: string, access: AthenaGlueAccess) =>
-    request<{ databases: string[]; workgroup?: string; output_location?: string }>(
-      `${base(projectId)}/athena-glue/databases`,
-      {
-        method: 'POST',
-        body: JSON.stringify(access),
-      },
-    ),
-  create: (projectId: string, name: string, config: AthenaGlueConfig) =>
+    request<{
+      databases: string[];
+      workgroup?: string;
+      output_location?: string;
+      analysis_budget?: AnalysisBudget;
+      can_manage_budget?: boolean;
+    }>(`${base(projectId)}/athena-glue/databases`, {
+      method: 'POST',
+      body: JSON.stringify(access),
+    }),
+  create: (
+    projectId: string,
+    name: string,
+    config: AthenaGlueConfig,
+    analysisBudgetBytes?: number | null,
+  ) =>
     request<SourceView>(base(projectId), {
       method: 'POST',
-      body: JSON.stringify({ name, config }),
+      body: JSON.stringify({ name, config, analysis_budget_bytes: analysisBudgetBytes }),
     }),
   recapture: (projectId: string, sourceId: string) =>
     request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}/capture`, {

@@ -24,14 +24,24 @@ def create_source(client, project_id, as_user, user="alice"):
     )
 
 
-def test_connection_test_lists_databases(client, project_id, as_user, connector):
+def test_connection_test_lists_databases(client, project_id, as_user, connector, settings):
     response = client.post(
         f"/projects/{project_id}/sources/athena-glue/databases",
         json={"role_arn": CONFIG["role_arn"], "region": "ap-northeast-2"},
         headers=as_user("alice"),
     )
 
-    assert response.json() == {"databases": ["game_dw", "game_meta"]}
+    assert response.json() == {
+        "databases": ["game_dw", "game_meta"],
+        "analysis_budget": {
+            "bytes": settings.analysis_budget_bytes,
+            "default_bytes": settings.analysis_budget_bytes,
+            "is_default": True,
+            "min_bytes": 10 * 1024**3,
+            "max_bytes": 10 * 1024**4,
+        },
+        "can_manage_budget": True,
+    }
     assert connector.sessions == [project_id]
 
 
