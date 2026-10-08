@@ -31,6 +31,7 @@ from knoria_core.query.plan.bound import (
     BoundPredicate,
     BoundRowsIn,
     BoundSpec,
+    BoundTable,
     BoundWindow,
     SpecPath,
     TimedMeasure,
@@ -76,6 +77,7 @@ from knoria_core.query.plan.nodes import (
     TotalOrder,
     Within,
     own_time_key,
+    walk,
 )
 from knoria_core.query.plan.periods import bucket_start
 from knoria_core.query.plan.resolve_tables import bound_column
@@ -694,8 +696,16 @@ def semi_join(
     rules (I10), the rows_in's conditions, the question's period on its own date (or
     every row); with no period, the question's own scope (its newest partition, or the
     counted table's reading when it is that table)."""
+    other = elsewhere_rows(spec, r)
+    if r.having is not None and r.having.agg in _ONE_DAY_EACH and _several_days(other, r.other):
+        raise ResolveError(
+            "rows_in.having_days",
+            table=r.other.id,
+            table_label=r.other.label or r.other.name,
+            aggregation=r.having.agg,
+        )
     return SemiJoin(
-        other=elsewhere_rows(spec, r),
+        other=other,
         table=r.other,
         subject=r.subject,
         mine=r.mine,
@@ -705,8 +715,23 @@ def semi_join(
         label=label,
         later=r.later,
         span=r.span,
+        period=r.period,
+        having=r.having,
         source=frozenset({r.source}),
     )
+
+
+# What a subject's rows come to that a snapshot's days would add up again (I8): the
+# same state written each day counted, summed or averaged once a day it is read.
+_ONE_DAY_EACH = frozenset({"sum", "count", "avg"})
+
+
+def _several_days(rows: Plan, table: BoundTable) -> bool:
+    """Whether the rows read of a daily snapshot are of more than one of its days."""
+    if table.day_key is None:
+        return False
+    days = next(n.days for n in walk(rows) if isinstance(n, Scan) and n.table.id == table.id)
+    return isinstance(days, Each) or (isinstance(days, Within) and days.start < days.end)
 
 
 def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
@@ -734,6 +759,9 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
             covered_until=other.newest,
             column=r.time,
         )
+    elif r.period is not None:
+        # 정의 표 rows_in.period: its own days, whatever the question's period.
+        period = r.period
     elif spec.period is not None and r.time is not None and not r.every_row:
         period = replace(spec.period, column=r.time, covered_until=other.newest)
     own = BoundSpec(

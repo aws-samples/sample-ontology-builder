@@ -4682,6 +4682,8 @@ export interface components {
              */
             to_day?: number | null;
             column?: components["schemas"]["ColumnRef"] | null;
+            /** @description 상대 기간을 오늘이 아니라 질문이 연도와 함께 말한 하루로부터 셀 때 그 하루, quote까지 (2026년 3월 5일 기준 최근 2주 → 2026-03-05). 그 날은 기간에 들지 않는다 */
+            from_day?: components["schemas"]["Period"] | null;
         };
         /** RememberInput */
         RememberInput: {
@@ -4813,12 +4815,39 @@ export interface components {
             column: string;
         };
         /**
+         * RowsHaving
+         * @description What a subject's rows in the other table come to, compared with a number (bought
+         *     100 or more over a period, held 500 or more on a day): whom a population keeps
+         *     (COMPILER-DESIGN.md §2.3 정의 표 `rows_in.having`).
+         */
+        RowsHaving: {
+            /**
+             * Aggregation
+             * @enum {string}
+             */
+            aggregation: "sum" | "count" | "count_distinct" | "avg" | "min" | "max";
+            /**
+             * Column
+             * @description 그 테이블의 컬럼. 행 수(count)면 null
+             */
+            column?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "=" | "!=" | ">" | ">=" | "<" | "<=";
+            /** Value */
+            value: number;
+        };
+        /**
          * RowsIn
          * @description Whether the counted row's subject has rows in a table (another, or the same one a
          *     period later): one shape wherever it is used. On the question it keeps the rows
          *     (players with a purchase), on a dimension it breaks them into those with and those
          *     without, on a measure it keeps that measure's rows (of this month's players, those
-         *     back the next).
+         *     back the next). With a period of its own and a condition on what the subject's rows
+         *     there come to, it is a population picked first and measured elsewhere (정의 표
+         *     `rows_in.period`, `rows_in.having`).
          */
         RowsIn: {
             /**
@@ -4864,11 +4893,15 @@ export interface components {
             after: number;
             /**
              * Within
-             * @description 그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: 한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다
+             * @description 그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: 한 번이라도 구매한). 다음 기간(date)을 볼 때나 제 기간(period)을 적을 때는 쓰지 않는다
              * @default question
              * @enum {string}
              */
             within: "question" | "ever";
+            /** @description 그 테이블의 행을 질문 기간이 아닌 제 기간으로 볼 때: 질문이 연도와 함께 날짜로 말한 기간, quote까지 (2026년 3월 5일 기준 등급 → 그 하루, 2026.03.01~03.04에 구매 → 그 기간). 질문의 period는 측정값의 기간으로 남는다 */
+            period?: components["schemas"]["Period"] | null;
+            /** @description 대상마다 그 테이블 행(filters와 기간이 남긴 행)을 집계한 값의 조건: 그 값이 조건을 만족하는 대상만 (기간 중 구매액 합계 >= 100, 그날 보유량 합계 >= 500). 그 테이블에 행이 없는 대상은 들지 않는다. 세는 행 자신의 컬럼(그 행이 가진 누적액 >= N)은 having이 아니라 filters */
+            having?: components["schemas"]["RowsHaving"] | null;
         };
         /**
          * ScanFloorProposal

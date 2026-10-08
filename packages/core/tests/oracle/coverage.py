@@ -19,9 +19,7 @@ from knoria_core.query.plan.bound import TimedMeasure
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
 from oracle.engine import Refused, sensed
 from oracle.generator import (
-    SHAPES as FIGURE_SHAPES,
-)
-from oracle.generator import (
+    HAVING_AGGREGATIONS,
     Chooser,
     Example,
     RandomChooser,
@@ -30,6 +28,7 @@ from oracle.generator import (
     first_value_over_example,
     over_example,
     own_retention_example,
+    population_example,
     ranged_example,
     sense_example,
     shaped_example,
@@ -37,6 +36,9 @@ from oracle.generator import (
     targeted_example,
     two_subjects_example,
     typed_example,
+)
+from oracle.generator import (
+    SHAPES as FIGURE_SHAPES,
 )
 from oracle.shapes import SHAPES, shapes_of
 
@@ -87,8 +89,13 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         # columns, or two equally near (refused).
         "rows_in.choice": (("named", "tied"), ("filter",)),
         # Rows of the counted table itself, of its own subject (D8): dated, a retention;
-        # undated, a question of nothing (refused by both).
+        # undated, a question of nothing (refused by both) unless of its own days or of
+        # what its rows come to (D29, a population of its own rows).
         "rows_in.own": (("dated", "undated"), ("filter",)),
+        # A population picked first (정의 표 rows_in.having, rows_in.period): what a
+        # subject's rows there come to, and the days of their own they are read in.
+        "rows_in.having": (HAVING_AGGREGATIONS, ("filter",)),
+        "rows_in.period": (("day", "days"), ("filter",)),
     },
     "funnel": {"funnel.time": (TIMES, ("order",))},
 }
@@ -219,6 +226,14 @@ def _condition(scope: _Scope, c: Condition) -> tuple[str, str | None]:
     return f"condition.{family}", scope.kind(c.table, c.column)
 
 
+def _population(r) -> Iterator[tuple[str, str | None, str]]:
+    """A rows_in's population fields: what its rows come to, and their own days."""
+    if r.having is not None:
+        yield "rows_in.having", r.having.aggregation, "filter"
+    if r.period is not None:
+        yield "rows_in.period", "day" if r.period.start == r.period.end else "days", "filter"
+
+
 def _fields(
     scope: _Scope, spec: QuerySpec | object, where: str
 ) -> Iterator[tuple[str, str | None, str]]:
@@ -257,6 +272,7 @@ def _fields(
         conditions += m.filters
         for r in m.rows_in:
             conditions += r.filters
+            yield from _population(r)
             if r.date:
                 yield "rows_in.date", scope.kind(r.table, r.date), "filter"
             parents = [j for j in scope.snapshot.joins if j.child_table == table]
@@ -269,6 +285,7 @@ def _fields(
         name = "dimension.bins" if d.bins else "dimension.grain" if d.time_grain else "dimension"
         if d.rows_in is not None:
             conditions += d.rows_in.filters
+            yield from _population(d.rows_in)
             if d.rows_in.date:
                 yield "rows_in.date", scope.kind(d.rows_in.table, d.rows_in.date), "filter"
             if not d.column:
@@ -279,6 +296,7 @@ def _fields(
         conditions += w.anchor_filters
     for r in getattr(spec, "rows_in", []):
         conditions += r.filters
+        yield from _population(r)
         if r.date:
             yield "rows_in.date", scope.kind(r.table, r.date), "filter"
         choice = _choice(scope.snapshot, spec, r)
@@ -478,6 +496,7 @@ DRAWS: list[tuple[str, Callable[[Chooser], Example]]] = [
     ("example", example),
     ("over", over_example),
     ("ranged", ranged_example),
+    ("population", population_example),
     ("first_value_over", first_value_over_example),
     *((f"shaped.{k}", lambda c, k=k: shaped_example(c, k)) for k in FIGURE_SHAPES),
     *(("typed", typed_example) for _ in range(20)),

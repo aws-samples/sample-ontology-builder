@@ -37,6 +37,7 @@ from knoria_core.query.plan.bound import (
     BoundDimension,
     BoundDuring,
     BoundGap,
+    BoundHaving,
     BoundInside,
     BoundJoin,
     BoundLater,
@@ -59,6 +60,7 @@ from knoria_core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.periods import (
     bucket_start,
     check_quote,
+    clock_from,
     relative_days,
     shifted_bucket,
     shifted_period,
@@ -487,8 +489,10 @@ def _period(
     if asked is None:
         return None
     covered = _covered_until(counted)
+    clock = today
     if isinstance(asked, RelativePeriod):
-        start, end = relative_days(asked, today)
+        clock = clock_from(asked, today, question)
+        start, end = relative_days(asked, clock)
         kind, relative = asked.relative, asked
     else:
         assert isinstance(asked, Period)
@@ -502,7 +506,7 @@ def _period(
         start=start,
         end=end,
         asked=kind,
-        clock=today,
+        clock=clock,
         relative=relative,
         covered_until=covered,
         column=named,
@@ -657,8 +661,11 @@ def _one(
     windows = tuple(
         _window(snapshot, base, w, f"windows[{i}]", named) for i, w in enumerate(spec.windows)
     )
-    asked = [(p.other.id, p.subject.id, p.filters, p.later, p.span, p.present) for p in presences]
-    if any((*a[:5], not a[5]) in asked for a in asked):
+    asked = [
+        (p.other.id, p.subject.id, p.filters, p.later, p.span, p.period, p.having, p.present)
+        for p in presences
+    ]
+    if any((*a[:-1], not a[-1]) in asked for a in asked):
         raise ResolveError("rows_in.opposite")
     for p in [*presences, *(r for m in measures for r in m.rows_in)]:
         _next_period_held(p, period)
@@ -905,6 +912,12 @@ def _tied(
         assert parents is not None
         return parents, parents
     found = [j for j in _joins_n1(snapshot, table_id) if j.parent_table == subject]
+    if len(found) > 1:
+        # Of two ways to the subject, the one to its own key (D8): another (a member's
+        # highest character) points at one of its attributes, not at who it is.
+        key = own_key(snapshot.table(subject))
+        keyed = [j for j in found if key is not None and [p for _, p in j.pairs] == [key]]
+        found = keyed if len(keyed) == 1 else found
     if len(found) != 1:
         raise ResolveError("rows_in.tie", table=table_id, subject=subject)
     pairs = sorted(found[0].pairs, key=lambda p: p[1])
@@ -970,7 +983,10 @@ def rows_in(
     named = frozenset(counted_columns(snapshot, spec, counted))
     subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
     dated = bool(r.date) or r.start_days is not None or r.end_days is not None
-    if own_rows_ask_nothing(counted, other.id, subject_id, dated):
+    # Its own rows of days of their own, or of what they come to, ask something of each
+    # subject (정의 표 rows_in.own): those on that day, those whose rows come to so much.
+    asks = dated or r.period is not None or r.having is not None
+    if own_rows_ask_nothing(counted, other.id, subject_id, asks):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     if counted == subject_id == other.id:
         # Its own rows of a later period (a retention): tied by its own key (D8).
@@ -998,12 +1014,21 @@ def rows_in(
             span = BoundSpan(date_column, of, r.start_days, r.end_days)
         else:
             later = BoundLater(date_column, of, r.grain, r.after)
-    time = None
-    if spec.period is not None and r.within == "question" and later is None and span is None:
+    own_period, having = _population(other, r, later is not None or span is not None)
+    time = own_period.column if own_period is not None else None
+    if (
+        own_period is None
+        and spec.period is not None
+        and r.within == "question"
+        and later is None
+        and span is None
+    ):
         own_time = _rows_time(other)
         time = bound_column(other, own_time) if own_time else None
     whole, figure_tables = reading or (spec, frozenset(_counted(snapshot, spec)))
-    series = spec.period is None and _read_as_series(other, whole, figure_tables)
+    series = (
+        own_period is None and spec.period is None and _read_as_series(other, whole, figure_tables)
+    )
     return BoundRowsIn(
         source=source,
         other=bound_table(other),
@@ -1018,7 +1043,69 @@ def rows_in(
         later=later,
         span=span,
         series=series,
+        period=own_period,
+        having=having,
     )
+
+
+# A figure of what a subject's rows come to that a number is compared with: of numbers.
+_HAVING_NUMBERS = frozenset({"sum", "avg", "min", "max"})
+
+
+def _population(
+    other: TableKnowledge, r: RowsIn, dated: bool
+) -> tuple[BoundPeriod | None, BoundHaving | None]:
+    """정의 표 rows_in.period and rows_in.having: the other rows read in days of their own
+    (on their own date, whatever the question's period), and what each subject's rows
+    there come to. Neither with a period later or a range of days (each subject's own
+    days), nor its own period with every row (ever)."""
+    named = other.label or other.id
+    if (r.period is not None and (dated or r.within == "ever")) or (r.having and dated):
+        raise ResolveError("rows_in.period_with", table=other.id, table_label=named)
+    period = None
+    if r.period is not None:
+        asked = r.period
+        if asked.start > asked.end:
+            raise ResolveError("period.order", start=str(asked.start), end=str(asked.end))
+        own = _rows_time(other)
+        if own is None:
+            raise ResolveError("rows_in.period_no_time", table=other.id, table_label=named)
+        newest, first = newest_day(other), earliest_day(other)
+        after = newest is not None and asked.start > newest
+        if after or (first is not None and asked.end < first):
+            # Whom the period holds is not known where the data holds none of it: never
+            # no one (§2.3 빈 값과 0).
+            raise ResolveError(
+                "rows_in.period_no_data",
+                table=other.id,
+                table_label=named,
+                start=str(asked.start),
+                end=str(asked.end),
+                held=f"{first or '-'}~{newest or '-'}",
+            )
+        period = BoundPeriod(
+            start=asked.start,
+            end=asked.end,
+            asked=None,
+            clock=asked.end,
+            covered_until=newest,
+            column=bound_column(other, own),
+            covered_from=first,
+        )
+    having = None
+    if r.having is not None:
+        h = r.having
+        column = bound_column(other, h.column) if h.column else None
+        if column is None and h.aggregation != "count":
+            raise ResolveError(
+                "rows_in.having_column", aggregation=h.aggregation, table_label=named
+            )
+        if column is not None and h.aggregation in _HAVING_NUMBERS and not is_number(column.type):
+            raise ResolveError(
+                "rows_in.having_number", aggregation=h.aggregation, column=column.label
+            )
+        having = BoundHaving(agg=h.aggregation, column=column, op=h.op, value=h.value)
+    return period, having
 
 
 def _point(

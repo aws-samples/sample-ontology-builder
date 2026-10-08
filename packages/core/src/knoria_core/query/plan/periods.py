@@ -71,6 +71,21 @@ def _fields_as_asked(period: RelativePeriod) -> None:
         )
 
 
+def clock_from(period: RelativePeriod, today: date, question: str | None) -> date:
+    """정의 표 period.from_day: the day a relative period is found from, the stated day it
+    is said from (the question's words naming it, with its year), else `today`. A period
+    by name is found on no clock's days but its own: it takes none."""
+    day = period.from_day
+    if day is None:
+        return today
+    if period.relative in ("named", "named_range"):
+        raise ResolveError("period.from_day_named", relative=period.relative)
+    if day.start != day.end:
+        raise ResolveError("period.from_day_range", start=str(day.start), end=str(day.end))
+    check_quote(day.quote, question)
+    return day.start
+
+
 def relative_days(period: RelativePeriod, clock: date) -> tuple[date, date]:
     """The first and the last day (both included) of `period` with today = `clock`: the
     definition table of §2.1, row by row."""

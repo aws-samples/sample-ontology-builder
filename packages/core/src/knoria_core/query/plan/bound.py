@@ -258,6 +258,17 @@ class BoundInside:
 
 
 @dataclass(frozen=True)
+class BoundHaving:
+    """정의 표 rows_in.having: what each subject's other rows come to (`agg` of `column`,
+    None: their number), compared (`op`) with `value`."""
+
+    agg: Literal["sum", "count", "count_distinct", "avg", "min", "max"]
+    column: BoundColumn | None
+    op: CompareOp
+    value: float
+
+
+@dataclass(frozen=True)
 class BoundRowsIn:
     """Whether a counted row's subject has rows in another table (§2.3, D8): tied by the
     row's own columns (`mine`) to the other rows' (`theirs`), both pointing at `subject`;
@@ -282,6 +293,10 @@ class BoundRowsIn:
     # The counted table's own rows of the day before (a condition's entries,
     # query/sticky.py): read on the question's days moved one day back, never every one.
     day_before: bool = False
+    # 정의 표 rows_in.period: the other rows read in their own days, not the question's.
+    period: BoundPeriod | None = None
+    # 정의 표 rows_in.having: the subjects whose other rows come to so much.
+    having: BoundHaving | None = None
 
     @property
     def every_row(self) -> bool:

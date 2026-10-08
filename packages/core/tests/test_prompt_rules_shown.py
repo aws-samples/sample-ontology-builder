@@ -27,9 +27,11 @@ PLAIN = snapshot(
 # direct's with step 5's rule of who each row is (a column with `who`), measured with it;
 # sparql's and direct's with the stated periods' rule (2026-10-04, prompt-ab N=3); intent's
 # writing the period asked, quoted, a range without its year named (2026-10-05, N=3); direct's
-# with the rule that a period past the newest day is answered for the days held (2026-10-05).
+# with the rule that a period past the newest day is answered for the days held (2026-10-05);
+# intent's with a population picked first (rows_in.period, rows_in.having, from_day; prompt-ab
+# N=5 on the customer questions it is for and ten answered right, N=3 and N=8 on the fixture).
 BEFORE = {
-    intent: "70d95b3cfb8ff3545c6df574affc9bc48e140c3772738c9a6143fff9a1161625",
+    intent: "532f826c703c482fb67e1bbac780e206eaf64aa552a19dbd6eca8dca23f4aeac",
     sparql: "c6def535f2665209d17e94cab9da2d02b027acf7451446a6a632d83a105f7be3",
     direct: "712b6d4e840dfc0b8b1d288f63d3c9f9d0cfae8b6d638f97b32bfbe1e5379926",
 }

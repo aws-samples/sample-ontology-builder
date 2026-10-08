@@ -270,6 +270,8 @@ def _alike(p: object) -> object:
             p.present,
             p.later,
             p.span,
+            p.period,
+            p.having,
             tuple(_conditions(p.other)),
         )
     return p

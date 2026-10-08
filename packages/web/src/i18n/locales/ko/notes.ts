@@ -42,6 +42,14 @@ export default {
     week: ' {{n}}주 뒤에',
     month: ' {{n}}달 뒤에',
   },
+  having: {
+    sum: '{{column}} 합계',
+    count: '행 수',
+    count_distinct: '{{column}} 고유 수',
+    avg: '{{column}} 평균',
+    min: '{{column}} 최솟값',
+    max: '{{column}} 최댓값',
+  },
   periods: { day: '{{n}}일', week: '{{n}}주', month: '{{n}}달', year: '{{n}}년' },
   during: {
     each: '{{column}}이(가) {{whose}}{{periods}} 기간({{start}}~{{end}}) 안에 든 행만 셌습니다. 기간이 겹치면 기간마다 한 번씩 셉니다.',
@@ -107,6 +115,12 @@ export default {
     ever: '{{other}}의 행은 기간과 상관없이 모두 봤습니다.',
     latest: '{{other}}의 행은 기간을 지정하지 않아 최신 데이터({{latest}})만 봤습니다.',
     undated: '{{other}}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.',
+    conditions: '{{other}}의 행은 {{conditions}}인 것만 봤습니다.',
+    own_period: '{{other}}의 행은 질문 기간과 따로 {{start}}~{{end}}의 것만 봤습니다.',
+    period_partial:
+      '{{other}}의 데이터가 {{newest}}까지라, {{start}}~{{end}} 중 그 뒤의 날은 읽지 못했습니다.',
+    having:
+      '{{other}}의 그 행을 대상마다 모은 {{figure}}이(가) {{op}} {{value}}인 대상만 셌습니다.',
     no_subject:
       '{{column}}이(가) 비어 있는 행이 있다면 {{other}}에 행이 있는지 알 수 없어 뺐습니다.',
   },
@@ -221,6 +235,7 @@ export default {
     named_month: '{{month}}월',
     named_day: '{{month}}월 {{day}}일',
     named_range: '{{month}}월 {{day}}일~{{to_month}}월 {{to_day}}일',
+    from_day: '{{day}}로부터 {{asked}}',
   },
   scan: {
     all_partitions:

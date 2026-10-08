@@ -198,6 +198,13 @@ PLAN = {
         "않습니다. {own}(으)로 세려면 period.column을 비우고, {column_label}(으)로 거르려면 조건에 "
         "between으로 적으세요."
     ),
+    "period.from_day_named": (
+        "이름으로 부른 기간({relative})은 오늘로부터 세지 않으므로 기준일(from_day)을 "
+        "쓰지 않습니다."
+    ),
+    "period.from_day_range": (
+        "상대 기간의 기준일(from_day)은 하루입니다: {start}~{end}. 그 하루를 적으세요."
+    ),
     # A dated partition key fixed by a condition no period can say (query/key_days).
     "period.key_condition": "{said}",
     "period.no_such_day": "{month}월 {day}일은 없는 날짜입니다.",
@@ -226,6 +233,18 @@ PLAN = {
         "{dimension}: 다른 테이블 유무로 나누는 기준에는 시간 단위·구간·fill을 쓰지 않습니다."
     ),
     "rows_in.filter_table": "rows_in의 조건은 그 테이블({other})의 컬럼에만 겁니다: {table}.",
+    "rows_in.having_column": (
+        "{table_label}의 행을 대상마다 {aggregation}(으)로 집계하려면 having에 컬럼이 필요합니다."
+    ),
+    "rows_in.having_days": (
+        "{table_label}은(는) 날마다 상태를 다시 적는 표라, 여러 날의 행을 대상마다 "
+        "{aggregation}(으)로 모으면 같은 상태를 날 수만큼 더합니다. 그 표의 rows_in에 하루의 "
+        "period를 적으세요."
+    ),
+    "rows_in.having_number": (
+        "{column}은(는) 숫자가 아니라 대상마다 {aggregation}(으)로 집계해 숫자와 비교할 수 "
+        "없습니다."
+    ),
     "rows_in.not_yet": "{table_label}의 데이터가 {newest}까지라{hint}",
     "rows_in.of": (
         "{table_label}에서 다음 기간이나 날짜 범위를 보려면 date와 이 행의 날짜(of)가 필요합니다."
@@ -233,6 +252,21 @@ PLAN = {
     "rows_in.opposite": (
         "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 그 테이블의 "
         "rows_in으로 나누는 기준(dimension)을 쓰세요."
+    ),
+    "rows_in.period_no_data": (
+        "{table_label}의 데이터({held})에는 {start}~{end}의 행이 없어 그 기간의 대상을 알 수 "
+        "없습니다."
+    ),
+    "rows_in.period_no_time": (
+        "{table_label}에는 행의 날짜가 하나로 정해지지 않아 제 기간(period)을 걸 수 없습니다."
+    ),
+    "rows_in.period_unquoted": (
+        "{table}의 rows_in 제 기간(period)에는 그 날짜를 말한 질문의 말을 연도까지 quote에 "
+        "그대로 적으세요."
+    ),
+    "rows_in.period_with": (
+        "{table_label}의 rows_in: 제 기간(period)은 within=ever와 함께 쓰지 않고, 제 기간과 집계 "
+        "조건(having)은 다음 기간(date)이나 날짜 범위와 함께 쓰지 않습니다."
     ),
     "rows_in.range": (
         "날짜 범위에는 시작({start})과 끝({end})이 필요하고 시작이 끝보다 앞서야 합니다."
