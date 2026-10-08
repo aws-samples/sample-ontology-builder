@@ -415,8 +415,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 timed = timed or not by_day
             continue
         if isinstance(n, Gaps):
-            m = next((x for x in spec.measures if x.gap == n.gap), None)
-            label = m.label if m else n.name
+            # The figure the gaps are of: the question's, or an inner query's (over).
+            figures = (*spec.measures, *(spec.inner.measures if spec.inner else ()))
+            label = next(x.label for x in figures if x.gap == n.gap)
             per = _column_label(n.gap.per)
             said.add(
                 n, note("measure.gap", measure=label, per=per, unit=note(f"unit.{n.gap.unit}"))
