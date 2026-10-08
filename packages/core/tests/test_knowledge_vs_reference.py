@@ -214,9 +214,9 @@ def test_the_knowledge_is_loaded_with_the_deployed_settings_from_a_clean_environ
 
     import knoria_ops
 
-    import knoria_api.artifacts
-    import knoria_api.knowledge_store
-    from knoria_api.settings import get_settings
+    import application.artifacts
+    import application.knowledge.knowledge_store
+    from application.settings import get_settings
 
     for name in [n for n in os.environ if n.startswith("KNORIA_")]:
         monkeypatch.delenv(name)
@@ -230,13 +230,17 @@ def test_the_knowledge_is_loaded_with_the_deployed_settings_from_a_clean_environ
     monkeypatch.setattr(knoria_ops, "load_deployed_settings", deployed)
     asked = {}
     monkeypatch.setattr(
-        knoria_api.knowledge_store,
+        application.knowledge.knowledge_store,
         "DynamoKnowledgeRepository",
         lambda name: asked.setdefault("table", name),
     )
-    monkeypatch.setattr(knoria_api.knowledge_store, "find_version", lambda k, p, v: "found")
-    monkeypatch.setattr(knoria_api.knowledge_store, "load_snapshot", lambda a, f: "snapshot")
-    monkeypatch.setattr(knoria_api.artifacts, "S3ArtifactStore", lambda bucket: None)
+    monkeypatch.setattr(
+        application.knowledge.knowledge_store, "find_version", lambda k, p, v: "found"
+    )
+    monkeypatch.setattr(
+        application.knowledge.knowledge_store, "load_snapshot", lambda a, f: "snapshot"
+    )
+    monkeypatch.setattr(application.artifacts, "S3ArtifactStore", lambda bucket: None)
     try:
         assert kvr._load("p", 2) == "snapshot"
         assert loaded == [True] and asked["table"] == "deployed-table"

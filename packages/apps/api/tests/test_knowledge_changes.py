@@ -1,6 +1,6 @@
 import pytest
 
-from knoria_api.access import Role
+from application.projects.access import Role
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -129,7 +129,7 @@ def test_an_edit_outlives_a_reanalysis(client, project_id, as_user):
 def test_a_change_applied_after_another_moved_the_knowledge_is_a_409(app, client, as_user):
     from fastapi import APIRouter
 
-    from knoria_api.knowledge_store import VersionConflict
+    from application.knowledge.knowledge_store import VersionConflict
 
     router = APIRouter()
 
@@ -355,7 +355,8 @@ def test_a_decision_whose_claim_ran_out_while_it_published_is_applied_once(
     refused, logs change.decision_lost and writes it applied. One version, one record."""
     import threading
 
-    from knoria_api import change_store, knowledge_changes
+    from application.knowledge import change_store
+    from knoria_api import knowledge_changes
 
     proposal = client.post(
         f"/projects/{project_id}/knowledge/changes",

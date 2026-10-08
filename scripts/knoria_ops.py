@@ -77,7 +77,7 @@ import boto3
 from botocore.config import Config
 
 if TYPE_CHECKING:
-    from knoria_api.knowledge_store import KnowledgeVersion
+    from application.knowledge.knowledge_store import KnowledgeVersion
 
 
 def deployed_function(prefix: str) -> str:
@@ -304,7 +304,7 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
     for (2026-10-06: a 10-minute synchronous response was lost with the worker done)."""
     import uuid
 
-    from knoria_api.artifacts import S3ArtifactStore
+    from application.artifacts import S3ArtifactStore
 
     key = f"ops-results/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.json"
     body = json.dumps({**payload, "result_key": key}).encode()
@@ -337,9 +337,13 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
 def lost_in_candidate(project_id: str, active: int, candidate: int, settings: Any) -> int:
     """Read only: the person edits of version `active` that `candidate` lost, each named;
     1 if any (a re-analysis that dropped a person's ruling is not handed off)."""
+    from application.artifacts import S3ArtifactStore
+    from application.knowledge.knowledge_store import (
+        DynamoKnowledgeRepository,
+        find_version,
+        load_snapshot,
+    )
     from core.knowledge.edit import lost_edits
-    from knoria_api.artifacts import S3ArtifactStore
-    from knoria_api.knowledge_store import DynamoKnowledgeRepository, find_version, load_snapshot
 
     repo = DynamoKnowledgeRepository(settings.table_name)
     store = S3ArtifactStore(settings.artifact_bucket)
@@ -459,18 +463,18 @@ def since_ms(value: str, now: float) -> int:
 
 
 def fallthroughs_report(args: argparse.Namespace) -> None:
-    """The questions the QuerySpec passed on, gathered by why (knoria_api.fallthroughs):
+    """The questions the QuerySpec passed on, gathered by why (application.questions.fallthroughs):
     what it should learn next, the plan's refusals and crashes by code (--code plan.*)."""
-    from knoria_api.fallthroughs import report as fallthrough_report
+    from application.questions.fallthroughs import report as fallthrough_report
 
     asked = asked_questions(args.project_id, since_ms(args.since, time.time()))
     merge = None
     if args.merge:
         from model_account import as_profile
 
+        from application.settings import get_settings as deployed_settings
         from core.bedrock import model_client
         from core.query.shapes import merge_shapes
-        from knoria_api.settings import get_settings as deployed_settings
 
         as_profile()
 
@@ -496,9 +500,9 @@ def asked_questions(project: str | None, since: int) -> list[Any]:
     of every project (read only)."""
     from boto3.dynamodb.conditions import Attr
 
-    from knoria_api.artifacts import S3ArtifactStore
-    from knoria_api.question_store import DynamoQuestionRepository
-    from knoria_api.settings import get_settings as deployed_settings
+    from application.artifacts import S3ArtifactStore
+    from application.questions.question_store import DynamoQuestionRepository
+    from application.settings import get_settings as deployed_settings
 
     load_deployed_settings()
     kept_in = deployed_settings()
@@ -517,7 +521,7 @@ def asked_questions(project: str | None, since: int) -> list[Any]:
 def billing_lines(report: dict[str, Any]) -> str:
     """An evaluation's answer costs, unknown where an old report kept no meter. Gold
     and pin measurements are not answer runs; the existing scanned line keeps gold apart."""
-    from knoria_api.evaluation import billing_summary
+    from application.questions.evaluation import billing_summary
 
     costs = billing_summary(report["cases"])
 
@@ -590,10 +594,15 @@ def ignored(path: str) -> None:
 
 
 def leftover_command(args: argparse.Namespace) -> None:
-    from knoria_api import lambdas
-    from knoria_api.leftovers import Deleter, Stores, discover, load_manifest, render
-    from knoria_api.project_deletion import Place, athena_executions, project_places, split_s3
-    from knoria_api.settings import get_settings
+    from application import lambdas
+    from application.projects.leftovers import Deleter, Stores, discover, load_manifest, render
+    from application.projects.project_deletion import (
+        Place,
+        athena_executions,
+        project_places,
+        split_s3,
+    )
+    from application.settings import get_settings
 
     settings = get_settings()
     account = boto3.client("sts").get_caller_identity()["Account"]
@@ -904,7 +913,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "replay":
-        from knoria_api.replay import cases_of
+        from application.questions.replay import cases_of
 
         with open(args.report, encoding="utf-8") as opened:
             recorded = json.load(opened)
@@ -966,7 +975,7 @@ def main() -> None:
     if args.command == "cost":
         # What questions cost (the worker's Knoria metrics, cost_metrics.py): no alarm
         # reads them, this does. Dollars at core.bedrock.PRICES, list prices.
-        from knoria_api.cost_metrics import spend
+        from application.questions.cost_metrics import spend
 
         cost_days = spend(args.days, boto3.client("cloudwatch"))
         print(f"{'day':10}  {'path':10} {'questions':>9} {'usd':>9} {'cache written':>14}")
@@ -985,8 +994,8 @@ def main() -> None:
         # (pending_by): the pending ones written before are given their entry.
         from boto3.dynamodb.conditions import Attr as ChangeAttr
 
-        from knoria_api.change_store import index_pending
-        from knoria_api.settings import get_settings as deployed_settings
+        from application.knowledge.change_store import index_pending
+        from application.settings import get_settings as deployed_settings
 
         load_deployed_settings()
         change_table = boto3.resource("dynamodb").Table(deployed_settings().table_name)
@@ -1007,8 +1016,8 @@ def main() -> None:
         # (question_ids): the questions asked before are given to theirs. Again is free.
         from boto3.dynamodb.conditions import Attr as HeldAttr
 
-        from knoria_api.question_store import hold_in_conversations
-        from knoria_api.settings import get_settings as deployed_settings
+        from application.questions.question_store import hold_in_conversations
+        from application.settings import get_settings as deployed_settings
 
         load_deployed_settings()
         conversation_table = boto3.resource("dynamodb").Table(deployed_settings().table_name)
@@ -1217,12 +1226,12 @@ def main() -> None:
         return
     from boto3.dynamodb.conditions import Attr
 
-    from knoria_api import deadlines
-    from knoria_api.analysis import StepFunctionsStarter, start_run
-    from knoria_api.analysis_store import DynamoAnalysisRepository
-    from knoria_api.deadlines import Overdue
-    from knoria_api.settings import get_settings
-    from knoria_api.source_store import DynamoSourceRepository, Source
+    from application.analysis import deadlines
+    from application.analysis.analysis import StepFunctionsStarter, start_run
+    from application.analysis.analysis_store import DynamoAnalysisRepository
+    from application.analysis.deadlines import Overdue
+    from application.projects.source_store import DynamoSourceRepository, Source
+    from application.settings import get_settings
 
     settings = get_settings()
     # Read as the API reads it (deadlines.Overdue): a run past its deadline is failed,
@@ -1233,8 +1242,8 @@ def main() -> None:
     if args.command == "ask":
         import uuid
 
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.question_store import DynamoQuestionRepository, Question
+        from application.artifacts import S3ArtifactStore
+        from application.questions.question_store import DynamoQuestionRepository, Question
 
         questions = DynamoQuestionRepository(
             settings.table_name, S3ArtifactStore(settings.artifact_bucket)
@@ -1281,10 +1290,10 @@ def main() -> None:
         return
 
     if args.command == "compare-versions":
+        from application.artifacts import S3ArtifactStore
+        from application.questions.comparison import compare_reports, render
+        from application.questions.evaluation import EvaluationReport
         from core.knowledge.model import STORED
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.comparison import compare_reports, render
-        from knoria_api.evaluation import EvaluationReport
 
         artifacts = S3ArtifactStore(settings.artifact_bucket)
 
@@ -1344,16 +1353,16 @@ def main() -> None:
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.
-        from core.knowledge.diff import diff_versions
-        from core.knowledge.diff import render as render_diff
-        from knoria_api.analysis_store import measured_relationships
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.knowledge_store import (
+        from application.analysis.analysis_store import measured_relationships
+        from application.artifacts import S3ArtifactStore
+        from application.knowledge.knowledge_store import (
             DynamoKnowledgeRepository,
             find_version,
             load_snapshot,
             version_status,
         )
+        from core.knowledge.diff import diff_versions
+        from core.knowledge.diff import render as render_diff
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -1381,9 +1390,9 @@ def main() -> None:
         # The specs real questions were read as, each with the knowledge it ran on: a corpus
         # for packages/core/tests/golden/build.py. It names the customer's tables: keep it
         # under docs/local.
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from knoria_api.question_store import DynamoQuestionRepository
+        from application.artifacts import S3ArtifactStore
+        from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+        from application.questions.question_store import DynamoQuestionRepository
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -1426,13 +1435,13 @@ def main() -> None:
     if args.command == "accept-proposal":
         # Take the definition an analysis proposed for a metric, as an editor's change set
         # applied through the same code as the API: a new version, loaded into the graph.
+        from application.artifacts import S3ArtifactStore
+        from application.knowledge.change_store import DynamoChangeRepository, new_change_set
+        from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+        from application.questions.question_starters import graph_loader
         from core.knowledge.edit import ProposalAccept
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.change_store import DynamoChangeRepository, new_change_set
         from knoria_api.edit_verification import proposals_verified
         from knoria_api.knowledge_changes import apply_sets
-        from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from knoria_api.question_starters import graph_loader
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -1475,13 +1484,13 @@ def main() -> None:
 
         from pydantic import TypeAdapter
 
+        from application.artifacts import S3ArtifactStore
+        from application.knowledge.change_store import DynamoChangeRepository, new_change_set
+        from application.knowledge.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+        from application.questions.question_starters import graph_loader
         from core.knowledge.edit import Change, apply_changes
         from core.knowledge.verify import edited_metrics
-        from knoria_api.artifacts import S3ArtifactStore
-        from knoria_api.change_store import DynamoChangeRepository, new_change_set
         from knoria_api.knowledge_changes import apply_sets
-        from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
-        from knoria_api.question_starters import graph_loader
 
         given = json.loads(Path(args.edits).read_text(encoding="utf-8"))
         edits = TypeAdapter(list[Change]).validate_python(
@@ -1531,13 +1540,13 @@ def main() -> None:
         import uuid
         from pathlib import Path
 
-        from core.documents.model import Document
-        from knoria_api.document_pipeline import StepFunctionsDocumentStarter
-        from knoria_api.document_store import (
+        from application.documents.document_pipeline import StepFunctionsDocumentStarter
+        from application.documents.document_store import (
             DynamoDocumentRepository,
             S3DocumentFiles,
             original_key,
         )
+        from core.documents.model import Document
         from knoria_api.documents import media_type_of
 
         documents = DynamoDocumentRepository(settings.table_name)

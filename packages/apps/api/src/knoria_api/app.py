@@ -4,24 +4,8 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from core.analysis.athena import AthenaTarget
-from knoria_api import (
-    analyses,
-    csp_reports,
-    csv_sources,
-    deadlines,
-    documents,
-    knowledge,
-    knowledge_changes,
-    knowledge_chat,
-    knowledge_impact,
-    projects,
-    question_runner,
-    question_starters,
-    questions,
-    sources,
-)
-from knoria_api.analysis import (
+from application.analysis import deadlines
+from application.analysis.analysis import (
     InlineStarter,
     Pipeline,
     Starter,
@@ -29,58 +13,76 @@ from knoria_api.analysis import (
     worker_query,
     worker_scoped_query,
 )
-from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
-from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
-from knoria_api.auth import Authenticator, build_authenticator
-from knoria_api.change_store import DynamoChangeRepository, InMemoryChangeRepository
-from knoria_api.chat_store import DynamoChatRepository, InMemoryChatRepository
-from knoria_api.csv_import import (
+from application.analysis.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
+from application.analysis.deadlines import Overdue
+from application.artifacts import InMemoryArtifactStore, S3ArtifactStore
+from application.documents.document_pipeline import (
+    DocumentPipeline,
+    InlineDocumentStarter,
+    StepFunctionsDocumentStarter,
+    lambda_graph_loader,
+)
+from application.documents.document_store import (
+    DynamoDocumentRepository,
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+    S3DocumentFiles,
+)
+from application.knowledge.change_store import DynamoChangeRepository, InMemoryChangeRepository
+from application.knowledge.chat_store import DynamoChatRepository, InMemoryChatRepository
+from application.knowledge.knowledge_store import (
+    DynamoKnowledgeRepository,
+    InMemoryKnowledgeRepository,
+    NewerKnowledge,
+    VersionConflict,
+)
+from application.projects.csv_import import (
     CsvImportPipeline,
     DynamoUploadRepository,
     InlineCsvImportStarter,
     InMemoryUploadRepository,
     StepFunctionsCsvImportStarter,
 )
-from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
-from knoria_api.deadlines import Overdue
-from knoria_api.document_pipeline import (
-    DocumentPipeline,
-    InlineDocumentStarter,
-    StepFunctionsDocumentStarter,
-    lambda_graph_loader,
-)
-from knoria_api.document_store import (
-    DynamoDocumentRepository,
-    InMemoryDocumentFiles,
-    InMemoryDocumentRepository,
-    S3DocumentFiles,
-)
-from knoria_api.knowledge_store import (
-    DynamoKnowledgeRepository,
-    InMemoryKnowledgeRepository,
-    NewerKnowledge,
-    VersionConflict,
-)
-from knoria_api.project_deletion import (
+from application.projects.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
+from application.projects.project_deletion import (
     InlineEraseStarter,
     InMemoryRecords,
     LambdaEraseStarter,
     ProjectEraser,
 )
-from knoria_api.question_store import (
+from application.projects.repository import (
+    DynamoProjectRepository,
+    InMemoryProjectRepository,
+    ProjectRepository,
+)
+from application.projects.source_store import DynamoSourceRepository, InMemorySourceRepository
+from application.questions import question_runner, question_starters
+from application.questions.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
 )
-from knoria_api.repository import (
-    DynamoProjectRepository,
-    InMemoryProjectRepository,
-    ProjectRepository,
+from application.questions.verified_store import (
+    DynamoVerifiedRepository,
+    InMemoryVerifiedRepository,
 )
-from knoria_api.settings import Settings, get_settings
-from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository
-from knoria_api.verified_store import DynamoVerifiedRepository, InMemoryVerifiedRepository
+from application.settings import Settings, get_settings
+from core.analysis.athena import AthenaTarget
+from knoria_api import (
+    analyses,
+    csp_reports,
+    csv_sources,
+    documents,
+    knowledge,
+    knowledge_changes,
+    knowledge_chat,
+    knowledge_impact,
+    projects,
+    questions,
+    sources,
+)
+from knoria_api.auth import Authenticator, build_authenticator
 
 log = logging.getLogger(__name__)
 

@@ -5,6 +5,16 @@ from datetime import UTC, datetime
 import pytest
 from strands.models import Model
 
+from application.artifacts import InMemoryArtifactStore
+from application.documents.document_store import (
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+    save_analysis,
+)
+from application.knowledge.change_store import InMemoryChangeRepository, new_change_set
+from application.knowledge.chat_store import InMemoryChatRepository, load_transcript
+from application.projects.repository import InMemoryProjectRepository, Project
+from application.questions.question_store import InMemoryQuestionRepository
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import TermAdd
 from core.knowledge.model import (
@@ -14,16 +24,6 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.steward import Check
-from knoria_api.artifacts import InMemoryArtifactStore
-from knoria_api.change_store import InMemoryChangeRepository, new_change_set
-from knoria_api.chat_store import InMemoryChatRepository, load_transcript
-from knoria_api.document_store import (
-    InMemoryDocumentFiles,
-    InMemoryDocumentRepository,
-    save_analysis,
-)
-from knoria_api.question_store import InMemoryQuestionRepository
-from knoria_api.repository import InMemoryProjectRepository, Project
 from knoria_steward.conversation import Services, turn
 
 NOW = datetime(2026, 9, 24, 10, tzinfo=UTC)
@@ -286,8 +286,8 @@ def test_a_conversation_about_a_concept_starts_from_what_is_known_of_it(services
 
 
 def test_a_member_kept_to_part_of_the_data_is_shown_no_documents_or_waiting_changes(services):
+    from application.projects.access import Role
     from core.query.firewall import DataScope
-    from knoria_api.access import Role
     from knoria_steward.desk import Desk
 
     waiting = new_change_set("p", [term("결제건")], title="문서", author="bob", base_version=3)
@@ -322,8 +322,8 @@ def test_a_member_kept_to_part_of_the_data_is_shown_no_documents_or_waiting_chan
 
 
 def test_a_member_kept_to_part_of_the_data_opens_no_conversation_about_a_document(services):
+    from application.projects.access import Role
     from core.query.firewall import DataScope
-    from knoria_api.access import Role
 
     services.projects.add_member("p", "vera", Role.VIEWER)
     services.projects.set_scope("p", "vera", DataScope(tables=frozenset({"dw.sales"})))
@@ -358,7 +358,7 @@ def test_each_step_of_a_turn_reads_what_came_before_from_the_cache(monkeypatch):
 def test_what_a_turn_cost_is_said_as_a_question_s_is(services, monkeypatch):
     """One line of the Knoria metrics a turn (cost_metrics), by Engine steward: its tokens
     across every model call of the turn, the cache written and read included."""
-    from knoria_api import cost_metrics
+    from application.questions import cost_metrics
 
     said = []
     monkeypatch.setattr(

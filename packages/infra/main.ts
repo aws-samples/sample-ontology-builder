@@ -58,7 +58,7 @@ new AppStack(app, 'Knoria-App', {
   llmModelId: 'global.anthropic.claude-sonnet-5',
   // The models a person may pick for a data question beside it: Claude alone (customer data
   // goes to no other family); each granted to the worker and the answerer. As
-  // knoria_api.settings.QUESTION_MODELS (the local default; test_question_models holds them one).
+  // application.settings.QUESTION_MODELS (the local default; test_question_models holds them one).
   questionModels: [
     'global.anthropic.claude-sonnet-5',
     'global.anthropic.claude-opus-5',

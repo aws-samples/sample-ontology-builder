@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from application.analysis.analysis import AlreadyRunning, start_run
+from application.analysis.analysis_store import InMemoryAnalysisRepository
+from application.projects.source_store import CaptureSummary, Source
 from core.sources.athena_glue import AthenaGlueConfig
-from knoria_api.analysis import AlreadyRunning, start_run
-from knoria_api.analysis_store import InMemoryAnalysisRepository
-from knoria_api.source_store import CaptureSummary, Source
 
 NOW = datetime.now(UTC)
 SOURCE = Source(
@@ -81,8 +81,8 @@ def test_a_run_that_ended_lets_the_source_be_analysed_again():
 
 
 def test_a_source_is_held_as_long_as_its_run_could_live():
-    from knoria_api.analysis_store import SOURCE_HELD_FOR
-    from knoria_api.deadlines import PIPELINE_DEADLINE
+    from application.analysis.analysis_store import SOURCE_HELD_FOR
+    from application.analysis.deadlines import PIPELINE_DEADLINE
 
     assert SOURCE_HELD_FOR == PIPELINE_DEADLINE
 
@@ -92,7 +92,7 @@ def dynamo_runs(monkeypatch):
     import boto3
     from moto import mock_aws
 
-    from knoria_api.analysis_store import DynamoAnalysisRepository
+    from application.analysis.analysis_store import DynamoAnalysisRepository
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     with mock_aws():
@@ -111,8 +111,8 @@ def dynamo_runs(monkeypatch):
 def test_in_the_table_a_source_held_for_a_run_is_held_for_no_other_until_it_ends(
     dynamo_runs, monkeypatch
 ):
-    from knoria_api import analysis_store
-    from knoria_api.analysis_store import SourceBusy
+    from application.analysis import analysis_store
+    from application.analysis.analysis_store import SourceBusy
 
     first = start_run(dynamo_runs, Waits(), SOURCE, 10**9)
     other = first.model_copy(update={"id": "analysis-other"})

@@ -40,7 +40,7 @@ scripts/, docs/
 |---|---|---|
 | 1a | 앱 패키지를 packages/apps/로 (git mv, import 이름 유지) | 027eb67b |
 | 1b | core를 평평하게(import `core`, knoria_core 전부 기계적으로 바꿈), infra의 src/를 평평하게, test/를 tests/로 | c9a93191 |
-| 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | |
+| 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | restructure-application |
 | 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | |
 | 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*와 logs.py가 옮겨 간다 | |
 | 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | |
@@ -156,10 +156,10 @@ scripts/, docs/
 - **docs/aws-calls.txt:** 호출과 권한 목록이다. 경로가 아니므로 바뀌지 않는다.
 - **rollback_check:**
   - 이전 릴리스의 코드로 이 트리가 저장한 것을 읽는다.
-  - 이전 배치는 scripts/core_alias.py로 읽는다(knoria_core → core). 2·3단계부터는 이 파일에 새 모듈 → 이전 모듈 표를 더한다.
+  - 이전 배치는 scripts/older_layouts.py로 읽는다. core는 knoria_core로, application의 모듈은 MOVED 표(새 이름 → 옮기기 전 이름)로 찾는다. 3단계는 adapters의 모듈을 같은 표에 더한다(adapters → application → knoria_api 순으로 따라간다).
   - 예: `adapters.persistence.questions` → `knoria_api.question_store`. 이전 모듈이 그 이름을 다 갖고 있으므로 모듈 단위 별칭으로 충분하다.
   - `mise run rollback-check`(배포된 릴리스)와 `rollback_check.py origin/main`이 20/20을 읽어야 한다.
-- **prompt_ab:** base 쪽 core를 git에서 꺼내 import한다. 이전 배치도 core_alias로 읽는다.
+- **prompt_ab:** base 쪽 core를 git에서 꺼내 import한다. 이전 배치도 older_layouts로 읽는다.
 - **Docker 이미지:**
   - steward·answerer Dockerfile의 COPY에 packages/application과 packages/adapters를 더한다.
   - app-stack.ts의 stewardContext·answererContext 목록도 같이 고친다. infra 테스트가 COPY 목록과 context가 같은지 본다.
@@ -170,3 +170,13 @@ scripts/, docs/
 - **경계 테스트:** 위 "경계 규칙" 표를 그대로 검사한다. 3단계 뒤에는 application이 boto3/botocore를 import하지 않는 것까지 본다.
 - **synth:** origin/main과 비교해 asset 해시와 경로만 달라야 한다. IAM이나 리소스가 바뀌면 그 목록을 보고한다.
 - **OCR:** handler.py의 바이트가 OCR reader의 식별자(KNORIA_OCR_READER)다. 그 파일은 주석도 바꾸지 않는다(바뀌면 모든 페이지를 다시 읽는다).
+
+## 남은 일 (이동과 별개)
+
+- **dev-mode-dirs:** `[".."]`는 packages/ 전체를 sys.path에 올린다. 그래서 `apps`, `infra`, `mutants`(mutmut 결과)도 namespace 이름으로 import된다.
+  - 쓰는 코드는 없다. 다만 오타가 조용히 빈 namespace가 될 수 있다.
+  - 좁히려면 라이브러리 셋만 담은 폴더를 경로에 올리거나, hatchling의 dev-mode-exact를 써야 한다.
+  - dev-mode-exact는 `sources` 경로 재작성과 함께 쓸 수 없다(hatchling이 거절한다). 그래서 지금은 두었다.
+- **application의 fastapi 의존:** access.py와 question_intake.py가 HTTPException으로 거절한다. application의 거절 타입을 만들고, apps가 그것을 HTTP로 바꾸게 한다.
+- **Settings:** application/settings.py에 API 인증 필드(cognito, origin, dev)도 함께 있다. 흐름이 읽는 설정과 앱의 인증 설정을 나눈다.
+- **packages/apps/ontop/__pycache__:** 테스트가 만들고, Ontop 이미지 context에 들어가 해시를 바꾼다(context exclude는 tests뿐). 이전부터 있던 문제다.

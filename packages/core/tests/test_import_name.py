@@ -8,7 +8,7 @@ from importlib.metadata import packages_distributions
 from pathlib import Path
 
 CORE = Path(__file__).parents[1]
-OURS = {"core": {"knoria-core"}}
+OURS = {"core": {"knoria-core"}, "application": {"knoria-application"}}
 
 
 def test_no_installed_distribution_but_ours_ships_our_import_names():
@@ -17,7 +17,8 @@ def test_no_installed_distribution_but_ours_ships_our_import_names():
         assert set(shipped.get(name, [])) <= ours, name
 
 
-def test_import_core_is_this_folder():
-    found = importlib.util.find_spec("core")
-    assert found is not None and found.origin is not None
-    assert Path(found.origin).resolve() == (CORE / "__init__.py").resolve()
+def test_each_import_name_is_its_folder():
+    for name in OURS:
+        found = importlib.util.find_spec(name)
+        assert found is not None and found.origin is not None
+        assert Path(found.origin).resolve() == (CORE.parent / name / "__init__.py").resolve()

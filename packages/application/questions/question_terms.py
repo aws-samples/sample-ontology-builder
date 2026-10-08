@@ -1,0 +1,124 @@
+"""A word a question taught (an answer to what it asked back, or one the answer assumed):
+learned as a term the conversation reads, and kept for review as a pending change.
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+from application.knowledge.change_store import ChangeRepository, new_change_set
+from application.questions.question_store import KnowledgeAdded, Question, QuestionRepository
+from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.query.terms import term_from_option, term_from_text
+
+# How many answers to one question's clarifications are followed back.
+_MOST_REPLIES = 6
+
+
+class TermLearning:
+    """QuestionRunner's learning of a taught word (question_terms): mixed into the runner."""
+
+    # What it reads of the runner it is mixed into (question_runner.QuestionRunner).
+    questions: QuestionRepository
+    changes: ChangeRepository
+    model_id: str
+    model_client: Callable[[], Any]
+
+    def _replies(self, question: Question) -> list[tuple[Question, Question]]:
+        """The answers given to this question's clarifications, oldest first: each as
+        (the question asked again with it, the one that asked)."""
+        chain: list[tuple[Question, Question]] = []
+        current = question
+        while current.term_answer and len(chain) < _MOST_REPLIES:
+            asked = self.questions.get(current.project_id, current.term_answer.question_id)
+            if asked is None:
+                break
+            chain.append((current, asked))
+            current = asked
+        return chain[::-1]
+
+    def _term(
+        self, holder: Question, asked: Question, snapshot: KnowledgeSnapshot, *, now: bool
+    ) -> TermKnowledge | None:
+        """One answer read as a term. An earlier one read in words is taken as it was
+        read then, not read again."""
+        reply = holder.term_answer
+        clarification = asked.answer.clarification if asked.answer else None
+        if reply is None or clarification is None:
+            return None
+        source = f"conversation:{holder.conversation_id}"
+        if reply.option is not None and 0 <= reply.option < len(clarification.options):
+            return term_from_option(
+                clarification,
+                clarification.options[reply.option],
+                source=source,
+                added_by=holder.asked_by,
+            )
+        if now:
+            return term_from_text(
+                clarification,
+                reply.text or "",
+                snapshot,
+                self.model_client(),
+                self.model_id,
+                source=source,
+                added_by=holder.asked_by,
+            )
+        kept = holder.applied_answer or holder.knowledge_added
+        if kept is None:
+            return None
+        return TermKnowledge(
+            term=kept.term,
+            meaning=kept.meaning,
+            source=source,
+            added_by=holder.asked_by,
+            added_at=holder.asked_at,
+        )
+
+    def _learn(
+        self, question: Question, snapshot: KnowledgeSnapshot
+    ) -> tuple[KnowledgeSnapshot, TermKnowledge, list[TermKnowledge]]:
+        """The user's answers to this question's clarifications, read as terms: the
+        knowledge this question is answered with. Answers about one word add up (the
+        game, then which of its patches). Whether the newest is kept is the caller's to
+        decide; it is returned alone, with every word as answered."""
+        terms: dict[str, TermKnowledge] = {}
+        found: TermKnowledge | None = None
+        for holder, asked in self._replies(question):
+            now = holder is question
+            term = self._term(holder, asked, snapshot, now=now)
+            if term is None:
+                if now:
+                    raise LookupError("되물은 질문을 찾을 수 없습니다.")
+                continue
+            if now:
+                found = term
+            before = terms.get(term.term)
+            if before:
+                term = term.model_copy(
+                    update={
+                        "meaning": f"{before.meaning} · {term.meaning}",
+                        "refers": [
+                            *before.refers,
+                            *(r for r in term.refers if r not in before.refers),
+                        ],
+                    }
+                )
+            terms[term.term] = term
+        if found is None:
+            raise LookupError("되물은 질문을 찾을 수 없습니다.")
+        answered = list(terms.values())
+        return apply_changes(snapshot, [TermAdd(term=t) for t in answered]), found, answered
+
+    def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
+        """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
+        change = new_change_set(
+            snapshot.project_id,
+            [TermAdd(term=term)],
+            title=f"대화에서 배운 용어: {term.term}",
+            author=term.added_by,
+            base_version=snapshot.version,
+            origin=term.source,
+        )
+        self.changes.put(change)
+        return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id)

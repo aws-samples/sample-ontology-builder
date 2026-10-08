@@ -1,0 +1,186 @@
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from application.questions.question_models import claude_only
+from core.query.engines import DEFAULT_ENGINE, ENGINES
+from core.sources.athena_glue import AthenaGlueConfig
+
+# The models a person may pick for a question beside the default (llm_model_id): the
+# deployment lists them (KNORIA_QUESTION_MODELS, from packages/infra main.ts), each granted
+# to the answer path. Claude alone (question_models.py).
+QUESTION_MODELS = (
+    "global.anthropic.claude-sonnet-5",
+    "global.anthropic.claude-opus-5",
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+)
+
+# The default share of a run's budget its time-semantics measurement may scan.
+SEMANTICS_BUDGET_SHARE = 0.5
+# Of that, what the time semantics' movement queries may spend; the rest is reserved for
+# the measuring stages after them (analysis.py).
+MOVEMENT_SHARE = 0.5
+# Of what the movements leave, what the scope values leave to the stages read at publish
+# (the row identities, then the definition pairs, on the knowledge as published), so the
+# stages after them are not starved by the one before.
+PUBLISH_SHARE = 0.5
+
+
+class Settings(BaseSettings):
+    """Read from KNORIA_* environment variables.
+
+    Authentication defaults to Cognito. The fixed development user is only
+    available when KNORIA_AUTH_MODE=dev is set explicitly, so a deployment that
+    is missing configuration fails at startup instead of opening up.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="KNORIA_")
+
+    auth_mode: Literal["cognito", "dev"] = "cognito"
+    # The secret CloudFront's API origin requests carry, checked by the Lambda entry point
+    # (lambda_handler): enforce refuses a request without it, report logs it, off neither.
+    origin_secret: str = ""
+    origin_check: Literal["off", "report", "enforce"] = "enforce"
+    dev_sub: str = "dev-user"
+    cognito_region: str = ""
+    cognito_user_pool_id: str = ""
+    cognito_client_id: str = ""
+    # Empty means in-memory storage, for local development and tests.
+    table_name: str = ""
+    artifact_bucket: str = ""
+    # Empty means stages run inline in the API process (local development).
+    analysis_state_machine_arn: str = ""
+    # A source's analysis scans this much, its profiles counted (about $5 at Athena's price).
+    analysis_budget_bytes: int = 1024 * 1024**3
+    # The share of a run's budget its metrics' time-semantics measurement may scan, a cap
+    # of its own: profiling is counted against the budget, never stopped, so a run's total
+    # can go past analysis_budget_bytes by up to this share.
+    semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
+    # A query written at question time that scans more is stopped while it runs.
+    question_scan_limit_bytes: int = 20 * 1024**3
+    # A document larger than this is refused when its upload completes.
+    document_max_bytes: int = 200 * 1024**2
+    llm_model_id: str = "global.anthropic.claude-sonnet-5"
+    # The models a question may be answered with, comma-separated (model_choices: the
+    # default first, then these).
+    question_models: Annotated[tuple[str, ...], NoDecode] = QUESTION_MODELS
+    # Whether a person may stop a question while it is answered (status cancelled). Off
+    # until the release before it reads a cancelled question, as split_questions.
+    stop_questions: bool = False
+    # Who writes the QuerySpec from a question (core.query.engines).
+    spec_engine: str = DEFAULT_ENGINE
+    # Whether a question asking independent computations is answered as its parts
+    # (status split). Off until the release before it reads a split question: a
+    # rollback to one that cannot would find questions it cannot read.
+    split_questions: bool = False
+    # The commit this build was deployed from (deploy-app sets KNORIA_COMMIT); "": a build
+    # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
+    # build.
+    commit: str = ""
+    # Projects left deleting erased again on the worker's schedule (project_deletion.
+    # redrive): dry_run says what it would erase, erasing nothing, until it is turned on.
+    erase_redrive: Literal["off", "dry_run", "on"] = "dry_run"
+    # Uploaded CSV files and the Parquet tables made from them (our own account).
+    datalake_bucket: str = ""
+    csv_workgroup: str = "knoria"
+    csv_query_output: str = ""
+    # The role a scoped member's CSV questions are read as, held to their tables by a
+    # session policy; empty: CSV scopes are the firewall's alone (locally).
+    csv_scoped_reader_role_arn: str = ""
+    # Warehouses copied once into our account (a warehouse_copy source): their bucket,
+    # their workgroup, and the role a scoped member's questions of them are read as.
+    copies_bucket: str = ""
+    copy_workgroup: str = "knoria-copy"
+    copy_scoped_reader_role_arn: str = ""
+    # Operator grants for existing catalogs in the deployment account, by project.
+    # Each entry fixes its region, catalog, databases, workgroup and result location.
+    # Owned warehouse copies are granted automatically, without configuration.
+    current_account_connections: dict[str, list[AthenaGlueConfig]] = {}
+    current_account_scoped_reader_role_arn: str = ""
+    # A scoped member's queries held by the engine too (scope_policy); off: the firewall's
+    # alone (to turn it off should the engine be found not to hold a scope).
+    scope_engine: bool = True
+    csv_import_state_machine_arn: str = ""
+    csv_max_file_bytes: int = 1024**3
+    # Empty means questions are answered inline in the API process (local development).
+    question_function_name: str = ""
+    # The Ontop translator, when the Ontop comparison is deployed.
+    ontop_function_name: str = ""
+    # Loads a published version into the graph; empty when there is no graph (locally).
+    graph_loader_function_name: str = ""
+    # Reads what the documents say about an answer from the graph; empty: answers go without.
+    graph_reader_function_name: str = ""
+    # Uploaded documents and everything made from them; empty means in memory.
+    document_bucket: str = ""
+    # Finds the lines on scanned pages; empty means a scan's evidence has no page boxes.
+    ocr_function_name: str = ""
+    # Empty means documents are analyzed inline in the API process (local development).
+    document_state_machine_arn: str = ""
+    # The worker that reaches customer sources through their roles; the API holds no such
+    # access itself. Empty means this process reaches them (local development and tests).
+    source_function_name: str = ""
+    # Customer roles admitted although their trust does not check the External ID
+    # (connected before the check existed), each for the one project it serves:
+    # `role-arn=project-id`, comma-separated.
+    trusted_roles: Annotated[dict[str, str], NoDecode] = {}
+
+    @field_validator("trusted_roles", mode="before")
+    @classmethod
+    def _role_and_project(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        roles = {}
+        for pair in (p.strip() for p in value.split(",") if p.strip()):
+            role, _, project = pair.rpartition("=")
+            if not role or not project.strip():
+                raise ValueError(f"신뢰 역할은 역할=프로젝트로 적습니다: {pair}")
+            roles[role.strip()] = project.strip()
+        return roles
+
+    @field_validator("question_models", mode="before")
+    @classmethod
+    def _model_list(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(m.strip() for m in value.split(",") if m.strip())
+        return value
+
+    @model_validator(mode="after")
+    def _claude_models(self) -> Settings:
+        claude_only(self.model_choices)
+        return self
+
+    @property
+    def model_choices(self) -> tuple[str, ...]:
+        """The models a question may be answered with: the default first."""
+        return (self.llm_model_id, *(m for m in self.question_models if m != self.llm_model_id))
+
+    @field_validator("spec_engine")
+    @classmethod
+    def _known_engine(cls, value: str) -> str:
+        if value not in ENGINES:
+            raise ValueError(f"unknown spec engine {value!r}; known: {', '.join(sorted(ENGINES))}")
+        return value
+
+    @model_validator(mode="after")
+    def _cognito_is_configured(self) -> Settings:
+        missing = [
+            name
+            for name in ("cognito_region", "cognito_user_pool_id", "cognito_client_id")
+            if self.auth_mode == "cognito" and not getattr(self, name)
+        ]
+        if missing:
+            raise ValueError(f"Cognito auth requires {', '.join(missing)}")
+        return self
+
+    @property
+    def cognito_issuer(self) -> str:
+        return (
+            f"https://cognito-idp.{self.cognito_region}.amazonaws.com/{self.cognito_user_pool_id}"
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -4,8 +4,8 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from application.settings import Settings
 from knoria_api.auth import CognitoAuthenticator, Unauthenticated
-from knoria_api.settings import Settings
 
 SETTINGS = Settings(
     auth_mode="cognito",

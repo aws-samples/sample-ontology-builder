@@ -30,7 +30,7 @@ from core.sqltree import DIALECT
 
 # The bytes a question's query may scan: the answer path refuses a query whose estimate is
 # surely more before it runs, and Athena stops one scanning more while it runs
-# (knoria_api.settings.question_scan_limit_bytes, the same default).
+# (application.settings.question_scan_limit_bytes, the same default).
 QUESTION_SCAN_BUDGET_BYTES = 20 * 1024**3
 
 

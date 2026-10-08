@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from knoria_api import source_access
-from knoria_api.settings import get_settings
-from knoria_api.source_store import CsvConfig, Source, WarehouseCopyConfig
+from application.projects import source_access
+from application.projects.source_store import CsvConfig, Source, WarehouseCopyConfig
+from application.settings import get_settings
 
 
 def _source(config) -> Source:

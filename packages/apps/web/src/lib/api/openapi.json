@@ -1726,7 +1726,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -1788,7 +1788,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -1882,7 +1882,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -1944,7 +1944,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -1996,7 +1996,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -2048,7 +2048,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -2239,7 +2239,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/knoria_api__question_store__Question"
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
         }
        }
       }
@@ -10889,7 +10889,7 @@
     "properties": {
      "questions": {
       "items": {
-       "$ref": "#/components/schemas/knoria_api__question_store__Question"
+       "$ref": "#/components/schemas/application__questions__question_store__Question"
       },
       "type": "array",
       "title": "Questions"
@@ -14221,44 +14221,7 @@
     "title": "Window",
     "description": "A period relative to each row: its own date within days of another date (a\npurchase within 90 days of its player's signup, sessions in the 7 days before its\ngame's latest patch).\n\nThe other date is a column the row joins to, or one picked from another table's rows\nof the same subject (the latest patch of the session's game, a player's first\npurchase)."
    },
-   "core__knowledge__steward__Question": {
-    "properties": {
-     "question": {
-      "type": "string",
-      "title": "Question",
-      "description": "한국어 질문 한 문장"
-     },
-     "header": {
-      "type": "string",
-      "title": "Header",
-      "description": "질문을 가리키는 짧은 이름 (12자 이내)",
-      "default": ""
-     },
-     "options": {
-      "items": {
-       "$ref": "#/components/schemas/Choice"
-      },
-      "type": "array",
-      "maxItems": 4,
-      "minItems": 2,
-      "title": "Options"
-     },
-     "multiple": {
-      "type": "boolean",
-      "title": "Multiple",
-      "description": "여러 개를 고를 수 있는지",
-      "default": false
-     }
-    },
-    "type": "object",
-    "required": [
-     "question",
-     "options"
-    ],
-    "title": "Question",
-    "description": "Something the person decides: options to pick, or their own words."
-   },
-   "knoria_api__question_store__Question": {
+   "application__questions__question_store__Question": {
     "properties": {
      "id": {
       "type": "string",
@@ -14445,6 +14408,43 @@
      "status"
     ],
     "title": "Question"
+   },
+   "core__knowledge__steward__Question": {
+    "properties": {
+     "question": {
+      "type": "string",
+      "title": "Question",
+      "description": "한국어 질문 한 문장"
+     },
+     "header": {
+      "type": "string",
+      "title": "Header",
+      "description": "질문을 가리키는 짧은 이름 (12자 이내)",
+      "default": ""
+     },
+     "options": {
+      "items": {
+       "$ref": "#/components/schemas/Choice"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "minItems": 2,
+      "title": "Options"
+     },
+     "multiple": {
+      "type": "boolean",
+      "title": "Multiple",
+      "description": "여러 개를 고를 수 있는지",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "question",
+     "options"
+    ],
+    "title": "Question",
+    "description": "Something the person decides: options to pick, or their own words."
    }
   }
  }

@@ -5,8 +5,8 @@ named for the composer."""
 import re
 from pathlib import Path
 
-from knoria_api.question_models import KNOWN, claude_only, picked
-from knoria_api.settings import QUESTION_MODELS, Settings
+from application.questions.question_models import KNOWN, claude_only, picked
+from application.settings import QUESTION_MODELS, Settings
 
 MAIN = Path(__file__).parents[3] / "infra/main.ts"
 

@@ -5,29 +5,29 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from core.documents.model import Document
-from core.sources.athena_glue import AthenaGlueConfig
-from core.sources.csv_files import CsvColumn, CsvTableSpec
-from knoria_api import deadlines
-from knoria_api.analysis import AlreadyRunning, start_run
-from knoria_api.analysis_store import AnalysisRun, InMemoryAnalysisRepository
-from knoria_api.deadlines import (
+from application.analysis import deadlines
+from application.analysis.analysis import AlreadyRunning, start_run
+from application.analysis.analysis_store import AnalysisRun, InMemoryAnalysisRepository
+from application.analysis.deadlines import (
     DEADLINE_PASSED,
     PIPELINE_DEADLINE,
     QUESTION_DEADLINE,
     UPLOAD_DEADLINE,
     Overdue,
 )
-from knoria_api.document_store import InMemoryDocumentRepository
-from knoria_api.project_deletion import busy_with
-from knoria_api.question_store import InMemoryQuestionRepository, OntopRun, Question
-from knoria_api.source_store import (
+from application.documents.document_store import InMemoryDocumentRepository
+from application.projects.project_deletion import busy_with
+from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
     CsvTable,
     InMemorySourceRepository,
     Source,
 )
+from application.questions.question_store import InMemoryQuestionRepository, OntopRun, Question
+from core.documents.model import Document
+from core.sources.athena_glue import AthenaGlueConfig
+from core.sources.csv_files import CsvColumn, CsvTableSpec
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
@@ -284,7 +284,7 @@ def test_every_job_the_api_serves_is_read_through_its_deadline(app):
 
 
 def test_the_worker_reads_questions_through_their_deadline(monkeypatch):
-    from knoria_api.settings import get_settings
+    from application.settings import get_settings
     from knoria_api.workers import analysis_worker
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
@@ -328,7 +328,7 @@ class Refused:
 
 
 def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
-    from knoria_api.deadlines import START_FAILED
+    from application.analysis.deadlines import START_FAILED
     from knoria_api.documents import _start
 
     documents = InMemoryDocumentRepository()
@@ -343,8 +343,8 @@ def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
 
 
 def test_a_csv_import_that_cannot_start_is_failed_with_the_tables_it_was_importing():
+    from application.analysis.deadlines import START_FAILED
     from knoria_api.csv_sources import _start
-    from knoria_api.deadlines import START_FAILED
 
     sources = InMemorySourceRepository()
     importing = csv_source("importing", timedelta(0), [table("sales", "importing")])
@@ -358,7 +358,7 @@ def test_a_csv_import_that_cannot_start_is_failed_with_the_tables_it_was_importi
 
 
 def test_an_analysis_that_cannot_start_says_so_by_its_code():
-    from knoria_api.deadlines import START_FAILED
+    from application.analysis.deadlines import START_FAILED
 
     runs = InMemoryAnalysisRepository()
     now = datetime.now(UTC)
@@ -374,7 +374,7 @@ def test_an_analysis_that_cannot_start_says_so_by_its_code():
 
 
 def test_a_question_and_a_comparison_that_cannot_start_are_failed(app, client, as_user):
-    from knoria_api.deadlines import START_FAILED
+    from application.analysis.deadlines import START_FAILED
 
     project_id = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     answered = question(timedelta(0)).model_copy(
@@ -401,9 +401,9 @@ def test_a_question_and_a_comparison_that_cannot_start_are_failed(app, client, a
 
 
 def test_a_failed_import_fails_the_run_it_made_that_never_began():
-    from knoria_api.artifacts import InMemoryArtifactStore
-    from knoria_api.csv_import import CsvImportPipeline
-    from knoria_api.deadlines import START_FAILED
+    from application.analysis.deadlines import START_FAILED
+    from application.artifacts import InMemoryArtifactStore
+    from application.projects.csv_import import CsvImportPipeline
 
     sources = InMemorySourceRepository()
     runs = InMemoryAnalysisRepository()
@@ -429,8 +429,8 @@ def test_a_failed_import_fails_the_run_it_made_that_never_began():
 def test_a_project_whose_erasure_cannot_start_is_its_owners_again(app, client, as_user):
     from botocore.exceptions import ClientError, ReadTimeoutError
 
+    from application.projects.access import Role
     from core.query.firewall import DataScope
-    from knoria_api.access import Role
 
     projects = app.state.projects
     project_id = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
@@ -557,7 +557,7 @@ def test_what_overdue_settles_is_kept_where_asked_and_a_late_result_is_not_taken
 
     # Read past its deadline; its result is written before the write-back.
     kept.put(record().model_copy(update={"id": "late"}))
-    caplog.set_level(logging.INFO, logger="knoria_api.deadlines")
+    caplog.set_level(logging.INFO, logger="application.analysis.deadlines")
     raw_get = kept.get
 
     def result_first(project_id, record_id):

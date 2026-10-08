@@ -16,16 +16,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from core.query.evaluate import NotReadOnly, read_only_tables
-from core.query.shapes import merge_shapes
-from core.query.terms import term_from_assumption
-from knoria_api.access import Role, require
-from knoria_api.auth import CurrentPrincipal
-from knoria_api.deadlines import START_FAILED
-from knoria_api.fallthroughs import FallthroughReport, report
-from knoria_api.knowledge import Knowledge
-from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.question_intake import (
+from application.analysis.deadlines import START_FAILED
+from application.projects.access import Role, require
+from application.questions.fallthroughs import FallthroughReport, report
+from application.questions.question_intake import (
     ClarificationReply,
     QuestionInput,
     asked,
@@ -33,10 +27,10 @@ from knoria_api.question_intake import (
     conversation_or_404,
     replied,
 )
-from knoria_api.question_models import QuestionModel, described
-from knoria_api.question_runner import QuestionRunner
-from knoria_api.question_starters import QuestionStarter, comparing
-from knoria_api.question_store import (
+from application.questions.question_models import QuestionModel, described
+from application.questions.question_runner import QuestionRunner
+from application.questions.question_starters import QuestionStarter, comparing
+from application.questions.question_store import (
     Conversation,
     ConversationRepository,
     OntopRun,
@@ -45,7 +39,13 @@ from knoria_api.question_store import (
     new_id,
     update,
 )
-from knoria_api.verified_store import VerifiedQuery
+from application.questions.verified_store import VerifiedQuery
+from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.shapes import merge_shapes
+from core.query.terms import term_from_assumption
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.knowledge import Knowledge
+from knoria_api.projects import Repository as ProjectRepo
 
 log = logging.getLogger(__name__)
 

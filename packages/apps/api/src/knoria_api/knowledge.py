@@ -7,14 +7,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from core.knowledge.impact import Reached, reached
-from core.knowledge.model import KnowledgeSnapshot
-from core.query.firewall import EVERYTHING, DataScope, visible
-from knoria_api.access import Role, require, require_whole_data
-from knoria_api.artifacts import ArtifactStore
-from knoria_api.auth import CurrentPrincipal
-from knoria_api.change_store import ChangeRepository
-from knoria_api.knowledge_store import (
+from application.artifacts import ArtifactStore
+from application.knowledge.change_store import ChangeRepository
+from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     KnowledgeVersion,
     find_version,
@@ -22,6 +17,11 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
+from application.projects.access import Role, require, require_whole_data
+from core.knowledge.impact import Reached, reached
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.firewall import EVERYTHING, DataScope, visible
+from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 

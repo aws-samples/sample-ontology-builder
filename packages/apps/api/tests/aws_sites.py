@@ -16,6 +16,7 @@ ROOT = Path(__file__).parents[4]
 SOURCES = [
     ROOT / "packages/apps/api/src",
     ROOT / "packages/core",
+    ROOT / "packages/application",
     ROOT / "packages/apps/steward/src",
     ROOT / "packages/apps/answerer/src",
 ]
@@ -45,8 +46,8 @@ TRANSFERS = {
 
 @dataclass
 class Module:
-    path: str  # knoria_api/analysis.py
-    name: str  # knoria_api.analysis
+    path: str  # application/analysis/analysis.py
+    name: str  # application.analysis.analysis
     tree: ast.Module
     text: str
     runs_as: dict[str, set[str]] | None = None

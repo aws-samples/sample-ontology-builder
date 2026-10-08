@@ -8,13 +8,13 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from application.analysis import analysis
+from application.projects.access import Role
+from application.questions.question_intake import cancel_question
+from application.questions.question_store import Question, new_id
+from application.settings import Settings
 from core.analysis.athena import QueryResult
 from core.stopping import Cancelled
-from knoria_api import analysis
-from knoria_api.access import Role
-from knoria_api.question_intake import cancel_question
-from knoria_api.question_store import Question, new_id
-from knoria_api.settings import Settings
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -253,7 +253,7 @@ def test_the_worker_stops_a_question_s_query_its_asker_stopped(monkeypatch):
 
 
 def _source():
-    from knoria_api.source_store import Source
+    from application.projects.source_store import Source
 
     return Source.model_validate(
         {

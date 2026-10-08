@@ -5,10 +5,7 @@ answer after the pick that is none keeps what it said (its message and refusal).
 
 from datetime import date
 
-from core.analysis.athena import QueryResult
-from core.query.answer import Answer, Refusal
-from core.query.spec import Clarification, Option, TermRef
-from knoria_api.evaluation import (
+from application.questions.evaluation import (
     AfterPick,
     CaseResult,
     EvalCase,
@@ -18,6 +15,9 @@ from knoria_api.evaluation import (
     _compound,
     gold_key,
 )
+from core.analysis.athena import QueryResult
+from core.query.answer import Answer, Refusal
+from core.query.spec import Clarification, Option, TermRef
 
 GOLD = QueryResult(["n"], [["7"]], 0)
 

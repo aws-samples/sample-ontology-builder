@@ -9,14 +9,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
-from knoria_api.access import Role, require
-from knoria_api.auth import CurrentPrincipal
-from knoria_api.csv_import import CsvImportStarter, CsvUploadRepository, glue_database_for
-from knoria_api.csv_warehouse import PREVIEW_BYTES, CsvWarehouse, Upload
-from knoria_api.deadlines import START_FAILED, failed_import
-from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.source_store import (
+from application.analysis.deadlines import START_FAILED, failed_import
+from application.projects.access import Role, require
+from application.projects.csv_import import CsvImportStarter, CsvUploadRepository, glue_database_for
+from application.projects.csv_warehouse import PREVIEW_BYTES, CsvWarehouse, Upload
+from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
     CsvTable,
@@ -25,6 +22,9 @@ from knoria_api.source_store import (
     catalog_key,
     save_catalog,
 )
+from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources, source_or_404
 
 MAX_FILES = 20

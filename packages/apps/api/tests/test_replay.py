@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from application.questions.evaluation import EvalCase, evaluate
+from application.questions.replay import cases_of, replay
 from core.analysis.athena import QueryResult
 from core.query.spec import QuerySpec, spec_hash
-from knoria_api.evaluation import EvalCase, evaluate
-from knoria_api.replay import cases_of, replay
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -103,7 +103,7 @@ def test_a_report_kept_before_hashes_is_compared_by_its_sample_and_takes_gold_gi
 
 
 def test_a_probe_report_is_replayed_by_its_shapes(app, project_id):
-    from knoria_api.probe import probe
+    from application.questions.probe import probe
 
     report = json.loads(
         probe(
@@ -149,7 +149,7 @@ def test_a_replay_reads_the_data_clock_the_evaluation_kept_and_an_old_report_say
 ):
     from datetime import UTC, datetime, timedelta
 
-    from knoria_api import local_time, question_runner
+    from application.questions import local_time, question_runner
 
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
@@ -259,7 +259,7 @@ def test_a_replay_says_matches_gold_as_an_evaluation_does_by_type(
     app, project_id, source_queries, monkeypatch
 ):
     """Six significant digits call 36,799,686 the gold's 36,799,692; by type it is not."""
-    import knoria_api.replay as replaying
+    import application.questions.replay as replaying
 
     source_queries.result = QueryResult(["n"], [["36799686"]], 10, types=("bigint",))
     report = evaluated(app, project_id)

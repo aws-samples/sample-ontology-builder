@@ -5,10 +5,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from application.analysis.analysis import AlreadyRunning, Starter, start_run
+from application.analysis.analysis_store import AnalysisRepository, AnalysisRun, profile_key
+from application.projects.access import Role, require, require_whole_data
 from core.analysis.profile import TableProfile
-from knoria_api.access import Role, require, require_whole_data
-from knoria_api.analysis import AlreadyRunning, Starter, start_run
-from knoria_api.analysis_store import AnalysisRepository, AnalysisRun, profile_key
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources, source_or_404

@@ -155,9 +155,9 @@ describe('app', () => {
   });
 
   test('jobs live no longer than the deadlines the API reads assume, and a question is never retried', () => {
-    // knoria_api/deadlines.py reads a job past these as stopped for certain.
+    // application/analysis/deadlines.py reads a job past these as stopped for certain.
     const source = readFileSync(
-      path.join(repoRoot, 'packages/apps/api/src/knoria_api/deadlines.py'),
+      path.join(repoRoot, 'packages/application/analysis/deadlines.py'),
       'utf8',
     );
     const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
@@ -637,7 +637,7 @@ describe('app', () => {
 
   test('a publish that stopped for its time is run again, its rounds bounded, then failed said why', () => {
     const source = readFileSync(
-      path.join(repoRoot, 'packages/apps/api/src/knoria_api/deadlines.py'),
+      path.join(repoRoot, 'packages/application/analysis/deadlines.py'),
       'utf8',
     );
     const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
@@ -1213,6 +1213,7 @@ describe('the steward image context', () => {
       'docs/a.md': 'd',
       'scripts/s.py': 's',
       'packages/core/c.py': 'c',
+      'packages/application/f.py': 'f',
       'packages/core/__pycache__/c.pyc': 'x',
       'packages/apps/api/src/a.py': 'a',
       'packages/apps/api/tests/test_a.py': 't',
@@ -1239,6 +1240,7 @@ describe('the steward image context', () => {
       'pyproject.toml',
       'uv.lock',
       'packages/core/c.py',
+      'packages/application/f.py',
       'packages/apps/api/src/a.py',
       'packages/apps/steward/Dockerfile',
       'packages/apps/steward/src/s.py',
@@ -1290,6 +1292,7 @@ describe('the answerer image context', () => {
       'pnpm-lock.yaml': 'l',
       'docs/a.md': 'd',
       'packages/core/c.py': 'c',
+      'packages/application/f.py': 'f',
       'packages/apps/api/src/a.py': 'a',
       'packages/apps/api/tests/test_a.py': 't',
       'packages/apps/answerer/Dockerfile': 'FROM scratch',
@@ -1313,6 +1316,7 @@ describe('the answerer image context', () => {
       'pyproject.toml',
       'uv.lock',
       'packages/core/c.py',
+      'packages/application/f.py',
       'packages/apps/api/src/a.py',
       'packages/apps/answerer/Dockerfile',
       'packages/apps/answerer/src/m.py',
@@ -1342,6 +1346,7 @@ describe('the answerer image context', () => {
         'pyproject.toml',
         'uv.lock',
         'packages/core',
+        'packages/application',
         'packages/apps/api',
         'packages/apps/answerer',
       ].sort(),

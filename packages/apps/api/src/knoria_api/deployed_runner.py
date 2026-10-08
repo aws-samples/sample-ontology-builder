@@ -8,20 +8,20 @@ runs its SQL through the worker and starts a part in it (deployed_runner's argum
 
 from collections.abc import Callable
 
-from knoria_api.analysis import QueryFactory, ScopedQuery
-from knoria_api.artifacts import S3ArtifactStore
-from knoria_api.change_store import DynamoChangeRepository
-from knoria_api.deadlines import Overdue, question
-from knoria_api.document_store import DynamoDocumentRepository
-from knoria_api.evidence import graph_evidence, with_evidence
-from knoria_api.knowledge_store import DynamoKnowledgeRepository
-from knoria_api.paths import lambda_translator
-from knoria_api.question_runner import QuestionRunner
-from knoria_api.question_store import DynamoQuestionRepository, Question
-from knoria_api.repository import DynamoProjectRepository
-from knoria_api.settings import Settings
-from knoria_api.source_store import DynamoSourceRepository
-from knoria_api.verified_store import DynamoVerifiedRepository
+from application.analysis.analysis import QueryFactory, ScopedQuery
+from application.analysis.deadlines import Overdue, question
+from application.artifacts import S3ArtifactStore
+from application.documents.document_store import DynamoDocumentRepository
+from application.knowledge.change_store import DynamoChangeRepository
+from application.knowledge.knowledge_store import DynamoKnowledgeRepository
+from application.projects.repository import DynamoProjectRepository
+from application.projects.source_store import DynamoSourceRepository
+from application.questions.evidence import graph_evidence, with_evidence
+from application.questions.paths import lambda_translator
+from application.questions.question_runner import QuestionRunner
+from application.questions.question_store import DynamoQuestionRepository, Question
+from application.questions.verified_store import DynamoVerifiedRepository
+from application.settings import Settings
 
 
 def deployed_runner(

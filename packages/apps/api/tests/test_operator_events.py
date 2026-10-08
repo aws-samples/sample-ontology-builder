@@ -5,11 +5,14 @@ keys, none spread from a request's body, none an operator action, none carrying 
 A body's field cannot reach the worker's event."""
 
 import ast
+import sys
 from pathlib import Path
 
 from knoria_api.workers.analysis_worker import ACTIONS
 
-SOURCE = Path(__file__).parents[1] / "src" / "knoria_api"
+sys.path.insert(0, str(Path(__file__).parent))
+from code_paths import sources
+
 # The worker's own actions the API never asks: an operator's alone.
 OPERATOR = {
     "evaluate", "probe", "replay", "promote_version", "discard_version", "scope_probe",
@@ -21,14 +24,14 @@ OPERATOR = {
 def _events() -> list[tuple[str, int, ast.Dict]]:
     """Every dict literal with an "action" key outside the worker: an event it is sent."""
     found = []
-    for path in sorted(SOURCE.rglob("*.py")):
-        if "workers" in path.parts:
+    for path, where in sources():
+        if where.startswith("knoria_api/workers/"):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Dict) and any(
                 isinstance(k, ast.Constant) and k.value == "action" for k in node.keys
             ):
-                found.append((str(path.relative_to(SOURCE)), node.lineno, node))
+                found.append((where, node.lineno, node))
     return found
 
 
@@ -69,13 +72,12 @@ def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
 
 # What pins a question's data clock (an evaluation's as_of, a replay's kept pins) is an
 # operator's: it bounds what the cascade reads. Only these modules hold it.
-CLOCKED = {"evaluation.py", "replay.py", "probe.py"}
+CLOCKED = {f"application/questions/{name}.py" for name in ("evaluation", "replay", "probe")}
 
 
 def _calls_and_fields():
-    for path in sorted(SOURCE.rglob("*.py")):
+    for path, where in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        where = str(path.relative_to(SOURCE))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 yield where, node.lineno, "call", node
@@ -94,24 +96,33 @@ def test_no_request_path_can_pin_the_data_clock_only_the_operator_s_cases_do():
         name = node.func.attr
         if name == "pin" and (len(node.args) >= 3 or any(k.arg == "today" for k in node.keywords)):
             seen.add(("pin", where))
-            assert where in {"evaluation.py", "replay.py"}, f"{where}:{line} pins a day"
+            assert where in {
+                "application/questions/evaluation.py",
+                "application/questions/replay.py",
+            }, f"{where}:{line} pins a day"
         if any(k.arg == "pins" for k in node.keywords):
             seen.add(("pins", where))
             assert where in CLOCKED, f"{where}:{line} hands a question pins"
     # The guard read them where they are (not an empty walk).
-    assert ("pin", "evaluation.py") in seen and ("field", "evaluation.py") in seen
+    evaluation = "application/questions/evaluation.py"
+    assert ("pin", evaluation) in seen and ("field", evaluation) in seen
     # And those are reached by the worker's operator actions alone (above: no API event
     # names one), never by a route: the runs are called in the worker and nowhere else.
     assert {"evaluate", "replay", "probe"} <= OPERATOR
     runs = set()
-    for path in SOURCE.rglob("*.py"):
+    for path, where in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         # The operator runs as this module imports them, by whatever name.
         names = {
             alias.asname or alias.name
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom)
-            and node.module in {"knoria_api.evaluation", "knoria_api.replay", "knoria_api.probe"}
+            and node.module
+            in {
+                "application.questions.evaluation",
+                "application.questions.replay",
+                "application.questions.probe",
+            }
             for alias in node.names
             if alias.name in {"evaluate", "replay", "probe"}
         }
@@ -119,5 +130,5 @@ def test_no_request_path_can_pin_the_data_clock_only_the_operator_s_cases_do():
             isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in names
             for node in ast.walk(tree)
         ):
-            runs.add(str(path.relative_to(SOURCE)))
-    assert runs == {"workers/analysis_worker.py"}, runs
+            runs.add(where)
+    assert runs == {"knoria_api/workers/analysis_worker.py"}, runs

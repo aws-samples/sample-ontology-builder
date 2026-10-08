@@ -5,9 +5,8 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from moto import mock_aws
 
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from knoria_api.artifacts import InMemoryArtifactStore
-from knoria_api.knowledge_store import (
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.knowledge_store import (
     DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
     VersionConflict,
@@ -15,6 +14,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 
 
 def snapshot(version: int, run: str, *terms: TermKnowledge) -> KnowledgeSnapshot:
@@ -54,7 +54,7 @@ def test_a_publish_that_changes_nothing_makes_no_version():
 def test_two_publishes_of_one_number_cannot_write_over_each_others_files():
     import pytest
 
-    from knoria_api.knowledge_store import VersionConflict
+    from application.knowledge.knowledge_store import VersionConflict
 
     artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
 
@@ -106,7 +106,7 @@ def test_a_publish_that_fails_after_claiming_its_number_frees_it():
 def test_fields_this_code_does_not_know_are_kept_when_it_writes_the_knowledge_again():
     import json
 
-    from knoria_api.knowledge_store import load_snapshot
+    from application.knowledge.knowledge_store import load_snapshot
 
     artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     written = publish_version(
@@ -134,8 +134,8 @@ def test_fields_this_code_does_not_know_are_kept_when_it_writes_the_knowledge_ag
 def test_knowledge_a_newer_release_wrote_is_not_written_over_by_this_one():
     import pytest
 
+    from application.knowledge.knowledge_store import NewerKnowledge
     from core.knowledge.model import SNAPSHOT_SCHEMA
-    from knoria_api.knowledge_store import NewerKnowledge
 
     artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     first = publish_version(
@@ -197,7 +197,7 @@ def test_an_activation_made_before_its_answer_was_lost_keeps_the_version(dynamo,
         raise ReadTimeoutError(endpoint_url="dynamodb")
 
     knowledge.activate = made_then_lost
-    caplog.set_level("WARNING", logger="knoria_api.knowledge_store")
+    caplog.set_level("WARNING", logger="application.knowledge.knowledge_store")
 
     got = second(artifacts, knowledge)
 
@@ -258,7 +258,7 @@ def test_an_activation_whose_pointer_cannot_be_read_again_releases_nothing(dynam
 def test_a_pointer_naming_a_version_not_kept_is_said_not_read_as_no_knowledge(dynamo, caplog):
     _, knowledge = dynamo
     knowledge._table.delete_item(Key={"PK": "PROJECT#p", "SK": "KNOWLEDGE#v000001"})
-    caplog.set_level("ERROR", logger="knoria_api.knowledge_store")
+    caplog.set_level("ERROR", logger="application.knowledge.knowledge_store")
 
     assert knowledge.active("p") is None
     assert "knowledge.pointer_dangling" in caplog.text

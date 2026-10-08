@@ -55,13 +55,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
-from core_alias import old_layout, read_old_core_as_core
+from older_layouts import old_layout, read_older_names
 
 # A side's worker runs with its core on PYTHONPATH (run_sides): a base of the older layout
 # (packages/core/src/knoria_core) is read as `core` from before anything imports it
 # (model_budget does, below).
 if os.environ.get("PYTHONPATH") and old_layout(Path(os.environ["PYTHONPATH"])):
-    read_old_core_as_core()
+    read_older_names({"core"})
 
 from model_budget import Budgeted, BudgetSpent
 from snapshot_file import load_snapshot_file
@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 # The core package: its folder (`import core` from packages/). A tree from before it was
-# kept it under packages/core/src/knoria_core (OLD_CORE), read as `core` (core_alias).
+# kept it under packages/core/src/knoria_core (OLD_CORE), read as `core` (older_layouts).
 CORE = "packages/core"
 OLD_CORE = "packages/core/src"
 FIXTURES = ROOT / "packages" / "apps" / "api" / "tests" / "fixtures" / "prompt_ab"

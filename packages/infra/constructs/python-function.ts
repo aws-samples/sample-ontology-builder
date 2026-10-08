@@ -12,13 +12,17 @@ const RUNTIME = Runtime.PYTHON_3_14;
 // from a stale wheel were stored under the hash of newer sources.
 const BUNDLING = 'uv-no-cache-2';
 
-/** Where a uv workspace package lives: knoria-core in packages/core, an app's in packages/apps. */
+// The libraries every app's bundle installs beside the app: packages/<name>, each its
+// folder (docs/ARCHITECTURE.md).
+const LIBRARIES = ['core', 'application'];
+
+/** Where a uv workspace package lives: a library in packages/<name>, an app's in packages/apps. */
 function packageDir(pkg: string): string {
   const name = pkg.replace('knoria-', '');
-  return name === 'core' ? 'core' : `apps/${name}`;
+  return LIBRARIES.includes(name) ? name : `apps/${name}`;
 }
 
-// A package that is its folder (core): what it ships is the folder but these (its wheel's
+// A package that is its folder (a library): what it ships is the folder but these (its wheel's
 // exclusions, packages/core/pyproject.toml); an app's sources are its src/.
 const NOT_SHIPPED = new Set(['tests', 'mutants', '__pycache__', '.hypothesis', 'pyproject.toml']);
 
@@ -92,7 +96,7 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     ...target,
     '--no-deps',
     '--no-cache',
-    'packages/core',
+    ...LIBRARIES.map((name) => `packages/${name}`),
     `packages/${packageDir(pkg)}`,
   ]);
 }
@@ -115,7 +119,7 @@ export class PythonFunction extends Function {
       ...rest,
       code: Code.fromAsset(path.join(repoRoot, 'packages', dir, 'src'), {
         assetHashType: AssetHashType.CUSTOM,
-        assetHash: sourceHash(repoRoot, ['core', dir]),
+        assetHash: sourceHash(repoRoot, [...LIBRARIES, dir]),
         bundling: {
           image: RUNTIME.bundlingImage,
           local: {

@@ -8,9 +8,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from core.query.answer import Answer
-from knoria_api.artifacts import S3ArtifactStore
-from knoria_api.question_store import (
+from application.artifacts import S3ArtifactStore
+from application.questions.question_store import (
     INLINE_MOST,
     Conversation,
     DynamoConversationRepository,
@@ -18,6 +17,7 @@ from knoria_api.question_store import (
     OntopRun,
     Question,
 )
+from core.query.answer import Answer
 
 TABLE = "knoria-test"
 BUCKET = "knoria-artifacts"
@@ -251,7 +251,7 @@ def test_a_body_read_from_s3_is_logged_by_its_size_and_time_not_its_words(repo, 
 
     repo.put(answered(wide(10_000)))
     repo.put(answered(wide(5), question_id="question-2"))
-    caplog.set_level("INFO", logger="knoria_api.question_store")
+    caplog.set_level("INFO", logger="application.questions.question_store")
 
     repo.get("p", "question-1")
     repo.get("p", "question-2")
@@ -305,7 +305,7 @@ def test_a_conversation_written_again_keeps_the_questions_it_holds(repo):
 
 
 def test_questions_written_before_conversations_held_them_are_given_to_theirs(repo):
-    from knoria_api.question_store import hold_in_conversations
+    from application.questions.question_store import hold_in_conversations
 
     DynamoConversationRepository(TABLE).put(conversation("c"))
     question = answered(wide(1), question_id="question-1")
@@ -328,7 +328,7 @@ def test_questions_written_before_conversations_held_them_are_given_to_theirs(re
 def test_a_question_whose_conversation_cannot_hold_it_is_not_written_at_all(repo):
     """One write, the question and its place in the conversation: never a question that
     is there and listed nowhere."""
-    from knoria_api.question_store import ConversationMissing
+    from application.questions.question_store import ConversationMissing
 
     question = answered(wide(1), question_id="question-1", conversation="gone")
     with pytest.raises(ConversationMissing) as refused:
@@ -361,7 +361,7 @@ def test_a_question_moved_to_another_conversation_is_held_by_that_one_alone(repo
 def test_a_question_written_since_it_was_read_refuses_the_older_read(repo, conversation_id):
     """Each write names the one it read (rev, the item's own attribute): a read older
     than the last write is refused, in the conversation's transaction too."""
-    from knoria_api.question_store import QuestionChanged
+    from application.questions.question_store import QuestionChanged
 
     repo.put(answered([["1"]], conversation=conversation_id))
     first = repo.get("p", "question-1")
@@ -382,7 +382,7 @@ def test_rev_is_the_item_s_alone_never_in_the_stored_body(repo):
 
 
 def test_an_update_reads_again_and_applies_its_change_to_what_was_written_since(repo):
-    from knoria_api.question_store import update
+    from application.questions.question_store import update
 
     repo.put(answered([["1"]]))
     stale = repo.get("p", "question-1")
@@ -400,8 +400,8 @@ def test_an_update_reads_again_and_applies_its_change_to_what_was_written_since(
 
 
 def test_an_update_that_keeps_meeting_writes_says_so(repo, monkeypatch):
-    from knoria_api import question_store
-    from knoria_api.question_store import QuestionChanged, update
+    from application.questions import question_store
+    from application.questions.question_store import QuestionChanged, update
 
     repo.put(answered([["1"]]))
     monkeypatch.setattr(question_store, "_pause", lambda attempt: None)

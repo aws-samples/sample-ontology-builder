@@ -11,11 +11,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from application.analysis.analysis import Pipeline
+from application.analysis.analysis_store import AnalysisRun
+from application.analysis.publish_reads import (
+    PUBLISH_RESERVE_S,
+    PublishPaused,
+    PublishReads,
+    reads_key,
+)
+from application.artifacts import InMemoryArtifactStore
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
-from knoria_api.analysis import Pipeline
-from knoria_api.analysis_store import AnalysisRun
-from knoria_api.artifacts import InMemoryArtifactStore
-from knoria_api.publish_reads import PUBLISH_RESERVE_S, PublishPaused, PublishReads, reads_key
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

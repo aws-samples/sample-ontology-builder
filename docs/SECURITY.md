@@ -22,7 +22,7 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
 ## 사람: 로그인과 역할
 
 - **로그인:** Cognito 사용자 풀이다. 가입은 관리자만 받는다(`selfSignUpEnabled: false`). 사용자 이름이나 이메일로 로그인한다. 사용자 풀에는 삭제 보호가 켜져 있다(`packages/infra/stacks/app-stack.ts`).
-- **토큰:** API는 Cognito 토큰을 검증한다. `KNORIA_AUTH_MODE=dev`는 명시할 때만 켜지고, Cognito 설정이 빠진 배포는 시작하지 않는다(`packages/apps/api/src/knoria_api/settings.py`).
+- **토큰:** API는 Cognito 토큰을 검증한다. `KNORIA_AUTH_MODE=dev`는 명시할 때만 켜지고, Cognito 설정이 빠진 배포는 시작하지 않는다(`packages/application/settings.py`).
 - **MFA:** 끔(사용자 결정). 켜면 로그인 흐름이 바뀐다.
 - **프로젝트 역할:** owner, editor, viewer. 라우트마다 필요한 역할을 요구한다(`access.py`의 `require`). 스코프가 걸린 멤버는 프로젝트 전체를 보는 화면(문서, 변경 묶음)을 읽지 못한다(`require_whole_data`).
 

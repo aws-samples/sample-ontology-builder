@@ -6,7 +6,7 @@ from typing import Annotated, Protocol
 import jwt
 from fastapi import Depends, HTTPException, Request
 
-from knoria_api.settings import Settings
+from application.settings import Settings
 
 
 @dataclass(frozen=True)

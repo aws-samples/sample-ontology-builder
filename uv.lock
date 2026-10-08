@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "knoria-answerer",
     "knoria-api",
+    "knoria-application",
     "knoria-core",
     "knoria-mcp",
     "knoria-steward",
@@ -814,6 +815,7 @@ source = { editable = "packages/apps/answerer" }
 dependencies = [
     { name = "bedrock-agentcore" },
     { name = "knoria-api" },
+    { name = "knoria-application" },
     { name = "knoria-core" },
 ]
 
@@ -821,6 +823,7 @@ dependencies = [
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
     { name = "knoria-api", editable = "packages/apps/api" },
+    { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
 ]
 
@@ -831,6 +834,7 @@ source = { editable = "packages/apps/api" }
 dependencies = [
     { name = "boto3" },
     { name = "fastapi" },
+    { name = "knoria-application" },
     { name = "knoria-core" },
     { name = "mangum" },
     { name = "pydantic-settings" },
@@ -848,6 +852,7 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.43.100" },
     { name = "fastapi", specifier = ">=0.141.1" },
+    { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
     { name = "mangum", specifier = ">=0.22.0" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
@@ -859,6 +864,27 @@ dev = [
     { name = "httpx2", specifier = ">=2.13.1" },
     { name = "moto", extras = ["dynamodb"], specifier = ">=5.2.3" },
     { name = "uvicorn", specifier = ">=0.53.0" },
+]
+
+[[package]]
+name = "knoria-application"
+version = "0.1.0"
+source = { editable = "packages/application" }
+dependencies = [
+    { name = "boto3" },
+    { name = "fastapi" },
+    { name = "knoria-core" },
+    { name = "pydantic-settings" },
+    { name = "sqlglot" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.43.100" },
+    { name = "fastapi", specifier = ">=0.141.1" },
+    { name = "knoria-core", editable = "packages/core" },
+    { name = "pydantic-settings", specifier = ">=2.15.0" },
+    { name = "sqlglot", specifier = ">=30.19.0" },
 ]
 
 [[package]]
@@ -920,6 +946,7 @@ source = { editable = "packages/apps/steward" }
 dependencies = [
     { name = "bedrock-agentcore" },
     { name = "knoria-api" },
+    { name = "knoria-application" },
     { name = "knoria-core" },
     { name = "strands-agents" },
 ]
@@ -928,6 +955,7 @@ dependencies = [
 requires-dist = [
     { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
     { name = "knoria-api", editable = "packages/apps/api" },
+    { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
     { name = "strands-agents", specifier = ">=1.50.2" },
 ]

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import boto3
 import pytest
 
+from application.artifacts import InMemoryArtifactStore
+from application.projects.source_store import save_catalog
 from core.sources.catalog import Catalog
-from knoria_api.artifacts import InMemoryArtifactStore
-from knoria_api.source_store import save_catalog
 
 ROOT = Path(__file__).parents[4]
 sys.path.insert(0, str(ROOT / "packages/core/tests"))
@@ -33,7 +33,7 @@ DAYS = ("2026-09-01", "2026-09-02")
 
 @pytest.fixture
 def worker(aws, monkeypatch):
-    from knoria_api import source_access
+    from application.projects import source_access
     from knoria_api.workers import analysis_worker
 
     boto3.client("s3").create_bucket(

@@ -10,8 +10,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_api.document_store import InMemoryDocumentRepository
-from knoria_api.project_deletion import (
+from application.documents.document_store import InMemoryDocumentRepository
+from application.projects.project_deletion import (
     ERASED,
     GRAPH_WATCH,
     TOMBSTONE_KEPT,
@@ -22,8 +22,8 @@ from knoria_api.project_deletion import (
     glue_existence,
     redrive,
 )
-from knoria_api.repository import DynamoProjectRepository, Project
-from knoria_api.source_store import InMemorySourceRepository
+from application.projects.repository import DynamoProjectRepository, Project
+from application.projects.source_store import InMemorySourceRepository
 
 TABLE, BUCKET = "knoria-test", "knoria-artifacts"
 P = "project-0000000000a1"
@@ -240,7 +240,7 @@ def test_the_graph_loader_counts_a_projects_graphs_and_writes_nothing(monkeypatc
 def test_a_question_whose_project_was_deleted_while_it_was_answered_is_not_written(
     app, client, as_user, model
 ):
-    from knoria_api.question_store import Question
+    from application.questions.question_store import Question
 
     project_id = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     runner = app.state.question_runner
@@ -263,7 +263,7 @@ def test_a_question_whose_project_was_deleted_while_it_was_answered_is_not_writt
 
 
 def test_a_project_is_open_to_jobs_until_its_owner_deletes_it(aws, monkeypatch):
-    from knoria_api.settings import get_settings
+    from application.settings import get_settings
     from knoria_api.workers import analysis_worker
 
     world = World()
@@ -351,8 +351,8 @@ def test_a_store_the_sweep_may_not_read_keeps_the_tombstone_it_cannot_vouch_for(
 def test_a_database_a_late_import_made_again_is_found_by_its_name_where_the_catalog_is_unlisted(
     aws, caplog
 ):
-    from knoria_api.csv_import import glue_database_for
-    from knoria_api.source_store import CsvConfig, Source
+    from application.projects.csv_import import glue_database_for
+    from application.projects.source_store import CsvConfig, Source
 
     world = World()
     source = Source(
@@ -383,7 +383,7 @@ def test_a_database_a_late_import_made_again_is_found_by_its_name_where_the_cata
 def test_each_sweep_says_once_which_mode_ran_and_what_it_did(aws, caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="knoria_api.project_deletion")
+    caplog.set_level(logging.INFO, logger="application.projects.project_deletion")
     world = World()
     world.erased()
     world.table.put_item(Item={"PK": f"PROJECT#{P}", "SK": "QUESTION#q2", "question": "{}"})

@@ -8,7 +8,7 @@ def handler(monkeypatch):
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     monkeypatch.delenv("KNORIA_TABLE_NAME", raising=False)
     monkeypatch.setenv("KNORIA_ORIGIN_CHECK", "off")  # the check has tests of its own
-    from knoria_api.settings import get_settings
+    from application.settings import get_settings
 
     get_settings.cache_clear()
     from knoria_api import lambda_handler
@@ -47,7 +47,7 @@ def checked(monkeypatch):
     def made(check="enforce", secret=SECRET):
         monkeypatch.setenv("KNORIA_ORIGIN_CHECK", check)
         monkeypatch.setenv("KNORIA_ORIGIN_SECRET", secret)
-        from knoria_api.settings import get_settings
+        from application.settings import get_settings
 
         get_settings.cache_clear()
         from knoria_api import lambda_handler

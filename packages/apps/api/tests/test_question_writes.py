@@ -5,8 +5,8 @@ what another step wrote meanwhile is kept, and a step that keeps meeting writes 
 import logging
 from datetime import UTC, datetime
 
+from application.questions.question_store import OntopRun, Question, QuestionChanged, update
 from core.query.answer import Answer
-from knoria_api.question_store import OntopRun, Question, QuestionChanged, update
 
 
 def asked(status: str = "running", **fields) -> Question:
@@ -45,7 +45,7 @@ def test_what_is_written_while_the_worker_answers_survives_its_answer(app, monke
 
 
 def test_an_answer_that_keeps_meeting_writes_is_said_lost_not_dropped(app, monkeypatch, caplog):
-    from knoria_api import question_store
+    from application.questions import question_store
 
     runner = app.state.question_runner
     questions = runner.questions
@@ -66,7 +66,7 @@ def test_an_answer_that_keeps_meeting_writes_is_said_lost_not_dropped(app, monke
         put(question)
 
     monkeypatch.setattr(questions, "put", raced)
-    caplog.set_level(logging.ERROR, logger="knoria_api.question_runner")
+    caplog.set_level(logging.ERROR, logger="application.questions.question_runner")
 
     assert runner.run({"project_id": "p", "question_id": "question-1"}) == {"status": "lost"}
     assert len(tries) == 6  # FINISH_TRIES
@@ -113,7 +113,7 @@ def test_a_step_shown_while_the_answer_runs_takes_nothing_written_meanwhile(app,
     def answering(question, watch=None):
         update(questions, "p", "question-1", lambda q: q.model_copy(update={"remembered": [1]}))
         # The path shown after it: its stage and step alone.
-        from knoria_api import question_runner
+        from application.questions import question_runner
 
         question_runner.update(
             questions, "p", "question-1", lambda q: q.model_copy(update={"stage": "ontop"})

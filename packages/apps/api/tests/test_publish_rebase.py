@@ -4,9 +4,9 @@ replayed on it, and the run succeeds, not failed by VersionConflict."""
 
 import pytest
 
-from knoria_api import analysis
-from knoria_api.analysis import start_run
-from knoria_api.knowledge_store import VersionConflict, load_snapshot
+from application.analysis import analysis
+from application.analysis.analysis import start_run
+from application.knowledge.knowledge_store import VersionConflict, load_snapshot
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

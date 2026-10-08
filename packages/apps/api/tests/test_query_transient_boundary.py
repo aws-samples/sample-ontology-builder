@@ -3,8 +3,8 @@ the Lambda. A worker of an earlier release says no kind: its words are read."""
 
 import pytest
 
+from application.analysis import analysis
 from core.analysis.athena import QueryFailed
-from knoria_api import analysis
 
 
 class Source:

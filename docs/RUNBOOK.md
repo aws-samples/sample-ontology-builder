@@ -61,7 +61,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 2. 그 다음 릴리스가 배포되어 1의 릴리스가 되돌릴 대상이 되면, local.env에 `KNORIA_STOP_QUESTIONS=1`을 두고 `deploy-app`으로 켠다. 켠 뒤 그 줄 없이 배포하면 deploy-env-check가 거절한다.
 3. 켠 뒤 점검: 긴 질문 하나를 물어 중지를 누르고, 카드가 "중지됨"이 되는지, 다시 읽은 질문이 `cancelled`이고 `billed_bytes`가 남는지 본다. AgentCore 세션(StopRuntimeSession)은 멈추지 않는다: 그 세션은 이 브라우저의 다음 질문이 쓴다.
 
-질문에 쓸 모델은 `questionModels`(infra main.ts)와 `knoria_api.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다: 강제 tool_choice를 받지 않는 모델(Sonnet 5.5, Opus 5.5)은 답하지 못한다. 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
+질문에 쓸 모델은 `questionModels`(infra main.ts)와 `application.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다: 강제 tool_choice를 받지 않는 모델(Sonnet 5.5, Opus 5.5)은 답하지 못한다. 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
 
 ## 기다리는 변경 묶음의 색인 (pending-index 배포)
 

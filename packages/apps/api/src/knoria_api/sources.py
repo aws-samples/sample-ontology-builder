@@ -12,20 +12,14 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from core.query.firewall import EVERYTHING, DataScope, visible
-from core.sources import athena_glue
-from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
-from core.sources.catalog import Catalog
-from knoria_api import current_account, lambdas
-from knoria_api.access import Role, require, require_whole_data
-from knoria_api.analysis import start_run
-from knoria_api.artifacts import ArtifactStore
-from knoria_api.auth import CurrentPrincipal
-from knoria_api.knowledge_store import load_snapshot
-from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.settings import Settings, get_settings
-from knoria_api.source_access import databases_of
-from knoria_api.source_store import (
+from application import lambdas
+from application.analysis.analysis import start_run
+from application.artifacts import ArtifactStore
+from application.knowledge.knowledge_store import load_snapshot
+from application.projects import current_account
+from application.projects.access import Role, require, require_whole_data
+from application.projects.source_access import databases_of
+from application.projects.source_store import (
     CaptureSummary,
     Source,
     SourceRepository,
@@ -33,6 +27,13 @@ from knoria_api.source_store import (
     load_catalog,
     save_catalog,
 )
+from application.settings import Settings, get_settings
+from core.query.firewall import EVERYTHING, DataScope, visible
+from core.sources import athena_glue
+from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
+from core.sources.catalog import Catalog
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.projects import Repository as ProjectRepo
 
 RUNS_AS = {"_current_catalog": ("worker",)}
 

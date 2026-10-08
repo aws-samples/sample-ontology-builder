@@ -17,8 +17,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from application.settings import Settings
 from knoria_api.app import create_app
-from knoria_api.settings import Settings
 
 ROOT = Path(__file__).parents[1]
 SCHEMA = ROOT / "packages/apps/web/src/lib/api/openapi.json"
