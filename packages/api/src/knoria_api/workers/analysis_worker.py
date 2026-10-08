@@ -3,6 +3,7 @@ or answers a question."""
 
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import Callable
@@ -296,13 +297,11 @@ def _eraser() -> ProjectEraser:
     )
 
 
-def _redrive_erasures(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+def _redrive_erasures(
+    event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
+) -> dict[str, Any]:
     """The schedule's sweep of projects left deleting (project_deletion.redrive), within
     this invocation's own time."""
-
-    def remaining_s() -> float:
-        return context.get_remaining_time_in_millis() / 1000 if context else float("inf")
-
     lines = redrive(
         _eraser(),
         mode=get_settings().erase_redrive,
@@ -884,6 +883,15 @@ ACTIONS = {
 
 # The actions that act on a deleted project: its erasure, and the sweep.
 _UNFENCED = {"delete_project", "redrive_erasures"}
+# The actions that end within the invocation's own time, told what is left of it.
+_TIMED = {"redrive_erasures", "publish"}
+
+
+def _remaining(context: Any) -> Callable[[], float]:
+    """Seconds left of this invocation (none told, outside Lambda: no end)."""
+    if context is None:
+        return lambda: math.inf
+    return lambda: context.get_remaining_time_in_millis() / 1000
 
 
 @cache
@@ -935,12 +943,9 @@ def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"skipped": "project.deleted"}
     started = time.monotonic()
     try:
-        # The sweep reads how long this invocation has left.
-        done = (
-            _redrive_erasures(event, context)
-            if action == "redrive_erasures"
-            else ACTIONS[action]()(event)
-        )
+        run = ACTIONS[action]()
+        # The sweep and a publish read how long this invocation has left.
+        done = run(event, _remaining(context)) if action in _TIMED else run(event)
     except Exception:
         log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})
         raise

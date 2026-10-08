@@ -60,6 +60,8 @@ import {
   LogLevel,
   Map as MapState,
   Parallel,
+  Pass,
+  Result,
   StateMachine,
   Succeed,
   TaskInput,
@@ -160,6 +162,9 @@ export interface AppStackProps extends StackProps {
   /** Extra OAuth callback origins, e.g. the local dev server. */
   localOrigins: string[];
 }
+
+/** How many rounds an analysis's publish runs in at most (knoria_api/deadlines.py). */
+export const PUBLISH_ROUNDS = 6;
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
 // /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
@@ -440,23 +445,59 @@ export class AppStack extends Stack {
       }),
     );
 
+    // A large source's publish reads for longer than one worker invocation: a read that
+    // would not end within it is not started, and the publish returns "continue" with what
+    // it read kept (knoria_api/publish_reads.py). It is run again, the next round, up to
+    // PUBLISH_ROUNDS rounds in all (knoria_api/deadlines.py: they fit the machine's
+    // timeout), then the run fails, said why.
+    const publish = stage(
+      'Publish',
+      'publish',
+      { ...ids, 'round.$': '$.publish.round' },
+      '$.publish',
+    );
+    const published = new Choice(this, 'Published')
+      .when(
+        Condition.and(
+          Condition.booleanEquals('$.publish.continue', true),
+          Condition.numberLessThan('$.publish.round', PUBLISH_ROUNDS),
+        ),
+        publish,
+      )
+      .when(
+        Condition.booleanEquals('$.publish.continue', true),
+        new Fail(this, 'PublishUnfinished', {
+          error: 'PublishUnfinished',
+          cause:
+            `[analysis.publish_unfinished] 게시가 ${PUBLISH_ROUNDS}번의 실행에도 끝나지 ` +
+            '않았습니다: 원본을 읽는 데 걸리는 시간이 분석에 주어진 시간보다 깁니다.',
+        }),
+      )
+      .otherwise(
+        loadGraph.next(
+          stage('Finalize', 'finalize', {
+            ...ids,
+            'results.$': '$.results',
+            'link.$': '$.link',
+            'interpretations.$': '$.interpretations',
+            'publish.$': '$.publish',
+          }),
+        ),
+      );
     const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
       .branch(
         stage('Prepare', 'prepare', ids)
           .next(profileTables)
           .next(stage('Link', 'link', ids, '$.link'))
           .next(interpretTables)
-          .next(stage('Publish', 'publish', ids, '$.publish'))
-          .next(loadGraph)
           .next(
-            stage('Finalize', 'finalize', {
-              ...ids,
-              'results.$': '$.results',
-              'link.$': '$.link',
-              'interpretations.$': '$.interpretations',
-              'publish.$': '$.publish',
+            new Pass(this, 'PublishFirst', {
+              result: Result.fromObject({ round: 0 }),
+              resultPath: '$.publish',
             }),
-          ),
+          )
+          .next(publish)
+          .next(published),
       )
       .addCatch(
         stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' }).next(

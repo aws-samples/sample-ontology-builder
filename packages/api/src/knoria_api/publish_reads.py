@@ -1,0 +1,168 @@
+"""The reads a publish made of the source, kept so that a publish resumed asks none again.
+
+A publish reads the source for minutes: the plans and keys it verifies, then the
+measurements (time semantics, scope values, row identities, definition pairs), one after
+another, each up to athena.QUERY_TIMEOUT_S. Within one worker invocation (15 minutes) a
+large source's do not all fit (2026-10-08: 142 reads, 13 minutes of them before the scope
+values; the invocation was cut off in the middle of a 99 GiB read, which ran on unbilled).
+So no read is started with less of the invocation left than PUBLISH_RESERVE_S: the
+publish stops there (PublishPaused) and the state machine runs it again, the next round.
+
+Each read's outcome is kept as it ends, under the run (`reads_key`; written at most
+SAVE_EVERY_S apart, and whole when a round stops): its rows, or the failure it was (a
+read stopped at its cap or its time, failed for the query). The publish
+is run again from its start over the same artifacts, and each read it asks again (the same
+SQL within the same cap) is answered by what was kept: none is run twice, none billed
+twice (`consume` is called by the live read alone), and the stages' budgets, read down
+by each answer's bytes, come out as they did. What the engine turned away for its load
+(transient) is not kept: asked again, it is read again. A read the knowledge as published
+asks differently (an edit applied in between) is new, and run.
+"""
+
+import json
+import logging
+import math
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from knoria_api.analysis_store import AnalysisRun, run_prefix
+from knoria_api.artifacts import ArtifactStore
+from knoria_core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, ScanStopped
+
+log = logging.getLogger(__name__)
+
+# What a read started now may take (its stop at QUERY_TIMEOUT_S, then the stop's wait for
+# what it scanned) and what the publish still does once its last read ends (the merge,
+# the version written): no read starts with less of the invocation left.
+PUBLISH_RESERVE_S = QUERY_TIMEOUT_S + 90
+# How often what was read is written as reads end: the plans, a hundred and more of a
+# second each, six at a time, are not each a write of everything read so far. A round
+# that stops writes it all (save); one cut off anyway loses this much of its reads.
+SAVE_EVERY_S = 5.0
+
+Query = Callable[[str], QueryResult]
+# The pipeline's QueryFactory (analysis.py), as the publish calls it: the source, where
+# its scan is billed, and the cap of the read.
+Factory = Callable[..., Query]
+
+
+class PublishPaused(Exception):
+    """Too little of the invocation is left to start another read: the publish stops
+    here, what it read kept, to be run again. Not a QueryFailed: no stage takes it for a
+    read that failed."""
+
+
+def reads_key(run: AnalysisRun) -> str:
+    return f"{run_prefix(run)}/publish-reads.json"
+
+
+def _kept(outcome: QueryResult | QueryFailed) -> dict[str, Any]:
+    if isinstance(outcome, QueryResult):
+        return {
+            "columns": outcome.columns,
+            "rows": outcome.rows,
+            "scanned_bytes": outcome.scanned_bytes,
+            "truncated": outcome.truncated,
+            "types": list(outcome.types),
+        }
+    return {
+        "failed": str(outcome),
+        "stopped": isinstance(outcome, ScanStopped),
+        "transient": outcome.transient,
+        "asked_again": outcome.asked_again,
+        "scanned_bytes": outcome.scanned_bytes,
+    }
+
+
+def _outcome(kept: dict[str, Any]) -> QueryResult | QueryFailed:
+    if "failed" not in kept:
+        return QueryResult(
+            kept["columns"],
+            kept["rows"],
+            kept["scanned_bytes"],
+            truncated=kept["truncated"],
+            types=tuple(kept["types"]),
+        )
+    if kept["stopped"]:
+        return ScanStopped(kept["failed"], kept["scanned_bytes"])
+    return QueryFailed(
+        kept["failed"],
+        transient=kept["transient"],
+        asked_again=kept["asked_again"],
+        scanned_bytes=kept["scanned_bytes"],
+    )
+
+
+class PublishReads:
+    """One publish round's reads: those kept by the rounds before it (none on the first,
+    `resumed` False: a publish run anew, a republish among them, reads the source anew),
+    and those it makes, each kept as it ends. `remaining_s`: what is left of the
+    invocation."""
+
+    def __init__(
+        self,
+        artifacts: ArtifactStore,
+        run: AnalysisRun,
+        *,
+        resumed: bool,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+    ) -> None:
+        self._artifacts = artifacts
+        self._key = reads_key(run)
+        self._remaining_s = remaining_s
+        self._lock = threading.Lock()
+        self._reads: dict[tuple[int | None, str], dict[str, Any]] = {}
+        if resumed:
+            for read in json.loads(artifacts.get_json(self._key))["reads"]:
+                self._reads[(read["cap"], read["sql"])] = read["outcome"]
+        self.kept = len(self._reads)
+        self.made = 0
+        self._saved_at = -math.inf
+
+    def save(self) -> None:
+        with self._lock:
+            self._save()
+
+    def _save(self) -> None:
+        reads = [{"cap": c, "sql": s, "outcome": o} for (c, s), o in self._reads.items()]
+        self._artifacts.put_json(self._key, json.dumps({"reads": reads}, ensure_ascii=False))
+        self._saved_at = time.monotonic()
+
+    def factory(self, query_factory: Factory) -> Factory:
+        """`query_factory`, each read answered by what was kept of it, or run (when the
+        invocation has time left for it) and kept."""
+
+        def factory(source: Any, consume: Callable[[int], None], cap: int | None = None) -> Query:
+            live = query_factory(source, consume, cap)
+
+            def query(sql: str) -> QueryResult:
+                with self._lock:
+                    kept = self._reads.get((cap, sql))
+                if kept is not None:
+                    outcome = _outcome(kept)
+                    if isinstance(outcome, QueryFailed):
+                        raise outcome
+                    return outcome
+                if self._remaining_s() < PUBLISH_RESERVE_S:
+                    raise PublishPaused
+                try:
+                    result = live(sql)
+                except QueryFailed as error:
+                    if not error.transient:
+                        self._keep(cap, sql, error)
+                    raise
+                self._keep(cap, sql, result)
+                return result
+
+            return query
+
+        return factory
+
+    def _keep(self, cap: int | None, sql: str, outcome: QueryResult | QueryFailed) -> None:
+        with self._lock:
+            self._reads[(cap, sql)] = _kept(outcome)
+            self.made += 1
+            if time.monotonic() - self._saved_at >= SAVE_EVERY_S:
+                self._save()

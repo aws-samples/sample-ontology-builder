@@ -1,0 +1,269 @@
+"""A publish with too little of its invocation left for another read stops, what it read
+kept, and the next round resumes it: no read run twice, none billed twice, the version
+published once and as an uninterrupted publish publishes it (2026-10-08: a 17-table
+source's publish was cut off at 15 minutes in the middle of its scope values)."""
+
+import json
+import math
+from collections import Counter
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from knoria_api.analysis import Pipeline
+from knoria_api.analysis_store import AnalysisRun
+from knoria_api.artifacts import InMemoryArtifactStore
+from knoria_api.publish_reads import PUBLISH_RESERVE_S, PublishPaused, PublishReads, reads_key
+from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+
+
+def connected(client, as_user, name):
+    project = client.post("/projects", json={"name": name}, headers=as_user("alice")).json()["id"]
+    client.post(
+        f"/projects/{project}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    return project
+
+
+def rounds_of(app, source_queries, monkeypatch, live_reads_first_round):
+    """Each publish round's event and the SQL it ran; the first round has time for
+    `live_reads_first_round` reads, the later ones for every read."""
+    pipeline = app.state.analysis_starter._pipeline
+    rounds: list[tuple[dict, list[str]]] = []
+
+    def publish(event):
+        allowed = {"reads": live_reads_first_round if not rounds else math.inf}
+
+        def remaining_s():
+            if allowed["reads"] <= 0:
+                return PUBLISH_RESERVE_S - 1
+            allowed["reads"] -= 1
+            return math.inf
+
+        before = len(source_queries.sql)
+        published = Pipeline.publish(pipeline, event, remaining_s)
+        rounds.append((event, source_queries.sql[before:]))
+        return published
+
+    monkeypatch.setattr(pipeline, "publish", publish)
+    return rounds
+
+
+def only_run(app, project_id):
+    [source] = app.state.sources.list(project_id)
+    [run] = app.state.analyses.list(project_id, source.id)
+    return run
+
+
+def test_a_publish_out_of_time_is_resumed_reading_and_billing_each_read_once(
+    app, client, as_user, source_queries, monkeypatch
+):
+    source_queries.result = QueryResult(["n"], [["1"]], 100)
+    whole = rounds_of(app, source_queries, monkeypatch, math.inf)
+    uninterrupted = only_run(app, connected(client, as_user, "a"))
+    [(_, asked)] = whole
+    assert len(asked) >= 2  # more reads than the first round below has time for
+
+    resumed = rounds_of(app, source_queries, monkeypatch, 1)
+    project = connected(client, as_user, "b")
+    run = only_run(app, project)
+
+    assert [e.get("round", 0) for e, _ in resumed] == [0, 1]
+    first, second = (sql for _, sql in resumed)
+    assert len(first) == 1
+    # Nothing the first round read is read again, and together they read what one did.
+    assert not set(first) & set(second)
+    assert Counter(first + second) == Counter(asked)
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    assert run.scanned_by_stage == uninterrupted.scanned_by_stage
+    assert run.scanned_bytes == uninterrupted.scanned_bytes
+    published = app.state.knowledge.list(project)
+    assert [v.version for v in published] == [1]
+    kept = json.loads(app.state.artifacts.get_json(reads_key(run)))["reads"]
+    assert len(kept) == len(asked)
+
+
+def test_a_round_that_stops_says_continue_and_its_next_number(app, client, as_user, monkeypatch):
+    pipeline = app.state.analysis_starter._pipeline
+    said = []
+    publish = pipeline.publish
+
+    def no_time(event):
+        if not said:
+            said.append(Pipeline.publish(pipeline, event, lambda: 0.0))
+            return said[0]
+        return publish(event)
+
+    monkeypatch.setattr(pipeline, "publish", no_time)
+    run = only_run(app, connected(client, as_user, "p"))
+
+    assert said == [{"continue": True, "round": 1}]
+    assert run.status == "succeeded"
+
+
+# PublishReads alone: what is kept of a read, and what is asked again.
+
+RUN = AnalysisRun(
+    id="analysis-1",
+    project_id="project-1",
+    source_id="source-1",
+    catalog_key="c",
+    status="running",
+    stage="publish",
+    budget_bytes=10,
+    table_count=1,
+    started_at=datetime(2026, 10, 8, tzinfo=UTC),
+)
+
+
+class Source:
+    """The source's reads, each answered by `answer` (a result, or a failure raised)."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.asked: list[tuple[int | None, str]] = []
+        self.billed = 0
+
+    def __call__(self, source, consume, cap=None):
+        def query(sql):
+            self.asked.append((cap, sql))
+            if isinstance(self.answer, QueryFailed):
+                consume(self.answer.scanned_bytes)
+                raise self.answer
+            consume(self.answer.scanned_bytes)
+            return self.answer
+
+        return query
+
+
+def billing(source):
+    return lambda n: setattr(source, "billed", source.billed + n)
+
+
+def reads(store, *, resumed, remaining_s=lambda: math.inf):
+    return PublishReads(store, RUN, resumed=resumed, remaining_s=remaining_s)
+
+
+def test_a_read_kept_is_answered_again_as_it_was_not_run_nor_billed():
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult(["a"], [["1"], [None]], 7, types=("bigint",)))
+    first = reads(store, resumed=False).factory(source)(None, billing(source), 50)
+    answered = first("SELECT 1")
+
+    again = reads(store, resumed=True).factory(source)(None, billing(source), 50)
+    assert again("SELECT 1") == answered
+    assert (source.asked, source.billed) == ([(50, "SELECT 1")], 7)
+
+
+def test_a_read_stopped_at_its_cap_is_kept_with_its_bytes_and_raised_again():
+    store = InMemoryArtifactStore()
+    source = Source(ScanStopped("past its cap", 640))
+    with pytest.raises(ScanStopped):
+        reads(store, resumed=False).factory(source)(None, billing(source), 64)("SELECT 2")
+
+    with pytest.raises(ScanStopped) as raised:
+        reads(store, resumed=True).factory(source)(None, billing(source), 64)("SELECT 2")
+    assert raised.value.scanned_bytes == 640
+    assert (len(source.asked), source.billed) == (1, 640)
+
+
+def test_a_read_the_engine_turned_away_for_its_load_is_not_kept_but_read_again():
+    store = InMemoryArtifactStore()
+    source = Source(QueryFailed("TOO_MANY_REQUESTS", transient=True))
+    kept = reads(store, resumed=False)
+    with pytest.raises(QueryFailed):
+        kept.factory(source)(None, billing(source))("SELECT 3")
+    kept.save()
+
+    source.answer = QueryResult([], [], 0)
+    reads(store, resumed=True).factory(source)(None, billing(source))("SELECT 3")
+    assert len(source.asked) == 2
+
+
+def test_a_read_within_another_cap_is_another_read():
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult([], [], 1))
+    reads(store, resumed=False).factory(source)(None, billing(source), 10)("SELECT 4")
+
+    reads(store, resumed=True).factory(source)(None, billing(source), 20)("SELECT 4")
+    assert source.asked == [(10, "SELECT 4"), (20, "SELECT 4")]
+
+
+def test_a_first_round_reads_anew_whatever_an_earlier_publish_kept():
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult([], [], 1))
+    reads(store, resumed=False).factory(source)(None, billing(source))("SELECT 5")
+
+    reads(store, resumed=False).factory(source)(None, billing(source))("SELECT 5")
+    assert len(source.asked) == 2
+
+
+def test_no_read_starts_with_less_left_than_the_reserve_and_a_kept_one_needs_no_time():
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult([], [], 1))
+    reads(store, resumed=False).factory(source)(None, billing(source))("SELECT 6")
+
+    short = reads(store, resumed=True, remaining_s=lambda: PUBLISH_RESERVE_S - 1)
+    query = short.factory(source)(None, billing(source))
+    query("SELECT 6")  # kept: answered without the source
+    with pytest.raises(PublishPaused):
+        query("SELECT 7")
+    assert source.asked == [(None, "SELECT 6")]
+
+
+def test_reads_ending_close_together_are_written_together_and_a_stop_writes_them_all():
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult([], [], 1))
+    kept = reads(store, resumed=False)
+    query = kept.factory(source)(None, billing(source))
+    query("SELECT 8")
+    query("SELECT 9")
+
+    def written():
+        return [r["sql"] for r in json.loads(store.get_json(reads_key(RUN)))["reads"]]
+
+    assert written() == ["SELECT 8"]
+    kept.save()
+    assert written() == ["SELECT 8", "SELECT 9"]
+
+
+def test_a_stage_budget_read_down_by_kept_reads_starts_its_next_read_within_the_same_cap():
+    """What a measuring stage has left (ReadBudget) is read down by each answer's bytes,
+    kept or live: resumed, its next read starts within the cap it would have had."""
+    from knoria_core.knowledge.read_budget import ReadBudget
+
+    def stage(reads_, source):
+        budget = ReadBudget(10, lambda cap: reads_.factory(source)(None, billing(source), cap))
+        return [budget.run(sql) for sql in ("SELECT a", "SELECT b")]
+
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult([], [], 6))
+    left = iter([math.inf, 0.0])
+    with pytest.raises(PublishPaused):
+        stage(reads(store, resumed=False, remaining_s=lambda: next(left)), source)
+    stage(reads(store, resumed=True), source)
+
+    assert source.asked == [(10, "SELECT a"), (4, "SELECT b")]
+    assert source.billed == 12
+
+
+def test_the_worker_tells_a_publish_what_is_left_of_its_invocation(monkeypatch):
+    from knoria_api.workers import analysis_worker
+
+    told = []
+    stub = SimpleNamespace(publish=lambda event, remaining_s: told.append(remaining_s()) or {})
+    monkeypatch.setitem(analysis_worker.ACTIONS, "publish", lambda: stub.publish)
+    context = SimpleNamespace(get_remaining_time_in_millis=lambda: 123_000)
+
+    analysis_worker.handler({"action": "publish", "run_id": "r"}, context)
+    assert told == [123.0]
