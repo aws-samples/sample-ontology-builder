@@ -54,3 +54,23 @@ export function fullKo(value: number, reading: Reading = 'number'): string {
 export function percent(share: number): string {
   return `${Math.round(share * 100)}%`;
 }
+
+const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['minute', 60],
+  ['hour', 24],
+  ['day', 30],
+  ['month', 12],
+  ['year', Infinity],
+];
+
+/** How long ago, in the reader's language ("3일 전", "yesterday"). */
+export function sinceWhen(iso: string, lang: string, now = Date.now()) {
+  let value = (new Date(iso).getTime() - now) / 60_000;
+  let unit: Intl.RelativeTimeFormatUnit = 'minute';
+  for (const [step, size] of STEPS) {
+    unit = step;
+    if (Math.abs(value) < size) break;
+    value /= size;
+  }
+  return new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(Math.round(value), unit);
+}

@@ -92,6 +92,7 @@ test('the open conversation and what is being written survive leaving the page a
   await page.getByRole('button', { name: /대화 이력/ }).click();
   await page
     .getByRole('region', { name: /대화 이력/ })
+    .getByRole('list')
     .getByRole('button')
     .first()
     .click();

@@ -186,10 +186,7 @@
     gap: 6px;
   }
 
-  .brand span,
-  .header-label,
-  .conversation-current,
-  .header-button small {
+  .brand span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -199,7 +196,6 @@
   }
 
   .header-divider,
-  .header-button .lucide-chevron-down,
   .language-menu > svg {
     display: none;
   }
@@ -207,10 +203,6 @@
   .header-project {
     min-width: 0;
     max-width: none;
-  }
-
-  .header-button {
-    padding-inline: 9px;
   }
 
   .language-menu {

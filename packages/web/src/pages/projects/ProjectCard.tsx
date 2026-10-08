@@ -4,6 +4,7 @@ import { useMemo, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { locale } from '../../i18n';
+import { sinceWhen } from '../../lib/format';
 import { useGrownOnce } from '../../lib/grown-once';
 import type { Project } from '../../lib/projects';
 import { MESH_HEIGHT, MESH_WIDTH, projectMesh } from './project-mesh';
@@ -23,26 +24,6 @@ function trackGlow(event: PointerEvent<HTMLElement>) {
   card.style.setProperty('--glow-y', `${y}px`);
   card.style.setProperty('--lean-x', (x / rect.width - 0.5).toFixed(3));
   card.style.setProperty('--lean-y', (y / rect.height - 0.5).toFixed(3));
-}
-
-const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ['minute', 60],
-  ['hour', 24],
-  ['day', 30],
-  ['month', 12],
-  ['year', Infinity],
-];
-
-/** How long ago, in the reader's language ("3일 전", "yesterday"). */
-export function sinceWhen(iso: string, lang: string, now = Date.now()) {
-  let value = (new Date(iso).getTime() - now) / 60_000;
-  let unit: Intl.RelativeTimeFormatUnit = 'minute';
-  for (const [step, size] of STEPS) {
-    unit = step;
-    if (Math.abs(value) < size) break;
-    value /= size;
-  }
-  return new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(Math.round(value), unit);
 }
 
 /** The project's own mesh, drawn in from its hub the first time it is shown in this tab. */
