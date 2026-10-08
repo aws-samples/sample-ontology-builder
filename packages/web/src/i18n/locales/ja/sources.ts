@@ -269,6 +269,8 @@ export default {
     learnedTerms: '会話で学習した用語',
   },
   settings: {
+    connectionDetails: '接続の詳細',
+    fileList: 'ファイル一覧 · {{count}}件',
     open: 'ソース設定',
     title: '{{name}} の設定',
     connection: '接続情報',
@@ -341,6 +343,8 @@ export default {
     },
   },
   connect: {
+    automaticQuerySettings: 'クエリ実行設定 · 自動設定',
+    initialBudget: '接続直後に開始する最初の分析から適用されます',
     searchDatabases: '{{unit}}を検索',
     searchPlaceholder: '名前で検索',
     selectionCount: '全{{total}}件 · {{count}}件選択',

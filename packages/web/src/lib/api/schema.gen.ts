@@ -2415,6 +2415,9 @@ export interface components {
             workgroup?: string | null;
             /** Output Location */
             output_location?: string | null;
+            analysis_budget: components["schemas"]["AnalysisBudget"];
+            /** Can Manage Budget */
+            can_manage_budget: boolean;
         };
         /**
          * DatePoint
@@ -5143,6 +5146,8 @@ export interface components {
             /** Name */
             name: string;
             config: components["schemas"]["AthenaGlueConfig"];
+            /** Analysis Budget Bytes */
+            analysis_budget_bytes?: number | null;
         };
         /** SourceList */
         SourceList: {

@@ -3217,17 +3217,57 @@
 
 .source-settings-body {
   display: grid;
-  gap: 14px;
-  max-height: min(72vh, 720px);
-  padding: 8px 20px 20px;
+  gap: 10px;
+  padding: 12px 20px 20px;
+}
+
+.source-settings {
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
 }
 
 .settings-section {
   display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 22%);
+}
+
+.settings-budget {
+  border-color: color-mix(in srgb, var(--brand) 28%, var(--line));
+}
+
+.settings-budget .budget-form {
+  gap: 10px;
+}
+
+.settings-section-heading,
+.settings-budget-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 16px 18px;
-  border-radius: 14px;
+}
+
+.settings-section-heading {
+  min-height: 26px;
+}
+
+.settings-section-heading .button {
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.settings-budget-note {
+  display: grid;
+  gap: 4px;
+}
+
+.settings-budget-note .field-hint {
+  margin: 0;
 }
 
 .settings-section h3 {
@@ -3259,6 +3299,61 @@
   overflow-wrap: anywhere;
 }
 
+.settings-overview {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+
+.settings-overview > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.settings-overview dt {
+  font-size: 11px;
+}
+
+.settings-details {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.source-settings-body > .settings-details {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.settings-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-details > summary:hover {
+  color: var(--ink);
+}
+
+.settings-details[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.settings-details-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+}
+
 .settings-rows code,
 .settings-files code {
   font-size: 11.5px;
@@ -3268,6 +3363,19 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.settings-overview .settings-list code {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.settings-files-wrap {
+  max-height: 240px;
+  overflow: auto;
 }
 
 .settings-files {
@@ -3289,82 +3397,19 @@
   overflow-wrap: anywhere;
 }
 
-.budget-form {
-  display: grid;
-  gap: 12px;
-}
+@media (max-width: 480px) {
+  .source-settings-body {
+    padding: 10px 12px 14px;
+  }
 
-.budget-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+  .settings-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
 
-.budget-presets button {
-  padding: 6px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 12px;
-  transition:
-    color var(--dur-quick) var(--ease-out),
-    border-color var(--dur-quick) var(--ease-out),
-    background var(--dur-quick) var(--ease-out);
-}
-
-.budget-presets button:hover {
-  color: var(--ink);
-}
-
-.budget-presets button[aria-pressed='true'] {
-  border-color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 16%, transparent);
-  color: var(--ink);
-}
-
-.budget-input {
-  display: grid;
-  grid-template-columns: 1fr 7em;
-  gap: 10px;
-}
-
-.budget-input input[aria-invalid='true'] {
-  border-color: var(--danger-border);
-}
-
-.budget-estimate,
-.budget-standing {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.budget-estimate strong,
-.budget-standing strong {
-  color: var(--ink);
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.budget-invalid {
-  color: var(--danger-ink);
-}
-
-.budget-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.budget-saved {
-  margin-right: auto;
-  color: var(--muted);
-  font-size: 12px;
+  .settings-details-body .settings-rows > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 
 /* Beside the button that starts an analysis: what it may scan, and roughly what it costs. */

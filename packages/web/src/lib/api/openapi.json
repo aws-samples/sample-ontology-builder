@@ -6607,11 +6607,20 @@
        }
       ],
       "title": "Output Location"
+     },
+     "analysis_budget": {
+      "$ref": "#/components/schemas/AnalysisBudget"
+     },
+     "can_manage_budget": {
+      "type": "boolean",
+      "title": "Can Manage Budget"
      }
     },
     "type": "object",
     "required": [
-     "databases"
+     "databases",
+     "analysis_budget",
+     "can_manage_budget"
     ],
     "title": "DatabaseList"
    },
@@ -12590,6 +12599,19 @@
      },
      "config": {
       "$ref": "#/components/schemas/AthenaGlueConfig"
+     },
+     "analysis_budget_bytes": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 10995116277760.0,
+        "minimum": 10737418240.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Analysis Budget Bytes"
      }
     },
     "type": "object",

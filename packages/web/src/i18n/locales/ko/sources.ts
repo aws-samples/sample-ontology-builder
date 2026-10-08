@@ -262,6 +262,8 @@ export default {
     learnedTerms: '대화에서 배운 용어',
   },
   settings: {
+    connectionDetails: '접속 상세 정보',
+    fileList: '파일 목록 · {{count}}개',
     open: '소스 설정',
     title: '{{name}} 설정',
     connection: '연결 정보',
@@ -333,6 +335,8 @@ export default {
     },
   },
   connect: {
+    automaticQuerySettings: '쿼리 실행 설정 · 자동 설정',
+    initialBudget: '연결 직후 시작하는 첫 분석부터 적용됩니다',
     searchDatabases: '{{unit}} 검색',
     searchPlaceholder: '이름으로 검색',
     selectionCount: '전체 {{total}}개 · {{count}}개 선택',

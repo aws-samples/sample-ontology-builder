@@ -851,7 +851,7 @@
 /* Connect dialog */
 .connect-db {
   display: grid;
-  gap: 18px;
+  gap: 12px;
   padding: 6px 20px 20px;
 }
 
@@ -860,7 +860,7 @@
   gap: 8px;
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.55;
 }
 
 .connect-intro svg {
@@ -870,8 +870,8 @@
 
 .connect-step {
   display: grid;
-  gap: 12px;
-  padding: 16px;
+  gap: 10px;
+  padding: 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
 }
@@ -879,6 +879,57 @@
 .connect-step h3 {
   font-size: 13px;
   font-weight: 650;
+}
+
+.connect-budget {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.connect-budget.budget-form {
+  gap: 8px;
+}
+
+.connect-budget-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.connect-budget-heading strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.connect-budget-heading .button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.connect-access-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.connect-access-row > .button {
+  white-space: nowrap;
+}
+
+.connect-query-settings summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.connect-query-settings .connect-row {
+  margin-top: 10px;
 }
 
 .connect-row {

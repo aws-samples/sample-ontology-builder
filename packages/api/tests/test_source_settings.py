@@ -232,3 +232,93 @@ def test_a_source_stored_before_its_settings_existed_reads_as_the_default(monkey
         "",
         None,
     )
+
+
+@pytest.mark.parametrize("connection", ["glue", "s3tables", "jdbc", "connector", "current"])
+def test_connection_budget_is_saved_before_the_initial_analysis(
+    app, client, project_id, as_user, connection
+):
+    from knoria_core.sources.athena_glue import AthenaGlueConfig
+
+    config = {**CONFIG, "connection": connection if connection != "current" else "glue"}
+    if connection == "s3tables":
+        config["table_bucket"] = "sample-tables"
+    if connection in ("jdbc", "connector"):
+        config["catalog"] = "sample_catalog"
+    if connection == "current":
+        config.update(account_mode="current", role_arn="")
+        app.state.connection_settings.current_account_connections[project_id] = [
+            AthenaGlueConfig(**config)
+        ]
+    response = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "Budgeted source", "config": config, "analysis_budget_bytes": 300 * GIB},
+        headers=as_user("olivia"),
+    )
+    assert response.status_code == 201, response.text
+    made = response.json()
+    assert made["analysis_budget_bytes"] == 300 * GIB
+    assert made["analysis_budget"]["bytes"] == 300 * GIB
+    assert made["analysis_budget"]["is_default"] is False
+    assert made["settings_changed_by"] == "olivia"
+    [run] = app.state.analyses.list(project_id, made["id"])
+    assert run.budget_bytes == 300 * GIB
+
+
+@pytest.mark.parametrize("body", [{}, {"analysis_budget_bytes": None}])
+def test_connection_without_custom_budget_uses_deployment_default(
+    app, client, project_id, as_user, body
+):
+    app.state.analysis_budget_bytes = 2 * TIB
+    made = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "Default budget", "config": CONFIG, **body},
+        headers=as_user("olivia"),
+    ).json()
+    assert made["analysis_budget_bytes"] is None
+    assert made["analysis_budget"]["bytes"] == 2 * TIB
+    [run] = app.state.analyses.list(project_id, made["id"])
+    assert run.budget_bytes == 2 * TIB
+
+
+@pytest.mark.parametrize("budget", [0, 10 * GIB - 1, 10 * TIB + 1])
+def test_connection_budget_uses_the_same_limits_as_settings(
+    app, client, project_id, as_user, connector, budget
+):
+    response = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "Bad budget", "config": CONFIG, "analysis_budget_bytes": budget},
+        headers=as_user("olivia"),
+    )
+    assert response.status_code == 422
+    assert connector.sessions == []
+    assert app.state.sources.list(project_id) == []
+
+
+def test_editor_sees_default_budget_but_cannot_override_it_when_connecting(
+    app, client, project_id, as_user, connector
+):
+    app.state.projects.add_member(project_id, "editor", Role.EDITOR)
+    defaults = client.post(
+        f"/projects/{project_id}/sources/athena-glue/databases",
+        json={"role_arn": CONFIG["role_arn"], "region": CONFIG["region"]},
+        headers=as_user("editor"),
+    ).json()
+    assert defaults["can_manage_budget"] is False
+    assert defaults["analysis_budget"]["default_bytes"] == app.state.analysis_budget_bytes
+    connector.sessions.clear()
+    response = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "Unauthorized budget", "config": CONFIG, "analysis_budget_bytes": 100 * GIB},
+        headers=as_user("editor"),
+    )
+    assert response.status_code == 403
+    assert connector.sessions == []
+    assert app.state.sources.list(project_id) == []
+    default_source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "Default budget", "config": CONFIG},
+        headers=as_user("editor"),
+    )
+    assert default_source.status_code == 201
+    assert default_source.json()["analysis_budget_bytes"] is None

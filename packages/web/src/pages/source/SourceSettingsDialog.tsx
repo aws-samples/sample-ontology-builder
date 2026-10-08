@@ -1,17 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Settings } from 'lucide-react';
+import { ChevronDown, Settings } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { AnalysisBudgetFields } from '../../components/AnalysisBudgetFields';
 import { Dialog } from '../../components/Dialog';
 import { locale } from '../../i18n';
 import {
-  BUDGET_PRESETS,
+  budgetBytes,
   estimatedUsd,
   formatBudget,
   formatUsd,
   inUnit,
-  UNIT_BYTES,
   type BudgetUnit,
 } from '../../lib/budget';
 import { keys } from '../../lib/query-keys';
@@ -24,9 +24,9 @@ const dateTime = (iso: string) =>
 
 type Row = { label: string; value: ReactNode; code?: boolean };
 
-function Rows({ rows }: { rows: Row[] }) {
+function Rows({ rows, overview = false }: { rows: Row[]; overview?: boolean }) {
   return (
-    <dl className="settings-rows">
+    <dl className={`settings-rows${overview ? ' settings-overview' : ''}`}>
       {rows.map((row) => (
         <div key={row.label}>
           <dt>{row.label}</dt>
@@ -34,6 +34,18 @@ function Rows({ rows }: { rows: Row[] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+function Details({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="settings-details">
+      <summary>
+        <span>{title}</span>
+        <ChevronDown size={15} aria-hidden="true" />
+      </summary>
+      <div className="settings-details-body">{children}</div>
+    </details>
   );
 }
 
@@ -70,18 +82,18 @@ function ConnectionInfo({
   if (source.kind === 'athena_glue') {
     const config = source.config;
     const rows: Row[] = [method];
+    const details: Row[] = [];
     if (config.account_mode === 'current') {
       rows.push({ label: t('settings.account'), value: t('connect.account.current.title') });
-      if (config.region)
-        rows.push({ label: t('connect.region'), value: config.region, code: true });
-    }
-    if (config.role_arn) {
-      rows.push(
-        { label: t('settings.account'), value: accountOf(config.role_arn), code: true },
+    } else if (config.role_arn) {
+      rows.push({ label: t('settings.account'), value: accountOf(config.role_arn), code: true });
+      details.push(
         { label: t('connect.roleArn'), value: config.role_arn, code: true },
         { label: t('connect.externalId'), value: trust.data?.external_id ?? '…', code: true },
-        { label: t('connect.region'), value: config.region, code: true },
       );
+    }
+    if (config.region) {
+      rows.push({ label: t('connect.region'), value: config.region, code: true });
     }
     if (config.table_bucket) {
       rows.push({ label: t('connect.tableBucket'), value: config.table_bucket, code: true });
@@ -100,21 +112,21 @@ function ConnectionInfo({
       ),
     });
     if (config.output_location) {
-      rows.push(
+      details.push(
         { label: t('settings.workgroup'), value: config.workgroup, code: true },
         { label: t('connect.output'), value: config.output_location, code: true },
       );
     }
     return (
       <>
-        <Rows rows={rows} />
-        {config.account_mode === 'current' && config.region ? (
-          <p className="field-hint">{t('connect.introCurrent')}</p>
-        ) : config.role_arn ? (
-          <p className="field-hint">{t('connect.externalIdHint')}</p>
-        ) : (
-          <p className="field-hint">{t('settings.editorsOnly')}</p>
+        <Rows rows={rows} overview />
+        {details.length > 0 && (
+          <Details title={t('settings.connectionDetails')}>
+            <Rows rows={details} />
+            {config.role_arn && <p className="field-hint">{t('connect.externalIdHint')}</p>}
+          </Details>
         )}
+        {!config.region && <p className="field-hint">{t('settings.editorsOnly')}</p>}
       </>
     );
   }
@@ -124,31 +136,38 @@ function ConnectionInfo({
     return (
       <>
         <Rows
+          overview
           rows={[
             method,
             { label: t('settings.glueDatabase'), value: config.glue_database, code: true },
           ]}
         />
-        <table className="settings-files">
-          <thead>
-            <tr>
-              <th scope="col">{t('settings.table')}</th>
-              <th scope="col">{t('settings.file')}</th>
-              <th scope="col">{t('settings.uploadedAt')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {config.tables.map((table) => (
-              <tr key={table.table_name}>
-                <td>
-                  <code>{table.table_name}</code>
-                </td>
-                <td>{table.file_name}</td>
-                <td>{table.imported_at ? dateTime(table.imported_at) : t('detail.importing')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Details title={t('settings.fileList', { count: config.tables.length })}>
+          <div className="settings-files-wrap">
+            <table className="settings-files">
+              <thead>
+                <tr>
+                  <th scope="col">{t('settings.table')}</th>
+                  <th scope="col">{t('settings.file')}</th>
+                  <th scope="col">{t('settings.uploadedAt')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {config.tables.map((table) => (
+                  <tr key={table.table_name}>
+                    <td>
+                      <code>{table.table_name}</code>
+                    </td>
+                    <td>{table.file_name}</td>
+                    <td>
+                      {table.imported_at ? dateTime(table.imported_at) : t('detail.importing')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Details>
       </>
     );
   }
@@ -156,6 +175,7 @@ function ConnectionInfo({
   if (source.kind === 'warehouse_copy') {
     return (
       <Rows
+        overview
         rows={[
           method,
           { label: t('settings.copyDatabase'), value: source.config.glue_database, code: true },
@@ -177,10 +197,12 @@ function BudgetSettings({
   projectId,
   source,
   canManage,
+  headingId,
 }: {
   projectId: string;
   source: SourceView;
   canManage: boolean;
+  headingId: string;
 }) {
   const { t } = useTranslation('sources');
   const queryClient = useQueryClient();
@@ -190,7 +212,7 @@ function BudgetSettings({
   const [unit, setUnit] = useState<BudgetUnit>(shown.unit);
   const [saved, setSaved] = useState(false);
   const hintId = useId();
-  const bytes = amount.trim() === '' ? NaN : Math.round(Number(amount) * UNIT_BYTES[unit]);
+  const bytes = budgetBytes({ amount, unit });
   const inRange = Number.isFinite(bytes) && bytes >= budget.min_bytes && bytes <= budget.max_bytes;
   const show = (value: number) => {
     const next = inUnit(value);
@@ -208,17 +230,25 @@ function BudgetSettings({
       await queryClient.invalidateQueries({ queryKey: keys.sources(projectId), exact: true });
     },
   });
-  const range = {
-    min: formatBudget(budget.min_bytes),
-    max: formatBudget(budget.max_bytes),
-  };
   const standing = budget.is_default
     ? t('settings.budget.isDefault')
     : t('settings.budget.isSet', { budget: formatBudget(budget.default_bytes) });
 
+  const heading = (
+    <div className="settings-section-heading">
+      <h3 id={headingId}>{t('settings.budget.title')}</h3>
+      {canManage && !budget.is_default && (
+        <Button variant="ghost" disabled={change.isPending} onClick={() => change.mutate(null)}>
+          {t('settings.budget.reset', { budget: formatBudget(budget.default_bytes) })}
+        </Button>
+      )}
+    </div>
+  );
+
   if (!canManage) {
     return (
       <>
+        {heading}
         <p className="budget-standing">
           <strong>{formatBudget(budget.bytes)}</strong>
           <span>
@@ -240,85 +270,34 @@ function BudgetSettings({
         if (inRange) change.mutate(bytes);
       }}
     >
-      <div className="budget-presets" role="group" aria-label={t('settings.budget.presets')}>
-        {BUDGET_PRESETS.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            aria-pressed={bytes === preset}
-            onClick={() => {
-              setSaved(false);
-              show(preset);
-            }}
-          >
-            {formatBudget(preset)}
-          </button>
-        ))}
-      </div>
-      <div className="budget-input">
-        <label className="field">
-          {t('settings.budget.amount')}
-          <input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="any"
-            value={amount}
-            aria-describedby={hintId}
-            aria-invalid={!inRange || undefined}
-            onChange={(event) => {
-              setSaved(false);
-              setAmount(event.target.value);
-            }}
-          />
-        </label>
-        <label className="field">
-          {t('settings.budget.unit')}
-          <select
-            value={unit}
-            onChange={(event) => {
-              setSaved(false);
-              setUnit(event.target.value as BudgetUnit);
-            }}
-          >
-            <option value="GiB">GiB</option>
-            <option value="TiB">TiB</option>
-          </select>
-        </label>
-      </div>
-      <p className="budget-estimate" aria-live="polite">
-        {inRange ? (
-          <>
-            <strong>
-              {t('settings.budget.estimate', { cost: formatUsd(estimatedUsd(bytes)) })}
-            </strong>
-            <span>{t('settings.budget.estimateNote')}</span>
-          </>
-        ) : (
-          <span className="budget-invalid">{t('settings.budget.range', range)}</span>
-        )}
-      </p>
-      <p className="field-hint" id={hintId}>
-        {standing} · {t('settings.budget.nextRun')}
-      </p>
+      {heading}
+      <AnalysisBudgetFields
+        value={{ amount, unit }}
+        onChange={(next) => {
+          setSaved(false);
+          setAmount(next.amount);
+          setUnit(next.unit);
+        }}
+        minBytes={budget.min_bytes}
+        maxBytes={budget.max_bytes}
+        hintId={hintId}
+      />
       {change.isError && (
         <p className="form-error" role="alert">
           {change.error.message}
         </p>
       )}
-      <div className="budget-actions">
-        {saved && (
-          <span className="budget-saved" role="status">
-            {t('settings.budget.saved')}
-          </span>
-        )}
-        <Button
-          variant="ghost"
-          disabled={budget.is_default || change.isPending}
-          onClick={() => change.mutate(null)}
-        >
-          {t('settings.budget.reset', { budget: formatBudget(budget.default_bytes) })}
-        </Button>
+      <div className="settings-budget-footer">
+        <div className="settings-budget-note">
+          <p className="field-hint" id={hintId}>
+            {standing} · {t('settings.budget.nextRun')}
+          </p>
+          {saved && (
+            <span className="budget-saved" role="status">
+              {t('settings.budget.saved')}
+            </span>
+          )}
+        </div>
         <Button type="submit" disabled={!inRange || bytes === budget.bytes || change.isPending}>
           {t('settings.budget.save')}
         </Button>
@@ -394,19 +373,6 @@ export function SourceSettingsDialog({
 }) {
   const { t } = useTranslation('sources');
   const idBase = useId();
-  const sections = [
-    {
-      id: 'connection',
-      title: t('settings.connection'),
-      body: <ConnectionInfo projectId={projectId} source={source} canEdit={canEdit} />,
-    },
-    {
-      id: 'budget',
-      title: t('settings.budget.title'),
-      body: <BudgetSettings projectId={projectId} source={source} canManage={canManage} />,
-    },
-    { id: 'history', title: t('settings.history'), body: <History source={source} /> },
-  ];
   return (
     <Dialog
       open={open}
@@ -416,16 +382,23 @@ export function SourceSettingsDialog({
       wide
     >
       <div className="source-settings-body">
-        {sections.map((section) => (
-          <section
-            key={section.id}
-            className="settings-section glass"
-            aria-labelledby={`${idBase}-${section.id}`}
-          >
-            <h3 id={`${idBase}-${section.id}`}>{section.title}</h3>
-            {section.body}
+        <section className="settings-section settings-budget" aria-labelledby={`${idBase}-budget`}>
+          <BudgetSettings
+            projectId={projectId}
+            source={source}
+            canManage={canManage}
+            headingId={`${idBase}-budget`}
+          />
+        </section>
+        <section className="settings-section" aria-labelledby={`${idBase}-connection`}>
+          <h3 id={`${idBase}-connection`}>{t('settings.connection')}</h3>
+          <ConnectionInfo projectId={projectId} source={source} canEdit={canEdit} />
+        </section>
+        <Details title={t('settings.history')}>
+          <section aria-label={t('settings.history')}>
+            <History source={source} />
           </section>
-        ))}
+        </Details>
       </div>
     </Dialog>
   );

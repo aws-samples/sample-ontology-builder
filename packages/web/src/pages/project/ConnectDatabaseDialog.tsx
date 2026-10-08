@@ -1,13 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { AnalysisBudgetFields } from '../../components/AnalysisBudgetFields';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
 import { CONNECTION_ICON } from './connection-icon';
 import { keys } from '../../lib/query-keys';
 import { DatabasePicker } from './DatabasePicker';
+import {
+  budgetBytes,
+  budgetDraft,
+  estimatedUsd,
+  formatBudget,
+  formatUsd,
+  type BudgetDraft,
+} from '../../lib/budget';
 
 // Commercial Athena regions from the installed AWS SDK; Seoul is the default.
 const REGIONS = [
@@ -94,6 +103,8 @@ export function ConnectDatabaseDialog({
   const [selected, setSelected] = useState<string[]>([]);
   const [workgroup, setWorkgroup] = useState('primary');
   const [output, setOutput] = useState('');
+  const [budget, setBudget] = useState<BudgetDraft | null>(null);
+  const budgetHint = useId();
 
   // The External ID this project's sessions carry: Knoria makes it, the customer's role
   // trust names it, so only this project reaches that role.
@@ -120,13 +131,18 @@ export function ConnectDatabaseDialog({
   });
   const create = useMutation({
     mutationFn: () =>
-      sourcesApi.create(projectId, name.trim(), {
-        ...access,
-        databases: selected,
-        workgroup: workgroup.trim(),
-        output_location: output.trim(),
-        connection: catalog ?? undefined,
-      }),
+      sourcesApi.create(
+        projectId,
+        name.trim(),
+        {
+          ...access,
+          databases: selected,
+          workgroup: workgroup.trim(),
+          output_location: output.trim(),
+          connection: catalog ?? undefined,
+        },
+        test.data?.can_manage_budget && budget !== null ? budgetBytes(budget) : undefined,
+      ),
     onSuccess: async (source) => {
       await queryClient.invalidateQueries({ queryKey: keys.sources(projectId) });
       close();
@@ -141,6 +157,7 @@ export function ConnectDatabaseDialog({
     setSelected([]);
     setWorkgroup('primary');
     setOutput('');
+    setBudget(null);
     test.reset();
     create.reset();
   }
@@ -175,16 +192,51 @@ export function ConnectDatabaseDialog({
 
   function submitCreate(event: FormEvent) {
     event.preventDefault();
-    create.mutate();
+    if (budgetValid) create.mutate();
   }
 
   const current = account === 'current';
   const databases = test.data?.databases;
+  const budgetInfo = test.data?.analysis_budget;
+  const canManageBudget = test.data?.can_manage_budget === true;
+  const chosenBudget = budget === null ? budgetInfo?.default_bytes : budgetBytes(budget);
+  const budgetValid =
+    !canManageBudget ||
+    budget === null ||
+    (budgetInfo !== undefined &&
+      chosenBudget !== undefined &&
+      Number.isFinite(chosenBudget) &&
+      chosenBudget >= budgetInfo.min_bytes &&
+      chosenBudget <= budgetInfo.max_bytes);
   const tables = catalog === 's3tables';
   const named = catalog === 'jdbc' || catalog === 'connector';
   const Intro = CONNECTION_ICON[catalog ?? 'glue'];
   // Namespaces are the databases of a table bucket.
   const unit = tables ? t('connect.namespace') : t('connect.database');
+
+  const querySettings = (
+    <div className="connect-row">
+      <label className="field">
+        Athena workgroup
+        <input
+          required
+          readOnly={current}
+          value={workgroup}
+          onChange={(e) => setWorkgroup(e.target.value)}
+        />
+      </label>
+      <label className="field">
+        {t('connect.output')}
+        <input
+          required
+          placeholder="s3://bucket/athena-results/"
+          readOnly={current}
+          value={output}
+          onChange={(event) => setOutput(event.target.value)}
+        />
+      </label>
+    </div>
+  );
 
   return (
     <Dialog open={open} title={t('connect.title')} onClose={close} wide>
@@ -264,23 +316,6 @@ export function ConnectDatabaseDialog({
                     />
                   </label>
                 )}
-                <label className="field">
-                  {t('connect.region')}
-                  <span className="connect-region-select">
-                    <select
-                      required
-                      value={access.region}
-                      onChange={(event) => editAccess({ region: event.target.value })}
-                    >
-                      {REGIONS.map((region) => (
-                        <option key={region} value={region}>
-                          {t(`connect.regions.${region}`)} ({region})
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown size={16} aria-hidden="true" />
-                  </span>
-                </label>
                 {named && (
                   <label className="field">
                     {t('connect.catalog')}
@@ -310,12 +345,25 @@ export function ConnectDatabaseDialog({
                     <span className="field-hint">{t('connect.externalIdHint')}</span>
                   </div>
                 )}
-                {test.isError && (
-                  <p className="form-error" role="alert">
-                    {test.error.message}
-                  </p>
-                )}
-                <div className="connect-actions">
+                <div className="connect-access-row">
+                  <label className="field">
+                    {t('connect.region')}
+                    <span className="connect-region-select">
+                      <select
+                        required
+                        aria-label={t('connect.region')}
+                        value={access.region}
+                        onChange={(event) => editAccess({ region: event.target.value })}
+                      >
+                        {REGIONS.map((region) => (
+                          <option key={region} value={region}>
+                            {t(`connect.regions.${region}`)} ({region})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </span>
+                  </label>
                   <Button
                     type="submit"
                     variant={databases ? 'secondary' : 'primary'}
@@ -333,6 +381,11 @@ export function ConnectDatabaseDialog({
                         : t('connect.test')}
                   </Button>
                 </div>
+                {test.isError && (
+                  <p className="form-error" role="alert">
+                    {test.error.message}
+                  </p>
+                )}
               </form>
 
               {databases && (
@@ -358,27 +411,63 @@ export function ConnectDatabaseDialog({
                       onChange={(event) => setName(event.target.value)}
                     />
                   </label>
-                  <div className="connect-row">
-                    <label className="field">
-                      Athena workgroup
-                      <input
-                        required
-                        readOnly={current}
-                        value={workgroup}
-                        onChange={(e) => setWorkgroup(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      {t('connect.output')}
-                      <input
-                        required
-                        placeholder="s3://bucket/athena-results/"
-                        readOnly={current}
-                        value={output}
-                        onChange={(event) => setOutput(event.target.value)}
-                      />
-                    </label>
-                  </div>
+                  {current ? (
+                    <details className="connect-query-settings">
+                      <summary>{t('connect.automaticQuerySettings')}</summary>
+                      {querySettings}
+                    </details>
+                  ) : (
+                    querySettings
+                  )}
+                  {budgetInfo && (
+                    <fieldset className="connect-budget budget-form">
+                      <legend className="visually-hidden">{t('settings.budget.title')}</legend>
+                      <div className="connect-budget-heading">
+                        <strong>{t('settings.budget.title')}</strong>
+                        {canManageBudget && budget !== null && (
+                          <Button variant="ghost" onClick={() => setBudget(null)}>
+                            {t('settings.budget.reset', {
+                              budget: formatBudget(budgetInfo.default_bytes),
+                            })}
+                          </Button>
+                        )}
+                      </div>
+                      {canManageBudget ? (
+                        <>
+                          <AnalysisBudgetFields
+                            value={budget ?? budgetDraft(budgetInfo.default_bytes)}
+                            onChange={setBudget}
+                            minBytes={budgetInfo.min_bytes}
+                            maxBytes={budgetInfo.max_bytes}
+                            hintId={budgetHint}
+                          />
+                          <p className="field-hint" id={budgetHint}>
+                            {budget === null
+                              ? t('settings.budget.isDefault')
+                              : t('settings.budget.isSet', {
+                                  budget: formatBudget(budgetInfo.default_bytes),
+                                })}
+                            {' · '}
+                            {t('connect.initialBudget')}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="budget-standing">
+                            <strong>{formatBudget(budgetInfo.default_bytes)}</strong>
+                            <span>
+                              {t('settings.budget.estimate', {
+                                cost: formatUsd(estimatedUsd(budgetInfo.default_bytes)),
+                              })}
+                            </span>
+                          </p>
+                          <p className="field-hint">
+                            {t('settings.budget.ownersOnly')} · {t('connect.initialBudget')}
+                          </p>
+                        </>
+                      )}
+                    </fieldset>
+                  )}
                   {create.isError && (
                     <p className="form-error" role="alert">
                       {create.error.message}
@@ -391,7 +480,11 @@ export function ConnectDatabaseDialog({
                     <Button
                       type="submit"
                       disabled={
-                        selected.length === 0 || !name.trim() || !output.trim() || create.isPending
+                        selected.length === 0 ||
+                        !name.trim() ||
+                        !output.trim() ||
+                        !budgetValid ||
+                        create.isPending
                       }
                     >
                       {create.isPending ? t('connect.capturing') : t('connect.create')}

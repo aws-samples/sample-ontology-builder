@@ -39,3 +39,16 @@ export function formatBudget(bytes: number): string {
   const { amount, unit } = inUnit(bytes);
   return `${amount.toLocaleString(locale(), { maximumFractionDigits: 2 })} ${unit}`;
 }
+
+export type BudgetDraft = { amount: string; unit: BudgetUnit };
+
+export function budgetDraft(bytes: number): BudgetDraft {
+  const shown = inUnit(bytes);
+  return { amount: String(shown.amount), unit: shown.unit };
+}
+
+export function budgetBytes(draft: BudgetDraft): number {
+  return draft.amount.trim() === ''
+    ? NaN
+    : Math.round(Number(draft.amount) * UNIT_BYTES[draft.unit]);
+}

@@ -276,6 +276,8 @@ export default {
     learnedTerms: 'Terms learned in conversation',
   },
   settings: {
+    connectionDetails: 'Connection details',
+    fileList: 'Files ({{count}})',
     open: 'Source settings',
     title: '{{name}} settings',
     connection: 'Connection',
@@ -351,6 +353,8 @@ export default {
     },
   },
   connect: {
+    automaticQuerySettings: 'Query settings · configured automatically',
+    initialBudget: 'Applies to the first analysis started after connecting',
     searchDatabases: 'Search {{unit}}',
     searchPlaceholder: 'Search by name',
     selectionCount: '{{total}} total · {{count}} selected',

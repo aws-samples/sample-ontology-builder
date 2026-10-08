@@ -95,7 +95,15 @@ test("an owner opens a source's settings from its gear and changes its analysis 
   await page.getByRole('button', { name: '소스 설정' }).click();
   const settings = page.getByRole('dialog', { name: 'Sample warehouse 설정' });
   await expect(settings.getByText('111122223333', { exact: true })).toBeVisible();
+  await expect(settings.getByRole('button', { name: '저장', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  expect((await settings.boundingBox())!.height).toBeLessThan(680);
+  await settings.screenshot({ path: test.info().outputPath('compact-settings.png') });
+  await expect(settings.getByText(`knoria-${id}`, { exact: true })).toBeHidden();
+  await settings.getByText('접속 상세 정보', { exact: true }).click();
   await expect(settings.getByText(`knoria-${id}`, { exact: true })).toBeVisible();
+  await settings.getByText('접속 상세 정보', { exact: true }).click();
   await expect(settings.getByText('sample_sales', { exact: true })).toBeVisible();
 
   const section = settings.getByRole('region', { name: '분석 예산' });
@@ -135,6 +143,15 @@ test("a source's settings open from its gear on the databases list, and close ba
   const settings = page.getByRole('dialog', { name: 'Sample warehouse 설정' });
   await expect(settings.getByText('111122223333', { exact: true })).toBeVisible();
   await expect(settings.getByRole('region', { name: '분석 예산' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(settings.getByRole('button', { name: '저장', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  expect(await settings.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+    true,
+  );
+  await settings.screenshot({ path: test.info().outputPath('compact-settings-mobile.png') });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await settings.getByRole('button', { name: '닫기' }).click();
   await expect(settings).toBeHidden();
   // Closing leaves the list as it was, the focus back on the gear that opened it.
