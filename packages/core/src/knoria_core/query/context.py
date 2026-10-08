@@ -117,8 +117,18 @@ def prompt_text(request: dict[str, Any]) -> str:
     for block in request.get("system", []):
         parts.append(block.get("text", ""))
     for message in request.get("messages", []):
-        parts.extend(c.get("text", "") for c in message.get("content", []))
+        parts.extend(_block_text(c) for c in message.get("content", []))
     return "".join(parts)
+
+
+def _block_text(block: dict[str, Any]) -> str:
+    """A message block as the model reads it: its text, a tool call's input, a tool
+    result's texts (an answer sent back is told as a call and its result)."""
+    if "toolUse" in block:
+        return json.dumps(block["toolUse"].get("input"), ensure_ascii=False)
+    if "toolResult" in block:
+        return "".join(c.get("text", "") for c in block["toolResult"].get("content", []))
+    return str(block.get("text", ""))
 
 
 def converse_within(client: Any, path: str, **request: Any) -> Any:
