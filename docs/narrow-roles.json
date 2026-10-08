@@ -67,6 +67,9 @@
       "knoria_api.source_access:_as_copy_reader": [
         "sts AssumeRole"
       ],
+      "knoria_api.source_access:_as_current_reader": [
+        "sts AssumeRole"
+      ],
       "knoria_core.sources.athena_glue:assume": [
         "sts AssumeRole"
       ],
@@ -131,6 +134,9 @@
         "sts AssumeRole"
       ],
       "knoria_api.source_access:_as_copy_reader": [
+        "sts AssumeRole"
+      ],
+      "knoria_api.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
       "knoria_core.sources.athena_glue:assume": [
