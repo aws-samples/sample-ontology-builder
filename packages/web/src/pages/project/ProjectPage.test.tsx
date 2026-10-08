@@ -433,6 +433,51 @@ test('a copied warehouse shows as a copy with its database, and opens without a 
   expect(within(detail).queryByRole('button', { name: '테이블 다시 가져오기' })).toBeNull();
 });
 
+test("a card's gear opens that source's settings over the list, without opening the source", async () => {
+  const settled = {
+    status: 'ready',
+    created_at: '2026-09-22T00:00:00Z',
+    updated_at: '2026-09-23T00:00:00Z',
+    created_by: 'sample-owner',
+    analysis_budget_bytes: null,
+    settings_changed_by: '',
+    settings_changed_at: null,
+    analysis_budget: {
+      bytes: 1024 ** 4,
+      is_default: true,
+      default_bytes: 1024 ** 4,
+      min_bytes: 10 * 1024 ** 3,
+      max_bytes: 10 * 1024 ** 4,
+    },
+  };
+  const copy = {
+    ...source,
+    ...settled,
+    id: 'source-copy',
+    kind: 'warehouse_copy',
+    name: '데모 복사본',
+    config: { import_id: 'import-demo', glue_database: 'kcopy_demo' },
+  };
+  renderPage([{ ...source, ...settled }, copy], 'owner', [], [], '/projects/p1?open=databases');
+
+  const list = await screen.findByRole('dialog', { name: '데이터베이스' });
+  expect(await within(list).findByRole('button', { name: '게임 DW 설정' })).toBeInTheDocument();
+  const gear = within(list).getByRole('button', { name: '데모 복사본 설정' });
+  expect(gear).toHaveAttribute('title', '데모 복사본 설정');
+  await userEvent.click(gear);
+
+  const settings = screen.getByRole('dialog', { name: '데모 복사본 설정' });
+  expect(within(settings).getByText('import-demo')).toBeInTheDocument();
+  expect(within(settings).getByRole('region', { name: '분석 예산' })).toBeInTheDocument();
+  // The list stays where it was: no source was opened behind the settings.
+  expect(screen.getByRole('dialog', { name: '데이터베이스' })).toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: '데모 복사본' })).toBeNull();
+
+  await userEvent.click(within(settings).getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('dialog', { name: '데모 복사본 설정' })).toBeNull();
+  expect(within(list).getByRole('button', { name: '데모 복사본 설정' })).toBeInTheDocument();
+});
+
 test('the pending count reads the sets waiting for review alone, not the history', async () => {
   const asked: string[] = [];
   const waiting = (id: string) => ({

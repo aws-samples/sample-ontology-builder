@@ -110,3 +110,42 @@ test("an owner opens a source's settings from its gear and changes its analysis 
   await expect(settings).toBeHidden();
   await expect(page.getByText('예산 5 TiB · 약 $25')).toBeVisible();
 });
+
+test("a source's settings open from its gear on the databases list, and close back to it", async ({
+  page,
+  request,
+}) => {
+  const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
+  const { id } = await made.json();
+  test.info().annotations.push({ type: 'project', description: id });
+  await sourceOf(page, id);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await page.goto(`/projects/${id}?open=databases`);
+  const list = page.getByRole('dialog', { name: '데이터베이스' });
+  const gear = list.getByRole('button', { name: 'Sample warehouse 설정' });
+  const open = list.getByRole('button', { name: '분석·지식 보기' });
+  await expect(gear).toBeVisible();
+  // Beside the way into the source, and as tall as it.
+  const [gearBox, openBox] = [await gear.boundingBox(), await open.boundingBox()];
+  expect(gearBox!.height).toBeCloseTo(openBox!.height, 0);
+  expect(gearBox!.x).toBeLessThan(openBox!.x);
+
+  await gear.click();
+  const settings = page.getByRole('dialog', { name: 'Sample warehouse 설정' });
+  await expect(settings.getByText('111122223333', { exact: true })).toBeVisible();
+  await expect(settings.getByRole('region', { name: '분석 예산' })).toBeVisible();
+  await settings.getByRole('button', { name: '닫기' }).click();
+  await expect(settings).toBeHidden();
+  // Closing leaves the list as it was, the focus back on the gear that opened it.
+  await expect(gear).toBeFocused();
+  await expect(open).toBeVisible();
+
+  // From the keyboard too, and Escape closes it the same way.
+  await page.keyboard.press('Enter');
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await expect(gear).toBeFocused();
+  await expect(list).toBeVisible();
+});

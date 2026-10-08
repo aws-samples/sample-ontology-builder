@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Settings } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -338,6 +339,30 @@ function History({ source }: { source: SourceView }) {
     });
   }
   return <Rows rows={rows} />;
+}
+
+/** The gear that opens a source's settings: in its header, and on its card in the list. */
+export function SourceSettingsButton({
+  label,
+  onClick,
+  className,
+}: {
+  label: string;
+  onClick: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={['source-settings-button', className].filter(Boolean).join(' ')}
+      aria-label={label}
+      title={label}
+      aria-haspopup="dialog"
+      onClick={onClick}
+    >
+      <Settings size={17} aria-hidden="true" />
+    </button>
+  );
 }
 
 /**
