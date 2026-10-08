@@ -194,3 +194,180 @@ def test_another_sense_of_a_snapshot_count_is_refused_with_a_code(sense):
     reading = by_sense(SHOP, _snapshot_asked(sense))
     assert reading.code == "sense.snapshot_state"
     assert "대상 수" in reading.refused
+
+
+# 정의 표 sense.snapshot_period and snap.as_of: what happened over a period, asked of a
+# daily snapshot's own rows. A daily holding of coins, and a daily master of members
+# whose first payment day each day restates (empty until they pay).
+def _daily_world():
+    from test_query_semantics import column, snapshot, table
+
+    holdings = table(
+        "w.holdings",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("holder_id", "string", "identifier"),
+            column("coin_cd", "string", "code"),
+            column("held", "bigint", "measure"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-06-04"},
+        earliest_partition={"base_dt": "2026-06-01"},
+        key_columns=["base_dt", "holder_id", "coin_cd"],
+        key_verified=True,
+    )
+    master = table(
+        "w.members",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("member_id", "string", "identifier"),
+            column("state_cd", "string", "code"),
+            column("first_paid_on", "date", "time"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-06-04"},
+        earliest_partition={"base_dt": "2026-06-01"},
+        key_columns=["base_dt", "member_id"],
+        key_verified=True,
+    )
+    return snapshot([holdings, master])
+
+
+def _day(n: int) -> str:
+    return f"2026-06-0{n}"
+
+
+DAILY_ROWS = {
+    "w.holdings": [
+        (_day(1), "h1", "A", 10),
+        (_day(1), "h2", "A", 5),
+        (_day(1), "h1", "B", 7),
+        (_day(2), "h1", "A", 12),
+        (_day(2), "h2", "A", 5),
+        (_day(3), "h1", "A", 3),
+        (_day(4), "h1", "A", 100),  # after the period
+    ],
+    # m1 pays first on 06-02, m2 on 06-03, m3 before the period, m4 never; RETURN is a
+    # state some days hold.
+    "w.members": [
+        (_day(1), "m1", "RETURN", None),
+        (_day(1), "m2", "STAY", None),
+        (_day(1), "m3", "STAY", date(2026, 5, 20)),
+        (_day(1), "m4", "RETURN", None),
+        (_day(2), "m1", "STAY", date(2026, 6, 2)),
+        (_day(2), "m2", "RETURN", None),
+        (_day(2), "m3", "STAY", date(2026, 5, 20)),
+        (_day(2), "m4", "STAY", None),
+        (_day(3), "m1", "STAY", date(2026, 6, 2)),
+        (_day(3), "m2", "STAY", date(2026, 6, 3)),
+        (_day(3), "m3", "RETURN", date(2026, 5, 20)),
+        (_day(3), "m4", "STAY", None),
+        (_day(4), "m4", "RETURN", date(2026, 6, 4)),  # after the period
+    ],
+}
+
+
+def _period(column: str | None = None):
+    from knoria_core.query.spec import ColumnRef, Period
+
+    named = ColumnRef(table="w.members", column=column) if column else None
+    return Period(start=date(2026, 6, 1), end=date(2026, 6, 3), column=named)
+
+
+def _answered(spec: QuerySpec) -> list[tuple]:
+    """The spec as the answer path reads it: its sense first (settle.by_sense), then
+    planned, run over DAILY_ROWS."""
+    from test_query_semantics import _plain, _ran, loaded
+
+    from knoria_core.query.plan import answer_rows
+
+    world = _daily_world()
+    reading = by_sense(world, spec)
+    assert not reading.refused, reading.refused
+    planned = compile_plan(world, reading.spec, today_is=TODAY, sense_read=reading.read)
+    own, _ = answer_rows(planned, [list(r) for r in _ran(loaded(world, DAILY_ROWS), planned.sql)])
+    return sorted(tuple(_plain(v) for v in row) for row in own)
+
+
+def _held(**extra) -> QuerySpec:
+    held = Measure(table="w.holdings", column="held", aggregation="sum", label="보유량 합계")
+    return QuerySpec(
+        answerable=True, measures=[held], period=_period(), time_sense="period", **extra
+    )
+
+
+def test_a_holding_split_day_by_day_answers_each_day_s_holding_over_the_period():
+    """(a) Refused before as sense.snapshot_state: a day's holding over a period. Split
+    by a time bucket of the snapshot's day, each value is that day's: answered per day,
+    the day after the period not read."""
+    from knoria_core.query.spec import Dimension
+
+    by_day = Dimension(table="w.holdings", column="base_dt", label="일", time_grain="day")
+    spec = _held(dimensions=[by_day])
+    assert _answered(spec) == [
+        (date(2026, 6, 1), 22),
+        (date(2026, 6, 2), 17),
+        (date(2026, 6, 3), 3),
+    ]
+    # One day in each group: no days were added up, and the answer does not say so.
+    reading = by_sense(_daily_world(), spec)
+    planned = compile_plan(_daily_world(), reading.spec, today_is=TODAY, sense_read=reading.read)
+    assert "period.snapshot" not in {n.code for n in planned.notes}
+
+
+@pytest.mark.parametrize("grain", [None, "week", "month"])
+def test_a_holding_added_up_over_several_days_is_still_refused(grain):
+    """The states of several days added up are no figure of the period: with no time
+    bucket of a day to split it, a holding asked over a period stays refused."""
+    from knoria_core.query.spec import Dimension
+
+    dims = (
+        [Dimension(table="w.holdings", column="base_dt", label="기간", time_grain=grain)]
+        if grain
+        else []
+    )
+    reading = by_sense(_daily_world(), _held(dimensions=dims))
+    assert reading.code == "sense.snapshot_state"
+    assert "보유량 합계" in reading.refused
+
+
+def test_subjects_holding_a_state_on_any_day_of_the_period_are_counted_once():
+    """(b) Refused before as sense.snapshot_state: "기간 중 RETURN인 대상 수" over a daily
+    master. The distinct subjects of any day of the period whose row that day holds it,
+    each once (m1 on 06-01, m4 on 06-01, m2 on 06-02, m3 on 06-03; m4's 06-04 is out)."""
+    from knoria_core.query.spec import Condition
+
+    returning = Measure(
+        table="w.members",
+        column="member_id",
+        aggregation="count_distinct",
+        label="복귀 대상 수",
+        filters=[Condition(table="w.members", column="state_cd", op="=", value="RETURN")],
+    )
+    spec = QuerySpec(answerable=True, measures=[returning], period=_period(), time_sense="period")
+    assert _answered(spec) == [(4,)]
+
+
+@pytest.mark.parametrize("aggregation", ["count", "count_distinct"])
+def test_subjects_who_first_did_something_in_the_period_are_read_on_one_snapshot(aggregation):
+    """(c) Refused before as sense.snapshot_state: "기간 중 처음 결제한 대상 수", a first
+    day each snapshot restates. Read on one day (the newest the snapshot was taken on in
+    the period, 06-03): m1 (06-02) and m2 (06-03), never once per day (a count of every
+    day's rows would be 3), m3 (before) and m4 (after the period) out."""
+    first = Measure(
+        table="w.members",
+        column="member_id" if aggregation == "count_distinct" else None,
+        aggregation=aggregation,
+        label="첫 결제 대상 수",
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[first],
+        period=_period("first_paid_on"),
+        time_sense="period",
+    )
+    assert _answered(spec) == [(2,)]
+    unstated = spec.model_copy(update={"time_sense": "unstated"})
+    assert _answered(unstated) == [(2,)]

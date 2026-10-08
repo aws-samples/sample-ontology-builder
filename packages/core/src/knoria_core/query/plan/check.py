@@ -78,6 +78,7 @@ from knoria_core.query.plan.nodes import (
     Trim,
     Window,
     Within,
+    as_of_days,
     children,
     consumed,
     covers,
@@ -132,6 +133,8 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
     for f in walk_own(plan):
         if not isinstance(f, Filter):
             continue
+        if f.scope == "partition" and as_of_days(timed, f.predicate):
+            continue  # the snapshot's days a count along another date is read on one of
         parts = (
             [f.predicate]
             if isinstance(f.predicate, InPeriod)

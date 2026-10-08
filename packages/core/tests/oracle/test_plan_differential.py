@@ -17,6 +17,7 @@ import pytest
 
 from oracle.engine import differ
 from oracle.generator import (
+    SENSE_KINDS,
     SHAPES,
     RandomChooser,
     code_set_example,
@@ -24,6 +25,7 @@ from oracle.generator import (
     identity_example,
     over_example,
     ranged_example,
+    sense_example,
     shaped_example,
 )
 from oracle.known import known
@@ -175,4 +177,26 @@ def test_subjects_counted_by_a_first_text_value_answer_as_the_interpreter_counts
             wrong.append((i, out.kind, out.detail[:200]))
     print("first_last over:", dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", SENSE_KINDS)
+def test_a_period_asked_of_a_daily_snapshot_answers_as_the_interpreter_counts(kind):
+    """정의 표 sense.snapshot_period and snap.as_of, on the plan compiler: split by its
+    day, distinct values of any day and a count along another of its dates on one day
+    answer as the interpreter counts; its days' states added up are refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(100, N // 20)
+    for i in range(n):
+        ex = sense_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("sense", kind, dict(kinds))
+    if kind == "summed":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]

@@ -212,6 +212,20 @@ def _period_times(spec: BoundSpec) -> list[BoundColumn]:
     return list(times.values())
 
 
+def as_of(m: BoundMeasure) -> bool:
+    """정의 표 snap.as_of: a count of a daily snapshot's rows along another of its own
+    dates (the day a subject first did something) reads one day of the snapshot."""
+    day = m.table.day_key
+    return (
+        isinstance(m, TimedMeasure)
+        and day is not None
+        and m.agg in ("count", "count_distinct")
+        and m.time.name != day
+        and not m.time.via
+        and m.gap is None
+    )
+
+
 def _days(spec: BoundSpec, times: list[BoundColumn], keys: list[GrainKey]) -> DaySelection:
     table = spec.tables[0]
     day = table.day_key
@@ -219,6 +233,10 @@ def _days(spec: BoundSpec, times: list[BoundColumn], keys: list[GrainKey]) -> Da
         return NOT_SNAPSHOT
     if spec.period is not None:
         if {t.name for t in times} == {day}:
+            return Within(spec.period.start, spec.period.end)
+        off = [m for m in _figures(spec) if isinstance(m, TimedMeasure) and m.time.name != day]
+        if off and all(as_of(m) for m in off):
+            # Each counted on one day in the period (snap.as_of): the period's days.
             return Within(spec.period.start, spec.period.end)
         return Each()
     if any(k.grain and k.column.name == day and not k.column.via for k in keys):
@@ -263,7 +281,10 @@ def _partition(
     if isinstance(days, Within) or (period is not None and [t.name for t in times] == [key]):
         assert period is not None
         ranged = InPeriod(bound_column(table.knowledge, key), period.start, period.end)
-        return Filter(input=rows, predicate=ranged, scope="partition", source=source), True
+        # The period itself, unless the days are those a count along another date is
+        # read on one of (snap.as_of): its date takes the period then.
+        itself = {t.name for t in times} == {key}
+        return Filter(input=rows, predicate=ranged, scope="partition", source=source), itself
     if period is not None and table.day_key is None:
         window = _window(spec, key, times)
         return Filter(input=rows, predicate=window, scope="partition", source=source), False
@@ -420,6 +441,10 @@ def _agg(
             start=period.start if period else None,
             end=period.end if period else None,
         )
+    elif as_of(m) and period is not None and day is not None:
+        # One day for the whole period, whatever its buckets of the other date.
+        taken = bound_column(m.table.knowledge, day)
+        pick = LastPer(day=taken, grain=None, bucket=None, start=period.start, end=period.end)
     return TimedAgg(
         name=name,
         measure=m,

@@ -82,6 +82,22 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 #   max and count_distinct read every day of the range: a sum adds up over days while
 #   carry-over is unknown (§3's default), a subject of any day counts once.
 LAST_DAY_AGGREGATIONS = frozenset({"count"})
+# D27 (정의 표 sense.snapshot_period) The question's sense of time (time_sense) of a
+#   figure of a table's own rows: an event table's is over the period, a daily snapshot's
+#   is the day's state (a condition read as entries: over the period). The figure's own
+#   sense asked is read; another refused (sense.event_period, sense.snapshot_state), and
+#   a sense asked of figures none of which has one is refused (sense.no_time). Over a
+#   period, a snapshot's figure is read when (a) a time bucket of a day splits it by its
+#   day (its table's day, or another figure table's time), (b) it counts distinct values,
+#   or (c) it is a count along another of its dates (D28). A sense read is counted as the
+#   spec of no sense.
+# D28 (정의 표 snap.as_of) A snapshot's count or count_distinct along another of its own
+#   dates (Period.column, or a time bucket of that date: the day a subject first did
+#   something), with a period: the rows of the snapshot's days in the period are the
+#   question's, and the figure counts those of ONE day, the newest the table was taken
+#   on in the period (its rows before the rules), for every bucket of its own date. No
+#   day taken in the period: no rows. No period: the newest partition (D4).
+AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 # D6 = F2 (decided: "missing data is not 0"), one rule for a time bucket a figure has no
 # rows in, whichever way the figures meet (one table, drill-across, a figure's own
 # filter, a bucket read back): where the table's data covers the bucket, sum, count and
@@ -1582,6 +1598,18 @@ def _gaps(gap: contract.Gap, counted: list[Counted], readings: frozenset) -> Non
             counted[i].gap = (now - before).total_seconds() / unit
 
 
+def as_of(data: Data, f: Figure) -> bool:
+    """D28: a count of a daily snapshot along another of its own dates."""
+    day_col = snapshot_day(data.table(f.table))
+    return (
+        day_col is not None
+        and f.time is not None
+        and f.time != day_col
+        and f.agg in AS_OF_AGGREGATIONS
+        and f.gap is None
+    )
+
+
 def select_days(
     data: Data,
     f: Figure,
@@ -1590,14 +1618,24 @@ def select_days(
     *,
     own: bool = True,
     pick: bool = True,
+    period: Range | None = None,
 ) -> list[Counted]:
-    """§2.2 DaySelection for one bucket or the whole period (D5); pick=False: every day's
-    rows (which groups the question has, D9)."""
+    """§2.2 DaySelection for one bucket or the whole period (D5, D28); pick=False: every
+    day's rows (which groups the question has, D9)."""
     inside = [c for c in counted if within.holds(c.day) and (c.own or not own)]
-    if not pick:
-        return inside
     t = data.table(f.table)
     day_col = snapshot_day(t)
+    if as_of(data, f) and period is not None:
+        # D28: the snapshot's days in the period are the question's; the figure counts
+        # the newest of them the table was taken on, for every bucket of its own date.
+        assert day_col is not None
+        inside = [c for c in inside if period.holds(day(c.row.get(day_col)))]
+        if not pick:
+            return inside
+        taken = [d for d in (day(r.get(day_col)) for r in data.rows[f.table]) if period.holds(d)]
+        return [c for c in inside if day(c.row.get(day_col)) == max(taken)] if taken else []
+    if not pick:
+        return inside
     if day_col is None or f.time != day_col or f.agg not in LAST_DAY_AGGREGATIONS:
         return inside
     table_days = [d for d in (day(r.get(day_col)) for r in data.rows[f.table]) if within.holds(d)]
@@ -1928,6 +1966,7 @@ def _interpret(
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
+    _read_sense(snapshot, spec)
     if spec.over is not None:
         spec = spec.model_copy(update={"over": _key_day(snapshot, spec.over)})
     spec = _key_day(snapshot, spec)
@@ -1949,6 +1988,79 @@ def _interpret(
         raise Undefined("measures.none")
     _refuse_twice_asked(spec)
     return aggregated_answer(ctx)
+
+
+def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+    """D27 (정의 표 sense.snapshot_period): the question's sense of time, read for each
+    figure of a table's own rows; a sense none of them is, refused. The answer is the
+    one of no sense: a sense read changes nothing of how it is counted."""
+    asked = spec.time_sense
+    if asked == "unstated":
+        return
+    tables = {t.id: t for t in snapshot.tables}
+    metric_tables = {x.id: x.table for x in snapshot.metrics}
+    figures = {m.table or metric_tables.get(m.metric or "") for m in spec.measures}
+    read = False
+    for m in spec.measures:
+        if m.derive is not None:
+            continue
+        if m.metric:
+            metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+            known = [x for x in snapshot.metrics if x.time_semantics not in (None, "unknown")]
+            on = tables.get(metric.table) if metric else None
+            if known or (on is not None and snapshot_day(on)):
+                raise uncovered("sense.metric", "a metric of a measured or a snapshot's sense")
+            read = True
+            continue
+        t = tables.get(m.table or "")
+        if t is None:
+            continue
+        own = "period" if t.role == "event" else "day_state" if snapshot_day(t) else None
+        entries = [c for c in [*m.filters, *spec.filters] if c.reading == "entries"]
+        if own == "day_state" and (m.reading == "entries" or entries):
+            own = "period"  # a day's entries are what happened that day
+        if own is None:
+            continue
+        if asked == own or (
+            own == "day_state" and asked == "period" and _of_the_days(tables, t, spec, m, figures)
+        ):
+            read = True
+            continue
+        code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
+        raise Undefined(code, f"{m.label}: {asked}")
+    if not read:
+        raise Undefined("sense.no_time", asked)
+
+
+def _of_the_days(
+    tables: dict[str, TableKnowledge],
+    t: TableKnowledge,
+    spec: QuerySpec,
+    m: Measure,
+    figures: set[str | None],
+) -> bool:
+    """D27: what happened over a period, of a daily snapshot's own figure: (a) split day by
+    day by a time bucket of a day on its day (its table's, or another figure table's time),
+    (b) a count of distinct values of any day, (c) along another of its dates (D28)."""
+    day_col = snapshot_day(t)
+    period = spec.period
+    if period is not None and period.column is not None and period.column.table == t.id:
+        along = {period.column.column}
+    else:
+        grained = {d.column for d in spec.dimensions if d.time_grain and d.table == t.id}
+        along = (grained & set(dated_columns(t))) or {day_col}
+    if along != {day_col}:
+        return len(along) == 1 and m.aggregation in AS_OF_AGGREGATIONS
+    if m.aggregation == "count_distinct":
+        return True
+    for d in spec.dimensions:
+        if d.time_grain != "day" or d.table not in figures:
+            continue
+        if d.table == t.id and d.column == day_col:
+            return True
+        if d.table != t.id and d.column in time_columns(tables[d.table]):
+            return True  # another figure table's time: met on the days
+    return False
 
 
 def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
@@ -2465,7 +2577,8 @@ def aggregated_answer(ctx: Context) -> Answer:
             within = ctx.period or EVERYTHING
             if b is not None and on_time(f):
                 within = within.meet(Range(b, bucket_end(b, grain)))
-        return select_days(data, f, grouped(f, asked).get(key, []), within, own=own, pick=pick)
+        found = grouped(f, asked).get(key, [])
+        return select_days(data, f, found, within, own=own, pick=pick, period=ctx.period)
 
     def covered(f: Figure, key: tuple) -> bool | None:
         """D6 (F2): whether the figure's table has data for the key's time bucket; None:

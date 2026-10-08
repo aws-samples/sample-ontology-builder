@@ -17,6 +17,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import TimedMeasure
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
+from oracle.engine import Refused, sensed
 from oracle.generator import (
     SHAPES as FIGURE_SHAPES,
 )
@@ -30,6 +31,7 @@ from oracle.generator import (
     over_example,
     own_retention_example,
     ranged_example,
+    sense_example,
     shaped_example,
     snapshot_day_example,
     targeted_example,
@@ -113,6 +115,14 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # A time bucket beside a breakdown on its own column (its raw value): the rows' groups,
     # no calendar crossed with them (§2.3; oracle 5319, 2026-10-05).
     ("single", "dimension.grain_own"): (TIMES, ("outer",)),
+    # What happened over a period asked of a daily snapshot's own figure (정의 표
+    # sense.snapshot_period): split by its day, distinct values of any day, along another
+    # of its dates on one day (snap.as_of), or its days added up (refused by both). Split
+    # by a time bucket, it is planned on a calendar (derived); met along another figure
+    # table's days, across.
+    ("single", "sense.period"): (("distinct", "first", "summed"), ("outer",)),
+    ("derived", "sense.period"): (("day", "distinct", "first"), ("outer",)),
+    ("across", "sense.period"): (("day",), ("outer",)),
 }
 
 
@@ -277,9 +287,31 @@ def _fields(
     period = getattr(spec, "period", None)
     if period is not None and period.column is not None:
         yield "period", scope.kind(period.column.table, period.column.column), "filter"
+    sensed = _sense_kind(scope.snapshot, spec)
+    if sensed:
+        yield "sense.period", sensed, where
     for c in conditions:
         name, kind = _condition(scope, c)
         yield name, kind, "filter"
+
+
+def _sense_kind(snapshot: KnowledgeSnapshot, spec) -> str:
+    """Which reading of a period a daily snapshot's own first figure is asked
+    (sense.snapshot_period, generator.SENSE_KINDS), or "" when none is asked."""
+    if getattr(spec, "time_sense", "unstated") != "period" or not spec.measures:
+        return ""
+    m = spec.measures[0]
+    table = next((t for t in snapshot.tables if t.id == m.table), None)
+    if table is None or table.role != "snapshot" or not table.temporal_partition_keys:
+        return ""
+    day = table.temporal_partition_keys[0]
+    named = spec.period.column if spec.period is not None else None
+    grained = {d.column for d in spec.dimensions if d.time_grain and d.table == table.id}
+    if (named is not None and named.table == table.id and named.column != day) or (grained - {day}):
+        return "first"
+    if any(d.time_grain == "day" for d in spec.dimensions):
+        return "day"
+    return "distinct" if m.aggregation == "count_distinct" else "summed"
 
 
 def _choice(snapshot: KnowledgeSnapshot, spec, r) -> str:
@@ -409,7 +441,10 @@ TODAY = date(2026, 9, 27)
 def planned_shapes(ex: Example):
     """(the plan's shapes, the compiled plan), or (the spec's shapes, the refusal's code)."""
     try:
-        compiled = compile_plan(ex.world.snapshot, ex.spec, today_is=TODAY)
+        spec, read = sensed(ex.world.snapshot, ex.spec)
+        compiled = compile_plan(ex.world.snapshot, spec, today_is=TODAY, sense_read=read)
+    except Refused as error:
+        return spec_shapes(ex.spec), str(error).split(":", 1)[0]
     except Exception as error:
         return spec_shapes(ex.spec), getattr(error, "code", type(error).__name__)
     return tuple(sorted(shapes_of(compiled))), compiled
@@ -452,6 +487,7 @@ DRAWS: list[tuple[str, Callable[[Chooser], Example]]] = [
     ("during", during_example),
     ("during", during_example),
     ("own_retention", own_retention_example),
+    ("sense", sense_example),
 ]
 
 
