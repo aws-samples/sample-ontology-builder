@@ -62792,6 +62792,100 @@
     "population",
     "refusal:period.from_day_named"
    ]
+  },
+  {
+   "id": "8063f50a2c438e3d",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.levels",
+      "filters": [
+       {
+        "table": "x.levels",
+        "column": "level",
+        "op": ">=",
+        "value": "35",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": null
+      },
+      "having": null,
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.period_unquoted",
+     "params": {
+      "table": "x.levels"
+     },
+     "text": "x.levels의 rows_in 제 기간(period)에는 그 날짜를 말한 질문의 말을 연도까지 quote에 그대로 적으세요."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.period_unquoted"
+   ]
   }
  ]
 }
