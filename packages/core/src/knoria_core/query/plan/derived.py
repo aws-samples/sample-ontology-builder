@@ -74,6 +74,7 @@ from knoria_core.query.plan.nodes import (
     Window,
     WindowFigure,
     WindowOp,
+    as_of_days,
     own_time_key,
     walk_own,
 )
@@ -705,7 +706,10 @@ def _period_columns(rows: Relation) -> list[BoundColumn]:
     """The dates the counted rows below are kept in the question's period by (not those
     of another table's rows a rows_in reads: walk_own)."""
     found: list[BoundColumn] = []
+    timed = [n for n in walk_own(rows) if isinstance(n, TimedAgg)]
     for n in walk_own(rows):
+        if isinstance(n, Filter) and as_of_days(timed, n.predicate):
+            continue  # the snapshot's days read on one of (snap.as_of), no figure's period
         if isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
             found.append(n.predicate.column)
         elif isinstance(n, Filter) and isinstance(n.predicate, AnyInPeriod):

@@ -372,7 +372,6 @@ def _quiet(said: Said, other: Plan) -> None:
 
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
-    days = {s.table.id: s.days for s in own_scans(plan)}
     table = (spec.inner or spec).tables[0]
     period = spec.period or (spec.inner.period if spec.inner else None)
     dimensions = {d.index: d for d in spec.dimensions}
@@ -572,14 +571,24 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     ),
                 )
         elif isinstance(n, Aggregate):
-            selected = days.get(table.id)
-            # Several of the snapshot's days added up: one day adds nothing up.
-            several = isinstance(selected, Each) or (
-                isinstance(selected, Within) and period is not None and period.start < period.end
-            )
-            summed = any(m.measure.agg not in ("count", "count_distinct") for m in n.measures)
-            if table.day_key and several and summed:
-                said.add(n, note("period.snapshot"))
+            for scan in own_scans(n):
+                # Several of the snapshot's days added up, by the aggregate of its own
+                # rows: one day adds nothing up, nor a breakdown day by day by its day.
+                snap = scan.table
+                several = isinstance(scan.days, Each) or (
+                    isinstance(scan.days, Within) and scan.days.start < scan.days.end
+                )
+                summed = any(
+                    m.measure.agg not in ("count", "count_distinct")
+                    and m.measure.table.id == snap.id
+                    for m in n.measures
+                )
+                daily = any(
+                    k.grain == "day" and k.column.name == snap.day_key and not k.column.via
+                    for k in n.grain
+                )
+                if snap.day_key and several and summed and not daily:
+                    said.add(n, note("period.snapshot"))
         elif isinstance(n, TimeSpine):
             _spine_notes(said, n, spec)
         elif isinstance(n, Meet):
