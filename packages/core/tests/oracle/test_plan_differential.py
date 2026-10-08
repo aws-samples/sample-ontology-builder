@@ -17,10 +17,12 @@ import pytest
 
 from oracle.engine import differ
 from oracle.generator import (
+    DAY_SENSE_KINDS,
     SENSE_KINDS,
     SHAPES,
     RandomChooser,
     code_set_example,
+    day_sense_example,
     first_value_over_example,
     identity_example,
     over_example,
@@ -196,6 +198,29 @@ def test_a_period_asked_of_a_daily_snapshot_answers_as_the_interpreter_counts(ki
             wrong.append((i, out.kind, out.detail[:200]))
     print("sense", kind, dict(kinds))
     if kind == "summed":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", DAY_SENSE_KINDS)
+def test_a_day_s_state_asked_of_what_happened_answers_as_the_interpreter_counts(kind):
+    """정의 표 sense.event_day, on the plan compiler: an event table's figure and a daily
+    snapshot's entries asked as of a day whose grain is a day (one day, a day bucket,
+    another figure table's days) answer as the interpreter counts; over several days with
+    no day grain they are refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(100, N // 20)
+    for i in range(n):
+        ex = day_sense_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("day sense", kind, dict(kinds))
+    if kind == "event_days":
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= n // 2, dict(kinds)

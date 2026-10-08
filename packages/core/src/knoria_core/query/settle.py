@@ -10,7 +10,12 @@ computes it the same way.
 
 from dataclasses import dataclass
 
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+)
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Measure, QuerySpec
 
@@ -115,17 +120,88 @@ def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Mea
         return len(along) == 1 and measure.aggregation in ("count", "count_distinct")
     if measure.aggregation == "count_distinct":
         return True
+    return _split_by_day(snapshot, spec, table.id, {day})
+
+
+def _split_by_day(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, table_id: str, own: set[str]
+) -> bool:
+    """Whether a time bucket of a day splits the figure of `table_id` day by day: on one
+    of its own dates (`own`), or on the time axis of another figure's table (met on its
+    days)."""
+    tables = {t.id: t for t in snapshot.tables}
     metrics = {m.id: m.table for m in snapshot.metrics}
     figures = {m.table or metrics.get(m.metric or "") for m in spec.measures}
     for d in spec.dimensions:
         if d.time_grain != "day" or d.table not in figures:
             continue
-        if d.table == table.id:
-            if d.column == day:
+        if d.table == table_id:
+            if d.column in own:
                 return True
         elif any(c.name == d.column and c.role == "time" for c in tables[d.table].columns):
-            return True  # the time axis of another figure's table: met on its days
+            return True
     return False
+
+
+def _a_day_of_events(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure, entries: bool
+) -> bool:
+    """Whether the question's own grain is a day for a figure of what happened (an event
+    table's own figure, or a daily snapshot's entries; 정의 표 sense.event_day): a period
+    of one day, or a time bucket of a day splitting it by its date (its table's own, a
+    snapshot's day for its entries, or another figure table's time axis). Each day's
+    events are then the day's; asked "as of a day" with no day grain, its events would
+    be a total running to it, which no definition gives."""
+    period = spec.period
+    if period is not None and period.start == period.end:
+        return True
+    table = next(t for t in snapshot.tables if t.id == measure.table)
+    own = (
+        {table.temporal_partition_keys[0]}
+        if entries
+        else {c.name for c in table.columns if _dated(c)}
+    )
+    return _split_by_day(snapshot, spec, table.id, own)
+
+
+def _apart_from_its_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str:
+    """A daily snapshot the figure's rows reach for a condition or a breakdown (a state of
+    the subject) by a join that does not meet each row on its own day (not measured
+    aligned: it is read as it is on its newest day), or "": the state of the day asked
+    would be another day's (정의 표 sense.event_day)."""
+    asked = {c.table for c in [*spec.filters, *measure.filters]}
+    asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
+    for target in sorted(asked - {measure.table}):
+        for chain in _shortest_paths(snapshot, measure.table or "", target):
+            for j in chain:
+                if _own_sense(snapshot, j.parent_table) == "day_state" and not j.aligned_on:
+                    return j.parent_table
+    return ""
+
+
+def _shortest_paths(
+    snapshot: KnowledgeSnapshot, start: str, goal: str
+) -> list[list[JoinKnowledge]]:
+    """Every shortest N:1 chain of joins from one table to another (none: unreached)."""
+    joins = [j for j in snapshot.joins if j.cardinality in ("N:1", "1:1")]
+    frontier: list[list[JoinKnowledge]] = [[]]
+    seen = {start}
+    while frontier:
+        found, nxt = [], []
+        for chain in frontier:
+            here = chain[-1].parent_table if chain else start
+            for j in joins:
+                if j.child_table != here:
+                    continue
+                if j.parent_table == goal:
+                    found.append([*chain, j])
+                elif j.parent_table not in seen:
+                    nxt.append([*chain, j])
+        if found:
+            return found
+        seen |= {chain[-1].parent_table for chain in nxt}
+        frontier = nxt
+    return []
 
 
 def _reads_entries(spec: QuerySpec, measure: Measure) -> bool:
@@ -198,19 +274,31 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     state (read by its day selection). That sense asked is read for it; another is
     refused, never read as its own (a snapshot's last day, a period's events). A period
     asked of a snapshot's figure is read where its days give one without adding their
-    states up (_a_period_of_days)."""
+    states up (_a_period_of_days); a day's state asked of what happened, where the
+    question's grain is a day: that day's events (_a_day_of_events), a state of the
+    subject from another daily table met on the row's own day (_apart_from_its_day)."""
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
             own = _own_sense(snapshot, measure.table) if not measure.metric else None
-            if own == "day_state" and _reads_entries(spec, measure):
+            entries = own == "day_state" and _reads_entries(spec, measure)
+            if entries:
                 # Its entries are the events of each day (query/sticky.py): over a
                 # period, what happened then.
                 own = "period"
+            a_day = (
+                own == "period"
+                and spec.time_sense == "day_state"
+                and _a_day_of_events(snapshot, spec, measure, entries)
+            )
+            if a_day and (apart := _apart_from_its_day(snapshot, spec, measure)):
+                said = note("sense.state_newest", measure=measure.label, table=apart)
+                return SenseReading(spec, refused=said.text, code=said.code)
             if own is not None and (
                 spec.time_sense == own
+                or a_day
                 or (
                     own == "day_state"
                     and spec.time_sense == "period"
