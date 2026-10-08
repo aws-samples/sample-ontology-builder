@@ -371,3 +371,231 @@ def test_subjects_who_first_did_something_in_the_period_are_read_on_one_snapshot
     assert _answered(spec) == [(2,)]
     unstated = spec.model_copy(update={"time_sense": "unstated"})
     assert _answered(unstated) == [(2,)]
+
+
+# 정의 표 sense.event_day: a day's state asked of what happened (an event table's own
+# figure, a daily snapshot's entries). A daily master of members whose RETURN, once
+# entered, is held day after day (a lifecycle: NEW is a day's transition), and their
+# payments, each met on its own day's member row (a join measured aligned).
+def _lifecycle_world(aligned: bool = True):
+    from test_query_semantics import column, join, snapshot, table
+
+    from knoria_core.knowledge.model import ValueDynamics
+
+    members = table(
+        "w.members",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("member_id", "string", "identifier"),
+            column(
+                "state_cd",
+                "string",
+                "code",
+                values=["NEW", "STAY", "RETURN"],
+                value_dynamics={
+                    "RETURN": ValueDynamics(kind="sticky", held_share=0.99, pairs=7),
+                    "NEW": ValueDynamics(kind="transition", held_share=0.0, pairs=7),
+                    "STAY": ValueDynamics(kind="mixed", held_share=0.7, pairs=7),
+                },
+            ),
+            column("active", "bigint", "dimension"),
+            column("os_cd", "string", "code"),
+            column("paid_today", "double", "measure"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-06-03"},
+        earliest_partition={"base_dt": "2026-06-01"},
+        key_columns=["base_dt", "member_id"],
+        key_verified=True,
+    )
+    pays = table(
+        "w.pays",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("member_id", "string", "identifier"),
+            column("amt", "double", "measure"),
+        ],
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-06-03"},
+        earliest_partition={"base_dt": "2026-06-01"},
+    )
+    paid_by = join("w.pays", "w.members", ("member_id", "member_id"))
+    if aligned:
+        paid_by = paid_by.model_copy(update={"aligned_on": ("base_dt", "base_dt")})
+    return snapshot([members, pays], [paid_by])
+
+
+# m2 holds RETURN from 06-01; m1 and m3 enter it on 06-02, m4 (first seen 06-02) too.
+LIFECYCLE_ROWS = {
+    "w.members": [
+        (_day(1), "m1", "STAY", 1, "A", 0.0),
+        (_day(1), "m2", "RETURN", 1, "A", 30.0),
+        (_day(1), "m3", "NEW", 1, "B", 0.0),
+        (_day(2), "m1", "RETURN", 1, "A", 60.0),
+        (_day(2), "m2", "RETURN", 1, "A", 80.0),
+        (_day(2), "m3", "RETURN", 1, "B", 10.0),
+        (_day(2), "m4", "RETURN", 0, "A", 55.0),
+        (_day(3), "m1", "RETURN", 1, "A", 70.0),
+        (_day(3), "m2", "STAY", 1, "A", 5.0),
+        (_day(3), "m3", "RETURN", 0, "B", 0.0),
+        (_day(3), "m4", "RETURN", 1, "A", 0.0),
+    ],
+    "w.pays": [
+        (_day(1), "m2", 30.0),
+        (_day(2), "m1", 60.0),
+        (_day(2), "m2", 80.0),
+        (_day(2), "m3", 10.0),
+        (_day(2), "m4", 55.0),
+        (_day(3), "m1", 70.0),
+        (_day(3), "m2", 5.0),
+    ],
+}
+
+
+def _returned(reading: str):
+    from knoria_core.query.spec import Condition
+
+    return Condition(table="w.members", column="state_cd", op="=", value="RETURN", reading=reading)
+
+
+def _one_day(n: int = 2):
+    from knoria_core.query.spec import Period
+
+    return Period(start=date(2026, 6, n), end=date(2026, 6, n))
+
+
+def _answered_in(world, spec: QuerySpec, rows) -> list[tuple]:
+    from test_query_semantics import _plain, _ran, loaded
+
+    from knoria_core.query.plan import answer_rows
+
+    reading = by_sense(world, spec)
+    assert not reading.refused, reading.refused
+    planned = compile_plan(world, reading.spec, today_is=TODAY, sense_read=reading.read)
+    own, _ = answer_rows(planned, [list(r) for r in _ran(loaded(world, rows), planned.sql)])
+    return sorted(tuple(_plain(v) for v in row) for row in own)
+
+
+def test_subjects_entering_a_state_on_a_day_with_that_day_s_amount_are_counted():
+    """Refused before as sense.event_period ("그날 복귀한 유저 중 당일 50 이상 쓴 유저",
+    the day's state asked): a snapshot's entries are what happened, and the question's
+    grain is one day, so they are that day's. m1 and m4 entered RETURN on 06-02 with 50
+    or more that day; m3 entered with 10; m2 had held it since 06-01."""
+    from knoria_core.query.spec import Condition
+
+    much = Condition(table="w.members", column="paid_today", op=">=", value="50")
+    users = Measure(
+        table="w.members",
+        column="member_id",
+        aggregation="count_distinct",
+        label="복귀 후 당일 50 이상",
+        filters=[much],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[users],
+        filters=[_returned("entries")],
+        period=_one_day(),
+        time_sense="day_state",
+    )
+    assert _answered_in(_lifecycle_world(), spec, LIFECYCLE_ROWS) == [(2,)]
+    # The day's state read changes nothing of how it is counted.
+    period = spec.model_copy(update={"time_sense": "period"})
+    assert _answered_in(_lifecycle_world(), period, LIFECYCLE_ROWS) == [(2,)]
+
+
+def test_active_subjects_entering_a_state_on_a_day_are_counted_by_their_breakdown():
+    """Refused before as sense.event_period ("어제 AU 캐릭터 수" by a breakdown, an entries
+    condition on the counted rows, the day's state asked): of the active members entering
+    RETURN on 06-02, m1 (A) and m3 (B); m4 entered but was not active that day."""
+    from knoria_core.query.spec import Condition, Dimension
+
+    active = Condition(table="w.members", column="active", op="=", value="1")
+    counted = Measure(
+        table="w.members",
+        aggregation="count",
+        label="AU 캐릭터 수",
+        filters=[active, _returned("entries")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[counted],
+        dimensions=[Dimension(table="w.members", column="os_cd", label="OS")],
+        period=_one_day(),
+        time_sense="day_state",
+    )
+    assert _answered_in(_lifecycle_world(), spec, LIFECYCLE_ROWS) == [("A", 1), ("B", 1)]
+
+
+def test_an_event_figure_split_day_by_day_meets_each_day_s_state_of_its_subject():
+    """A day's state asked of an event table's figure split by a time bucket of a day: each
+    day's payments, of the members holding RETURN on that same day (the join meets each
+    row on its own day). Read on the newest day's state, 06-02 would be 125, not 205."""
+    from knoria_core.query.spec import Dimension, Period
+
+    paid = Measure(table="w.pays", column="amt", aggregation="sum", label="결제 합")
+    by_day = Dimension(table="w.pays", column="base_dt", label="일", time_grain="day")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[paid],
+        dimensions=[by_day],
+        filters=[_returned("holders")],
+        period=Period(start=date(2026, 6, 1), end=date(2026, 6, 3)),
+        time_sense="day_state",
+    )
+    assert _answered_in(_lifecycle_world(), spec, LIFECYCLE_ROWS) == [
+        (date(2026, 6, 1), 30.0),
+        (date(2026, 6, 2), 205.0),
+        (date(2026, 6, 3), 70.0),
+    ]
+    one = spec.model_copy(update={"dimensions": [], "period": _one_day()})
+    assert _answered_in(_lifecycle_world(), one, LIFECYCLE_ROWS) == [(205.0,)]
+
+
+def test_a_state_its_rows_meet_only_on_the_newest_day_is_refused_for_a_day():
+    """A daily master joined as it is on its newest day (the join not measured aligned):
+    the state of the day asked would be another day's. Refused, coded, not answered with
+    06-03's states."""
+    paid = Measure(table="w.pays", column="amt", aggregation="sum", label="결제 합")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[paid],
+        filters=[_returned("holders")],
+        period=_one_day(),
+        time_sense="day_state",
+    )
+    reading = by_sense(_lifecycle_world(aligned=False), spec)
+    assert reading.code == "sense.state_newest"
+    assert "결제 합" in reading.refused and "w.members" in reading.refused
+
+
+@pytest.mark.parametrize("grain", [None, "week", "month"])
+@pytest.mark.parametrize("on", ["events", "entries"])
+def test_what_happened_asked_as_of_a_day_with_no_day_grain_is_still_refused(on, grain):
+    """Several days and no time bucket of a day: what happened "as of a day" would be a
+    total running to it, which no definition gives. Still sense.event_period."""
+    from knoria_core.query.spec import Dimension, Period
+
+    if on == "events":
+        figure = Measure(table="w.pays", column="amt", aggregation="sum", label="결제 합")
+        filters = []
+    else:
+        figure = Measure(table="w.members", aggregation="count", label="복귀 수")
+        filters = [_returned("entries")]
+    dims = (
+        [Dimension(table=figure.table, column="base_dt", label="기간", time_grain=grain)]
+        if grain
+        else []
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[figure],
+        dimensions=dims,
+        filters=filters,
+        period=Period(start=date(2026, 6, 1), end=date(2026, 6, 3)),
+        time_sense="day_state",
+    )
+    reading = by_sense(_lifecycle_world(), spec)
+    assert reading.code == "sense.event_period"
+    assert figure.label in reading.refused

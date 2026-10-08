@@ -123,6 +123,16 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("single", "sense.period"): (("distinct", "first", "summed"), ("outer",)),
     ("derived", "sense.period"): (("day", "distinct", "first"), ("outer",)),
     ("across", "sense.period"): (("day",), ("outer",)),
+    # A day's state asked of what happened (정의 표 sense.event_day): an event table's
+    # figure of one day (single), a snapshot's entries of one day (planned as rows_in:
+    # the day before), either split by a day bucket (derived) or met along another
+    # figure table's days (across); over several days with no day grain, refused by both.
+    # Reached by the draws aimed at them (no strategy of its own in DRAWS: at 2000 draws
+    # one more in turn left 49 other cells under the floor).
+    ("single", "sense.day"): (("event_day", "event_days"), ("outer",)),
+    ("rows_in", "sense.day"): (("entries_day",), ("outer",)),
+    ("derived", "sense.day"): (("event_day", "entries_day"), ("outer",)),
+    ("across", "sense.day"): (("event_day",), ("outer",)),
 }
 
 
@@ -290,6 +300,9 @@ def _fields(
     sensed = _sense_kind(scope.snapshot, spec)
     if sensed:
         yield "sense.period", sensed, where
+    a_day = _day_sense_kind(scope.snapshot, spec)
+    if a_day:
+        yield "sense.day", a_day, where
     for c in conditions:
         name, kind = _condition(scope, c)
         yield name, kind, "filter"
@@ -312,6 +325,27 @@ def _sense_kind(snapshot: KnowledgeSnapshot, spec) -> str:
     if any(d.time_grain == "day" for d in spec.dimensions):
         return "day"
     return "distinct" if m.aggregation == "count_distinct" else "summed"
+
+
+def _day_sense_kind(snapshot: KnowledgeSnapshot, spec) -> str:
+    """Which reading of a day's state the first figure of what happened is asked (an event
+    table's own figure, a daily snapshot's entries; sense.event_day,
+    generator.DAY_SENSE_KINDS), or "" when none is asked."""
+    if getattr(spec, "time_sense", "unstated") != "day_state" or not spec.measures:
+        return ""
+    m = spec.measures[0]
+    table = next((t for t in snapshot.tables if t.id == m.table), None)
+    if table is None:
+        return ""
+    entries = any(c.reading == "entries" for c in [*m.filters, *spec.filters])
+    daily = table.role == "snapshot" and bool(table.temporal_partition_keys)
+    if table.role != "event" and not (daily and entries):
+        return ""
+    period = spec.period
+    one = period is not None and period.start == period.end
+    if one or any(d.time_grain == "day" for d in spec.dimensions):
+        return "entries_day" if daily else "event_day"
+    return "event_days"
 
 
 def _choice(snapshot: KnowledgeSnapshot, spec, r) -> str:
