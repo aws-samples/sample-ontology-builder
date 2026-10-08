@@ -146,3 +146,15 @@ def resolved(
         said.append(note(covered[0], **covered[1]))
     period = Period(start=start, end=end, column=r.column)
     return spec.model_copy(update={"period": period, "period_relative": None}), said
+
+
+def as_written(spec: QuerySpec, written: QuerySpec) -> QuerySpec:
+    """`spec`, read on from the model's `written` (its period resolved to days), with its
+    period as the model wrote it: the kind of a relative one, the days and quote of a
+    stated one. A spec sent back is the model's call as made: echoed with the days code
+    found and no quote, the model copied them, the copy read as days the question does not
+    state, and the question went unanswered (period.unstated; 2026-10-08, r95 after the
+    population unit: 9 to 20, each after a compile error's send-back on "어제", "최근 2주")."""
+    return spec.model_copy(
+        update={"period": written.period, "period_relative": written.period_relative}
+    )

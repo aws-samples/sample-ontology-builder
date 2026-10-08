@@ -613,6 +613,36 @@ def test_a_spec_that_does_not_compile_is_sent_back_once():
     assert failed["toolResult"]["status"] == "error"
 
 
+def test_a_spec_sent_back_says_its_relative_period_as_written_not_the_days_found():
+    """Echoed with the days code found for "지난주" (and no quote), the model copied them,
+    were read as days the question does not state, and the question went unanswered
+    (period.unstated; r95, 2026-10-08): the call sent back is the one the model made."""
+    last_week = {"relative": "last_week"}
+    good = by_country().model_dump(mode="json") | {"period_relative": last_week}
+    bad = {**good, "measures": [{"metric": "dw.sales.ghost", "label": "매출"}]}
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = bad if not self.calls else good
+            return super().converse(**request)
+
+    model = Model(bad)
+    result = answer(
+        "지난주 국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+    )
+    assert result.status == "answered"
+    assert len(model.calls) == 2
+    [call] = model.calls[1]["messages"][-2]["content"]
+    assert call["toolUse"]["input"]["period"] is None
+    assert call["toolUse"]["input"]["period_relative"]["relative"] == "last_week"
+    assert result.spec.period is not None and result.spec.period_relative is None
+
+
 def result_rows():
     return QueryResult(
         columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", "1"]], scanned_bytes=0
