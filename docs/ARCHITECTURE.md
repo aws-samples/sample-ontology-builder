@@ -1,0 +1,172 @@
+# Knoria 구조
+
+이 문서는 저장소가 어떤 경계로 나뉘는지, 지금 어디까지 옮겼는지, 남은 이동을 어떤 순서와 검사로 하는지 적는다.
+
+## 목표 배치
+
+```
+packages/
+  apps/        web, api, worker, answerer, steward, mcp, ocr, ontop   실행·배포 진입점
+  core/        import core          지식 모델, 분석, 질의 컴파일, 문서 (계산 규칙)
+  application/ import application   공유 흐름과 포트: questions, knowledge, analysis, documents, projects
+  adapters/    import adapters      포트의 외부 구현: persistence, warehouse, models, execution
+  infra/       CDK 앱 (main.ts, stacks/, constructs/, tests/), 권한, 배포 설정
+scripts/, docs/
+```
+
+- **apps**는 각자 자기 배치를 유지한다(`packages/apps/api/src/knoria_api`). 앱 이름 `mcp`는 설치된 `mcp` 배포판과 겹치고, 앱은 아무도 import하지 않으므로 앱의 import 이름은 `knoria_<app>` 그대로 둔다.
+- **core, application, adapters**는 폴더 자체가 패키지다. src/도, 이름 폴더도 없고 import 이름이 폴더 이름이다(`from core.query.plan import compile_plan`).
+  - 빌드는 hatchling으로 한다. uv_build는 module root를 프로젝트 밖(`..`)에 둘 수 없기 때문이다.
+  - wheel에는 `<name>/`만 들어가고 tests/와 pyproject.toml은 빠진다.
+  - editable 설치는 packages/를 경로에 올린다.
+  - 다른 배포판이 같은 최상위 이름을 싣지 않는지 테스트가 지킨다(`packages/core/tests/test_import_name.py`).
+
+## 경계 규칙
+
+| 층 | 하는 일 | import해도 되는 것 |
+|---|---|---|
+| apps | 요청을 받고, 인증을 배선하고, 의존성(어댑터)을 조립한다 | 전부 |
+| application | 공유 흐름: 질문 실행, 지식 학습·승인, 분석, 문서, 프로젝트. 외부 시스템은 포트(Protocol)로만 부른다 | core, application |
+| adapters | application이 정한 포트를 DynamoDB, S3, Athena, Glue, STS, Bedrock, Step Functions, Lambda, Neptune으로 구현한다 | core, application, adapters |
+| core | 지식 모델과 계산 규칙 | core |
+| infra | 실행 코드의 배포와 권한 | (TypeScript) |
+
+- 예: answerer와 steward가 함께 쓰는 질문 실행기(question runner)는 `application/questions`에 둔다.
+- 경계는 pytest가 소스의 import(함수 안의 늦은 import 포함)를 AST로 읽어 지킨다(`packages/application/tests/test_import_boundaries.py`, 2단계). 이 저장소가 이미 쓰는 방식이다(aws_sites.py, test_reference_leak.py).
+
+## 단계
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1a | 앱 패키지를 packages/apps/로 (git mv, import 이름 유지) | 027eb67b |
+| 1b | core를 평평하게(import `core`, knoria_core 전부 기계적으로 바꿈), infra의 src/를 평평하게, test/를 tests/로 | c9a93191 |
+| 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | |
+| 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | |
+| 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*와 logs.py가 옮겨 간다 | |
+| 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | |
+| 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | |
+
+- 4단계는 Lambda 핸들러 문자열(`knoria_api.workers.analysis_worker.handler` → `knoria_worker...`)과 narrow-roles의 `entry`가 바뀐다. synth diff가 asset 말고도 바뀌므로 2·3단계와 섞지 않고 따로 배포한다.
+- 5단계는 core의 분석·질의 함수가 boto3 세션을 직접 받는 자리를 바꾸는 일이다. 순수 이동이 아니므로 2·3단계 밖에 둔다.
+
+## knoria_api 모듈별 행선지
+
+표기: **stays**는 apps/api(knoria_api)에 남는 것이다. **app/<영역>**은 2단계, **→ adapters/<영역>**은 3단계에 그 모듈에서 빠져나가는 부분이다.
+
+### apps/api에 남는 것
+
+| 모듈 | 행선지 | 이유 |
+|---|---|---|
+| app.py | stays | FastAPI 조립: 라우터, 설정에 따른 저장소 선택 |
+| lambda_handler.py | stays | API Lambda 진입점, origin 헤더 검사 |
+| auth.py | stays | 요청 인증 배선(Cognito JWT, dev principal) |
+| csp_reports.py | stays | HTTP 라우트 |
+| errors.py | stays | HTTP 거절의 모양(코드 붙은 HTTPException) |
+| edit_verification.py | stays | API의 편집 라우트만 부르고, API의 coded 거절로 답한다. application 에러 타입이 생기면 application/knowledge로 |
+| analyses.py, csv_sources.py, documents.py, knowledge.py, knowledge_changes.py, knowledge_chat.py, knowledge_impact.py, projects.py, questions.py, sources.py | stays | 라우터(APIRouter): 요청 받기, 권한 확인 후 흐름 호출 |
+| streaming.py | stays | AgentCore 스트림의 전송 형식. 두 앱(steward, answerer)이 함께 쓰는 전송이지 업무 흐름이 아니다 |
+| deployed_runner.py | stays | 배포된 runner의 조립(composition root): worker와 answerer가 Dynamo·S3·Lambda 어댑터를 끼운다 |
+| logs.py | stays → 4단계 apps/worker와 공유 | Lambda 로그 형식 |
+| workers/analysis_worker.py, graph_loader.py, graph_reader.py, ontop_translator.py | stays → 4단계 apps/worker | worker Lambda 진입점 |
+| sources.py `_current_catalog`, `BotoAthenaGlueConnector` | stays (라우터 모듈 안) → 3단계 adapters/warehouse | Glue 카탈로그 읽기 구현. worker도 부른다 |
+
+### application으로 가는 것
+
+| 모듈 | 행선지 | 이유 | 3단계에 adapters로 빠지는 것 |
+|---|---|---|---|
+| settings.py | application/settings.py | 흐름들이 `get_settings()`로 직접 읽는다. 인증 필드는 나중에 apps 쪽 설정으로 떼어 낸다 | - |
+| artifacts.py | application/artifacts.py | ArtifactStore 포트: 모든 영역이 쓴다 | S3ArtifactStore → adapters/persistence |
+| lambdas.py | application/lambdas.py (2단계 임시) | 흐름의 Lambda 호출 | 모듈 전체 → adapters/execution |
+| question_runner.py | application/questions | 질문 하나의 답: 지식, 경로(QuerySpec, Ontop, LLM SQL), 기록. answerer·steward·worker·API가 함께 쓴다 | - |
+| question_intake.py | application/questions | 질문 받기(대화 기록, 인사 답). API와 answerer가 함께 쓴다. HTTPException으로 거절한다(후속: application 에러) | - |
+| conversation_state.py, question_terms.py, question_models.py, small_talk.py, pins.py, cost_metrics.py, local_time.py, fallthroughs.py | application/questions | 질문 흐름의 규칙과 기록 | - |
+| paths.py | application/questions | QuerySpec 다음 경로(Ontop, LLM SQL)의 흐름 | `lambda_translator` → adapters/execution |
+| newest_data.py, scoped_sql.py | application/questions | 질문의 SQL이 어디서, 무엇을 읽는가(범위 규칙) | - |
+| evidence.py | application/questions | 답의 문서 근거 | `graph_evidence`(Lambda) → adapters/execution |
+| question_store.py | application/questions | Question/Conversation 모델과 포트, InMemory, 갱신 규칙 | DynamoQuestionRepository, DynamoConversationRepository, hold_in_conversations → adapters/persistence |
+| verified_store.py | application/questions | 확인된 질문(예시) 포트와 유사도 | DynamoVerifiedRepository → adapters/persistence |
+| question_starters.py | application/questions | QuestionStarter 포트와 inline 실행 | LambdaQuestionStarter, graph_loader → adapters/execution |
+| evaluation.py, comparison.py, replay.py, probe.py, ontop_engine.py | application/questions | 사례 위에서 runner를 돌리는 평가 흐름(승격 판단) | - |
+| knowledge_store.py | application/knowledge | 지식 버전 포트, publish/promote/discard 흐름 | DynamoKnowledgeRepository → adapters/persistence |
+| change_store.py | application/knowledge | 편집 세트 포트와 claim 규칙 | DynamoChangeRepository, index_pending → adapters/persistence |
+| chat_store.py | application/knowledge | steward 대화 기록 포트 | DynamoChatRepository → adapters/persistence |
+| analysis.py | application/analysis | 초기 분석 파이프라인(Pipeline), QueryFactory/ScopedQuery/Starter 포트 | StepFunctionsStarter, worker_query, worker_scoped_query → adapters/execution. capped_query, scoped_query, source_query, profile_source_table → adapters/warehouse. interpret_with_bedrock, `_bedrock` → adapters/models |
+| analysis_store.py | application/analysis | 분석 실행 기록 포트, 예산 | DynamoAnalysisRepository → adapters/persistence |
+| publish_reads.py | application/analysis | publish를 이어 할 때의 읽기 기록 | - |
+| deadlines.py | application/analysis | 작업 기한 규칙(분석, 질문, 문서가 읽는다) | - |
+| document_pipeline.py | application/documents | 문서 분석 흐름 | StepFunctionsDocumentStarter, lambda_graph_loader, lambda_ocr → adapters/execution. read_with_bedrock → adapters/models |
+| document_store.py | application/documents | 문서 모델·포트(DocumentRepository, DocumentFiles) | DynamoDocumentRepository, S3DocumentFiles → adapters/persistence |
+| repository.py | application/projects | 프로젝트·멤버 포트 | DynamoProjectRepository → adapters/persistence |
+| access.py | application/projects | 역할을 강제하는 한 곳. HTTPException으로 거절한다(후속: application 에러) | - |
+| project_deletion.py, leftovers.py | application/projects | 프로젝트 삭제·잔여물 흐름 | DynamoRecords, S3Prefixes, delete_keys → adapters/persistence. athena_executions, glue_dropper, glue_existence → adapters/warehouse |
+| source_store.py | application/projects | 소스 모델·포트, 카탈로그 키 | DynamoSourceRepository → adapters/persistence |
+| source_access.py | application/projects | target_for, copy_output, databases_of(규칙) | session_for, `_as_*_reader`(STS) → adapters/warehouse |
+| current_account.py | application/projects | 현재 계정 카탈로그 부여 규칙 | deployed_databases(Dynamo 저장소를 직접 만든다) → adapters/persistence |
+| csv_warehouse.py | application/projects | CsvWarehouse 포트, Upload, project_output | AwsCsvWarehouse → adapters/warehouse |
+| csv_import.py | application/projects | CSV 가져오기 파이프라인 | DynamoUploadRepository → adapters/persistence. StepFunctionsCsvImportStarter → adapters/execution |
+| graph.py | adapters/persistence (3단계, worker만 씀) | Neptune SPARQL(IAM 서명) | 모듈 전체 |
+
+### steward, answerer, mcp
+
+| 모듈 | 행선지 | 이유 |
+|---|---|---|
+| knoria_steward.main, agent, conversation, desk | stays | steward 한 앱만 쓴다. conversation은 지식 학습 흐름이므로 API가 steward 턴을 직접 돌리게 되면 application/knowledge로 |
+| knoria_answerer.main, stream | stays | 전송(AgentCore 스트림)과 조립. 흐름은 application/questions의 intake·runner다 |
+| knoria_mcp.server | stays | API를 부르는 HTTP 클라이언트. 공유 로직이 없다 |
+
+## 포트와 구현
+
+| 포트 (application) | 구현 (adapters) |
+|---|---|
+| ProjectRepository | persistence: DynamoProjectRepository |
+| QuestionRepository, ConversationRepository (QuestionStore) | persistence: DynamoQuestionRepository, DynamoConversationRepository |
+| KnowledgeRepository (KnowledgeStore) | persistence: DynamoKnowledgeRepository |
+| ChangeRepository, ChatRepository, VerifiedRepository | persistence: DynamoChangeRepository, DynamoChatRepository, DynamoVerifiedRepository |
+| AnalysisRepository, SourceRepository, CsvUploadRepository | persistence: DynamoAnalysisRepository, DynamoSourceRepository, DynamoUploadRepository |
+| DocumentRepository, DocumentFiles | persistence: DynamoDocumentRepository, S3DocumentFiles |
+| ArtifactStore | persistence: S3ArtifactStore |
+| CsvWarehouse, 소스 세션 (WarehouseReader) | warehouse: AwsCsvWarehouse, session_for |
+| QueryFactory, ScopedQuery (분석·질문의 쿼리) | warehouse: capped_query, scoped_query, source_query. execution: worker_query, worker_scoped_query |
+| Translate (paths), Evidence (evidence) | execution: lambda_translator, graph_evidence |
+| Starter, CsvImportStarter, 문서 starter, QuestionStarter (Executor) | execution: StepFunctions*Starter, LambdaQuestionStarter. inline 구현은 application에 남는다(로컬, 테스트) |
+| 해석·문서 읽기 모델 (ModelClient) | models: interpret_with_bedrock, read_with_bedrock. 모델 클라이언트 팩토리 core.bedrock.model_client는 5단계까지 core에 둔다 |
+
+## 이동 순서 (의존하는 쪽이 적은 것부터)
+
+2단계는 한 커밋이지만 아래 순서로 옮기며 확인한다.
+
+1. 잎 모듈: local_time, small_talk, question_models, pins, cost_metrics, publish_reads
+2. 공통 포트: settings, artifacts, lambdas
+3. 저장소: repository, access, source_store, analysis_store, question_store, knowledge_store, change_store, chat_store, verified_store, document_store, csv_warehouse
+4. 규칙: deadlines, source_access, current_account, scoped_sql, newest_data, conversation_state, question_terms, fallthroughs
+5. 흐름: analysis, csv_import, document_pipeline, project_deletion, leftovers, paths, evidence, question_runner, question_intake, question_starters
+6. 평가: evaluation, comparison, replay, probe, ontop_engine
+
+3단계 순서:
+
+1. persistence: 저장소 클래스
+2. execution: lambdas와 starter
+3. warehouse: 세션, Athena, Glue
+4. models: Bedrock
+
+## 각 이동을 지키는 검사
+
+- **RUNS_AS:** 각 AWS 호출 자리는 자기 모듈에 역할을 적는다. 정의를 옮기면 RUNS_AS 항목도 함께 옮긴다. test_aws_calls가 확인하고, aws_sites의 SOURCES에 packages/application과 packages/adapters를 더한다.
+- **narrow-roles.json:** `not_made`의 키(`module:Name`)는 모듈 경로가 바뀌면 같이 바뀐다. test_narrow_roles와 infra stacks.test가 확인한다. `entry`(파일 경로)는 4단계 전까지 그대로다.
+- **docs/aws-calls.txt:** 호출과 권한 목록이다. 경로가 아니므로 바뀌지 않는다.
+- **rollback_check:**
+  - 이전 릴리스의 코드로 이 트리가 저장한 것을 읽는다.
+  - 이전 배치는 scripts/core_alias.py로 읽는다(knoria_core → core). 2·3단계부터는 이 파일에 새 모듈 → 이전 모듈 표를 더한다.
+  - 예: `adapters.persistence.questions` → `knoria_api.question_store`. 이전 모듈이 그 이름을 다 갖고 있으므로 모듈 단위 별칭으로 충분하다.
+  - `mise run rollback-check`(배포된 릴리스)와 `rollback_check.py origin/main`이 20/20을 읽어야 한다.
+- **prompt_ab:** base 쪽 core를 git에서 꺼내 import한다. 이전 배치도 core_alias로 읽는다.
+- **Docker 이미지:**
+  - steward·answerer Dockerfile의 COPY에 packages/application과 packages/adapters를 더한다.
+  - app-stack.ts의 stewardContext·answererContext 목록도 같이 고친다. infra 테스트가 COPY 목록과 context가 같은지 본다.
+- **Lambda 묶음:** python-function.ts는 core와 앱만 설치한다. application·adapters를 묶음과 sourceHash에 더한다.
+- **mypy:** files 목록의 경로(question_intake.py, deployed_runner.py, streaming.py)가 모듈과 함께 움직인다.
+- **precommit:** module_of의 평평한 패키지 목록에 application과 adapters를 더한다.
+- **import 이름:** test_import_name의 OURS에 application과 adapters를 더한다.
+- **경계 테스트:** 위 "경계 규칙" 표를 그대로 검사한다. 3단계 뒤에는 application이 boto3/botocore를 import하지 않는 것까지 본다.
+- **synth:** origin/main과 비교해 asset 해시와 경로만 달라야 한다. IAM이나 리소스가 바뀌면 그 목록을 보고한다.
+- **OCR:** handler.py의 바이트가 OCR reader의 식별자(KNORIA_OCR_READER)다. 그 파일은 주석도 바꾸지 않는다(바뀌면 모든 페이지를 다시 읽는다).
