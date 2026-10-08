@@ -234,3 +234,16 @@ test('one who is not an owner reads the budget and cannot change it', () => {
   expect(within(budgetSection).queryByRole('button')).toBeNull();
   expect(within(budgetSection).queryByRole('spinbutton')).toBeNull();
 });
+
+test('current-account settings show the region and query target without role or External ID', () => {
+  show(
+    view({ ...glue, config: { ...glue.config, account_mode: 'current', role_arn: '' } } as Source),
+  );
+  const connection = section('연결 정보');
+  expect(row(connection, 'AWS 계정')).toHaveTextContent('현재 AWS 계정');
+  expect(row(connection, '리전')).toHaveTextContent('ap-northeast-2');
+  expect(row(connection, 'IAM 역할 ARN')).toBeNull();
+  expect(row(connection, 'External ID')).toBeNull();
+  expect(row(connection, 'Athena 워크그룹')).toHaveTextContent('sample-wg');
+  expect(row(connection, '쿼리 결과 위치')).toHaveTextContent('s3://sample-results/athena/');
+});

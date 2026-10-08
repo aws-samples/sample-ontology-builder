@@ -533,10 +533,15 @@ def _scope_probe(event: dict[str, Any]) -> dict[str, Any]:
         return {"failed": "a captured source is needed"}
     if isinstance(source.config, AthenaGlueConfig):
         region = source.config.region
-        request = {
-            "RoleArn": source.config.role_arn,
-            "ExternalId": athena_glue.external_id(source.project_id),
-        }
+        if source.config.account_mode == "current":
+            from knoria_api.current_account import reader_role
+
+            request = {"RoleArn": reader_role(source.config, source.project_id, get_settings())}
+        else:
+            request = {
+                "RoleArn": source.config.role_arn,
+                "ExternalId": athena_glue.external_id(source.project_id),
+            }
     elif isinstance(source.config, WarehouseCopyConfig):
         region = os.environ.get("AWS_REGION", "ap-northeast-2")
         request = {"RoleArn": get_settings().copy_scoped_reader_role_arn}

@@ -1024,6 +1024,8 @@ describe('the worker and the API are granted every AWS call their code makes', (
       .flatMap(([call, actions]) =>
         actions
           .split(/\s+/)
+          // "-" means the operation needs no IAM grant (GetCallerIdentity).
+          .filter((a) => a !== '-')
           .filter((a) => !roles[who].some((g) => matches(g, a)))
           .map((a) => `${call}: ${a}`),
       );

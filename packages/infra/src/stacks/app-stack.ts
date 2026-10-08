@@ -101,6 +101,10 @@ export interface AppStackProps extends StackProps {
    * for the one project it serves (role ARN -> project id).
    */
   trustedRoles?: Record<string, string>;
+  /** Project-bound catalog grants in our account, serialized for the shared settings model. */
+  currentAccountConnections?: string;
+  /** Optional deployment-managed reader for scoped queries on non-copy Glue databases. */
+  currentAccountScopedReaderRoleArn?: string;
   /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
   specEngine?: string;
   /** The commit deployed (deploy-app sets it): what rollback-check and rollback-to read as the release running. */
@@ -629,6 +633,31 @@ export class AppStack extends Stack {
     const copyAthena = [
       `arn:aws:athena:${this.region}:${this.account}:workgroup/${copyWorkgroupName}`,
     ];
+    const currentConnections = JSON.parse(props.currentAccountConnections ?? '{}') as Record<
+      string,
+      { catalog?: string; region: string }[]
+    >;
+    const currentCatalogs = [
+      `arn:aws:athena:${this.region}:${this.account}:datacatalog/AwsDataCatalog`,
+      ...Object.values(currentConnections)
+        .flat()
+        .filter((c) => c.catalog)
+        .map((c) => {
+          if (
+            !/^[A-Za-z0-9_@/-]{1,256}$/.test(c.catalog!) ||
+            !/^[a-z]{2}(-[a-z]+)+-\d$/.test(c.region)
+          ) {
+            throw new Error('Invalid current-account catalog or region');
+          }
+          return `arn:aws:athena:${c.region}:${this.account}:datacatalog/${c.catalog}`;
+        }),
+    ];
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['athena:ListTableMetadata'],
+        resources: [...new Set(currentCatalogs)],
+      }),
+    );
     const athenaReads = [
       'athena:StartQueryExecution',
       'athena:GetQueryExecution',
@@ -705,6 +734,14 @@ export class AppStack extends Stack {
     workerRole.addToPrincipalPolicy(
       new PolicyStatement({ actions: ['sts:AssumeRole'], resources: [copyScopedReader.roleArn] }),
     );
+    if (props.currentAccountScopedReaderRoleArn) {
+      workerRole.addToPrincipalPolicy(
+        new PolicyStatement({
+          actions: ['sts:AssumeRole'],
+          resources: [props.currentAccountScopedReaderRoleArn],
+        }),
+      );
+    }
 
     // A deleted project's CSV databases go with it; projects are erased in the worker.
     // DeleteDatabase is also authorized on the database's functions (none are made): without
@@ -1052,6 +1089,8 @@ export class AppStack extends Stack {
       KNORIA_COPIES_BUCKET: props.copies.bucketName,
       KNORIA_COPY_WORKGROUP: copyWorkgroupName,
       KNORIA_COPY_SCOPED_READER_ROLE_ARN: copyScopedReader.roleArn,
+      KNORIA_CURRENT_ACCOUNT_CONNECTIONS: props.currentAccountConnections ?? '{}',
+      KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN: props.currentAccountScopedReaderRoleArn ?? '',
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',

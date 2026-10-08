@@ -2,6 +2,7 @@ import i18n from '../i18n';
 import { putFile, request } from './api';
 
 export type AthenaGlueAccess = {
+  account_mode?: 'external' | 'current';
   role_arn: string;
   region: string;
   /** An S3 table bucket; empty: the account's Glue Data Catalog. */
@@ -145,10 +146,13 @@ export const sourcesApi = {
   trust: (projectId: string) =>
     request<{ external_id: string }>(`${base(projectId)}/athena-glue/trust`),
   listDatabases: (projectId: string, access: AthenaGlueAccess) =>
-    request<{ databases: string[] }>(`${base(projectId)}/athena-glue/databases`, {
-      method: 'POST',
-      body: JSON.stringify(access),
-    }),
+    request<{ databases: string[]; workgroup?: string; output_location?: string }>(
+      `${base(projectId)}/athena-glue/databases`,
+      {
+        method: 'POST',
+        body: JSON.stringify(access),
+      },
+    ),
   create: (projectId: string, name: string, config: AthenaGlueConfig) =>
     request<SourceView>(base(projectId), {
       method: 'POST',

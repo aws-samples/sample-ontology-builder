@@ -527,3 +527,28 @@ def test_a_refusal_that_names_no_table_is_left_as_it_came():
     with pytest.raises(QueryFailed) as raised:
         run("dw.sales", "SELECT x FROM dw.sales")
     assert "source.out_of_scope" not in str(raised.value)
+
+
+def test_current_account_scope_keeps_engine_restrictions(monkeypatch):
+    from knoria_api import scoped_sql
+    from knoria_api.settings import Settings
+
+    settings = Settings(
+        auth_mode="dev",
+        current_account_scoped_reader_role_arn="arn:aws:iam::123456789012:role/LocalReader",
+    )
+    monkeypatch.setattr(scoped_sql, "get_settings", lambda: settings)
+    found = source(account_mode="current", role_arn="")
+    held, _ = runner(found)
+    policy = held.policy_for(found, {"dw.sales"})
+    assert "123456789012" in policy and "table/dw/sales" in policy
+    assert "salaries" not in policy
+    settings.current_account_scoped_reader_role_arn = ""
+    with pytest.raises(scope_policy.PolicyRefused, match=r"scope\.reader_missing"):
+        held.policy_for(found, {"dw.sales"})
+    # Changing only the display label must not bypass Glue scope enforcement.
+    found.config.connection = "connector"
+    with pytest.raises(scope_policy.PolicyRefused):
+        held.policy_for(found, {"dw.sales"})
+    found.config.catalog = "postgres"
+    assert held.policy_for(found, {"dw.sales"}) is None

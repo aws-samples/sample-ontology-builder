@@ -41,7 +41,12 @@ function renderDialog(method: string | null = 'AWS Glue Data Catalog') {
       />
     </QueryClientProvider>,
   );
-  return { saved, csv, closed, chosen: method ? pick(method) : Promise.resolve() };
+  return {
+    saved,
+    csv,
+    closed,
+    chosen: method ? pick(method).then(() => pick('다른 AWS 계정')) : Promise.resolve(),
+  };
 }
 
 const pick = (method: string) =>
@@ -62,7 +67,7 @@ test('tests access, captures the chosen databases and opens the source', async (
   expect(await screen.findByText('knoria-p1')).toBeInTheDocument();
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
-  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
   await userEvent.click(await screen.findByLabelText('dw'));
   await userEvent.click(screen.getByLabelText('meta'));
   await userEvent.type(screen.getByLabelText('소스 이름'), '게임 DW');
@@ -95,7 +100,7 @@ test('shows why access failed', async () => {
   await renderDialog().chosen;
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
-  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent('AccessDenied');
 });
@@ -110,7 +115,7 @@ test('shows validation messages instead of raw error objects', async () => {
   await renderDialog().chosen;
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), 'not-an-arn');
-  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent('IAM 역할 ARN 형식이 아닙니다.');
 });
@@ -122,7 +127,7 @@ test('changing the role discards databases found with the old one', async () => 
   await renderDialog().chosen;
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
-  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
   expect(await screen.findByLabelText('dw')).toBeInTheDocument();
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), 'x');
@@ -147,9 +152,9 @@ test('a JDBC database is connected through the Athena catalog made for it', asyn
   await renderDialog('JDBC').chosen;
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
-  expect(screen.getByRole('button', { name: '연결 테스트' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '목록 가져오기' })).toBeDisabled();
   await userEvent.type(screen.getByLabelText('Athena 카탈로그'), 'game_postgres');
-  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
 
   expect(await screen.findByLabelText('public')).toBeInTheDocument();
   expect(calls[0].body).toMatchObject({ catalog: 'game_postgres', table_bucket: '' });
@@ -162,12 +167,96 @@ test('an S3 table bucket is connected through its namespaces', async () => {
   await renderDialog('S3 Tables').chosen;
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
-  expect(screen.getByRole('button', { name: '연결 테스트' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '목록 가져오기' })).toBeDisabled();
   await userEvent.type(screen.getByLabelText('S3 테이블 버킷'), 'game-lake');
-  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
 
   expect(await screen.findByText('2. 가져올 네임스페이스')).toBeInTheDocument();
   expect(calls[0].body).toMatchObject({ table_bucket: 'game-lake' });
-  await userEvent.click(screen.getByRole('button', { name: '연결 방식' }));
+  await userEvent.click(screen.getByRole('button', { name: '이전' }));
+  expect(screen.getByRole('button', { name: /현재 AWS 계정/ })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '이전' }));
   expect(screen.getByRole('button', { name: /AWS Glue Data Catalog/ })).toBeInTheDocument();
+});
+
+test.each([
+  ['AWS Glue Data Catalog', undefined, undefined],
+  ['S3 Tables', 'S3 테이블 버킷', 'game-lake'],
+  ['JDBC', 'Athena 카탈로그', 'postgres'],
+  ['커스텀 커넥터', 'Athena 카탈로그', 'custom'],
+])('connects %s in the current account without an IAM role', async (method, field, value) => {
+  const calls = serve({
+    '/projects/p1/sources/athena-glue/databases': () => [
+      200,
+      {
+        databases: ['dw'],
+        workgroup: 'ours',
+        output_location: 's3://results/p1/',
+      },
+    ],
+    '/projects/p1/sources': () => [201, { id: 'local-1' }],
+  });
+  const { saved } = renderDialog(null);
+  await pick(method!);
+  expect(screen.queryByLabelText('IAM 역할 ARN')).not.toBeInTheDocument();
+  await pick('현재 AWS 계정');
+  expect(screen.queryByLabelText('IAM 역할 ARN')).not.toBeInTheDocument();
+  expect(screen.queryByText('External ID')).not.toBeInTheDocument();
+  if (field) await userEvent.type(screen.getByLabelText(field), value!);
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
+  expect(await screen.findByLabelText('dw')).toBeChecked();
+  expect(screen.getByLabelText('Athena workgroup')).toHaveValue('ours');
+  expect(screen.getByLabelText('쿼리 결과 위치')).toHaveValue('s3://results/p1/');
+  expect(screen.getByLabelText('쿼리 결과 위치')).toHaveAttribute('readonly');
+  await userEvent.type(screen.getByLabelText('소스 이름'), '내 데이터');
+  await userEvent.click(screen.getByRole('button', { name: '연결하고 가져오기' }));
+  await waitUntil(() => expect(saved).toHaveBeenCalledWith('local-1'));
+  expect(calls[1].body).toMatchObject({
+    config: {
+      account_mode: 'current',
+      role_arn: '',
+      databases: ['dw'],
+      workgroup: 'ours',
+      output_location: 's3://results/p1/',
+    },
+  });
+});
+
+test('changing accounts clears a successful connection and its database selection', async () => {
+  serve({
+    '/projects/p1/sources/athena-glue/databases': () => [
+      200,
+      {
+        databases: ['dw'],
+        workgroup: 'ours',
+        output_location: 's3://results/p1/',
+      },
+    ],
+  });
+  renderDialog(null);
+  await pick('AWS Glue Data Catalog');
+  await pick('현재 AWS 계정');
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
+  expect(await screen.findByLabelText('dw')).toBeChecked();
+  await pick('이전');
+  await pick('다른 AWS 계정');
+  expect(screen.getByLabelText('IAM 역할 ARN')).toHaveValue('');
+  expect(screen.queryByLabelText('dw')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '목록 가져오기' })).toBeDisabled();
+});
+
+test('refreshing the database list keeps valid selections and drops removed databases', async () => {
+  let databases = ['dw', 'meta', 'old'];
+  serve({ '/projects/p1/sources/athena-glue/databases': () => [200, { databases }] });
+  await renderDialog().chosen;
+  await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
+  await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));
+  await userEvent.click(await screen.findByLabelText('dw'));
+  await userEvent.click(screen.getByLabelText('old'));
+  databases = ['dw', 'meta', 'new'];
+  await userEvent.click(screen.getByRole('button', { name: '목록 새로고침' }));
+  expect(await screen.findByLabelText('new')).not.toBeChecked();
+  expect(screen.getByLabelText('dw')).toBeChecked();
+  expect(screen.queryByLabelText('old')).not.toBeInTheDocument();
+  expect(screen.getByText('전체 3개 · 1개 선택')).toBeInTheDocument();
 });

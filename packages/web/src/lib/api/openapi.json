@@ -3974,9 +3974,19 @@
    },
    "AthenaGlueAccess": {
     "properties": {
+     "account_mode": {
+      "type": "string",
+      "enum": [
+       "external",
+       "current"
+      ],
+      "title": "Account Mode",
+      "default": "external"
+     },
      "role_arn": {
       "type": "string",
-      "title": "Role Arn"
+      "title": "Role Arn",
+      "default": ""
      },
      "region": {
       "type": "string",
@@ -3995,7 +4005,6 @@
     },
     "type": "object",
     "required": [
-     "role_arn",
      "region"
     ],
     "title": "AthenaGlueAccess",
@@ -4003,9 +4012,19 @@
    },
    "AthenaGlueConfig": {
     "properties": {
+     "account_mode": {
+      "type": "string",
+      "enum": [
+       "external",
+       "current"
+      ],
+      "title": "Account Mode",
+      "default": "external"
+     },
      "role_arn": {
       "type": "string",
-      "title": "Role Arn"
+      "title": "Role Arn",
+      "default": ""
      },
      "region": {
       "type": "string",
@@ -4058,7 +4077,6 @@
     },
     "type": "object",
     "required": [
-     "role_arn",
      "region",
      "databases",
      "output_location"
@@ -6567,6 +6585,28 @@
       },
       "type": "array",
       "title": "Databases"
+     },
+     "workgroup": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workgroup"
+     },
+     "output_location": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Output Location"
      }
     },
     "type": "object",

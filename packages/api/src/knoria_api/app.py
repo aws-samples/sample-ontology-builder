@@ -98,6 +98,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
+    app.state.connection_settings = settings
     app.state.authenticator = authenticator or build_authenticator(settings)
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
@@ -139,7 +140,13 @@ def create_app(
     app.state.athena_glue = athena_glue or (
         sources.WorkerAthenaGlueConnector(settings.source_function_name)
         if settings.source_function_name
-        else sources.BotoAthenaGlueConnector(settings.trusted_roles)
+        else sources.BotoAthenaGlueConnector(
+            settings.trusted_roles,
+            lambda project_id: sources.current_account.databases(
+                project_id, app.state.projects, app.state.sources
+            ),
+            settings,
+        )
     )
     app.state.analysis_budget_bytes = settings.analysis_budget_bytes
     starter: Starter

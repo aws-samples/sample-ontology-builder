@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from knoria_api import current_account
 from knoria_api.analysis import QueryFactory, ScopedQuery, Stop
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.csv_warehouse import project_output
@@ -217,11 +218,25 @@ class ScopedSql:
             return self._copy_policy(source, readable)
         if not isinstance(source.config, AthenaGlueConfig):
             return None
-        if source.config.connection not in (None, "glue"):
+        if (
+            source.config.catalog
+            or source.config.table_bucket
+            or (
+                source.config.account_mode == "external"
+                and source.config.connection not in (None, "glue")
+            )
+        ):
             log.info("scope.engine_unenforced source_kind=%s", source.config.connection)
             return None
+        role = source.config.role_arn
+        if source.config.account_mode == "current":
+            role = current_account.reader_role(source.config, source.project_id, get_settings())
+            if not role:
+                raise scope_policy.PolicyRefused(
+                    "scope.reader_missing", "현재 계정의 제한된 조회 권한이 설정되지 않았습니다."
+                )
         return scope_policy.session_policy(
-            account=scope_policy.account_of(source.config.role_arn),
+            account=scope_policy.account_of(role),
             region=source.config.region,
             workgroup=source.config.workgroup,
             output_location=source.config.output_location,

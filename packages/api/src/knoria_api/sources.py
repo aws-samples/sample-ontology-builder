@@ -2,21 +2,25 @@
 
 import contextlib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
 
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from knoria_api import lambdas
+from knoria_api import current_account, lambdas
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.analysis import start_run
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge_store import load_snapshot
 from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.settings import Settings, get_settings
+from knoria_api.source_access import databases_of
 from knoria_api.source_store import (
     CaptureSummary,
     Source,
@@ -30,6 +34,22 @@ from knoria_core.sources import athena_glue
 from knoria_core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from knoria_core.sources.catalog import Catalog
 
+RUNS_AS = {"_current_catalog": ("worker",)}
+
+
+def _current_catalog(access: AthenaGlueAccess, databases: list[str]) -> Catalog:
+    session = boto3.Session(region_name=access.region)
+    if access.catalog:
+        return athena_glue.capture_catalog_metadata(session, access.catalog, databases)
+    catalog_id = None
+    if access.table_bucket:
+        try:
+            account = session.client("sts").get_caller_identity()["Account"]
+        except (ClientError, BotoCoreError) as error:
+            raise SourceUnreachable("현재 AWS 계정을 확인하지 못했습니다.") from error
+        catalog_id = f"{account}:s3tablescatalog/{access.table_bucket}"
+    return athena_glue.capture_catalog(session, databases, catalog_id)
+
 
 class AthenaGlueConnector(Protocol):
     def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]: ...
@@ -42,8 +62,20 @@ class BotoAthenaGlueConnector:
     alone (athena_glue.require_bound) unless the deployment trusts it as it is."""
 
     trusted_roles: Mapping[str, str] = field(default_factory=dict)
+    current_databases: Callable[[str], list[str]] = current_account.deployed_databases
+    settings: Settings = field(default_factory=get_settings)
+
+    def current_grant(self, access: AthenaGlueAccess, project_id: str) -> AthenaGlueConfig:
+        return current_account.grant(
+            access, project_id, self.current_databases(project_id), self.settings
+        )
 
     def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
+        if access.account_mode == "current":
+            granted = self.current_grant(access, project_id)
+            # Probe granted databases only; never enumerate the shared account.
+            _current_catalog(access, granted.databases)
+            return granted.databases
         session = athena_glue.assume(access, project_id)
         athena_glue.require_bound(access, project_id, self.trusted_roles)
         if access.catalog:
@@ -51,6 +83,9 @@ class BotoAthenaGlueConnector:
         return athena_glue.list_databases(session, access.glue_catalog_id)
 
     def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog:
+        if config.account_mode == "current":
+            self.current_grant(config, project_id)
+            return _current_catalog(config, config.databases)
         session = athena_glue.assume(config, project_id)
         athena_glue.require_bound(config, project_id, self.trusted_roles)
         if config.catalog:
@@ -102,6 +137,8 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class DatabaseList(BaseModel):
     databases: list[str]
+    workgroup: str | None = None
+    output_location: str | None = None
 
 
 class SourceInput(BaseModel):
@@ -213,18 +250,34 @@ def trust(project_id: str, principal: CurrentPrincipal, projects: ProjectRepo) -
     return Trust(external_id=athena_glue.external_id(project_id))
 
 
-@router.post("/athena-glue/databases")
+@router.post("/athena-glue/databases", response_model_exclude_none=True)
 def list_databases(
+    request: Request,
     project_id: str,
     body: AthenaGlueAccess,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     connector: Connector,
+    sources: Sources,
 ) -> DatabaseList:
     """Connection test: can we reach the customer's catalog, and which databases are there."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     try:
-        return DatabaseList(databases=connector.list_databases(body, project_id))
+        granted = None
+        if body.account_mode == "current":
+            require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+            granted = current_account.grant(
+                body,
+                project_id,
+                current_account.databases(project_id, projects, sources),
+                request.app.state.connection_settings,
+            )
+        result = DatabaseList(databases=connector.list_databases(body, project_id))
+        if granted is not None:
+            result.databases = [d for d in result.databases if d in granted.databases]
+            result.workgroup = granted.workgroup
+            result.output_location = granted.output_location
+        return result
     except SourceUnreachable as error:
         raise _unreachable(error) from error
 
@@ -247,12 +300,7 @@ def create_source(
     another source of the project reads would name the same tables, so it is refused.
     """
     require(projects, project_id, principal.sub, Role.EDITOR)
-    held = {
-        d.lower()
-        for s in sources.list(project_id)
-        if isinstance(s.config, AthenaGlueConfig)
-        for d in s.config.databases
-    }
+    held = {d.lower() for s in sources.list(project_id) for d in databases_of(s)}
     shared = sorted(d for d in body.config.databases if d.lower() in held)
     if shared:
         raise HTTPException(
@@ -260,6 +308,14 @@ def create_source(
         )
     source_id = f"source-{uuid.uuid4().hex[:12]}"
     try:
+        if body.config.account_mode == "current":
+            require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+            current_account.grant(
+                body.config,
+                project_id,
+                current_account.databases(project_id, projects, sources),
+                request.app.state.connection_settings,
+            )
         capture = _capture(connector, artifacts, project_id, source_id, body.config)
     except SourceUnreachable as error:
         raise _unreachable(error) from error
