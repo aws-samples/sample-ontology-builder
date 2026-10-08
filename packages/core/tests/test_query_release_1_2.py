@@ -30,7 +30,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query import FakeModel
+from test_query import FakeModel, told
 from test_query_semantics import column, join, on_duck, run, snapshot, table
 from test_query_semantics import compiled as plan_compiled
 
@@ -385,7 +385,7 @@ def test_a_date_picked_among_no_row_sends_the_spec_back_with_the_conditions_that
     model = Retrying(_after_first("promotion"), _after_first("promo"))
     result = _asked(model)
     # The first spec's anchor is of no row: every order is outside a window of no date.
-    said = model.calls[1]["messages"][-1]["content"][0]["text"]
+    said = told(model.calls[1])
     assert "events에서 kind = promotion인 행이 없어" in said
     assert (result.status, result.rows) == ("answered", [["2"]])
     assert any(n.code == "answer.retried_picked_none" for n in result.notes)

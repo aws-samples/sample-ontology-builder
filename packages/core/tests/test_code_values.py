@@ -6,7 +6,7 @@ does a filter on the name itself or on a code no column names."""
 from datetime import date
 
 import pytest
-from test_query import SNAPSHOT, FakeModel, by_country
+from test_query import SNAPSHOT, FakeModel, by_country, told
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
 from knoria_core.analysis.athena import QueryResult
@@ -190,7 +190,7 @@ def test_a_guessed_code_is_sent_back_and_the_answer_filters_by_the_name_the_ques
         today=TODAY,
     )
     assert result.status == "answered" and len(model.calls) == 2
-    retry = model.calls[1]["messages"][-1]["content"][0]["text"]
+    retry = told(model.calls[1])
     assert "[filter.value_unchecked]" in retry and "country_ko_nm" in retry
     # Only the reading by the name ran, and it is the answer.
     assert len(ran) == 1 and "'미국'" in ran[0] and "'US'" not in ran[0]
