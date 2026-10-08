@@ -32586,6 +32586,1152 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "480d88c430987246": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-08T09:51:18.081445Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "dw.holdings",
+     "source_id": "s",
+     "database": "dw",
+     "name": "holdings",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [
+      "char_id",
+      "item_cd"
+     ],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-06-10"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-05-25"
+     },
+     "rows": null,
+     "partition_bytes": 8589934592,
+     "storage_format": "orc",
+     "column_bytes": {
+      "char_id": 2147483648,
+      "item_cd": 1073741824,
+      "qty": 2147483648
+     },
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "char_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "item_cd",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "qty",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "char_id",
+      "item_cd"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "dw.chars",
+     "source_id": "s",
+     "database": "dw",
+     "name": "chars",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [
+      "char_id"
+     ],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-06-10"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-05-25"
+     },
+     "rows": null,
+     "partition_bytes": 3221225472,
+     "storage_format": "orc",
+     "column_bytes": {
+      "char_id": 268435456,
+      "level": 33554432,
+      "test_yn": 16777216
+     },
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "char_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "level",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "test_yn",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": "Y",
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": "entity",
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "char_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "dw.holdings->dw.chars",
+     "child_table": "dw.holdings",
+     "parent_table": "dw.chars",
+     "pairs": [
+      [
+       "char_id",
+       "char_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": [
+      "base_dt",
+      "base_dt"
+     ],
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
+  },
+  "c427b773bbeefb51": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-08T09:51:18.081457Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "dw.holdings",
+     "source_id": "s",
+     "database": "dw",
+     "name": "holdings",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [
+      "char_id",
+      "item_cd"
+     ],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-06-10"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-05-25"
+     },
+     "rows": null,
+     "partition_bytes": 8589934592,
+     "storage_format": "orc",
+     "column_bytes": {
+      "char_id": 2147483648,
+      "item_cd": 1073741824,
+      "qty": 2147483648
+     },
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "char_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "item_cd",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "qty",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "char_id",
+      "item_cd"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "dw.chars",
+     "source_id": "s",
+     "database": "dw",
+     "name": "chars",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [
+      "char_id"
+     ],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-06-10"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-05-25"
+     },
+     "rows": null,
+     "partition_bytes": 3221225472,
+     "storage_format": "orc",
+     "column_bytes": {
+      "char_id": 268435456,
+      "level": 33554432,
+      "test_yn": 16777216
+     },
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "char_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "level",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "test_yn",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": "Y",
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": "entity",
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "char_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "dw.holdings->dw.chars",
+     "child_table": "dw.holdings",
+     "parent_table": "dw.chars",
+     "pairs": [
+      [
+       "char_id",
+       "char_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
+  },
+  "bc7668eee4f67457": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-08T09:51:18.081481Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "dw.holdings",
+     "source_id": "s",
+     "database": "dw",
+     "name": "holdings",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [
+      "char_id",
+      "item_cd"
+     ],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-06-10"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-05-25"
+     },
+     "rows": null,
+     "partition_bytes": 8589934592,
+     "storage_format": "orc",
+     "column_bytes": {
+      "char_id": 2147483648,
+      "item_cd": 1073741824,
+      "qty": 2147483648
+     },
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "char_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "item_cd",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "qty",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "char_id",
+      "item_cd"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "dw.chars",
+     "source_id": "s",
+     "database": "dw",
+     "name": "chars",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [
+      "char_id"
+     ],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-06-10"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-05-25"
+     },
+     "rows": null,
+     "partition_bytes": 3221225472,
+     "storage_format": "orc",
+     "column_bytes": {
+      "char_id": 268435456,
+      "level": 33554432,
+      "test_yn": 16777216
+     },
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "char_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "level",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "test_yn",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "char_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "dw.holdings->dw.chars",
+     "child_table": "dw.holdings",
+     "parent_table": "dw.chars",
+     "pairs": [
+      [
+       "char_id",
+       "char_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
   }
  },
  "cases": [
@@ -62885,6 +64031,746 @@
    "features": [
     "population",
     "refusal:rows_in.period_unquoted"
+   ]
+  },
+  {
+   "id": "676370c21a35a3c6",
+   "snapshot": "480d88c430987246",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "dw.holdings",
+        "column": "item_cd",
+        "op": "=",
+        "value": "X",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "dw.holdings",
+      "column": "qty",
+      "label": "보유량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "dw.holdings",
+      "column": "base_dt",
+      "label": "일자",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": "day",
+      "fill": false
+     }
+    ],
+    "filters": [
+     {
+      "table": "dw.chars",
+      "column": "level",
+      "op": ">=",
+      "value": "30",
+      "code_set": null,
+      "reading": null
+     }
+    ],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-06-01",
+     "end": "2026-06-07",
+     "column": null,
+     "quote": null
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "chars",
+       "rule": "test_yn = Y",
+       "table_id": "dw.chars"
+      },
+      "text": "chars에서 test_yn = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "rows.inherited_row_day",
+      "params": {
+       "table": "chars"
+      },
+      "text": "chars은(는) 각 행의 날짜의 상태로 읽었습니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-06-01",
+       "end": "2026-06-07"
+      },
+      "text": "2026-06-01~2026-06-07 기준입니다."
+     }
+    ],
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT\n        TimeSpine bucket: day(d0); buckets: 2026-06-01~2026-06-07; empty: m0: 0 on a day taken, else NULL\n          Project outputs: d0 DATE, m0 BIGINT\n            Aggregate grain: d0=day(dw.holdings.base_dt) <- dimensions[0]; measures: m0=sum(dw.holdings.qty) by dw.holdings.base_dt [dw.holdings.item_cd = X] <- measures[0]\n              Filter scope: row; predicate: dw.chars.level >= 30  <- filters[0]\n                Filter scope: rule; predicate: not a parent dw.chars row with dw.chars.test_yn = Y\n                  Filter scope: partition; predicate: dw.holdings.base_dt in 2026-06-01~2026-06-07  <- period\n                    JoinN1 table: dw.chars; on: char_id = char_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: dw.chars; days: row's own: base_dt = base_dt\n                      Scan table: dw.holdings; days: within 2026-06-01~2026-06-07; reads: dw.holdings  <- period",
+    "explain_json": {
+     "node": "Sort",
+     "source": [],
+     "keys": [
+      "d0 asc nulls last"
+     ],
+     "first": "the row read beyond those shown",
+     "input": {
+      "node": "Limit",
+      "source": [],
+      "n": 1001,
+      "offset": 0,
+      "input": {
+       "node": "Sort",
+       "source": [],
+       "keys": [
+        "d0 desc nulls last"
+       ],
+       "input": {
+        "node": "Project",
+        "source": [],
+        "outputs": [
+         {
+          "name": "d0",
+          "label": "일자",
+          "type": "DATE",
+          "value": "d0"
+         },
+         {
+          "name": "m0",
+          "label": "보유량",
+          "type": "BIGINT",
+          "value": "m0"
+         }
+        ],
+        "input": {
+         "node": "TimeSpine",
+         "source": [],
+         "bucket": "day(d0)",
+         "buckets": "2026-06-01~2026-06-07",
+         "groups": [],
+         "empty": [
+          "m0: 0 on a day taken, else NULL"
+         ],
+         "input": {
+          "node": "Project",
+          "source": [],
+          "outputs": [
+           {
+            "name": "d0",
+            "label": "일자",
+            "type": "DATE",
+            "value": "d0"
+           },
+           {
+            "name": "m0",
+            "label": "보유량",
+            "type": "BIGINT",
+            "value": "m0"
+           }
+          ],
+          "input": {
+           "node": "Aggregate",
+           "source": [],
+           "grain": [
+            {
+             "name": "d0",
+             "column": "dw.holdings.base_dt",
+             "grain": "day",
+             "source": [
+              "dimensions[0]"
+             ]
+            }
+           ],
+           "measures": [
+            {
+             "name": "m0",
+             "label": "보유량",
+             "aggregation": "sum",
+             "target": "dw.holdings.qty",
+             "additivity": "additive",
+             "source": [
+              "measures[0]"
+             ],
+             "filters": [
+              "dw.holdings.item_cd = X"
+             ],
+             "time": "dw.holdings.base_dt"
+            }
+           ],
+           "input": {
+            "node": "Filter",
+            "source": [
+             "filters[0]"
+            ],
+            "scope": "row",
+            "predicate": "dw.chars.level >= 30",
+            "input": {
+             "node": "Filter",
+             "source": [],
+             "scope": "rule",
+             "predicate": "not a parent dw.chars row with dw.chars.test_yn = Y",
+             "input": {
+              "node": "Filter",
+              "source": [
+               "period"
+              ],
+              "scope": "partition",
+              "predicate": "dw.holdings.base_dt in 2026-06-01~2026-06-07",
+              "input": {
+               "node": "JoinN1",
+               "source": [],
+               "table": "dw.chars",
+               "on": [
+                "char_id = char_id"
+               ],
+               "evidence": {
+                "coverage": null,
+                "parent_unique": null,
+                "beaten": []
+               },
+               "reads": [
+                "dw.chars"
+               ],
+               "days": "row's own: base_dt = base_dt",
+               "input": {
+                "node": "Scan",
+                "source": [
+                 "period"
+                ],
+                "table": "dw.holdings",
+                "days": "within 2026-06-01~2026-06-07",
+                "reads": [
+                 "dw.holdings"
+                ]
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "join_day",
+    "join_day.row_day"
+   ]
+  },
+  {
+   "id": "afee9eff512c9611",
+   "snapshot": "c427b773bbeefb51",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "dw.holdings",
+        "column": "item_cd",
+        "op": "=",
+        "value": "X",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "dw.holdings",
+      "column": "qty",
+      "label": "보유량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "dw.holdings",
+      "column": "base_dt",
+      "label": "일자",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": "day",
+      "fill": false
+     }
+    ],
+    "filters": [
+     {
+      "table": "dw.chars",
+      "column": "level",
+      "op": ">=",
+      "value": "30",
+      "code_set": null,
+      "reading": null
+     }
+    ],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-06-01",
+     "end": "2026-06-07",
+     "column": null,
+     "quote": null
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "refusal": {
+     "code": "join.day_unmatched",
+     "params": {
+      "table": "dw.chars",
+      "table_label": "chars",
+      "newest": "2026-06-10"
+     },
+     "text": "chars의 상태는 세는 행의 날로 맞춰 읽을 수 없습니다: 두 표를 같은 날끼리 잇는 조인이 측정되지 않아, 기간 안 각 날의 상태 대신 최신일(2026-06-10)의 상태가 읽힙니다. 기간 없이 지금 기준으로 물어 주세요."
+    }
+   },
+   "features": [
+    "join_day",
+    "refusal:join.day_unmatched"
+   ]
+  },
+  {
+   "id": "bcd4bfa83debee84",
+   "snapshot": "bc7668eee4f67457",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "dw.holdings",
+        "column": "item_cd",
+        "op": "=",
+        "value": "X",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "dw.holdings",
+      "column": "qty",
+      "label": "보유량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [
+     {
+      "table": "dw.chars",
+      "column": "level",
+      "op": ">=",
+      "value": "30",
+      "code_set": null,
+      "reading": null
+     }
+    ],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "join.newest_day",
+      "params": {
+       "table": "chars",
+       "day": "2026-06-10"
+      },
+      "text": "chars의 조건·기준은 최신일(2026-06-10) 기준의 상태로 읽었습니다."
+     },
+     {
+      "code": "period.latest",
+      "params": {
+       "latest": "base_dt=2026-06-10"
+      },
+      "text": "기간을 지정하지 않아 최신 데이터(base_dt=2026-06-10) 기준입니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT\n      Aggregate measures: m0=sum(dw.holdings.qty) by dw.holdings.base_dt [dw.holdings.item_cd = X] <- measures[0]\n        Filter scope: row; predicate: dw.chars.level >= 30  <- filters[0]\n          Filter scope: partition; predicate: newest base_dt=2026-06-10\n            JoinN1 table: dw.chars; on: char_id = char_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: dw.chars; days: newest base_dt=2026-06-10\n              Scan table: dw.holdings; days: newest; reads: dw.holdings",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "보유량",
+         "type": "BIGINT",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "보유량",
+          "aggregation": "sum",
+          "target": "dw.holdings.qty",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "filters": [
+           "dw.holdings.item_cd = X"
+          ],
+          "time": "dw.holdings.base_dt"
+         }
+        ],
+        "input": {
+         "node": "Filter",
+         "source": [
+          "filters[0]"
+         ],
+         "scope": "row",
+         "predicate": "dw.chars.level >= 30",
+         "input": {
+          "node": "Filter",
+          "source": [],
+          "scope": "partition",
+          "predicate": "newest base_dt=2026-06-10",
+          "input": {
+           "node": "JoinN1",
+           "source": [],
+           "table": "dw.chars",
+           "on": [
+            "char_id = char_id"
+           ],
+           "evidence": {
+            "coverage": null,
+            "parent_unique": null,
+            "beaten": []
+           },
+           "reads": [
+            "dw.chars"
+           ],
+           "days": "newest base_dt=2026-06-10",
+           "input": {
+            "node": "Scan",
+            "source": [],
+            "table": "dw.holdings",
+            "days": "newest",
+            "reads": [
+             "dw.holdings"
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "join_day",
+    "join_day.newest"
+   ]
+  },
+  {
+   "id": "a6937b4ddcc9a433",
+   "snapshot": "c427b773bbeefb51",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "dw.holdings",
+        "column": "item_cd",
+        "op": "=",
+        "value": "X",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "dw.holdings",
+      "column": "qty",
+      "label": "보유량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [
+     {
+      "table": "dw.chars",
+      "column": "level",
+      "op": ">=",
+      "value": "30",
+      "code_set": null,
+      "reading": null
+     }
+    ],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "period.latest",
+      "params": {
+       "latest": "base_dt=2026-06-10"
+      },
+      "text": "기간을 지정하지 않아 최신 데이터(base_dt=2026-06-10) 기준입니다."
+     },
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "chars",
+       "rule": "test_yn = Y",
+       "table_id": "dw.chars"
+      },
+      "text": "chars에서 test_yn = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "rows.inherited_day",
+      "params": {
+       "table": "chars",
+       "day": "2026-06-10"
+      },
+      "text": "chars은(는) 2026-06-10 기준의 상태로 읽었습니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT\n      Aggregate measures: m0=sum(dw.holdings.qty) by dw.holdings.base_dt [dw.holdings.item_cd = X] <- measures[0]\n        Filter scope: row; predicate: dw.chars.level >= 30  <- filters[0]\n          Filter scope: rule; predicate: not a parent dw.chars row with dw.chars.test_yn = Y\n            Filter scope: partition; predicate: newest base_dt=2026-06-10\n              JoinN1 table: dw.chars; on: char_id = char_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: dw.chars; days: newest base_dt=2026-06-10\n                Scan table: dw.holdings; days: newest; reads: dw.holdings",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "보유량",
+         "type": "BIGINT",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "보유량",
+          "aggregation": "sum",
+          "target": "dw.holdings.qty",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "filters": [
+           "dw.holdings.item_cd = X"
+          ],
+          "time": "dw.holdings.base_dt"
+         }
+        ],
+        "input": {
+         "node": "Filter",
+         "source": [
+          "filters[0]"
+         ],
+         "scope": "row",
+         "predicate": "dw.chars.level >= 30",
+         "input": {
+          "node": "Filter",
+          "source": [],
+          "scope": "rule",
+          "predicate": "not a parent dw.chars row with dw.chars.test_yn = Y",
+          "input": {
+           "node": "Filter",
+           "source": [],
+           "scope": "partition",
+           "predicate": "newest base_dt=2026-06-10",
+           "input": {
+            "node": "JoinN1",
+            "source": [],
+            "table": "dw.chars",
+            "on": [
+             "char_id = char_id"
+            ],
+            "evidence": {
+             "coverage": null,
+             "parent_unique": null,
+             "beaten": []
+            },
+            "reads": [
+             "dw.chars"
+            ],
+            "days": "newest base_dt=2026-06-10",
+            "input": {
+             "node": "Scan",
+             "source": [],
+             "table": "dw.holdings",
+             "days": "newest",
+             "reads": [
+              "dw.holdings"
+             ]
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "join_day",
+    "join_day.newest",
+    "inherited_rule"
    ]
   }
  ]

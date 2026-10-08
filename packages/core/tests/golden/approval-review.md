@@ -352,3 +352,20 @@ the definition rows:
   rows_in.having_number, rows_in.having_column, rows_in.period_unquoted (its own days
   with no words of the question), period.from_day_range, period.from_day_named; each
   code's values were compared with its spec.
+
+## Added for a daily snapshot's state read through a join (join.snapshot_day, D30)
+
+Four cases over the synthetic world of test_plan_join_snapshot_day.py (a daily holdings
+snapshot and a daily characters snapshot joined on the character, a level condition, the
+characters' entity rule in three of them), read against the definition row:
+
+- 676370c21a35a3c6: a week of holdings day by day, joined aligned by day: the explain's
+  join says each row meets its own day's character (`days: row's own: base_dt = base_dt`);
+  the inherited rule is said read on each row's day (`rows.inherited_row_day`); no
+  newest-day note.
+- afee9eff512c9611: the same week through a join not aligned: refused
+  (`join.day_unmatched`), its values the characters' table and their newest day.
+- bcd4bfa83debee84: no period, a join not aligned, no rule: the characters read on their
+  newest day, said (`join.newest_day`) and shown in the explain (`days: newest ...`).
+- a6937b4ddcc9a433: the same with the characters' rule: the rule's own note of the same
+  table and day (`rows.inherited_day`) says it once; no `join.newest_day` beside it.
