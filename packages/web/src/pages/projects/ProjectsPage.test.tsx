@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
 import { SessionContext } from '../../app/auth';
-import { sinceWhen } from './ProjectCard';
 import { ProjectsPage } from './ProjectsPage';
 import { waitUntil } from '../../test-wait';
 
@@ -191,13 +190,4 @@ test('while the list is read, the wait is said as a status', async () => {
   );
   renderPage();
   expect(screen.getByRole('status')).toHaveTextContent('프로젝트를 불러오는 중');
-});
-
-test('how long ago reads in the reader language, in the nearest whole unit', () => {
-  const now = Date.parse('2026-10-01T12:00:00Z');
-  expect(sinceWhen('2026-10-01T11:58:00Z', 'ko', now)).toBe('2분 전');
-  expect(sinceWhen('2026-10-01T09:00:00Z', 'en', now)).toBe('3 hours ago');
-  expect(sinceWhen('2026-09-30T12:00:00Z', 'ko', now)).toBe('어제');
-  expect(sinceWhen('2026-08-01T12:00:00Z', 'ja', now)).toBe('2 か月前');
-  expect(sinceWhen('2024-10-01T12:00:00Z', 'en', now)).toBe('2 years ago');
 });

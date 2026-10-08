@@ -320,10 +320,7 @@ export default {
     answering: 'Making the answer; ask next once it comes.',
     followUp: 'Ask a follow-up (e.g. and by country?)',
     placeholder: 'e.g. Top 5 countries by revenue in July',
-    knowledgeVersion: 'Knowledge v{{version}}',
-    learnedTerms: '{{count}} learned terms',
     sendHint: 'Enter to send · Shift+Enter for a new line',
-    learnedTerms_one: ' · {{count}} learned term',
     send: 'Send question',
     stop: 'Stop answering',
     analysisDone: 'The analysis finished; knowledge v{{version}} is applied.',
@@ -350,7 +347,12 @@ export default {
   },
   conversations: {
     history: 'Conversations',
+    current: 'Conversations: {{title}}',
     new: 'New conversation',
+    count: '{{count}} conversations',
+    count_one: '{{count}} conversation',
+    find: 'Find a conversation',
+    none: 'No conversation has those words.',
     empty: 'Your conversations appear here once you ask.',
   },
   desk: {
