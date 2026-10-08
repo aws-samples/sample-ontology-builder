@@ -51120,6 +51120,18 @@
       "text": "탈퇴: 기간을 left_on 기준으로 셌습니다."
      },
      {
+      "code": "period.snapshot_last",
+      "params": {
+       "table": "members",
+       "each": {
+        "code": "period.the_period",
+        "params": {},
+        "text": "기간의"
+       }
+      },
+      "text": "members은(는) 날마다 찍은 스냅샷이라, 건수는 기간의 마지막 기준일의 행으로 셌습니다."
+     },
+     {
       "code": "metric.caveat",
       "params": {
        "metric": "가입",
@@ -51136,13 +51148,11 @@
       "text": "가입: 기간을 joined_on 기준으로 셌습니다."
      },
      {
-      "code": "scan.all_partitions",
+      "code": "period.on",
       "params": {
-       "table": "members",
-       "column": "joined_on, left_on",
-       "key": "base_dt"
+       "column": "base_dt"
       },
-      "text": "members은(는) 기간을 joined_on, left_on 기준으로 세어, 파티션(base_dt)으로 거르지 않고 모두 읽었습니다."
+      "text": "기간은 base_dt 기준으로 셌습니다."
      },
      {
       "code": "across.met",
@@ -51167,7 +51177,7 @@
       "text": "2026-07-01~2026-07-31 기준입니다."
      }
     ],
-    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT, m1 BIGINT, m2 BIGINT\n      Meet empty: m0: 0 where a part has no row, m1: 0 where a part has no row, m2: 0 where a part has no row\n        Project outputs: m0 BIGINT, m1 BIGINT\n          Aggregate measures: m0=count(*) by dw.members.joined_on dw.members.joined_on in 2026-07-01~2026-07-31 <- measures[0], period; m1=count(*) by dw.members.left_on dw.members.left_on in 2026-07-01~2026-07-31 <- measures[1], period\n            Filter scope: row; predicate: dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31  <- period\n              Filter scope: partition; predicate: every partition (period_elsewhere)\n                Scan table: dw.members; days: each; reads: dw.members\n        Project outputs: m2 BIGINT\n          Aggregate measures: m2=count(*) by dw.orders.ordered_on <- measures[2]\n            Filter scope: row; predicate: dw.orders.ordered_on in 2026-07-01~2026-07-31  <- period\n              Scan table: dw.orders; days: notsnapshot; reads: dw.orders",
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT, m1 BIGINT, m2 BIGINT\n      Meet empty: m0: 0 where a part has no row, m1: 0 where a part has no row, m2: 0 where a part has no row\n        Project outputs: m0 BIGINT, m1 BIGINT\n          Aggregate measures: m0=count(*) by dw.members.joined_on dw.members.joined_on in 2026-07-01~2026-07-31 last base_dt per period <- measures[0], period; m1=count(*) by dw.members.left_on dw.members.left_on in 2026-07-01~2026-07-31 last base_dt per period <- measures[1], period\n            Filter scope: row; predicate: dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31  <- period\n              Filter scope: partition; predicate: dw.members.base_dt in 2026-07-01~2026-07-31  <- period\n                Scan table: dw.members; days: within 2026-07-01~2026-07-31; reads: dw.members  <- period\n        Project outputs: m2 BIGINT\n          Aggregate measures: m2=count(*) by dw.orders.ordered_on <- measures[2]\n            Filter scope: row; predicate: dw.orders.ordered_on in 2026-07-01~2026-07-31  <- period\n              Scan table: dw.orders; days: notsnapshot; reads: dw.orders",
     "explain_json": {
      "node": "Limit",
      "source": [],
@@ -51247,7 +51257,8 @@
              ],
              "metric": "dw.members.joined",
              "time": "dw.members.joined_on",
-             "period": "dw.members.joined_on in 2026-07-01~2026-07-31"
+             "period": "dw.members.joined_on in 2026-07-01~2026-07-31",
+             "day": "last base_dt per period"
             },
             {
              "name": "m1",
@@ -51261,7 +51272,8 @@
              ],
              "metric": "dw.members.left",
              "time": "dw.members.left_on",
-             "period": "dw.members.left_on in 2026-07-01~2026-07-31"
+             "period": "dw.members.left_on in 2026-07-01~2026-07-31",
+             "day": "last base_dt per period"
             }
            ],
            "input": {
@@ -51273,14 +51285,18 @@
             "predicate": "dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31",
             "input": {
              "node": "Filter",
-             "source": [],
+             "source": [
+              "period"
+             ],
              "scope": "partition",
-             "predicate": "every partition (period_elsewhere)",
+             "predicate": "dw.members.base_dt in 2026-07-01~2026-07-31",
              "input": {
               "node": "Scan",
-              "source": [],
+              "source": [
+               "period"
+              ],
               "table": "dw.members",
-              "days": "each",
+              "days": "within 2026-07-01~2026-07-31",
               "reads": [
                "dw.members"
               ]
@@ -54530,6 +54546,18 @@
       "text": "탈퇴: 기간을 left_on 기준으로 셌습니다."
      },
      {
+      "code": "period.snapshot_last",
+      "params": {
+       "table": "members",
+       "each": {
+        "code": "period.the_period",
+        "params": {},
+        "text": "기간의"
+       }
+      },
+      "text": "members은(는) 날마다 찍은 스냅샷이라, 건수는 기간의 마지막 기준일의 행으로 셌습니다."
+     },
+     {
       "code": "metric.caveat",
       "params": {
        "metric": "가입",
@@ -54546,13 +54574,11 @@
       "text": "가입: 기간을 joined_on 기준으로 셌습니다."
      },
      {
-      "code": "scan.all_partitions",
+      "code": "period.on",
       "params": {
-       "table": "members",
-       "column": "joined_on, left_on",
-       "key": "base_dt, base_hh"
+       "column": "base_dt"
       },
-      "text": "members은(는) 기간을 joined_on, left_on 기준으로 세어, 파티션(base_dt, base_hh)으로 거르지 않고 모두 읽었습니다."
+      "text": "기간은 base_dt 기준으로 셌습니다."
      }
     ],
     "basis": [
@@ -54565,7 +54591,7 @@
       "text": "2026-07-01~2026-07-31 기준입니다."
      }
     ],
-    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT, m1 BIGINT\n      Aggregate measures: m0=count(*) by dw.members.joined_on dw.members.joined_on in 2026-07-01~2026-07-31 <- measures[0], period; m1=count(*) by dw.members.left_on dw.members.left_on in 2026-07-01~2026-07-31 <- measures[1], period\n        Filter scope: row; predicate: dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31  <- period\n          Filter scope: partition; predicate: every partition (period_elsewhere)\n            Scan table: dw.members; days: each; reads: dw.members",
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT, m1 BIGINT\n      Aggregate measures: m0=count(*) by dw.members.joined_on dw.members.joined_on in 2026-07-01~2026-07-31 last base_dt per period <- measures[0], period; m1=count(*) by dw.members.left_on dw.members.left_on in 2026-07-01~2026-07-31 last base_dt per period <- measures[1], period\n        Filter scope: row; predicate: dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31  <- period\n          Filter scope: partition; predicate: dw.members.base_dt in 2026-07-01~2026-07-31  <- period\n            Scan table: dw.members; days: within 2026-07-01~2026-07-31; reads: dw.members  <- period",
     "explain_json": {
      "node": "Limit",
      "source": [],
@@ -54611,7 +54637,8 @@
           ],
           "metric": "dw.members.joined",
           "time": "dw.members.joined_on",
-          "period": "dw.members.joined_on in 2026-07-01~2026-07-31"
+          "period": "dw.members.joined_on in 2026-07-01~2026-07-31",
+          "day": "last base_dt per period"
          },
          {
           "name": "m1",
@@ -54625,7 +54652,8 @@
           ],
           "metric": "dw.members.left",
           "time": "dw.members.left_on",
-          "period": "dw.members.left_on in 2026-07-01~2026-07-31"
+          "period": "dw.members.left_on in 2026-07-01~2026-07-31",
+          "day": "last base_dt per period"
          }
         ],
         "input": {
@@ -54637,14 +54665,18 @@
          "predicate": "dw.members.joined_on in 2026-07-01~2026-07-31 or dw.members.left_on in 2026-07-01~2026-07-31",
          "input": {
           "node": "Filter",
-          "source": [],
+          "source": [
+           "period"
+          ],
           "scope": "partition",
-          "predicate": "every partition (period_elsewhere)",
+          "predicate": "dw.members.base_dt in 2026-07-01~2026-07-31",
           "input": {
            "node": "Scan",
-           "source": [],
+           "source": [
+            "period"
+           ],
            "table": "dw.members",
-           "days": "each",
+           "days": "within 2026-07-01~2026-07-31",
            "reads": [
             "dw.members"
            ]

@@ -122,6 +122,6 @@ def test_a_snapshot_read_whole_names_only_its_own_dates_beside_a_part_of_another
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
     compiled = compile_plan(known, spec, today_is=date(2026, 9, 27))
-    [said] = [n for n in compiled.notes if n.code == "scan.all_partitions"]
-    # visited_on is the visits part's date, not the members snapshot's.
-    assert said.params == {"table": "members", "column": "joined_on, left_on", "key": "base_dt"}
+    # Counted on its own dates, the snapshot is read as of one day within the period (D28),
+    # not whole: no note says it read every partition (where it once named the visits' date).
+    assert not [n for n in compiled.notes if n.code == "scan.all_partitions"]

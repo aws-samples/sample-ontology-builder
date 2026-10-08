@@ -325,3 +325,10 @@ the cases above was re-recorded.
     data, a rows_in read along partitions, a lagged date, a calendar of a snapshot not taken
     every day, an outer bucket of an inner value, a comparison with another figure, a funnel
     whose first step is by day, a calendar filled or not, a snapshot's distinct counts.
+
+## Re-recorded for the reading guard (D27/D28)
+
+- e165d49dfd1240eb, 93b3471fbd855a2e: a daily snapshot counted on its own date columns is
+  read as of one day within the period (`snap.as_of`, D28), not whole: the explain reads
+  the period's partitions, and no `scan.all_partitions` note is said. Recorded when the
+  render fixes and the reading guard landed apart (each green alone, the pair red on main).
