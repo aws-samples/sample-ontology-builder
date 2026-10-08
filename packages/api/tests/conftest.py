@@ -225,7 +225,10 @@ class FakeModel:
 
     def converse(self, **request):
         self.calls.append(request)
-        self.questions.append(request["messages"][-1]["content"][0]["text"])
+        last = request["messages"][-1]["content"][0]
+        # A spec sent back is told as the tool call's result (intent._sent_back).
+        result = last.get("toolResult", {}).get("content", [last])
+        self.questions.append("".join(c["text"] for c in result))
         return {
             "output": {"message": {"content": [{"toolUse": {"input": self.spec}}]}},
             "usage": {"inputTokens": 1, "outputTokens": 1},

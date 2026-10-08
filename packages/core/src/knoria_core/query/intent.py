@@ -484,6 +484,48 @@ def question_payload(
     return payload
 
 
+# The id the sent-back answer's tool call and its result share (the first answer's own is
+# not kept: Bedrock reads only that the two match).
+_SENT_BACK_ID = "record_query_sent_back"
+
+
+def _sent_back(spec: QuerySpec | None, error: str) -> list[dict[str, Any]]:
+    """The turns a previous answer is sent back with: its record_query call as made, and
+    the call's result, an error saying why it did not answer. Told as a tool call and its
+    result, never as text: echoed as a text turn, the model answered the forced call with
+    the call's bare template ({"$PARAMETER_NAME": "answerable"}) in 17 of 101 send-backs,
+    whichever chat rule it was told; told as a call, in none of 35 (2026-10-08)."""
+    if spec is None:
+        # The answer did not hold a QuerySpec at all: what it wrote, a call when it is one.
+        try:
+            given: Any = json.loads(error)
+        except ValueError:
+            given = None
+        retry = (
+            "이 답은 QuerySpec 형식이 아니었습니다. record_query 도구의 입력으로 "
+            "QuerySpec의 필드(answerable부터)를 그대로 채워 다시 답하세요."
+        )
+        if not isinstance(given, dict):
+            # Not a call's input (cut, or not JSON): its turn as it answered; never an
+            # empty block (Bedrock refuses one).
+            return [
+                {"role": "assistant", "content": [{"text": error.strip() or "(빈 답)"}]},
+                {"role": "user", "content": [{"text": retry}]},
+            ]
+    else:
+        given = json.loads(spec.model_dump_json())
+        retry = (
+            f"이 spec으로는 답하지 못했습니다: {error}\n"
+            "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
+        )
+    call = {"toolUseId": _SENT_BACK_ID, "name": "record_query", "input": given}
+    result = {"toolUseId": _SENT_BACK_ID, "content": [{"text": retry}], "status": "error"}
+    return [
+        {"role": "assistant", "content": [{"toolUse": call}]},
+        {"role": "user", "content": [{"toolResult": result}]},
+    ]
+
+
 def to_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -513,24 +555,7 @@ def to_spec(
         {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
     )
     if failed:
-        spec, error = failed
-        if spec is None:
-            # The answer did not hold a QuerySpec at all.
-            # Its turn as it answered; never an empty block (Bedrock refuses one).
-            messages.append(
-                {"role": "assistant", "content": [{"text": error.strip() or "(빈 답)"}]}
-            )
-            retry = (
-                "이 답은 QuerySpec 형식이 아니었습니다. record_query 도구의 입력으로 "
-                "QuerySpec의 필드(answerable부터)를 그대로 채워 다시 답하세요."
-            )
-        else:
-            messages.append({"role": "assistant", "content": [{"text": spec.model_dump_json()}]})
-            retry = (
-                f"이 spec으로는 답하지 못했습니다: {error}\n"
-                "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
-            )
-        messages.append({"role": "user", "content": [{"text": retry}]})
+        messages.extend(_sent_back(*failed))
     response = converse_within(
         client,
         "intent",
