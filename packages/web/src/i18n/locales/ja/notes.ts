@@ -99,6 +99,9 @@ export default {
     inherited_row_day: '{{table}}は各行の日付時点の状態で読みました。',
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
+  join: {
+    newest_day: '{{table}}の条件・基準は最新日({{day}})時点の状態で読みました。',
+  },
   rows_in: {
     range_partial:
       '{{other}}のデータは{{newest}}までのため、{{anchor}}から{{end}}日がその後に及ぶ対象は少なく数えられている可能性があります。',

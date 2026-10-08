@@ -1,19 +1,23 @@
 """The rows one query reads (part of lower): the counted table and the chain of joins each
-column is reached by (_Query), the rules a table carries and the conditions on its rows, a
-code set's members on the row's own day, who each row is, a period's days a row's day is in
-(during), the newest day a snapshot was taken on in each bucket, and each row's gap (D13).
+column is reached by (_Query), the days each table is read on along a join aligned by day,
+the rules a table carries and the conditions on its rows, a code set's members on the row's
+own day, who each row is, a period's days a row's day is in (during), the newest day a
+snapshot was taken on in each bucket, and each row's gap (D13).
 """
 
 from dataclasses import dataclass, field, replace
+from datetime import date
 
 from sqlglot import exp
 
+from knoria_core.knowledge.days import day_of
 from knoria_core.knowledge.row_identity import who as row_who
 from knoria_core.query.plan.bound import (
     BoundColumn,
     BoundInside,
     BoundJoin,
     BoundPredicate,
+    BoundTable,
     OwnRule,
     ParentRule,
 )
@@ -26,10 +30,28 @@ from knoria_core.query.plan.lower_values import (
     in_period,
     typed,
 )
-from knoria_core.query.plan.nodes import Gaps, JoinN1, LastPer
+from knoria_core.query.plan.nodes import (
+    Filter,
+    Gaps,
+    InPeriod,
+    JoinN1,
+    LastPer,
+    PartitionWindow,
+    Pin,
+)
 from knoria_core.sqltree import Names, aliased, all_of, any_of, cast, fragment, number, subquery
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
+
+
+@dataclass(frozen=True)
+class _Days:
+    """The days a table's rows are read on, by its dated partition `column`: the first and
+    the last (a period's, or the one newest day)."""
+
+    column: str
+    start: date
+    end: date
 
 
 @dataclass
@@ -48,13 +70,42 @@ class _Query:
     drop_hidden: bool = False
     # The rows are grouped (a breakdown): no group is of no rows.
     grouped: bool = False
+    # alias -> the days its rows are read on, where known (_Days).
+    days: dict[str, _Days] = field(default_factory=dict)
 
     def ref(self, column: BoundColumn) -> exp.Column:
         chain = tuple(j.id for j in column.via)
         return col(self.aliases[chain], column.name)
 
 
+def days_read(table: BoundTable, filters: list[Filter]) -> _Days | None:
+    """The days the counted table's rows are read on, by its dated partition: those its
+    partition conditions keep (a period on it, the partitions a period on another date
+    can be in, or its newest pinned); None: not known (every partition, or no such key)."""
+    if not table.partition_keys:
+        return None
+    key = table.partition_keys[0]
+    found: list[tuple[date, date]] = []
+    for f in filters:
+        p = f.predicate
+        if (isinstance(p, InPeriod) and p.column.name == key and not p.column.via) or (
+            isinstance(p, PartitionWindow) and p.key.name == key and not p.key.via
+        ):
+            found.append((p.start, p.end))
+        elif isinstance(p, Pin) and p.table.id == table.id:
+            pinned = [day_of(v) for c, v in p.values if c.name == key]
+            found += [(d, d) for d in pinned if d is not None]
+    if not found:
+        return None
+    # Each a condition the rows meet: they are read on the days all of them keep.
+    start, end = max(a for a, _ in found), min(b for _, b in found)
+    return _Days(key, start, end) if start <= end else None
+
+
 def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Expr]:
+    """The parent row of a child row: by the join's key, on the child row's own day when the
+    join is aligned by day (정의 표 join.snapshot_day: the parent's partitions read are the
+    child's days too, so that they prune; the same rows), else on the parent's newest."""
     on: list[exp.Expr] = [
         exp.EQ(this=col(child, c), expression=col(parent, p)) for c, p in join.pairs
     ]
@@ -70,6 +121,11 @@ def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Ex
                 expression=cast(col(parent, day_parent), "VARCHAR"),
             )
         )
+        days = q.days.get(child)
+        if days is not None and days.column == day_child and join.parent_day is not None:
+            # Equal days: a parent row of another day meets no child row read.
+            on.append(in_period(join.parent_day, col(parent, day_parent), days.start, days.end))
+            q.days[parent] = replace(days, column=day_parent)
     else:
         kinds = {c.name: c.type for c in join.parent.knowledge.columns}
         on += [
@@ -98,11 +154,12 @@ def _excluded(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expr:
     inner = q.names("x")
     q.reads.add(rule.join.parent.id)
     parent = rule.join.parent
+    on = _join_on(q, rule.join, alias, inner)  # first: the days its own parents are read on
     flagged = any_of([_excluded(q, r, inner) for r in rule.rules])
     rows = (
         exp.select("1")
         .from_(table_ref(parent.database, parent.name, inner))
-        .where(all_of([*_join_on(q, rule.join, alias, inner), exp.paren(flagged)]))
+        .where(all_of([*on, exp.paren(flagged)]))
     )
     return exp.Exists(this=rows)
 

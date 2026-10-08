@@ -131,6 +131,7 @@ def _bound_join(
 ) -> BoundJoin:
     parent_table = parent or snapshot.table(join.parent_table)
     types = {c.name: c.type for c in parent_table.columns}
+    parent_day = None
     if join.aligned_on:
         # Two days not written alike meet no row: refused with a code, never unjoined.
         child_table = next((t for t in snapshot.tables if t.id == join.child_table), None)
@@ -142,6 +143,10 @@ def _bound_join(
             raise ResolveError(
                 "join.day_form", join=join.id, child=error.child or "?", parent=error.parent or "?"
             ) from error
+        day = next((c for c in parent_table.columns if c.name == join.aligned_on[1]), None)
+        read = bound_column(parent_table, day.name, known=day) if day else None
+        # Read as a day: a DATE, a TIMESTAMP or a text date of a known form.
+        parent_day = read if read is not None and (not read.text or read.form) else None
     return BoundJoin(
         id=join.id,
         child=join.child_table,
@@ -156,6 +161,7 @@ def _bound_join(
             inner_safe=join.inner_safe,
             beaten=tuple(beaten),
         ),
+        parent_day=parent_day,
     )
 
 

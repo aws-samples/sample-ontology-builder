@@ -108,6 +108,9 @@ export default {
     inherited_row_day: '{{table}}은(는) 각 행의 날짜의 상태로 읽었습니다.',
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
+  join: {
+    newest_day: '{{table}}의 조건·기준은 최신일({{day}}) 기준의 상태로 읽었습니다.',
+  },
   rows_in: {
     range_partial:
       '{{other}}의 데이터가 {{newest}}까지라, {{anchor}}부터 {{end}}일이 그 뒤로 넘어가는 대상은 덜 셌을 수 있습니다.',

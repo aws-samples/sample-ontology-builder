@@ -18,6 +18,7 @@ import pytest
 from oracle.engine import differ
 from oracle.generator import (
     DAY_SENSE_KINDS,
+    JOIN_DAY_KINDS,
     SENSE_KINDS,
     SHAPES,
     RandomChooser,
@@ -25,6 +26,7 @@ from oracle.generator import (
     day_sense_example,
     first_value_over_example,
     identity_example,
+    joined_day_example,
     over_example,
     population_example,
     ranged_example,
@@ -237,6 +239,29 @@ def test_a_day_s_state_asked_of_what_happened_answers_as_the_interpreter_counts(
             wrong.append((i, out.kind, out.detail[:200]))
     print("day sense", kind, dict(kinds))
     if kind == "event_days":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", JOIN_DAY_KINDS)
+def test_a_joined_daily_snapshot_s_state_answers_as_the_interpreter_counts(kind):
+    """정의 표 join.snapshot_day, on the plan compiler: a condition or a breakdown on a
+    daily snapshot the holdings reach is its state on each holding's own day (an aligned
+    join over a period), on its newest day (no period), and refused by both over a period
+    through a join not aligned."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(100, N // 20)
+    for i in range(n):
+        ex = joined_day_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("join day", kind, dict(kinds))
+    if kind == "unmatched":
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= n // 2, dict(kinds)

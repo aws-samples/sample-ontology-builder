@@ -135,6 +135,11 @@ PLAN = {
     "join.day_form": (
         "{join}: 자식 날짜({child})와 부모 날짜({parent})의 형식이 달라 같은 날로 맞출 수 없습니다."
     ),
+    "join.day_unmatched": (
+        "{table_label}의 상태는 세는 행의 날로 맞춰 읽을 수 없습니다: 두 표를 같은 날끼리 잇는 "
+        "조인이 측정되지 않아, 기간 안 각 날의 상태 대신 최신일({newest})의 상태가 읽힙니다. "
+        "기간 없이 지금 기준으로 물어 주세요."
+    ),
     "measure.by": (
         "{measure}: {aggregation}에는 값의 컬럼(column)과 순서의 컬럼(by)이 필요합니다."
     ),

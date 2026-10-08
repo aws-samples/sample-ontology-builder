@@ -643,6 +643,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.snapshot"))
         elif isinstance(n, TimeSpine):
             _spine_notes(said, n, spec)
+        elif isinstance(n, JoinN1) and n.via[-1].on_newest:
+            # 정의 표 join.snapshot_day: a daily snapshot not met on the row's own day.
+            parent = n.via[-1].parent
+            day = str(parent.newest)
+            said.add(n, note("join.newest_day", table=parent.label or parent.name, day=day))
         elif isinstance(n, Meet):
             for named, read, shared in n.axes:
                 said.add(n, note("across.axis", a=named, b=read, n=shared))
@@ -677,7 +682,21 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     ),
                 )
     _one_cover(said, plan)
+    _one_newest_day(said)
     return said
+
+
+def _one_newest_day(said: Said) -> None:
+    """A daily table read on its newest day, said once: an inherited rule's note of the
+    same table and day says it of the conditions read there too."""
+    ruled = {
+        (n.params["table"], n.params["day"]) for n in said.notes if n.code == "rows.inherited_day"
+    }
+    said.notes = [
+        n
+        for n in said.notes
+        if not (n.code == "join.newest_day" and (n.params["table"], n.params["day"]) in ruled)
+    ]
 
 
 def _one_cover(said: Said, plan: Plan) -> None:
@@ -910,6 +929,11 @@ def describe(node: Part) -> dict[str, Any]:
             },
             reads=[join.parent.id],
         )
+        if join.aligned_on is not None:
+            # 정의 표 join.snapshot_day: each row meets its own day's parent row.
+            out["days"] = f"row's own: {join.aligned_on[0]} = {join.aligned_on[1]}"
+        elif join.on_newest:
+            out["days"] = "newest " + ", ".join(f"{k}={v}" for k, v in join.parent.latest)
     elif isinstance(node, Filter):
         out.update(scope=node.scope, predicate=_predicate(node.predicate))
         if node.hidden:
