@@ -290,3 +290,38 @@ the cases above was re-recorded.
   payments, averaged again. measure.gap names the figure by its label ("간격"). Before the
   fix in the same commit it named it by its internal name ("gap"), for the label was looked
   up among the outer question's figures only.
+- The rest were added in one commit (render re-measured on a fresh mutants/ dir after it).
+  Each case's notes, words and explain were read against its synthetic world and spec.
+  Groups (case names in cases order; ids are in the corpus):
+  - A table's label in a note: 1, 24 and 25 characters (the label up to 24, else the name),
+    and a list value said "a, b".
+  - period.on: a table with a second own date by role (a time column written as text), by
+    type (a date, a timestamp of another role).
+  - period.snapshot: said for a snapshot's days summed over a range of its days; not for one
+    day, not for a count of distinct members (harvested).
+  - A figure's own condition keeping rows without a value; a figure of two conditions.
+  - Windows: before and ending before the anchor ("전 30일~7일"), ending on it, one day after
+    it (not over yet). The before-range world counts rows before each member's earliest
+    order, which hold none: chosen for the words, not for a number.
+  - Two tables met on two shared axes (both axes said, both breakdowns named); an average
+    met NULL, not 0, where its part has no row.
+  - Two partition keys: the newest partition said with both; a snapshot read whole names
+    both keys. A dated table whose newest partition is not known (scan.no_newest).
+  - Rows elsewhere: within the question's period from a table of two own dates (only the
+    counted table's date is said); a breakdown on a verified key (groups.elsewhere alone);
+    a subject keyed by two columns (rows_in.no_subject names both).
+  - Inherited rules: two columns of one parent named together; through a dated table that is
+    not a snapshot, no day is said (only a snapshot's rows are read on a day).
+  - Calendars: read back with data covering it (period.read_back alone), data ending inside
+    the period (empty.after_newest alone).
+  - Gaps on a subject that is part of a verified key: measure.gap alone.
+  - Inner rows: two inner figures and a comparison kept after them; no inner breakdown
+    (over.twice says "전체마다", wording debt kept literally); an inner figure bucketed on its
+    own date.
+  - A during within the question's period, once and each.
+  - A period on two dates each measured from its partition: both lags in the partitions read.
+  - A share within an identifier written two ways (within the group and its kind).
+  - Harvested from the plan's own tests (their calls, unchanged): a month later past the
+    data, a rows_in read along partitions, a lagged date, a calendar of a snapshot not taken
+    every day, an outer bucket of an inner value, a comparison with another figure, a funnel
+    whose first step is by day, a calendar filled or not, a snapshot's distinct counts.
