@@ -31,7 +31,6 @@ import { useAnswerDesk, useArrivalNews } from './useThreadScreen';
 export function Conversation({
   arriving,
   projectId,
-  name,
   enabled,
   sourceCount,
   sourcesKnown,
@@ -46,7 +45,6 @@ export function Conversation({
   /** The page is still being read: it is in its places, not yet shown. */
   arriving: boolean;
   projectId: string;
-  name: string;
   enabled: boolean;
   /** How many sources the project has, and an analysis under way: for its first steps. */
   sourceCount: number;
@@ -251,13 +249,6 @@ export function Conversation({
           onText={setText}
           onSend={send}
           error={ask.isError || reply.isError ? (ask.error ?? reply.error) : null}
-          name={name}
-          knowledge={
-            knowledge.data && {
-              version: knowledge.data.version.version,
-              terms: knowledge.data.snapshot.terms?.length ?? 0,
-            }
-          }
           models={options.data?.models ?? []}
           model={model}
           onChooseModel={chooseModel}

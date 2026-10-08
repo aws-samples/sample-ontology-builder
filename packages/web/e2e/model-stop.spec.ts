@@ -156,10 +156,25 @@ test('the model picked is sent with the question, and a running question is stop
   // The page come in: nothing of it still arriving.
   await expect(page.locator('[data-arriving]')).toHaveCount(0);
 
+  // The picker sits at the left end of the composer's row, the send button at the right;
+  // nothing else is on that row (the project and its knowledge are told elsewhere).
+  const composer = page.locator('form.question-composer');
+  const picker = page.getByRole('button', { name: '모델: Claude Sonnet 5' });
+  const send = page.getByRole('button', { name: '질문 보내기' });
+  const row = (await composer.boundingBox())!;
+  const at = (await picker.boundingBox())!;
+  const sendAt = (await send.boundingBox())!;
+  expect(at.x - row.x).toBeLessThan(32);
+  expect(row.x + row.width - (sendAt.x + sendAt.width)).toBeLessThan(32);
+  await expect(composer.locator('.composer-footer img')).toHaveCount(0);
+  await expect(composer.getByText(/지식 v|배운 용어/)).toHaveCount(0);
+
   // The picker: the default named, the models offered each with a word on it.
-  await page.getByRole('button', { name: '모델: Claude Sonnet 5' }).click();
+  await picker.click();
   const menu = page.getByRole('menu', { name: '질문에 쓸 모델' });
   await expect(menu.getByRole('menuitemradio')).toHaveCount(3);
+  // Opened upward from the left end, the list is whole on screen.
+  await expect(menu).toBeInViewport({ ratio: 1 });
   await expect(menu.getByRole('menuitemradio', { name: /Claude Sonnet 5 / })).toHaveAttribute(
     'aria-checked',
     'true',
@@ -171,6 +186,12 @@ test('the model picked is sent with the question, and a running question is stop
   await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeVisible();
 
   await box.fill('item count');
+  // The keyboard goes from the question to the model, then to sending.
+  await box.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(send).toBeFocused();
   await box.press('Enter');
   await expect
     .poll(() => sent.asked)
@@ -198,4 +219,9 @@ test('the model picked is sent with the question, and a running question is stop
   await page.reload();
   await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'item count' }).getByText('중지됨')).toBeVisible();
+
+  // On a phone the list still opens whole, not past the screen's left edge.
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.getByRole('button', { name: '모델: Claude Opus 5' }).click();
+  await expect(page.getByRole('menu', { name: '질문에 쓸 모델' })).toBeInViewport({ ratio: 1 });
 });

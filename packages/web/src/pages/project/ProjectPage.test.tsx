@@ -343,9 +343,15 @@ test('a read that fails or never answers does not hold the page: it comes in aft
   renderPage([source]);
   const said = () =>
     screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중');
-  // The project read (its name on the question box), its other reads in: only the
-  // failing and the hanging hold it, and the wait's limit is running.
-  await waitUntil(() => expect(screen.getByText(project.name)).toBeInTheDocument());
+  // The project read, its other reads in (the question box offers to be asked, its sources
+  // and knowledge read): only the failing and the hanging hold it, and the wait's limit is
+  // running.
+  await waitUntil(() =>
+    expect(screen.getByLabelText('질문', { exact: true })).toHaveAttribute(
+      'placeholder',
+      '예: 7월 국가별 매출 상위 5개',
+    ),
+  );
   expect(said()).toHaveLength(1);
   // Past the limit on the test's clock, not the machine's: each look moves it on, so a
   // busy machine only takes longer to get there, never past the look.

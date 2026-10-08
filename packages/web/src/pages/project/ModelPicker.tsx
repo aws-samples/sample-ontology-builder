@@ -54,7 +54,7 @@ export function ModelPicker({
       <button
         ref={trigger}
         type="button"
-        className="composer-chip model-picker-button"
+        className="model-picker-button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
