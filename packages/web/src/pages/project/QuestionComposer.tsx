@@ -5,9 +5,9 @@ import type { Question, QuestionModel } from '../../lib/questions';
 import { ModelPicker } from './ModelPicker';
 
 /**
- * The box a question is written in, under the thread: the project and its knowledge it is
- * asked of, the model it is answered with, and sending it (or stopping the one running).
- * What is written, and what sending does, are the conversation's.
+ * The box a question is written in, under the thread: the model it is answered with, and
+ * sending it (or stopping the one running). What is written, and what sending does, are the
+ * conversation's.
  */
 export function QuestionComposer({
   arriving,
@@ -18,8 +18,6 @@ export function QuestionComposer({
   onText,
   onSend,
   error,
-  name,
-  knowledge,
   models,
   model,
   onChooseModel,
@@ -40,9 +38,6 @@ export function QuestionComposer({
   onSend: (text: string) => void;
   /** Why the last ask or reply failed. */
   error: Error | null;
-  name: string;
-  /** The knowledge in force: its version and how many terms it has learned. */
-  knowledge: { version: number; terms: number } | undefined;
   models: QuestionModel[];
   model: string | undefined;
   onChooseModel: (id: string) => void;
@@ -102,48 +97,37 @@ export function QuestionComposer({
         </p>
       )}
       <div className="composer-footer">
-        <span className="composer-context">
-          <img src="/brand-mark.svg" alt="" aria-hidden="true" />
-          <span className="composer-project">{name}</span>
-          {knowledge && (
-            <span className="composer-chip">
-              {t('page.knowledgeVersion', { version: knowledge.version })}
-            </span>
-          )}
-          {(knowledge?.terms ?? 0) > 0 && (
-            <span className="composer-chip">
-              {t('page.learnedTerms', { count: knowledge?.terms ?? 0 })}
-            </span>
+        {/* The model first, at the left end; the hint and sending at the right. */}
+        <ModelPicker models={models} chosen={model} onChoose={onChooseModel} disabled={!ready} />
+        <span className="composer-send">
+          <span className="composer-hint">{t('page.sendHint')}</span>
+          {stoppable ? (
+            <button
+              type="button"
+              className="send-button stop-button"
+              aria-label={t('page.stop')}
+              title={t('page.stop')}
+              disabled={stopping}
+              onClick={() => onStop(stoppable.id)}
+            >
+              <Square size={14} fill="currentColor" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="send-button"
+              aria-label={t('page.send')}
+              data-busy={answering || undefined}
+              disabled={!ready || !text.trim() || answering}
+            >
+              {answering ? (
+                <span className="send-spinner" aria-hidden="true" />
+              ) : (
+                <ArrowUp size={18} aria-hidden="true" />
+              )}
+            </button>
           )}
         </span>
-        <ModelPicker models={models} chosen={model} onChoose={onChooseModel} disabled={!ready} />
-        <span className="composer-hint">{t('page.sendHint')}</span>
-        {stoppable ? (
-          <button
-            type="button"
-            className="send-button stop-button"
-            aria-label={t('page.stop')}
-            title={t('page.stop')}
-            disabled={stopping}
-            onClick={() => onStop(stoppable.id)}
-          >
-            <Square size={14} fill="currentColor" aria-hidden="true" />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="send-button"
-            aria-label={t('page.send')}
-            data-busy={answering || undefined}
-            disabled={!ready || !text.trim() || answering}
-          >
-            {answering ? (
-              <span className="send-spinner" aria-hidden="true" />
-            ) : (
-              <ArrowUp size={18} aria-hidden="true" />
-            )}
-          </button>
-        )}
       </div>
     </form>
   );

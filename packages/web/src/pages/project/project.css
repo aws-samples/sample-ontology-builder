@@ -439,36 +439,12 @@
   font-size: 11.5px;
 }
 
-.composer-context {
+/* The hint and the send button, held at the right end whether or not a model is offered. */
+.composer-send {
   display: flex;
-  flex: 1;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.composer-context img {
-  width: 16px;
-  height: 16px;
-  opacity: 0.85;
-}
-
-.composer-project {
-  overflow: hidden;
-  max-width: 180px;
-  color: var(--ink);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-chip {
-  padding: 2px 9px;
-  border: 1px solid rgb(var(--shine-rgb) / 12%);
-  border-radius: 999px;
-  background: rgb(var(--shine-rgb) / 5%);
-  white-space: nowrap;
+  gap: 12px;
+  margin-left: auto;
 }
 
 .composer-hint {
@@ -555,6 +531,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 999px;
+  background: rgb(var(--shine-rgb) / 5%);
+  white-space: nowrap;
   color: var(--muted);
   font-size: 11.5px;
   cursor: pointer;
@@ -577,8 +558,9 @@
 .model-popover {
   position: absolute;
   z-index: 40;
-  right: 0;
   bottom: calc(100% + 10px);
+  /* At the composer's left end the list opens rightward, over the box, not past its edge. */
+  left: 0;
   display: grid;
   gap: 2px;
   width: 248px;

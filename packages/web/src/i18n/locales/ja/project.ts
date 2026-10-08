@@ -306,8 +306,6 @@ export default {
     answering: '回答を作っています。回答が出たら続けて聞いてください。',
     followUp: '続けて質問する（例: では国別では？）',
     placeholder: '例: 7月の国別売上トップ5',
-    knowledgeVersion: 'ナレッジ v{{version}}',
-    learnedTerms: '学んだ用語 {{count}}',
     sendHint: 'Enterで送信 · Shift+Enterで改行',
     send: '質問を送信',
     stop: '回答の作成を中止',
