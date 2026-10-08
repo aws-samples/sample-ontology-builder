@@ -33,7 +33,8 @@ from knoria_core.query.plan.check import (
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
-from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY, lower, point_check
+from knoria_core.query.plan.lower import lower, point_check
+from knoria_core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
     Filter,
     Part,

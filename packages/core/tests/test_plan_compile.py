@@ -11,7 +11,7 @@ import pytest
 from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
 from knoria_core.query.plan import PlanCompiled, PlanRefusal, Unsupported, answer_rows, compile_plan
 from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.plan.lower import COMPARED_UNKNOWN, LOOKBACK_ONLY
+from knoria_core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
