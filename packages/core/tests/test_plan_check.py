@@ -60,7 +60,6 @@ from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import (
     Between,
-    Clarification,
     ColumnRef,
     Condition,
     DatePoint,
@@ -1048,12 +1047,6 @@ def plan_refusals() -> set[str]:
         ),
         # Parts beside a figure: a split question read as answerable (customer-018).
         _refusal(spec(measures=[amount()], parts=["매출은?", "건수는?"])),
-        # Asked back beside a figure: the clarification and the answer at once.
-        _refusal(
-            spec(
-                measures=[amount()], clarify=Clarification(term="매출", question="어느 매출인가요?")
-            )
-        ),
         # A relative period whose days were not found yet (relative_days.resolved).
         _refusal(
             spec(

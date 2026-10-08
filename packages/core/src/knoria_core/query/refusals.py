@@ -253,10 +253,6 @@ PLAN = {
     "shift.time_dimension": (
         "옮긴 기간의 측정값(period_shift)은 시간 단위로 나눈 기준과 함께 쓰지 않습니다."
     ),
-    # A question asked back (clarify) and answered at once: two readings of one spec.
-    "spec.clarify_answerable": (
-        "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 비우세요."
-    ),
     # A question requiring one column to equal two values (query/contradiction.in_spec).
     "spec.contradiction": (
         "{column}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다. 조건 하나로 적으세요."
