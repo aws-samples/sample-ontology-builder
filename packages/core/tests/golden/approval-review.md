@@ -281,3 +281,8 @@ the cases above was re-recorded.
   table with an empty column ("기간을  기준으로"), though the question has no period: the
   periods' own reading was said as if it were the counted rows'. during.once already left
   it out.
+- e165d49dfd1240eb (two tables met, one a snapshot read whole): a daily snapshot
+  counted on two of its dates, met with a count of another table, over a period: the
+  snapshot is read from every partition, and scan.all_partitions names its two dates only.
+  Before the fix in the same commit it also named the other part's date (ordered_on), a
+  date the snapshot does not hold.
