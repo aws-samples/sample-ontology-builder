@@ -7,8 +7,9 @@ document graphs to read and the instances and words to look for, nothing more.
 import os
 from typing import Any
 
+from adapters.persistence import graph
 from core.documents.evidence import evidence_sparql, graph_name
-from knoria_api import graph, logs
+from knoria_api import logs
 
 logs.configure()
 

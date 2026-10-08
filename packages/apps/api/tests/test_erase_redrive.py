@@ -9,20 +9,17 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from adapters.persistence.project_deletion import DynamoRecords
+from adapters.persistence.repository import DynamoProjectRepository
 from application.documents.document_store import InMemoryDocumentRepository
 from application.projects.project_deletion import (
     REDRIVE_AFTER,
     STUCK_AFTER,
-    DynamoRecords,
     InMemoryRecords,
     ProjectEraser,
     redrive,
 )
-from application.projects.repository import (
-    DynamoProjectRepository,
-    InMemoryProjectRepository,
-    Project,
-)
+from application.projects.repository import InMemoryProjectRepository, Project
 from application.projects.source_store import InMemorySourceRepository
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)

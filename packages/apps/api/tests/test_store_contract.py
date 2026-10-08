@@ -8,40 +8,27 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from application.documents.document_store import (
-    DynamoDocumentRepository,
-    InMemoryDocumentRepository,
-)
-from application.knowledge.change_store import (
-    ChangeSet,
-    DynamoChangeRepository,
-    InMemoryChangeRepository,
-)
-from application.knowledge.chat_store import (
-    DynamoChatRepository,
-    InMemoryChatRepository,
-    KnowledgeChat,
-)
-from application.projects.csv_import import DynamoUploadRepository, InMemoryUploadRepository
+from adapters.persistence.change_store import DynamoChangeRepository
+from adapters.persistence.chat_store import DynamoChatRepository
+from adapters.persistence.csv_import import DynamoUploadRepository
+from adapters.persistence.document_store import DynamoDocumentRepository
+from adapters.persistence.question_store import DynamoConversationRepository
+from adapters.persistence.source_store import DynamoSourceRepository
+from adapters.persistence.verified_store import DynamoVerifiedRepository
+from application.documents.document_store import InMemoryDocumentRepository
+from application.knowledge.change_store import ChangeSet, InMemoryChangeRepository
+from application.knowledge.chat_store import InMemoryChatRepository, KnowledgeChat
+from application.projects.csv_import import InMemoryUploadRepository
 from application.projects.csv_warehouse import Upload
-from application.projects.source_store import (
-    DynamoSourceRepository,
-    InMemorySourceRepository,
-    Source,
-)
+from application.projects.source_store import InMemorySourceRepository, Source
 from application.questions.question_store import (
     Conversation,
-    DynamoConversationRepository,
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
     Question,
     QuestionChanged,
 )
-from application.questions.verified_store import (
-    DynamoVerifiedRepository,
-    InMemoryVerifiedRepository,
-    VerifiedQuery,
-)
+from application.questions.verified_store import InMemoryVerifiedRepository, VerifiedQuery
 from core.documents.model import Document
 from core.sources.athena_glue import AthenaGlueConfig
 
@@ -253,8 +240,8 @@ def test_uploads_read_back_by_project(kind):
 
 
 def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
+    from adapters.persistence.question_store import DynamoQuestionRepository
     from application.artifacts import InMemoryArtifactStore
-    from application.questions.question_store import DynamoQuestionRepository
 
     questions = (
         InMemoryQuestionRepository()
@@ -279,11 +266,8 @@ def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
 
 
 def test_an_overdue_run_is_kept_failed_only_while_it_is_as_it_was_read(kind):
-    from application.analysis.analysis_store import (
-        AnalysisRun,
-        DynamoAnalysisRepository,
-        InMemoryAnalysisRepository,
-    )
+    from adapters.persistence.analysis_store import DynamoAnalysisRepository
+    from application.analysis.analysis_store import AnalysisRun, InMemoryAnalysisRepository
 
     runs = store(kind, InMemoryAnalysisRepository, DynamoAnalysisRepository)
     running = AnalysisRun(
@@ -369,7 +353,8 @@ def test_the_index_s_two_readers_never_see_each_other_s_items():
     import boto3
     from moto import mock_aws
 
-    from application.projects.repository import DynamoProjectRepository, Project
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.projects.repository import Project
 
     with mock_aws():
         boto3.setup_default_session(region_name="ap-northeast-2")
@@ -422,7 +407,7 @@ def test_the_index_s_two_readers_never_see_each_other_s_items():
 def test_pending_change_sets_written_before_the_index_are_given_their_entry_once(kind):
     import boto3
 
-    from application.knowledge.change_store import index_pending
+    from adapters.persistence.change_store import index_pending
 
     table = boto3.resource("dynamodb").Table(TABLE)
     changes = DynamoChangeRepository(TABLE)

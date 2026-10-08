@@ -116,7 +116,7 @@ def polled(monkeypatch, store):
         assert bucket == "worker-bucket"  # where the invoked function keeps its result
         return store
 
-    monkeypatch.setattr("application.artifacts.S3ArtifactStore", opened)
+    monkeypatch.setattr("adapters.persistence.artifacts.S3ArtifactStore", opened)
 
 
 def test_an_async_invocation_is_polled_for_its_result_then_cleared(monkeypatch, lambdas):

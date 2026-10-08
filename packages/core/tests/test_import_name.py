@@ -8,7 +8,11 @@ from importlib.metadata import packages_distributions
 from pathlib import Path
 
 CORE = Path(__file__).parents[1]
-OURS = {"core": {"knoria-core"}, "application": {"knoria-application"}}
+OURS = {
+    "core": {"knoria-core"},
+    "application": {"knoria-application"},
+    "adapters": {"knoria-adapters"},
+}
 
 
 def test_no_installed_distribution_but_ours_ships_our_import_names():

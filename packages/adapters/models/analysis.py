@@ -1,0 +1,41 @@
+"""A source's tables interpreted by a model on Bedrock: the InterpretFn of
+application.analysis.analysis."""
+
+from functools import cache
+from typing import Any
+
+from botocore.config import Config
+
+from application.settings import get_settings
+from core.analysis.interpret import (
+    InterpretationResult,
+    bedrock_invoke,
+    interpret,
+)
+from core.analysis.link_relationships import Relationship
+from core.analysis.profile import TableProfile
+from core.bedrock import model_client
+from core.sources.catalog import Table
+
+
+def interpret_with_bedrock(
+    table: Table,
+    profile: TableProfile,
+    relationships: list[Relationship],
+    neighbours: dict[str, Table],
+) -> InterpretationResult:
+    model_id = get_settings().llm_model_id
+    return interpret(
+        table,
+        profile,
+        relationships,
+        neighbours,
+        bedrock_invoke(_bedrock(), model_id),
+        model_id,
+    )
+
+
+@cache
+def _bedrock() -> Any:
+    # Every table is interpreted at once; a throttled call waits and tries again.
+    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))

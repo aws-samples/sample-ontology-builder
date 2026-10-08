@@ -8,8 +8,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from adapters.persistence.change_store import DynamoChangeRepository
 from application.knowledge import change_store
-from application.knowledge.change_store import ChangeBusy, ChangeSet, DynamoChangeRepository
+from application.knowledge.change_store import ChangeBusy, ChangeSet
 
 TABLE = "knoria-test"
 

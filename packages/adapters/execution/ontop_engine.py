@@ -2,9 +2,10 @@
 
 from datetime import date, datetime
 
+from adapters.execution.paths import lambda_translator
 from application.questions.evaluation import Engine
 from application.questions.local_time import LOCAL_ZONE
-from application.questions.paths import lambda_translator, sparql_path
+from application.questions.paths import sparql_path
 from application.questions.question_runner import QuestionRunner
 from application.questions.scoped_sql import Billed
 

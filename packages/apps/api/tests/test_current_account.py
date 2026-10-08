@@ -8,6 +8,7 @@ import pytest
 from moto import mock_aws
 from pydantic import ValidationError
 
+from adapters.warehouse import source_access as warehouse_access
 from application.projects import current_account, source_access
 from application.projects.access import Role
 from application.projects.source_store import Source, WarehouseCopyConfig
@@ -218,8 +219,8 @@ def test_current_query_session_preserves_region_and_target(monkeypatch):
         updated_at=now,
     )
     session = Mock(return_value="local-session")
-    monkeypatch.setattr(source_access.boto3, "Session", session)
-    assert source_access.session_for(source) == "local-session"
+    monkeypatch.setattr(warehouse_access.boto3, "Session", session)
+    assert warehouse_access.session_for(source) == "local-session"
     session.assert_called_once_with(region_name=REGION)
     target = source_access.target_for(source, Settings(auth_mode="dev"))
     assert target.workgroup == "ours" and target.output_location == "s3://results/p1/"
@@ -240,7 +241,7 @@ def test_current_scope_passes_policy_to_internal_reader_without_external_id(monk
         auth_mode="dev",
         current_account_scoped_reader_role_arn="arn:aws:iam::123456789012:role/Reader",
     )
-    monkeypatch.setattr(source_access, "get_settings", lambda: settings)
+    monkeypatch.setattr(warehouse_access, "get_settings", lambda: settings)
     sts = Mock()
     sts.assume_role.return_value = {
         "Credentials": {
@@ -249,10 +250,10 @@ def test_current_scope_passes_policy_to_internal_reader_without_external_id(monk
             "SessionToken": "token",
         }
     }
-    monkeypatch.setattr(source_access.boto3, "client", Mock(return_value=sts))
+    monkeypatch.setattr(warehouse_access.boto3, "client", Mock(return_value=sts))
     session = Mock(return_value="scoped-session")
-    monkeypatch.setattr(source_access.boto3, "Session", session)
-    assert source_access.session_for(source, '{"Statement": []}') == "scoped-session"
+    monkeypatch.setattr(warehouse_access.boto3, "Session", session)
+    assert warehouse_access.session_for(source, '{"Statement": []}') == "scoped-session"
     request = sts.assume_role.call_args.kwargs
     assert request["RoleArn"] == settings.current_account_scoped_reader_role_arn
     assert request["Policy"] == '{"Statement": []}'

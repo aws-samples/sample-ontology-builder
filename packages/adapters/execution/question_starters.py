@@ -1,0 +1,49 @@
+"""A question's answer started in the worker Lambda, a knowledge version loaded into the
+graph by its loader (application.questions.question_starters)."""
+
+import json
+from collections.abc import Callable
+
+import boto3
+
+from adapters.execution import lambdas
+from application.questions.question_store import Question
+
+# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+RUNS_AS = {
+    "LambdaQuestionStarter": ("answerer", "api"),
+}
+
+
+def graph_loader(function_name: str) -> Callable[[str, int], None]:
+    """Start loading a version into the graph without waiting: an answer does not need it."""
+
+    def load(project_id: str, version: int) -> None:
+        if function_name:
+            lambdas.start(function_name, {"project_id": project_id, "version": version})
+
+    return load
+
+
+class LambdaQuestionStarter:
+    def __init__(self, function_name: str) -> None:
+        self._name = function_name
+        self._lambda = boto3.client("lambda")
+
+    def start(self, question: Question) -> None:
+        self._lambda.invoke(
+            FunctionName=self._name,
+            InvocationType="Event",
+            Payload=json.dumps(
+                {"action": "ask", "project_id": question.project_id, "question_id": question.id}
+            ),
+        )
+
+    def compare(self, question: Question) -> None:
+        self._lambda.invoke(
+            FunctionName=self._name,
+            InvocationType="Event",
+            Payload=json.dumps(
+                {"action": "compare", "project_id": question.project_id, "question_id": question.id}
+            ),
+        )

@@ -9,9 +9,11 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from application.analysis.analysis_store import AnalysisRun, DynamoAnalysisRepository
+from adapters.persistence.analysis_store import DynamoAnalysisRepository
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from application.analysis.analysis_store import AnalysisRun
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.knowledge_store import DynamoKnowledgeRepository, publish_version
+from application.knowledge.knowledge_store import publish_version
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))

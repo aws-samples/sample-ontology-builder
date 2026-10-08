@@ -12,7 +12,9 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from application import lambdas
+from adapters.execution import lambdas
+from adapters.persistence.current_account import deployed_databases
+from adapters.warehouse.source_access import own_region
 from application.analysis.analysis import start_run
 from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import load_snapshot
@@ -63,12 +65,16 @@ class BotoAthenaGlueConnector:
     alone (athena_glue.require_bound) unless the deployment trusts it as it is."""
 
     trusted_roles: Mapping[str, str] = field(default_factory=dict)
-    current_databases: Callable[[str], list[str]] = current_account.deployed_databases
+    current_databases: Callable[[str], list[str]] = deployed_databases
     settings: Settings = field(default_factory=get_settings)
 
     def current_grant(self, access: AthenaGlueAccess, project_id: str) -> AthenaGlueConfig:
         return current_account.grant(
-            access, project_id, self.current_databases(project_id), self.settings
+            access,
+            project_id,
+            self.current_databases(project_id),
+            self.settings,
+            region=own_region(),
         )
 
     def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
@@ -276,6 +282,7 @@ def list_databases(
                 project_id,
                 current_account.databases(project_id, projects, sources),
                 request.app.state.connection_settings,
+                region=own_region(),
             )
         result = DatabaseList(
             databases=connector.list_databases(body, project_id),
@@ -328,6 +335,7 @@ def create_source(
                 project_id,
                 current_account.databases(project_id, projects, sources),
                 request.app.state.connection_settings,
+                region=own_region(),
             )
         capture = _capture(connector, artifacts, project_id, source_id, body.config)
     except SourceUnreachable as error:

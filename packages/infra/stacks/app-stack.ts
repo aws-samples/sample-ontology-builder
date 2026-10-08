@@ -1483,11 +1483,11 @@ function imageContext(root: string, packages: string[]): string[] {
 }
 
 export function stewardContext(root: string): string[] {
-  return imageContext(root, ['core', 'application', 'apps/api', 'apps/steward']);
+  return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/steward']);
 }
 
 export function answererContext(root: string): string[] {
-  return imageContext(root, ['core', 'application', 'apps/api', 'apps/answerer']);
+  return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/answerer']);
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */

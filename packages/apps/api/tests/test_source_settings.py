@@ -6,8 +6,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from adapters.persistence.source_store import DynamoSourceRepository
 from application.projects.access import Role
-from application.projects.source_store import DynamoSourceRepository, Source
+from application.projects.source_store import Source
 
 GIB = 1024**3
 TIB = 1024**4

@@ -1,7 +1,9 @@
 """The layers' boundaries (docs/ARCHITECTURE.md), read from the sources: every import, a
 lazy one inside a function included. core imports none of application, adapters or an
-app; application imports neither adapters nor an app. An app (knoria_api, knoria_worker,
-knoria_steward, knoria_answerer, knoria_mcp) may import anything."""
+app; application imports neither adapters nor an app, nor the AWS SDK (its ports are
+Protocols, their AWS implementations adapters'); adapters import no app. An app
+(knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_mcp) may import
+anything."""
 
 import ast
 from pathlib import Path
@@ -10,10 +12,13 @@ import pytest
 
 PACKAGES = Path(__file__).parents[2]
 APPS = ("knoria_api", "knoria_worker", "knoria_steward", "knoria_answerer", "knoria_mcp")
+# The AWS SDK and what ships with it.
+AWS_SDK = ("boto3", "botocore", "s3transfer", "aiobotocore", "aioboto3")
 # What each layer may not import.
 REFUSED = {
     "core": ("application", "adapters", *APPS),
-    "application": ("adapters", *APPS),
+    "application": ("adapters", *APPS, *AWS_SDK),
+    "adapters": APPS,
 }
 
 

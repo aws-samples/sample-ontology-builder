@@ -170,7 +170,8 @@ def running_candidates(table_name: str) -> list[Any]:
 
 def discard_waiting(table_name: str, ref: str, *, dry_run: bool = False) -> list[Any]:
     """Every waiting candidate discarded (or, `dry_run`, only listed): the ones it found."""
-    from application.knowledge.knowledge_store import DynamoKnowledgeRepository, discard_version
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_store import discard_version
 
     running = running_candidates(table_name)
     if running:

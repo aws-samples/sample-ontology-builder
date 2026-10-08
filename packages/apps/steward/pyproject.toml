@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "bedrock-agentcore>=1.1.5,<1.2.0",
     "knoria-api",
+    "knoria-adapters",
     "knoria-application",
     "knoria-core",
     "strands-agents>=1.50.2",
@@ -13,6 +14,7 @@ dependencies = [
 
 [tool.uv.sources]
 knoria-api = { workspace = true }
+knoria-adapters = { workspace = true }
 knoria-application = { workspace = true }
 knoria-core = { workspace = true }
 

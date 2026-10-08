@@ -9,7 +9,6 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
-from application import lambdas
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
@@ -38,15 +37,6 @@ from core.query.sparql import (
 # (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
 # over that version's mapping.
 Translate = Callable[[str, int, str], dict[str, Any]]
-
-
-def lambda_translator(function_name: str) -> Translate:
-    def translate(project_id: str, version: int, sparql: str) -> dict[str, Any]:
-        return lambdas.call(
-            function_name, {"project_id": project_id, "version": version, "sparql": sparql}
-        )
-
-    return translate
 
 
 # The code a path refusal is counted by (the fallthrough log) and said with.

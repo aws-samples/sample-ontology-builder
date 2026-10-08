@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from adapters.execution import analysis as execution_analysis
 from application.analysis import analysis
 from application.projects.access import Role
 from application.questions.question_intake import cancel_question
@@ -204,10 +205,10 @@ def test_a_stop_reaches_a_query_running_in_the_worker_by_the_question_s_id(monke
         sent.update(event)
         return {"failed": "question.cancelled", "cancelled": True, "scanned_bytes": 512}
 
-    monkeypatch.setattr(analysis.lambdas, "call", worker)
+    monkeypatch.setattr(execution_analysis.lambdas, "call", worker)
     billed = []
     stop = analysis.Stop("p", "q-1", lambda: False)
-    query = analysis.worker_query("worker")(_source(), billed.append, stop=stop)
+    query = execution_analysis.worker_query("worker")(_source(), billed.append, stop=stop)
     with pytest.raises(Cancelled) as raised:
         query("SELECT 1")
     assert sent["question_id"] == "q-1"

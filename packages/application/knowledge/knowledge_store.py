@@ -19,12 +19,10 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-import boto3
-from boto3.dynamodb.conditions import Key
-from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict
 
 from application.artifacts import ArtifactStore
+from application.outside_errors import answered, error_code, sdk_failed
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
 from core.knowledge.ontop import db_metadata
@@ -32,10 +30,6 @@ from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
 from core.knowledge.rdf import mapping_graph, ontology_graph
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "DynamoKnowledgeRepository": ("answerer", "api", "steward", "worker"),
-}
 
 
 log = logging.getLogger(__name__)
@@ -206,98 +200,6 @@ class InMemoryKnowledgeRepository:
         )
 
 
-class DynamoKnowledgeRepository:
-    """PK PROJECT#{p}: SK KNOWLEDGE#v{n} per version, SK KNOWLEDGE#active the pointer."""
-
-    def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
-
-    def _get(self, project_id: str, sk: str) -> dict[str, Any] | None:
-        return self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": sk}, ConsistentRead=True
-        ).get("Item")
-
-    def active(self, project_id: str) -> KnowledgeVersion | None:
-        pointer = self._get(project_id, "KNOWLEDGE#active")
-        if not pointer:
-            return None
-        item = self._get(project_id, f"KNOWLEDGE#v{int(pointer['version']):06d}")
-        if item is None:
-            # The invariant broken (the pointer names a version not kept): said, not read
-            # as a project that has no knowledge yet.
-            log.error(
-                "knowledge.pointer_dangling %s",
-                json.dumps({"project": project_id, "version": int(pointer["version"])}),
-            )
-            return None
-        return KnowledgeVersion.model_validate_json(item["knowledge"])
-
-    def pointer(self, project_id: str) -> int | None:
-        item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": "KNOWLEDGE#active"}, ConsistentRead=True
-        ).get("Item")
-        return int(item["version"]) if item else None
-
-    def _item(self, version: KnowledgeVersion) -> dict[str, Any]:
-        return {
-            "PK": f"PROJECT#{version.project_id}",
-            "SK": f"KNOWLEDGE#v{version.version:06d}",
-            "knowledge": version.model_dump_json(),
-        }
-
-    def claim(self, version: KnowledgeVersion) -> None:
-        try:
-            self._table.put_item(
-                Item=self._item(version), ConditionExpression="attribute_not_exists(PK)"
-            )
-        except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
-            raise VersionConflict(version.project_id) from error
-
-    def release(self, version: KnowledgeVersion) -> None:
-        self._table.delete_item(
-            Key={"PK": f"PROJECT#{version.project_id}", "SK": f"KNOWLEDGE#v{version.version:06d}"}
-        )
-
-    def put_version(self, version: KnowledgeVersion) -> None:
-        self._table.put_item(Item=self._item(version))
-
-    def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
-        condition = "attribute_not_exists(PK)" if replaces is None else "version = :replaces"
-        values: dict[str, Any] = {":v": version.version}
-        if replaces is not None:
-            values[":replaces"] = replaces
-        try:
-            self._table.update_item(
-                Key={"PK": f"PROJECT#{version.project_id}", "SK": "KNOWLEDGE#active"},
-                UpdateExpression="SET version = :v",
-                ConditionExpression=condition,
-                ExpressionAttributeValues=values,
-            )
-        except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
-            raise VersionConflict(version.project_id) from error
-
-    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
-        item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"KNOWLEDGE#v{number:06d}"},
-            ConsistentRead=True,
-        ).get("Item")
-        return KnowledgeVersion.model_validate_json(item["knowledge"]) if item else None
-
-    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
-        query: dict[str, Any] = {
-            "ConsistentRead": True,
-            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("KNOWLEDGE#v"),
-        }
-        found: builtins.list[KnowledgeVersion] = []
-        while True:
-            page = self._table.query(**query)
-            found += [KnowledgeVersion.model_validate_json(i["knowledge"]) for i in page["Items"]]
-            if "LastEvaluatedKey" not in page:
-                return found
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-
-
 def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
     """The same knowledge, whenever and by whichever run it was made."""
     ignored = {"version", "created_at", "analysis_runs"}
@@ -311,8 +213,8 @@ def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
         return int(json.loads(artifacts.get_json(key))["format"])
     except KeyError:
         return 1
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+    except Exception as error:
+        if error_code(error) in ("NoSuchKey", "404"):
             return 1
         raise
 
@@ -394,7 +296,9 @@ def publish_version(
     if not candidate:
         try:
             knowledge.activate(version, replaces)
-        except (VersionConflict, ClientError, BotoCoreError) as error:
+        except Exception as error:
+            if not (isinstance(error, VersionConflict) or answered(error) or sdk_failed(error)):
+                raise
             _settle_activate(knowledge, version, error)
     return version
 

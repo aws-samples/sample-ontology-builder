@@ -5,14 +5,12 @@ Stages mirror the analysis pipeline: `prepare`, `import_table` per file in paral
 the source, so concurrent imports cannot overwrite each other's status.
 """
 
-import json
 import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-import boto3
 from pydantic import BaseModel
 
 from application.analysis.analysis import Starter, start_run
@@ -31,16 +29,6 @@ from application.projects.source_store import (
 )
 from core.analysis.athena import QueryFailed
 from core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
-
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "CsvImportPipeline": ("api", "worker"),
-    "DynamoUploadRepository": ("api", "worker"),
-    "InlineCsvImportStarter": ("none",),
-    "StepFunctionsCsvImportStarter": ("api",),
-}
-
 
 log = logging.getLogger(__name__)
 
@@ -77,26 +65,6 @@ class InMemoryUploadRepository:
 
     def get(self, project_id: str, upload_id: str) -> Upload | None:
         return self._items.get((project_id, upload_id))
-
-
-class DynamoUploadRepository:
-    def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
-
-    def put(self, upload: Upload) -> None:
-        self._table.put_item(
-            Item={
-                "PK": f"PROJECT#{upload.project_id}",
-                "SK": f"UPLOAD#{upload.id}",
-                "upload": upload.model_dump_json(),
-            }
-        )
-
-    def get(self, project_id: str, upload_id: str) -> Upload | None:
-        item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"UPLOAD#{upload_id}"}, ConsistentRead=True
-        ).get("Item")
-        return Upload.model_validate_json(item["upload"]) if item else None
 
 
 @dataclass
@@ -285,19 +253,6 @@ def _ids(source: Source) -> dict[str, str]:
 
 class CsvImportStarter(Protocol):
     def start(self, source: Source) -> None: ...
-
-
-class StepFunctionsCsvImportStarter:
-    def __init__(self, state_machine_arn: str) -> None:
-        self._arn = state_machine_arn
-        self._sfn = boto3.client("stepfunctions")
-
-    def start(self, source: Source) -> None:
-        self._sfn.start_execution(
-            stateMachineArn=self._arn,
-            name=f"{source.id}-{uuid.uuid4().hex[:8]}",
-            input=json.dumps(_ids(source)),
-        )
 
 
 class InlineCsvImportStarter:

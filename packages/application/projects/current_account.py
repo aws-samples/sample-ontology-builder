@@ -5,17 +5,11 @@ owned by the destination project's owners are automatic grants. Other catalogs u
 explicit project settings. Existing Glue sources never make grants transitive.
 """
 
-import boto3
-
 from application.projects.access import Role
 from application.projects.csv_warehouse import project_output
-from application.projects.repository import DynamoProjectRepository, ProjectRepository
-from application.projects.source_store import (
-    DynamoSourceRepository,
-    SourceRepository,
-    WarehouseCopyConfig,
-)
-from application.settings import Settings, get_settings
+from application.projects.repository import ProjectRepository
+from application.projects.source_store import SourceRepository, WarehouseCopyConfig
+from application.settings import Settings
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 
 
@@ -39,17 +33,6 @@ def databases(project_id: str, projects: ProjectRepository, sources: SourceRepos
     )
 
 
-def deployed_databases(project_id: str) -> list[str]:
-    settings = get_settings()
-    if not settings.table_name:
-        return []
-    return databases(
-        project_id,
-        DynamoProjectRepository(settings.table_name),
-        DynamoSourceRepository(settings.table_name),
-    )
-
-
 def output(settings: Settings, project_id: str) -> str:
     if not settings.copies_bucket:
         raise SourceUnreachable("현재 계정의 데이터 저장소가 설정되지 않았습니다.")
@@ -57,10 +40,15 @@ def output(settings: Settings, project_id: str) -> str:
 
 
 def grant(
-    access: AthenaGlueAccess, project_id: str, owned: list[str], settings: Settings
+    access: AthenaGlueAccess,
+    project_id: str,
+    owned: list[str],
+    settings: Settings,
+    *,
+    region: str,
 ) -> AthenaGlueConfig:
-    """Resolve a server-owned grant, never accept a client-supplied database as a grant."""
-    region = boto3.Session().region_name or "ap-northeast-2"
+    """Resolve a server-owned grant, never accept a client-supplied database as a grant.
+    `region`: the deployment's own (adapters.warehouse.source_access.own_region)."""
     grants = list(settings.current_account_connections.get(project_id, []))
     if owned and settings.copies_bucket:
         grants.append(

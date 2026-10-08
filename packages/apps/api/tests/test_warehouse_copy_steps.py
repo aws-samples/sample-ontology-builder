@@ -33,7 +33,7 @@ DAYS = ("2026-09-01", "2026-09-02")
 
 @pytest.fixture
 def worker(aws, monkeypatch):
-    from application.projects import source_access
+    from adapters.warehouse import source_access as warehouse_access
     from knoria_api.workers import analysis_worker
 
     boto3.client("s3").create_bucket(
@@ -66,7 +66,7 @@ def worker(aws, monkeypatch):
         analysis_worker, "get_settings", lambda: SimpleNamespace(copies_bucket=COPIES)
     )
     # The customer's session: here the same mocked account, read only by the steps.
-    monkeypatch.setattr(source_access, "session_for", lambda source, policy=None: aws)
+    monkeypatch.setattr(warehouse_access, "session_for", lambda source, policy=None: aws)
     ids = {"project_id": "p", "source_id": "s", "import_id": IMPORT}
     return lambda action, **event: analysis_worker.handler({"action": action, **ids, **event}, None)
 

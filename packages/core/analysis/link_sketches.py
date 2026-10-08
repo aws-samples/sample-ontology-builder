@@ -34,7 +34,7 @@ def sketch_limit(shift: int) -> int:
 # A sketch keeps at most this many values of a column, the lowest hashes: a column whose
 # values the sample underestimated (device ids seen twice each) would otherwise return
 # thousands and cut the others short at the rows a source query returns (50,000,
-# application.analysis.analysis.source_query). SKETCH_COLUMNS: columns per sketch query, so a
+# adapters.warehouse.analysis.source_query). SKETCH_COLUMNS: columns per sketch query, so a
 # query's rows stay under it.
 SKETCH_CAP = 4096
 SKETCH_COLUMNS = 11

@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from adapters.persistence.project_deletion import S3Prefixes, delete_keys
 from application.projects.csv_import import glue_database_for
 from application.projects.project_deletion import (
     ERASED,
@@ -27,9 +28,7 @@ from application.projects.project_deletion import (
     ObjectVersion,
     Place,
     Removed,
-    S3Prefixes,
     checked,
-    delete_keys,
     execution_of,
     folder,
     is_project_folder,

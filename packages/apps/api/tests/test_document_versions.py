@@ -6,8 +6,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from application.documents.document_store import S3DocumentFiles
-from application.projects.project_deletion import S3Prefixes
+from adapters.persistence.document_store import S3DocumentFiles
+from adapters.persistence.project_deletion import S3Prefixes
 
 BUCKET = "documents"
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any
 
-from application.analysis.analysis import QueryFactory, ScopedQuery, Stop, source_query
+from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
 from application.analysis.deadlines import PARTS_AT_ONCE, START_FAILED
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
@@ -86,7 +86,9 @@ class QuestionRunner(TermLearning, NewestData):
     # The models a person may pick for a question beside model_id, the default
     # (Settings.model_choices); a question names its own (Question.model_id).
     models: tuple[str, ...] = ()
-    query_factory: QueryFactory = source_query
+    # Where its SQL runs, as the app assembles it (adapters.warehouse.analysis source_query or
+    # capped_query, adapters.execution.analysis worker_query, or a test's own).
+    query_factory: QueryFactory = field(kw_only=True)
     # A scoped person's SQL is run in a session held to their tables by the engine
     # (core.sources.scope_policy): our firewall's check, and AWS's beside it.
     # None: the firewall's alone (locally, in tests).

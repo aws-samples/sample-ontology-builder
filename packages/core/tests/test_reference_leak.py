@@ -12,10 +12,11 @@ from pathlib import Path
 ROOT = Path(__file__).parents[3]
 # What runs when the analyzer analyzes, answers or edits: every file of these sources.
 # core and application are their folders, their tests/ beside their sources: not what runs.
-TESTS = [ROOT / "packages" / name / "tests" for name in ("core", "application")]
+TESTS = [ROOT / "packages" / name / "tests" for name in ("core", "application", "adapters")]
 RUNTIME = [
     ROOT / "packages" / "core",
     ROOT / "packages" / "application",
+    ROOT / "packages" / "adapters",
     *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp", "ocr")),
 ]
 SCORER = ROOT / "scripts" / "knowledge_vs_reference.py"

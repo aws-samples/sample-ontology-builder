@@ -10,7 +10,7 @@ from core import bedrock
 
 ROOT = Path(__file__).parents[3]
 # The packages that are their folders: their sources, not their tests.
-FLAT = [ROOT / "packages" / name for name in ("core", "application")]
+FLAT = [ROOT / "packages" / name for name in ("core", "application", "adapters")]
 SOURCES = [
     p
     for p in [

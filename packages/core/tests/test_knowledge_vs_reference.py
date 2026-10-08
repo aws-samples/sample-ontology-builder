@@ -214,7 +214,8 @@ def test_the_knowledge_is_loaded_with_the_deployed_settings_from_a_clean_environ
 
     import knoria_ops
 
-    import application.artifacts
+    import adapters.persistence.artifacts
+    import adapters.persistence.knowledge_store
     import application.knowledge.knowledge_store
     from application.settings import get_settings
 
@@ -230,7 +231,7 @@ def test_the_knowledge_is_loaded_with_the_deployed_settings_from_a_clean_environ
     monkeypatch.setattr(knoria_ops, "load_deployed_settings", deployed)
     asked = {}
     monkeypatch.setattr(
-        application.knowledge.knowledge_store,
+        adapters.persistence.knowledge_store,
         "DynamoKnowledgeRepository",
         lambda name: asked.setdefault("table", name),
     )
@@ -240,7 +241,7 @@ def test_the_knowledge_is_loaded_with_the_deployed_settings_from_a_clean_environ
     monkeypatch.setattr(
         application.knowledge.knowledge_store, "load_snapshot", lambda a, f: "snapshot"
     )
-    monkeypatch.setattr(application.artifacts, "S3ArtifactStore", lambda bucket: None)
+    monkeypatch.setattr(adapters.persistence.artifacts, "S3ArtifactStore", lambda bucket: None)
     try:
         assert kvr._load("p", 2) == "snapshot"
         assert loaded == [True] and asked["table"] == "deployed-table"

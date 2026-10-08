@@ -10,19 +10,18 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes
+from adapters.persistence.repository import DynamoProjectRepository
+from adapters.warehouse.project_deletion import glue_dropper, glue_existence
 from application.documents.document_store import InMemoryDocumentRepository
 from application.projects.project_deletion import (
     ERASED,
     GRAPH_WATCH,
     TOMBSTONE_KEPT,
-    DynamoRecords,
     ProjectEraser,
-    S3Prefixes,
-    glue_dropper,
-    glue_existence,
     redrive,
 )
-from application.projects.repository import DynamoProjectRepository, Project
+from application.projects.repository import Project
 from application.projects.source_store import InMemorySourceRepository
 
 TABLE, BUCKET = "knoria-test", "knoria-artifacts"

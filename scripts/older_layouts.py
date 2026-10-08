@@ -3,8 +3,9 @@ scripts that run an older tree's code (rollback_check's reader, prompt_ab's base
 import `core`, `application` and `adapters`; an older tree names them otherwise:
 
 - core was packages/core/src/knoria_core (before c9a93191): `core.x` is `knoria_core.x`.
-- application's modules were knoria_api's (before the application step): each is read
-  from the module it was moved out of (MOVED).
+- application's modules were knoria_api's (before the application step), and adapters'
+  were application's or knoria_api's (before the adapters step): each is read from the
+  module it was moved out of (MOVED), followed back until the tree has it.
 
 Each name asked for is the older tree's module itself, the same module object, so its
 classes are the ones the tree's other code makes. A name of a missing library that the
@@ -23,8 +24,39 @@ from types import ModuleType
 OLD = "knoria_core"
 # The libraries, each a folder of packages/ with its __init__.py (docs/ARCHITECTURE.md).
 LIBRARIES = ("core", "application", "adapters")
-# Each module moved, by its name now -> its name in the layout before the move.
+# Each module moved, by its name now -> its name in the layout before the move. An adapters
+# module holds what was split out of the module named (its other names stayed there).
 MOVED: dict[str, str] = {
+    "adapters.execution.analysis": "application.analysis.analysis",
+    "adapters.execution.csv_import": "application.projects.csv_import",
+    "adapters.execution.document_pipeline": "application.documents.document_pipeline",
+    "adapters.execution.evidence": "application.questions.evidence",
+    "adapters.execution.lambdas": "application.lambdas",
+    "adapters.execution.ontop_engine": "application.questions.ontop_engine",
+    "adapters.execution.paths": "application.questions.paths",
+    "adapters.execution.project_deletion": "application.projects.project_deletion",
+    "adapters.execution.question_starters": "application.questions.question_starters",
+    "adapters.models.analysis": "application.analysis.analysis",
+    "adapters.models.document_pipeline": "application.documents.document_pipeline",
+    "adapters.persistence.analysis_store": "application.analysis.analysis_store",
+    "adapters.persistence.artifacts": "application.artifacts",
+    "adapters.persistence.change_store": "application.knowledge.change_store",
+    "adapters.persistence.chat_store": "application.knowledge.chat_store",
+    "adapters.persistence.csv_import": "application.projects.csv_import",
+    "adapters.persistence.current_account": "application.projects.current_account",
+    "adapters.persistence.document_store": "application.documents.document_store",
+    "adapters.persistence.graph": "knoria_api.graph",
+    "adapters.persistence.knowledge_store": "application.knowledge.knowledge_store",
+    "adapters.persistence.leftovers": "application.projects.leftovers",
+    "adapters.persistence.project_deletion": "application.projects.project_deletion",
+    "adapters.persistence.question_store": "application.questions.question_store",
+    "adapters.persistence.repository": "application.projects.repository",
+    "adapters.persistence.source_store": "application.projects.source_store",
+    "adapters.persistence.verified_store": "application.questions.verified_store",
+    "adapters.warehouse.analysis": "application.analysis.analysis",
+    "adapters.warehouse.csv_warehouse": "application.projects.csv_warehouse",
+    "adapters.warehouse.project_deletion": "application.projects.project_deletion",
+    "adapters.warehouse.source_access": "application.projects.source_access",
     "application.analysis.analysis": "knoria_api.analysis",
     "application.analysis.analysis_store": "knoria_api.analysis_store",
     "application.analysis.deadlines": "knoria_api.deadlines",

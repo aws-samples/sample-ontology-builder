@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from application.analysis import analysis
+from adapters.execution import analysis as execution_analysis
 from application.projects.source_store import CaptureSummary, Source
 from application.questions.question_runner import QuestionRunner
 from core.query.firewall import DataScope, Refused
@@ -160,13 +160,15 @@ def test_a_source_glue_does_not_guard_is_the_firewall_s_alone(caplog):
 def test_the_policy_goes_with_the_query_to_the_worker_and_to_aws(monkeypatch):
     sent = {}
     monkeypatch.setattr(
-        analysis.lambdas,
+        execution_analysis.lambdas,
         "call",
         lambda name, event, **_: (
             sent.update(event) or {"columns": [], "rows": [], "scanned_bytes": 0}
         ),
     )
-    analysis.worker_scoped_query("worker")(source(), '{"Version":"2012-10-17"}')("SELECT 1")
+    execution_analysis.worker_scoped_query("worker")(source(), '{"Version":"2012-10-17"}')(
+        "SELECT 1"
+    )
     assert sent["policy"] == '{"Version":"2012-10-17"}'
 
     asked = {}
@@ -233,7 +235,7 @@ def test_the_owner_is_told_whether_the_engine_holds_the_scope_they_set(app, clie
 def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_policy(
     monkeypatch,
 ):
-    from application.projects import source_access
+    from adapters.warehouse import source_access as warehouse_access
     from application.projects.source_store import CsvConfig
     from application.settings import get_settings
 
@@ -264,8 +266,8 @@ def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_
                 "Credentials": {"AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"}
             }
 
-    monkeypatch.setattr(source_access.boto3, "client", lambda *a, **k: Sts())
-    source_access.session_for(csv, policy)
+    monkeypatch.setattr(warehouse_access.boto3, "client", lambda *a, **k: Sts())
+    warehouse_access.session_for(csv, policy)
     assert asked["RoleArn"].endswith(":role/CsvScopedReader") and asked["Policy"] == policy
     get_settings.cache_clear()
 
@@ -405,13 +407,13 @@ def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypa
     # The API's one worker event for a source: a query, whatever it is asked.
     sent = {}
     monkeypatch.setattr(
-        analysis.lambdas,
+        execution_analysis.lambdas,
         "call",
         lambda name, event, **_: (
             sent.update(event) or {"columns": [], "rows": [], "scanned_bytes": 0}
         ),
     )
-    analysis.worker_query("worker")(source(), lambda _: None)("SELECT 1")
+    execution_analysis.worker_query("worker")(source(), lambda _: None)("SELECT 1")
     assert sent["action"] == "source_query"
 
 

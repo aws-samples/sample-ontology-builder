@@ -5,10 +5,8 @@ A capture never overwrites an earlier one; the source points at its latest catal
 
 import builtins
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
-import boto3
-from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from application.artifacts import ArtifactStore
@@ -17,10 +15,6 @@ from core.sources.catalog import Catalog
 from core.sources.csv_files import CsvTableSpec
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "DynamoSourceRepository": ("answerer", "api", "steward", "worker"),
-}
 
 
 class CaptureSummary(BaseModel):
@@ -131,37 +125,3 @@ class InMemorySourceRepository:
 
     def list(self, project_id: str) -> builtins.list[Source]:
         return [s for (p, _), s in self._items.items() if p == project_id]
-
-
-class DynamoSourceRepository:
-    def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
-
-    def put(self, source: Source) -> None:
-        self._table.put_item(
-            Item={
-                "PK": f"PROJECT#{source.project_id}",
-                "SK": f"SOURCE#{source.id}",
-                "source": source.model_dump_json(),
-            }
-        )
-
-    def get(self, project_id: str, source_id: str) -> Source | None:
-        item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"SOURCE#{source_id}"}, ConsistentRead=True
-        ).get("Item")
-        return Source.model_validate_json(item["source"]) if item else None
-
-    def list(self, project_id: str) -> builtins.list[Source]:
-        query: dict[str, Any] = {
-            "ConsistentRead": True,
-            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("SOURCE#"),
-        }
-        sources: builtins.list[Source] = []
-        while True:
-            page = self._table.query(**query)
-            sources += [Source.model_validate_json(i["source"]) for i in page["Items"]]
-            if "LastEvaluatedKey" not in page:
-                return sources
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

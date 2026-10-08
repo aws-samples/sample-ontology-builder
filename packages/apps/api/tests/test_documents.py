@@ -1,5 +1,7 @@
 import pytest
 
+from adapters.models.document_pipeline import document_client
+from adapters.warehouse.analysis import source_query
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from application.documents.document_store import original_key
 from application.projects.access import Role
@@ -81,6 +83,8 @@ def documents_app(app):
             read_fn=lambda png, reference: "",
             invoke=fake_invoke,
             page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
+            query_factory=source_query,
+            model_client=document_client,
         )
     )
     return app

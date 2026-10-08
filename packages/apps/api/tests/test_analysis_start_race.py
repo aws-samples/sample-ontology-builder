@@ -92,7 +92,7 @@ def dynamo_runs(monkeypatch):
     import boto3
     from moto import mock_aws
 
-    from application.analysis.analysis_store import DynamoAnalysisRepository
+    from adapters.persistence.analysis_store import DynamoAnalysisRepository
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     with mock_aws():
