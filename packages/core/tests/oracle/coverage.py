@@ -142,9 +142,11 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("across", "sense.day"): (("event_day",), ("outer",)),
     # A daily snapshot's state read through a join (정의 표 join.snapshot_day): on each
     # counted row's own day (an aligned join over a period, also split by a day bucket on
-    # a calendar: derived), on the newest day (no period), or over a period through a join
-    # not aligned (refused by both). Reached by the draws aimed at them.
-    ("single", "join.day"): (("row_day", "newest", "unmatched"), ("outer",)),
+    # a calendar: derived), or on the newest day (no period). Reached by the draws aimed
+    # at them. Over a period through a join not aligned (`unmatched`) both refuse: held by
+    # test_plan_differential's draws of that kind, not a cell here (aimed at to GIVE_UP,
+    # its 60 draws at 2000 left 128 other cells under the floor).
+    ("single", "join.day"): (("row_day", "newest"), ("outer",)),
     ("derived", "join.day"): (("row_day",), ("outer",)),
 }
 
