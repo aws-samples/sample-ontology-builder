@@ -105,9 +105,16 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 #   another figure table's time). Each day's events are that day's; the answer is the one
 #   of no sense. With no day grain refused (sense.event_period): a total running to a
 #   day is no definition's. A state of the subject read from another daily snapshot is
-#   that same day's (a join meeting each row on its own day; one that does not is
-#   refused, sense.state_newest): the worlds here have no daily snapshot a figure's rows
-#   reach, so a draw reaching one is not covered.
+#   that same day's (a join meeting each row on its own day, D30; one that does not is
+#   refused, sense.state_newest).
+# D30 (정의 표 join.snapshot_day) A parent row with a dated partition reached by an N:1
+#   join is the one of the child row's own day when the join is aligned by day
+#   (`aligned_on`: the two days equal as text, as each writes its day), else the one of
+#   the parent's newest partition (`latest_partition`, D4: now). A condition, a breakdown
+#   or a figure's column read from a daily snapshot (a snapshot with a dated partition)
+#   through a join not aligned, in a question of a period: the counted rows have days of
+#   their own and the snapshot would be read on another day, refused
+#   (join.day_unmatched). A table rule inherited through one is read on the newest day.
 # D6 = F2 (decided: "missing data is not 0"), one rule for a time bucket a figure has no
 # rows in, whichever way the figures meet (one table, drill-across, a figure's own
 # filter, a bucket read back): where the table's data covers the bucket, sum, count and
@@ -346,11 +353,25 @@ class Data:
         self._index: dict[str, dict[tuple, dict]] = {}
         for j in self.joins:
             index: dict[tuple, dict] = {}
-            for parent in self.rows.get(j.parent_table, []):
+            for parent in self._parents_read(j):
                 key = tuple(parent[p] for _, p in j.pairs)
                 if None not in key:
-                    index.setdefault(key, parent)
+                    index.setdefault((*key, *self._day_of(j, parent, 1)), parent)
             self._index[j.id] = index
+
+    def _parents_read(self, join: JoinKnowledge) -> list[dict]:
+        """D30: a parent of a dated partition is read on its newest one unless the join
+        is aligned by day (each child row meets its own day's)."""
+        rows = self.rows.get(join.parent_table, [])
+        latest = self.tables[join.parent_table].latest_partition
+        if join.aligned_on or not latest:
+            return rows
+        return [r for r in rows if all(day(r.get(k)) == day(v) for k, v in latest.items())]
+
+    @staticmethod
+    def _day_of(join: JoinKnowledge, row: dict, side: int) -> tuple:
+        """D30: the day a row meets the other side's on, as text (both write it alike)."""
+        return (str(row.get(join.aligned_on[side])),) if join.aligned_on else ()
 
     def table(self, table_id: str) -> TableKnowledge:
         if table_id not in self.tables:
@@ -367,7 +388,7 @@ class Data:
         key = tuple(row.get(c) for c, _ in join.pairs)
         if None in key:
             return None
-        return self._index[join.id].get(key)
+        return self._index[join.id].get((*key, *self._day_of(join, row, 0)))
 
     def parents(self, table_id: str) -> list[JoinKnowledge]:
         return [j for j in self.joins if j.child_table == table_id]
@@ -2117,6 +2138,9 @@ def _interpret(
     spec = _key_day(snapshot, spec)
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
+    _refuse_other_days(data, spec)
+    if spec.over is not None:
+        _refuse_other_days(data, spec.over)
     period = None
     if spec.period is not None:
         if spec.period.start > spec.period.end:
@@ -2254,15 +2278,44 @@ def _states_of_its_day(
     m: Measure,
 ) -> None:
     """D29: a condition or breakdown on another daily snapshot the figure's rows reach is
-    that same day's state; the interpreter's parent rows carry no day, so it is not
-    covered here."""
+    that same day's state, met through joins aligned by day (D30); through one that is
+    not, it would be the newest day's: refused (sense.state_newest)."""
     data = Data(snapshot, {})
     asked = {c.table for c in [*spec.filters, *m.filters]}
     asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
     for other in sorted(asked - {t.id}):
-        found = tables.get(other)
-        if found is not None and snapshot_day(found) and data.reaches(t.id, other):
-            raise uncovered("sense.state_joined", f"{t.id} -> {other}")
+        try:
+            chain = data.path(t.id, other) or []
+        except Undefined:
+            continue
+        for j in chain:
+            if not j.aligned_on and snapshot_day(tables[j.parent_table]):
+                raise Undefined("sense.state_newest", f"{t.id} -> {j.parent_table}")
+
+
+def _refuse_other_days(data: Data, spec: QuerySpec | contract.InnerQuery) -> None:
+    """D30: over a period, a condition, a breakdown or a figure's column read from a daily
+    snapshot through a join not aligned by day would be its newest day's state, not the
+    counted row's day's: refused."""
+    if spec.period is None:
+        return
+    metrics = {x.id: x.table for x in data.snapshot.metrics}
+    for m in spec.measures:
+        if m.derive is not None:
+            continue
+        counted = m.table or metrics.get(m.metric or "")
+        if counted is None or counted not in data.tables:
+            continue
+        read = [c.table for c in [*spec.filters, *m.filters]]
+        read += [d.table for d in spec.dimensions if d.column and d.rows_in is None]
+        for other in sorted(set(read) - {counted}):
+            try:
+                chain = data.path(counted, other) or []
+            except Undefined:
+                continue  # two ways there: refused or uncovered where it is read
+            for j in chain:
+                if not j.aligned_on and snapshot_day(data.table(j.parent_table)):
+                    raise Undefined("join.day_unmatched", f"{counted} -> {j.parent_table}")
 
 
 def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:

@@ -99,6 +99,10 @@ export default {
     inherited_row_day: '{{table}} was read as it stood on each row’s own day.',
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
+  join: {
+    newest_day:
+      'Conditions and breakdowns on {{table}} were read as it stood on its newest day ({{day}}).',
+  },
   rows_in: {
     range_partial:
       'The data of {{other}} goes up to {{newest}}: a subject whose {{end}} days after {{anchor}} run past it may be undercounted.',

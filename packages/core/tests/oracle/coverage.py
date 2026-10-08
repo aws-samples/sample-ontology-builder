@@ -140,6 +140,12 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("rows_in", "sense.day"): (("entries_day",), ("outer",)),
     ("derived", "sense.day"): (("event_day", "entries_day"), ("outer",)),
     ("across", "sense.day"): (("event_day",), ("outer",)),
+    # A daily snapshot's state read through a join (정의 표 join.snapshot_day): on each
+    # counted row's own day (an aligned join over a period, also split by a day bucket on
+    # a calendar: derived), on the newest day (no period), or over a period through a join
+    # not aligned (refused by both). Reached by the draws aimed at them.
+    ("single", "join.day"): (("row_day", "newest", "unmatched"), ("outer",)),
+    ("derived", "join.day"): (("row_day",), ("outer",)),
 }
 
 
@@ -321,6 +327,9 @@ def _fields(
     a_day = _day_sense_kind(scope.snapshot, spec)
     if a_day:
         yield "sense.day", a_day, where
+    joined = _join_day_kind(scope.snapshot, spec)
+    if joined:
+        yield "join.day", joined, where
     for c in conditions:
         name, kind = _condition(scope, c)
         yield name, kind, "filter"
@@ -364,6 +373,28 @@ def _day_sense_kind(snapshot: KnowledgeSnapshot, spec) -> str:
     if one or any(d.time_grain == "day" for d in spec.dimensions):
         return "entries_day" if daily else "event_day"
     return "event_days"
+
+
+def _join_day_kind(snapshot: KnowledgeSnapshot, spec) -> str:
+    """How a daily snapshot a condition or a breakdown reads through a join is met
+    (정의 표 join.snapshot_day, generator.JOIN_DAY_KINDS), or "" when none is read."""
+    measures = [m for m in getattr(spec, "measures", []) if m.table and not m.derive]
+    if not measures:
+        return ""
+    counted = measures[0].table
+    read = {c.table for c in [*getattr(spec, "filters", []), *measures[0].filters]}
+    read |= {d.table for d in getattr(spec, "dimensions", []) if d.column and not d.time_grain}
+    daily = {t.id for t in snapshot.tables if t.role == "snapshot" and t.temporal_partition_keys}
+    joins = [
+        j
+        for j in snapshot.joins
+        if j.child_table == counted and j.parent_table in read and j.parent_table in daily
+    ]
+    if not joins:
+        return ""
+    if getattr(spec, "period", None) is None:
+        return "newest"
+    return "row_day" if all(j.aligned_on for j in joins) else "unmatched"
 
 
 def _choice(snapshot: KnowledgeSnapshot, spec, r) -> str:

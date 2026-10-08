@@ -51,6 +51,7 @@ from knoria_core.query.plan.lower_rows import (
     _rule,
     _with_gaps,
     condition,
+    days_read,
     who,
 )
 from knoria_core.query.plan.lower_values import (
@@ -437,6 +438,14 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         q.aliases[()] = q.base
         q.reads.add(node.table.id)
         source = table_ref(node.table.database, node.table.name, q.base)
+        # The days the rows are read on: a table joined to them by day is read on those.
+        # Under a figure of gaps, only what is kept before them (the row before each is
+        # read from every partition; the rows reported are cut after).
+        gaps = [i for i, n in enumerate(below) if isinstance(n, Gaps)]
+        first = below[gaps[-1] + 1 :] if gaps else below
+        days = days_read(node.table, [n for n in first if isinstance(n, Filter)])
+        if days is not None:
+            q.days[q.base] = days
     joined: list[JoinN1] = []
     for n in reversed(below):
         if isinstance(n, Gaps):

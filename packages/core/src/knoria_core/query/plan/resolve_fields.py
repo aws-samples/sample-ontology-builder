@@ -44,6 +44,7 @@ from knoria_core.query.plan.bound import (
     BoundMeasure,
     BoundPeriod,
     BoundPoint,
+    BoundPredicate,
     BoundRowsIn,
     BoundRule,
     BoundSpan,
@@ -671,6 +672,7 @@ def _one(
         _next_period_held(p, period)
     if period is not None:
         _period_column_used(spec, period, measures)
+        _states_of_the_rows_days(measures, dimensions, filters)
         if not measures:
             time, candidates = time_of(spec, counted[0], None)
             if time is None:
@@ -702,6 +704,32 @@ def _one(
         windows=windows,
         during=during,
     )
+
+
+def _states_of_the_rows_days(
+    measures: Iterable[BoundMeasure],
+    dimensions: Iterable[BoundDimension],
+    filters: Iterable[tuple[SpecPath, BoundPredicate]],
+) -> None:
+    """정의 표 join.snapshot_day: a condition, a breakdown or a figure read from a daily
+    snapshot the counted rows reach is its state on each row's own day, met by a join
+    aligned by day. Over a period the rows have days of their own: through a join not
+    aligned it would be read on the snapshot's newest day instead (another day's state),
+    refused."""
+    columns = [p.column for _, p in filters] + [d.column for d in dimensions]
+    for m in measures:
+        columns += [p.column for p in (*m.metric_filters, *m.filters)]
+        if m.target is not None:
+            columns.append(m.target)
+    for column in columns:
+        for j in column.via:
+            if j.on_newest:
+                raise Unsupported(
+                    "join.day_unmatched",
+                    table=j.parent.id,
+                    table_label=j.parent.label or j.parent.name,
+                    newest=str(j.parent.newest),
+                )
 
 
 def _during(

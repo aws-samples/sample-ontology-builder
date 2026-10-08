@@ -90,6 +90,15 @@ class BoundJoin:
     # (child day, parent day): both daily, a child row meets its own day's parent row.
     aligned_on: tuple[str, str] | None
     evidence: JoinEvidence
+    # An aligned join's parent day as a column (its type, its form): the parent's
+    # partitions read are the child row's days, said on it (정의 표 join.snapshot_day).
+    parent_day: BoundColumn | None = field(default=None, compare=False)
+
+    @property
+    def on_newest(self) -> bool:
+        """정의 표 join.snapshot_day: a daily snapshot reached by a join not aligned by day,
+        read on its newest day (D4) whatever the child row's day."""
+        return self.parent.day_key is not None and self.aligned_on is None
 
 
 @dataclass(frozen=True)

@@ -862,18 +862,26 @@ def test_a_date_aligned_join_meets_each_days_parent_not_the_newest():
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 29)),
     )
 
-    def sql_with(j):
+    def sql_with(j, asked=spec):
         snapshot = SNAPSHOT.model_copy(
             update={"tables": [*SNAPSHOT.tables, users], "joins": [*SNAPSHOT.joins, j]}
         )
-        return plan_compiled(snapshot, spec).sql
+        return plan_compiled(snapshot, asked).sql
 
-    # Not aligned: the user as of the newest day, whatever day the sale was.
-    assert "t1.\"base_dt\" = '2026-07-29'" in sql_with(join)
-    # Aligned: each sale meets that day's user.
+    # Not aligned: the user as of the newest day, whatever day the sale was; over a
+    # period another day's state, refused (정의 표 join.snapshot_day); with none, now.
+    with pytest.raises(PlanRefusal) as refused:
+        sql_with(join)
+    assert refused.value.code == "join.day_unmatched"
+    now = spec.model_copy(update={"period": None})
+    assert "t1.\"base_dt\" = '2026-07-29'" in sql_with(join, now)
+    # Aligned: each sale meets that day's user. The sales' period is on their payment
+    # time, its lag behind the partition not measured: every partition of the sales is
+    # read, so of the users too (bounded only as the counted rows are).
     aligned = sql_with(join.model_copy(update={"aligned_on": ("base_dt", "base_dt")}))
     assert 'CAST(t0."base_dt" AS VARCHAR) = CAST(t1."base_dt" AS VARCHAR)' in aligned
     assert "t1.\"base_dt\" = '2026-07-29'" not in aligned
+    assert 't0."base_dt" BETWEEN' not in aligned and 't1."base_dt" BETWEEN' not in aligned
 
 
 def test_a_ratio_metric_divides_by_its_own_denominator():

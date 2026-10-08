@@ -89,6 +89,8 @@ from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_plan_entered import KNOWN as STICKY
 from test_plan_entered import USERS, _with_metrics, churned, metric_spec
 from test_plan_entered import spec as sticky_spec
+from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
+from test_plan_join_snapshot_day import UNALIGNED as JOINED_NOT_BY_DAY
 from test_plan_population import KNOWN as POPULATION
 from test_plan_population import QUESTION as POPULATION_ASKED
 from test_plan_population import REFUSED as POPULATION_REFUSED
@@ -1326,6 +1328,9 @@ def plan_refusals() -> set[str]:
         ),
         # A join aligned by date whose days are not written alike (test_join_days.py).
         _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
+        # A daily snapshot's state over a period through a join not aligned by day
+        # (test_plan_join_snapshot_day.py).
+        _refusal(JOINED_STATE_ASKED, JOINED_NOT_BY_DAY),
         # A value held on day after day, its reading unsaid, said of another value, or of
         # values some of which are not sticky; entries where no entity is followed
         # (test_plan_entered.py).

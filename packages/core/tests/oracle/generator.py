@@ -1931,6 +1931,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
         return sense_example(c, kind, shape)
     if field == "sense.day":
         return day_sense_example(c, kind, shape)
+    if field == "join.day":
+        return joined_day_example(c, kind, shape)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -2572,5 +2574,158 @@ def day_sense_example(c: Chooser, kind: str | None = None, shape: str | None = N
         filters=filters,
         period=Period(start=start, end=end),
         time_sense="day_state",
+    )
+    return Example(w, spec, feats)
+
+
+# The kinds of a daily snapshot's state read through a join (정의 표 join.snapshot_day):
+# met on each counted row's own day (an aligned join, over a period), on the snapshot's
+# newest day (no period: now), or over a period through a join not aligned (refused).
+JOIN_DAY_KINDS = ("row_day", "newest", "unmatched")
+HOLD, CHARS = "o.hold", "o.chars"
+JOIN_DAYS = [date(2026, 7, d) for d in range(1, 7)]
+JOIN_PERIODS = [
+    (date(2026, 7, 1), date(2026, 7, 3)),
+    (date(2026, 7, 2), date(2026, 7, 6)),
+    (date(2026, 7, 4), date(2026, 7, 4)),
+    (date(2026, 7, 1), date(2026, 7, 31)),
+]
+CHAR_IDS = ["c1", "c2", "c3", "c4"]
+
+
+def joined_day_world(c: Chooser, aligned: bool) -> World:
+    """A daily snapshot of holdings (each character's quantity of each good, per day) whose
+    characters are another daily snapshot (each character's level and server, per day),
+    joined on the character, by day too when `aligned`. The two are taken on days of their
+    own (one may have days the other lacks, and a newest day of its own); a character's
+    level and server change from day to day; a holding may name a character not taken
+    that day; the characters' snapshot may carry an entity rule."""
+    ruled = c.chance(0.3)
+    form = c.pick(["iso", "compact", "date"])
+
+    def written(d: date) -> Any:
+        return d if form == "date" else _text_day(d, form)
+
+    day_type = "date" if form == "date" else "string"
+    hold_days = sorted(c.subset(JOIN_DAYS, 1, 6))
+    char_days = sorted(c.subset(JOIN_DAYS, 1, 6))
+    chars_rows = []
+    for d in char_days:
+        for cid in c.subset(CHAR_IDS, 0, 4):
+            test = c.pick(["N", "Y", None]) if ruled else "N"
+            chars_rows.append(
+                (written(d), cid, c.pick([5, 30, 45, None]), c.pick(["s1", "s2", None]), test)
+            )
+    hold_rows = []
+    for d in hold_days:
+        for cid in c.subset([*CHAR_IDS, "c9"], 0, 4):
+            for goods in c.subset(["a", "b"], 1, 2):
+                hold_rows.append((written(d), cid, goods, c.pick([1, 2, 10, None])))
+
+    def daily(id_, columns, days, grain):
+        newest, first = days[-1], days[0]
+        return _table(
+            id_,
+            [_col("base_dt", day_type, "time", partition_key=True), *columns],
+            role="snapshot",
+            temporal_partition_keys=["base_dt"],
+            latest_partition={"base_dt": _text_day(newest, "iso" if form == "date" else form)},
+            earliest_partition={"base_dt": _text_day(first, "iso" if form == "date" else form)},
+            grain_columns=grain,
+            key_columns=["base_dt", *grain],
+            key_verified=True,
+        )
+
+    hold = daily(
+        HOLD,
+        [
+            _col("char_id", "string", "identifier"),
+            _col("goods", "string", "code"),
+            _col("qty", "bigint", "measure"),
+        ],
+        hold_days,
+        ["char_id", "goods"],
+    )
+    chars = daily(
+        CHARS,
+        [
+            _col("char_id", "string", "identifier"),
+            _col("level", "bigint", "measure"),
+            _col("server", "string", "code"),
+            _col(
+                "test_yn",
+                "string",
+                "code",
+                excludes_rows_when="Y" if ruled else None,
+                exclusion_scope="entity" if ruled else None,
+            ),
+        ],
+        char_days,
+        ["char_id"],
+    )
+    join = _join(HOLD, CHARS, [("char_id", "char_id")], False)
+    if aligned:
+        join = join.model_copy(update={"aligned_on": ("base_dt", "base_dt")})
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[hold, chars],
+        joins=[join],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    features = {f"join_day.{form}", "join_day.aligned" if aligned else "join_day.unaligned"}
+    if ruled:
+        features.add("inherited_rule")
+    return World(snapshot, {HOLD: hold_rows, CHARS: chars_rows}, features)
+
+
+def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = None) -> Example:
+    """정의 표 join.snapshot_day: holdings counted with a condition or a breakdown on the
+    characters' daily snapshot: over a period through a join aligned by day, each row
+    meets its own day's character (`row_day`); with no period, on the newest day of each
+    (`newest`, either join); over a period through a join not aligned, refused
+    (`unmatched`). `shape`: derived, a day bucket of the holdings' day (on a calendar)."""
+    kind = kind or c.pick(JOIN_DAY_KINDS)
+    aligned = kind == "row_day" or (kind == "newest" and c.chance(0.5))
+    w = joined_day_world(c, aligned)
+    feats = set(w.features) | {"shape.join_day", f"join_day.{kind}"}
+    agg = c.pick(["sum", "count", "count_distinct", "max"])
+    column = {"sum": "qty", "max": "qty", "count_distinct": "char_id"}.get(agg)
+    measures = [Measure(table=HOLD, aggregation=agg, column=column, label="보유")]
+    if c.chance(0.3):
+        measures[0] = measures[0].model_copy(
+            update={"filters": [Condition(table=HOLD, column="goods", op="=", value="a")]}
+        )
+    filters: list[Condition] = []
+    dimensions: list[Dimension] = []
+    on_chars = c.pick(["condition", "breakdown", "both"])
+    if on_chars in ("condition", "both"):
+        filters.append(
+            c.pick(
+                [
+                    Condition(table=CHARS, column="level", op=">=", value="30"),
+                    Condition(table=CHARS, column="server", op="=", value="s1"),
+                    Condition(table=CHARS, column="server", op="!=", value="s1"),
+                ]
+            )
+        )
+    if on_chars in ("breakdown", "both"):
+        dimensions.append(Dimension(table=CHARS, column="server", label="서버"))
+    period = None
+    if kind != "newest":
+        start, end = c.pick(JOIN_PERIODS)
+        period = Period(start=start, end=end)
+        if shape == "derived" or (shape is None and c.chance(0.5)):
+            dimensions.append(Dimension(table=HOLD, column="base_dt", label="일", time_grain="day"))
+    spec = QuerySpec(
+        answerable=True,
+        measures=measures,
+        dimensions=dimensions,
+        filters=filters,
+        period=period,
     )
     return Example(w, spec, feats)

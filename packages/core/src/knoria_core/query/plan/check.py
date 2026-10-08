@@ -584,7 +584,8 @@ def check_i12(plan: Part, noted: set[int]) -> None:
 
 def changes_meaning(n: Part) -> bool:
     """A node the answer must say it read so: a rule, the partition read, the period,
-    a snapshot's day, a condition that keeps rows without a value."""
+    a snapshot's day, a joined snapshot's newest day, a condition that keeps rows without
+    a value."""
     if isinstance(n, Filter):
         if n.scope in ("rule", "partition"):
             return True
@@ -598,6 +599,8 @@ def changes_meaning(n: Part) -> bool:
         return True
     if isinstance(n, Gaps | Funnel | Pick):
         return True
+    if isinstance(n, JoinN1) and n.via[-1].on_newest:
+        return True  # a daily snapshot read on its newest day (join.snapshot_day)
     if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
         return True
     if isinstance(n, TimedAgg | TimelessAgg) and (

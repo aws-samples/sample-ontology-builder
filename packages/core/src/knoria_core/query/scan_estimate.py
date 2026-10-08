@@ -95,10 +95,23 @@ def _key_days(select: exp.Select, alias: str, key: str) -> tuple[date | None, da
     return low, high
 
 
+def _own_join(select: exp.Select, alias: str) -> Iterator[exp.Expression]:
+    """The conditions of the join `alias` is read by in the select, when it keeps only the
+    rows meeting them (a LEFT or an inner join: its other rows meet no row)."""
+    for j in select.args.get("joins") or []:
+        if (
+            j.this.alias_or_name == alias
+            and j.side in ("", "LEFT")
+            and j.kind in ("", "INNER", "OUTER")
+        ):
+            yield from _conjuncts(j.args.get("on"))
+
+
 def _key_bounds(select: exp.Select, alias: str, key: str) -> tuple[date | None, date | None, bool]:
-    """The first and last day the select's WHERE keeps of `alias`.`key` (None: open), and
-    whether every condition naming the key was read (False: a form not read, as a function
-    on the key or an OR of ranges; the read then counts every partition)."""
+    """The first and last day the select's WHERE, or the ON of the join it is read by,
+    keeps of `alias`.`key` (None: open), and whether every condition naming the key was
+    read (False: a form not read, as a function on the key or an OR of ranges; the read
+    then counts every partition)."""
     where = select.args.get("where")
     low: date | None = None
     high: date | None = None
@@ -112,7 +125,7 @@ def _key_bounds(select: exp.Select, alias: str, key: str) -> tuple[date | None, 
     def names_key(c: exp.Expression) -> bool:
         return any(x.name == key and x.table in ("", alias) for x in c.find_all(exp.Column))
 
-    for c in _conjuncts(where.this if where else None):
+    for c in [*_conjuncts(where.this if where else None), *_own_join(select, alias)]:
         if isinstance(c, exp.Between) and on_key(c.this):
             a, b = _day(c.args["low"]), _day(c.args["high"])
             low, high = a or low, b or high
