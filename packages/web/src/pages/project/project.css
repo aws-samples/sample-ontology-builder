@@ -2415,8 +2415,14 @@ button.sources-panel-preview:hover .mini-graph circle {
   min-height: 0;
   margin: 0;
   padding: 0;
+  /* Up and down only: a row's title ends in an ellipsis, never a sideways scroll. */
+  overflow-x: hidden;
   overflow-y: auto;
   list-style: none;
+}
+
+.conversation-panel li {
+  min-width: 0;
 }
 
 /* A conversation is one row: its title, cut short with an ellipsis, and how long ago. */
