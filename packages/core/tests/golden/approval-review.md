@@ -332,3 +332,22 @@ the cases above was re-recorded.
   read as of one day within the period (`snap.as_of`, D28), not whole: the explain reads
   the period's partitions, and no `scan.all_partitions` note is said. Recorded when the
   render fixes and the reading guard landed apart (each green alone, the pair red on main).
+
+## Added for a population picked first (rows_in.period, rows_in.having, period.from_day)
+
+Ten cases over the synthetic world of test_plan_population.py (members, a daily level
+snapshot, a daily holdings snapshot of a row per item, gains and payments), read against
+the definition rows:
+
+- 28932f1fdb84f135: two rows_in of one day each (a level, a holding summed over two items)
+  and the figure over the 14 days before that day. Said: the period from the stated day
+  (`relative.from_day`), each rows_in's conditions (`rows_in.conditions`) and own days
+  (`rows_in.own_period`), the holding's figure and comparison (`rows_in.having`); no
+  `rows_in.within` (the question's period is not theirs). The explain names each
+  population's table, conditions, days and figure.
+- 374259176ae6a7e9: those without a figure of a period that runs past the data's newest
+  day: `rows_in.period_partial` beside `rows_in.no_subject` (present=false, a nullable tie).
+- Eight refusals, one per code: rows_in.having_days (a snapshot's state summed over two of
+  its days), rows_in.period_no_data, rows_in.period_with, rows_in.period_no_time,
+  rows_in.having_number, rows_in.having_column, period.from_day_range,
+  period.from_day_named; each code's values were compared with its spec.

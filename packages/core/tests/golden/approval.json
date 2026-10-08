@@ -31850,6 +31850,742 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "693be566930f8211": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-08T05:57:20.132339Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "x.members",
+     "source_id": "s",
+     "database": "x",
+     "name": "members",
+     "label": "",
+     "description": "",
+     "role": "dimension",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "test_yn",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": "Y",
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "member_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "x.levels",
+     "source_id": "s",
+     "database": "x",
+     "name": "levels",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-07-31"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-06-01"
+     },
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "level",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "member_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "x.holdings",
+     "source_id": "s",
+     "database": "x",
+     "name": "holdings",
+     "label": "",
+     "description": "",
+     "role": "snapshot",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-07-31"
+     },
+     "earliest_partition": {
+      "base_dt": "2026-06-01"
+     },
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "item",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "held",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "base_dt",
+      "member_id",
+      "item"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "x.gains",
+     "source_id": "s",
+     "database": "x",
+     "name": "gains",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": "2026-07-31",
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "gained_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amount",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "x.payments",
+     "source_id": "s",
+     "database": "x",
+     "name": "payments",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": "2026-07-31",
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "paid_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amt",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "x.levels->x.members",
+     "child_table": "x.levels",
+     "parent_table": "x.members",
+     "pairs": [
+      [
+       "member_id",
+       "member_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    },
+    {
+     "id": "x.holdings->x.members",
+     "child_table": "x.holdings",
+     "parent_table": "x.members",
+     "pairs": [
+      [
+       "member_id",
+       "member_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    },
+    {
+     "id": "x.gains->x.members",
+     "child_table": "x.gains",
+     "parent_table": "x.members",
+     "pairs": [
+      [
+       "member_id",
+       "member_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    },
+    {
+     "id": "x.payments->x.members",
+     "child_table": "x.payments",
+     "parent_table": "x.members",
+     "pairs": [
+      [
+       "member_id",
+       "member_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
   }
  },
  "cases": [
@@ -60756,6 +61492,1305 @@
     "notes:period.latest",
     "notes:rows.excluded",
     "notes:rows.inherited"
+   ]
+  },
+  {
+   "id": "28932f1fdb84f135",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "relative": "last_n_days",
+     "n": 14,
+     "month": null,
+     "day": null,
+     "to_month": null,
+     "to_day": null,
+     "column": null,
+     "from_day": {
+      "start": "2026-06-22",
+      "end": "2026-06-22",
+      "column": null,
+      "quote": "2026년 6월 22일"
+     }
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.levels",
+      "filters": [
+       {
+        "table": "x.levels",
+        "column": "level",
+        "op": ">=",
+        "value": "35",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": null,
+      "start_days": null,
+      "end_days": null
+     },
+     {
+      "table": "x.holdings",
+      "filters": [
+       {
+        "table": "x.holdings",
+        "column": "item",
+        "op": "in",
+        "value": [
+         "gem",
+         "gem2"
+        ],
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": {
+       "aggregation": "sum",
+       "column": "held",
+       "op": ">=",
+       "value": 500.0
+      },
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "head": [
+     {
+      "code": "period.relative",
+      "params": {
+       "asked": {
+        "code": "relative.from_day",
+        "params": {
+         "day": "2026-06-22",
+         "asked": {
+          "code": "relative.last_n_days",
+          "params": {
+           "n": 14
+          },
+          "text": "최근 14일"
+         }
+        },
+        "text": "2026-06-22로부터 최근 14일"
+       },
+       "start": "2026-06-08",
+       "end": "2026-06-21"
+      },
+      "text": "2026-06-22로부터 최근 14일(2026-06-08~2026-06-21) 기준입니다."
+     }
+    ],
+    "notes": [
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "members",
+       "rule": "test_yn = Y",
+       "table_id": "x.members"
+      },
+      "text": "members에서 test_yn = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "membership.has",
+      "params": {
+       "other": "levels",
+       "subject": "members",
+       "later": ""
+      },
+      "text": "levels에 행이 있는 members만 셌습니다."
+     },
+     {
+      "code": "rows_in.conditions",
+      "params": {
+       "other": "levels",
+       "conditions": "levels.level >= 35"
+      },
+      "text": "levels의 행은 levels.level >= 35인 것만 봤습니다."
+     },
+     {
+      "code": "rows_in.own_period",
+      "params": {
+       "other": "levels",
+       "start": "2026-06-22",
+       "end": "2026-06-22"
+      },
+      "text": "levels의 행은 질문 기간과 따로 2026-06-22~2026-06-22의 것만 봤습니다."
+     },
+     {
+      "code": "membership.has",
+      "params": {
+       "other": "holdings",
+       "subject": "members",
+       "later": ""
+      },
+      "text": "holdings에 행이 있는 members만 셌습니다."
+     },
+     {
+      "code": "rows_in.conditions",
+      "params": {
+       "other": "holdings",
+       "conditions": "holdings.item in gem, gem2"
+      },
+      "text": "holdings의 행은 holdings.item in gem, gem2인 것만 봤습니다."
+     },
+     {
+      "code": "rows_in.own_period",
+      "params": {
+       "other": "holdings",
+       "start": "2026-06-22",
+       "end": "2026-06-22"
+      },
+      "text": "holdings의 행은 질문 기간과 따로 2026-06-22~2026-06-22의 것만 봤습니다."
+     },
+     {
+      "code": "rows_in.having",
+      "params": {
+       "other": "holdings",
+       "figure": {
+        "code": "having.sum",
+        "params": {
+         "column": "holdings.held"
+        },
+        "text": "holdings.held 합계"
+       },
+       "op": ">=",
+       "value": "500"
+      },
+      "text": "holdings의 그 행을 대상마다 모은 holdings.held 합계이(가) >= 500인 대상만 셌습니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 DOUBLE\n      Aggregate measures: m0=sum(x.payments.amt) by x.payments.paid_on <- measures[0]\n        Filter scope: row; predicate: x.payments.paid_on in 2026-06-08~2026-06-21  <- period\n          Filter scope: row; predicate: SemiJoin with x.holdings rows of the same x.members; x.holdings.item in gem, gem2; x.holdings.base_dt in 2026-06-22~2026-06-22; sum(x.holdings.held) >= 500 per subject  <- rows_in[1]\n            Filter scope: row; predicate: SemiJoin with x.levels rows of the same x.members; x.levels.level >= 35; x.levels.base_dt in 2026-06-22~2026-06-22  <- rows_in[0]\n              Filter scope: rule; predicate: not a parent x.members row with x.members.test_yn = Y\n                Scan table: x.payments; days: notsnapshot; reads: x.payments",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "결제액",
+         "type": "DOUBLE",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "결제액",
+          "aggregation": "sum",
+          "target": "x.payments.amt",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "time": "x.payments.paid_on"
+         }
+        ],
+        "input": {
+         "node": "Filter",
+         "source": [
+          "period"
+         ],
+         "scope": "row",
+         "predicate": "x.payments.paid_on in 2026-06-08~2026-06-21",
+         "input": {
+          "node": "Filter",
+          "source": [
+           "rows_in[1]"
+          ],
+          "scope": "row",
+          "predicate": "SemiJoin with x.holdings rows of the same x.members; x.holdings.item in gem, gem2; x.holdings.base_dt in 2026-06-22~2026-06-22; sum(x.holdings.held) >= 500 per subject",
+          "input": {
+           "node": "Filter",
+           "source": [
+            "rows_in[0]"
+           ],
+           "scope": "row",
+           "predicate": "SemiJoin with x.levels rows of the same x.members; x.levels.level >= 35; x.levels.base_dt in 2026-06-22~2026-06-22",
+           "input": {
+            "node": "Filter",
+            "source": [],
+            "scope": "rule",
+            "predicate": "not a parent x.members row with x.members.test_yn = Y",
+            "input": {
+             "node": "Scan",
+             "source": [],
+             "table": "x.payments",
+             "days": "notsnapshot",
+             "reads": [
+              "x.payments"
+             ]
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "population",
+    "notes:rows.inherited",
+    "notes:membership.has",
+    "notes:rows_in.conditions",
+    "notes:rows_in.own_period",
+    "notes:membership.has",
+    "notes:rows_in.conditions",
+    "notes:rows_in.own_period",
+    "notes:rows_in.having",
+    "head:period.relative"
+   ]
+  },
+  {
+   "id": "374259176ae6a7e9",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.gains",
+      "filters": [],
+      "present": false,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-04-01",
+       "end": "2026-08-04",
+       "column": null,
+       "quote": "2026.04.01 ~ 2026.08.04"
+      },
+      "having": {
+       "aggregation": "sum",
+       "column": "amount",
+       "op": ">=",
+       "value": 60.0
+      },
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026.04.01 ~ 2026.08.04 기간 동안 60 이상 얻지 않은 회원의 결제액"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "members",
+       "rule": "test_yn = Y",
+       "table_id": "x.members"
+      },
+      "text": "members에서 test_yn = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "membership.lacks",
+      "params": {
+       "other": "gains",
+       "subject": "members",
+       "later": ""
+      },
+      "text": "gains에 행이 없는 members만 셌습니다."
+     },
+     {
+      "code": "rows_in.own_period",
+      "params": {
+       "other": "gains",
+       "start": "2026-04-01",
+       "end": "2026-08-04"
+      },
+      "text": "gains의 행은 질문 기간과 따로 2026-04-01~2026-08-04의 것만 봤습니다."
+     },
+     {
+      "code": "rows_in.period_partial",
+      "params": {
+       "other": "gains",
+       "newest": "2026-07-31",
+       "start": "2026-04-01",
+       "end": "2026-08-04"
+      },
+      "text": "gains의 데이터가 2026-07-31까지라, 2026-04-01~2026-08-04 중 그 뒤의 날은 읽지 못했습니다."
+     },
+     {
+      "code": "rows_in.having",
+      "params": {
+       "other": "gains",
+       "figure": {
+        "code": "having.sum",
+        "params": {
+         "column": "gains.amount"
+        },
+        "text": "gains.amount 합계"
+       },
+       "op": ">=",
+       "value": "60"
+      },
+      "text": "gains의 그 행을 대상마다 모은 gains.amount 합계이(가) >= 60인 대상만 셌습니다."
+     },
+     {
+      "code": "rows_in.no_subject",
+      "params": {
+       "column": "payments.member_id",
+       "other": "gains"
+      },
+      "text": "payments.member_id이(가) 비어 있는 행이 있다면 gains에 행이 있는지 알 수 없어 뺐습니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 DOUBLE\n      Aggregate measures: m0=sum(x.payments.amt) by x.payments.paid_on <- measures[0]\n        Filter scope: row; predicate: SemiJoin without x.gains rows of the same x.members; x.gains.gained_on in 2026-04-01~2026-08-04; sum(x.gains.amount) >= 60 per subject  <- rows_in[0]\n          Filter scope: rule; predicate: not a parent x.members row with x.members.test_yn = Y\n            Scan table: x.payments; days: notsnapshot; reads: x.payments",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "결제액",
+         "type": "DOUBLE",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "결제액",
+          "aggregation": "sum",
+          "target": "x.payments.amt",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "time": "x.payments.paid_on"
+         }
+        ],
+        "input": {
+         "node": "Filter",
+         "source": [
+          "rows_in[0]"
+         ],
+         "scope": "row",
+         "predicate": "SemiJoin without x.gains rows of the same x.members; x.gains.gained_on in 2026-04-01~2026-08-04; sum(x.gains.amount) >= 60 per subject",
+         "input": {
+          "node": "Filter",
+          "source": [],
+          "scope": "rule",
+          "predicate": "not a parent x.members row with x.members.test_yn = Y",
+          "input": {
+           "node": "Scan",
+           "source": [],
+           "table": "x.payments",
+           "days": "notsnapshot",
+           "reads": [
+            "x.payments"
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "population",
+    "notes:rows.inherited",
+    "notes:membership.lacks",
+    "notes:rows_in.own_period",
+    "notes:rows_in.period_partial",
+    "notes:rows_in.having",
+    "notes:rows_in.no_subject"
+   ]
+  },
+  {
+   "id": "8ef62542573f9cc4",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.holdings",
+      "filters": [
+       {
+        "table": "x.holdings",
+        "column": "item",
+        "op": "in",
+        "value": [
+         "gem",
+         "gem2"
+        ],
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-21",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": {
+       "aggregation": "sum",
+       "column": "held",
+       "op": ">=",
+       "value": 500.0
+      },
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.having_days",
+     "params": {
+      "table": "x.holdings",
+      "table_label": "holdings",
+      "aggregation": "sum"
+     },
+     "text": "holdings은(는) 날마다 상태를 다시 적는 표라, 여러 날의 행을 대상마다 sum(으)로 모으면 같은 상태를 날 수만큼 더합니다. 그 표의 rows_in에 하루의 period를 적으세요."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.having_days"
+   ]
+  },
+  {
+   "id": "4bcd7d2c95f4425d",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.levels",
+      "filters": [
+       {
+        "table": "x.levels",
+        "column": "level",
+        "op": ">=",
+        "value": "35",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-08-01",
+       "end": "2026-08-01",
+       "column": null,
+       "quote": "2026년"
+      },
+      "having": null,
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.period_no_data",
+     "params": {
+      "table": "x.levels",
+      "table_label": "x.levels",
+      "start": "2026-08-01",
+      "end": "2026-08-01",
+      "held": "2026-06-01~2026-07-31"
+     },
+     "text": "x.levels의 데이터(2026-06-01~2026-07-31)에는 2026-08-01~2026-08-01의 행이 없어 그 기간의 대상을 알 수 없습니다."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.period_no_data"
+   ]
+  },
+  {
+   "id": "6227d149d4bfb5c9",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.levels",
+      "filters": [
+       {
+        "table": "x.levels",
+        "column": "level",
+        "op": ">=",
+        "value": "35",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "ever",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": null,
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.period_with",
+     "params": {
+      "table": "x.levels",
+      "table_label": "x.levels"
+     },
+     "text": "x.levels의 rows_in: 제 기간(period)은 within=ever와 함께 쓰지 않고, 제 기간과 집계 조건(having)은 다음 기간(date)이나 날짜 범위와 함께 쓰지 않습니다."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.period_with"
+   ]
+  },
+  {
+   "id": "61a5deacf1b3a49d",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.members",
+      "filters": [],
+      "present": true,
+      "subject": "x.members",
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": null,
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.period_no_time",
+     "params": {
+      "table": "x.members",
+      "table_label": "x.members"
+     },
+     "text": "x.members에는 행의 날짜가 하나로 정해지지 않아 제 기간(period)을 걸 수 없습니다."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.period_no_time"
+   ]
+  },
+  {
+   "id": "067e0af3845b17ed",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.holdings",
+      "filters": [
+       {
+        "table": "x.holdings",
+        "column": "item",
+        "op": "in",
+        "value": [
+         "gem",
+         "gem2"
+        ],
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": {
+       "aggregation": "sum",
+       "column": "item",
+       "op": ">=",
+       "value": 1.0
+      },
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.having_number",
+     "params": {
+      "aggregation": "sum",
+      "column": "item"
+     },
+     "text": "item은(는) 숫자가 아니라 대상마다 sum(으)로 집계해 숫자와 비교할 수 없습니다."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.having_number"
+   ]
+  },
+  {
+   "id": "3a263f05f040b5dd",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [
+     {
+      "table": "x.holdings",
+      "filters": [
+       {
+        "table": "x.holdings",
+        "column": "item",
+        "op": "in",
+        "value": [
+         "gem",
+         "gem2"
+        ],
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "present": true,
+      "subject": null,
+      "date": null,
+      "of": null,
+      "grain": "month",
+      "after": 1,
+      "within": "question",
+      "period": {
+       "start": "2026-06-22",
+       "end": "2026-06-22",
+       "column": null,
+       "quote": "2026년 6월 22일"
+      },
+      "having": {
+       "aggregation": "sum",
+       "column": null,
+       "op": ">=",
+       "value": 1.0
+      },
+      "start_days": null,
+      "end_days": null
+     }
+    ],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "rows_in.having_column",
+     "params": {
+      "aggregation": "sum",
+      "table_label": "x.holdings"
+     },
+     "text": "x.holdings의 행을 대상마다 sum(으)로 집계하려면 having에 컬럼이 필요합니다."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:rows_in.having_column"
+   ]
+  },
+  {
+   "id": "682bcfed1133b7ab",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "relative": "last_n_days",
+     "n": 7,
+     "month": null,
+     "day": null,
+     "to_month": null,
+     "to_day": null,
+     "column": null,
+     "from_day": {
+      "start": "2026-06-21",
+      "end": "2026-06-22",
+      "column": null,
+      "quote": "2026년 6월 22일"
+     }
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "period.from_day_range",
+     "params": {
+      "start": "2026-06-21",
+      "end": "2026-06-22"
+     },
+     "text": "상대 기간의 기준일(from_day)은 하루입니다: 2026-06-21~2026-06-22. 그 하루를 적으세요."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:period.from_day_range"
+   ]
+  },
+  {
+   "id": "e317d6f4bde13044",
+   "snapshot": "693be566930f8211",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.payments",
+      "column": "amt",
+      "label": "결제액",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "relative": "named",
+     "n": null,
+     "month": 6,
+     "day": null,
+     "to_month": null,
+     "to_day": null,
+     "column": null,
+     "from_day": {
+      "start": "2026-06-22",
+      "end": "2026-06-22",
+      "column": null,
+      "quote": "2026년 6월 22일"
+     }
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026년 6월 22일 기준 레벨 35 이상이고 보석을 500개 이상 가진 회원의 최근 2주 결제액"
+   },
+   "expect": {
+    "refusal": {
+     "code": "period.from_day_named",
+     "params": {
+      "relative": "named"
+     },
+     "text": "이름으로 부른 기간(named)은 오늘로부터 세지 않으므로 기준일(from_day)을 쓰지 않습니다."
+    }
+   },
+   "features": [
+    "population",
+    "refusal:period.from_day_named"
    ]
   }
  ]

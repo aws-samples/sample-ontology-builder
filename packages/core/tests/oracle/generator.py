@@ -43,6 +43,7 @@ from knoria_core.query.spec import (
     MeasureCompare,
     Period,
     QuerySpec,
+    RowsHaving,
     RowsIn,
     Step,
     Top,
@@ -981,6 +982,137 @@ def ranged_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
+# What a subject's rows of each table can come to (정의 표 rows_in.having): an
+# aggregation and its column (None: the rows counted).
+HAVING_FIGURES = {
+    PAY: [
+        ("sum", "amt"),
+        ("avg", "amt"),
+        ("min", "amt"),
+        ("max", "amt"),
+        ("count", None),
+        ("count", "amt"),
+        ("count_distinct", "platform"),
+    ],
+    LOGINS: [("count", None), ("count_distinct", "login_on")],
+    MEMBERS: [("sum", "active"), ("max", "active"), ("min", "active"), ("count", None)],
+    DAILY: [
+        ("sum", "level"),
+        ("avg", "level"),
+        ("min", "level"),
+        ("max", "level"),
+        ("count", None),
+        ("count_distinct", "grade"),
+    ],
+}
+HAVING_AGGREGATIONS = ("sum", "count", "count_distinct", "avg", "min", "max")
+
+
+def _population(
+    c: Chooser,
+    w: World,
+    feats: set[str],
+    agg: str | None = None,
+    days: str | None = None,
+    other: str | None = None,
+) -> RowsIn:
+    """A rows_in picking a population (정의 표 rows_in.period, rows_in.having): another
+    table's rows of a player (or `other`, a members' snapshot's own rows), read in days of
+    their own, kept by a condition on what they come to. `agg`, `days`: the figure's
+    aggregation and its period's days asked for."""
+    tables = [
+        t
+        for t in (PAY, LOGINS, DAILY)
+        if agg is None or any(a == agg for a, _ in HAVING_FIGURES[t])
+    ]
+    other = other or c.pick(tables)
+    if other in (DAILY, MEMBERS):
+        taken = sorted({day_of(r[0]) for r in w.rows[other]}) or DAYS[:1]
+        start = end = c.pick(taken) if c.chance(0.85) else c.pick(DAYS)
+        if days == "days" or (days is None and c.chance(0.25)):
+            start, end = sorted(c.subset(DAYS[:10], 2, 2))
+    else:
+        start, end = c.pick(PERIODS)
+        if days == "day":
+            end = start
+    period = None
+    if days is not None or c.chance(0.85):
+        period = Period(start=start, end=end)
+        feats.add("rows_in.period")
+    having = None
+    if agg is not None or c.chance(0.85):
+        options = [f for f in HAVING_FIGURES[other] if agg is None or f[0] == agg]
+        aggregation, column = c.pick(options)
+        having = RowsHaving(
+            aggregation=aggregation,  # type: ignore[arg-type]
+            column=column,
+            op=c.pick([">=", ">", "<", "<=", "=", "!="]),
+            value=float(c.pick([1, 2, 3, 5, 10])),
+        )
+        feats.add(f"rows_in.having.{aggregation}")
+    filters = []
+    own = [x for x in _conditions_for(w, other) if x[0] == other] if other != LOGINS else []
+    if other == MEMBERS:
+        feats.add("rows_in.population.own")
+    if own and c.chance(0.4):
+        t, col, kind = c.pick(own)
+        filters = [_cond(c, t, col, kind)]
+    return RowsIn(
+        table=other, filters=filters, period=period, having=having, present=c.chance(0.75)
+    )
+
+
+def population_example(
+    c: Chooser, w: World | None = None, agg: str | None = None, days: str | None = None
+) -> Example:
+    """A population picked first, then measured elsewhere (정의 표 rows_in.period,
+    rows_in.having): one or two rows_in of their own days and figures, on the question, a
+    measure or a breakdown, the figure counted over the question's period or none."""
+    w = w or world(c)
+    feats = set(w.features) | {"rows_in.population"}
+    counted = c.pick([PAY, PAY, LOGINS, PLAYERS, MEMBERS])
+    if (
+        counted == MEMBERS
+        and agg is not None
+        and agg not in {a for a, _ in HAVING_FIGURES[MEMBERS]}
+    ):
+        counted = PAY
+    # A members' snapshot is its own subject: its population is of its own rows (D8).
+    own = MEMBERS if counted == MEMBERS else None
+    picked = [_population(c, w, feats, agg, days, own)]
+    if c.chance(0.35):
+        picked.append(_population(c, w, feats, other=own))
+        feats.add("rows_in.population.two")
+    if counted == PLAYERS:
+        measure = Measure(table=PLAYERS, aggregation="count", label="대상")
+    else:
+        measure = _measure(c, w, counted, feats, allow_rows_in=False)
+    use = c.pick(["rows", "rows", "measure", "breakdown"])
+    spec: dict[str, Any] = {"measures": [measure]}
+    if use == "rows":
+        spec["rows_in"] = picked
+    elif use == "measure":
+        spec["measures"] = [
+            measure,
+            measure.model_copy(update={"rows_in": picked, "label": "그중"}),
+        ]
+    else:
+        spec["dimensions"] = [
+            Dimension(
+                table=counted,
+                column="",
+                label="대상",
+                rows_in=picked[0].model_copy(update={"present": True}),
+            )
+        ]
+    feats.add(f"rows_in.population.{use}")
+    if counted != PLAYERS and c.chance(0.5):
+        start, end = c.pick(PERIODS)
+        spec["period"] = Period(start=start, end=end)
+        feats.add("period")
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
 def over_example(c: Chooser, w: World | None = None) -> Example:
     """A question over an inner one (정의 표 over.inner): each subject's figure first, then
     counted again, by another of its breakdowns or not, over a line or not."""
@@ -1790,6 +1922,10 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
         return two_subjects_example(c, kind)
     if field == "rows_in.own":
         return own_retention_example(c, kind == "dated")
+    if field == "rows_in.having":
+        return population_example(c, agg=kind)
+    if field == "rows_in.period":
+        return population_example(c, days=kind)
     if field == "sense.period":
         return sense_example(c, kind, shape)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)

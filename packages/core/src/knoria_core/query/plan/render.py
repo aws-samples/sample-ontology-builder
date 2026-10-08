@@ -17,6 +17,7 @@ from knoria_core.knowledge.sql import coverage
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import (
     BoundColumn,
+    BoundHaving,
     BoundInside,
     BoundPeriod,
     BoundPredicate,
@@ -83,6 +84,15 @@ def _value(values: tuple[str, ...]) -> str:
 
 
 def _asked(period: BoundPeriod) -> Note | None:
+    said = _asked_now(period)
+    day = period.relative.from_day if period.relative is not None else None
+    if said is None or day is None:
+        return said
+    # 정의 표 period.from_day: said from the stated day, not today.
+    return note("relative.from_day", day=str(day.start), asked=said)
+
+
+def _asked_now(period: BoundPeriod) -> Note | None:
     asked = period.relative
     if asked is None:
         return None
@@ -222,7 +232,10 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     named = s.table.label or s.table.name
     filters = [n for n in walk(s.other) if isinstance(n, Filter)]
     said: list[Note] = []
-    if s.later is not None or s.span is not None:
+    if s.period is not None:
+        # Read in days of their own: said by rows_in.own_period (_population_notes).
+        pass
+    elif s.later is not None or s.span is not None:
         # Read on each subject's own days (a period later, a range of days): said by its
         # window (presence.*, later.*), and where the data ends before it, rows_in.partial;
         # never "every row whatever the period" (2026-10-05, advanced-009: a D1 retention).
@@ -317,6 +330,44 @@ def _between_phrase(said: Said, e: Elapsed) -> Note:
     return note("between", start=start, end=end, unit=note(f"unit.{e.unit}"))
 
 
+def _figure_phrase(h: BoundHaving) -> Note:
+    column = _column_label(h.column) if h.column is not None else ""
+    return note(f"having.{h.agg}", column=column)
+
+
+def _population_notes(s: SemiJoin) -> list[Note]:
+    """정의 표 rows_in.period and rows_in.having: whom the population is, in its own words:
+    the other rows' conditions, their own days, what each subject's rows come to."""
+    named = s.table.label or s.table.name
+    said: list[Note] = []
+    conditions = [
+        f"{_column_label(n.predicate.column)} {n.predicate.op} "
+        + (n.predicate.code_set.id if n.predicate.code_set else _value(n.predicate.values))
+        for n in walk(s.other)
+        if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate)
+    ]
+    if conditions:
+        said.append(note("rows_in.conditions", other=named, conditions=", ".join(conditions)))
+    if s.period is not None:
+        days = {"start": str(s.period.start), "end": str(s.period.end)}
+        said.append(note("rows_in.own_period", other=named, **days))
+        newest = s.table.newest
+        if newest is not None and newest < s.period.end:
+            said.append(note("rows_in.period_partial", other=named, newest=str(newest), **days))
+    if s.having is not None:
+        h = s.having
+        said.append(
+            note(
+                "rows_in.having",
+                other=named,
+                figure=_figure_phrase(h),
+                op=h.op,
+                value=f"{h.value:g}",
+            )
+        )
+    return said
+
+
 def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | None) -> None:
     """What a rows_in said, derived from its SemiJoin, and of the nodes of its other rows'
     reading (their partitions and period, said by it)."""
@@ -330,7 +381,8 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
         said.add(node, note(code, measure=s.label, other=named, later=_later(s)))
     else:
         said.add(node, note("groups.elsewhere", label=s.label, other=named))
-    for told in _read_elsewhere(s, period):
+    population = _population_notes(s) if s.period is not None or s.having is not None else []
+    for told in [*population, *_read_elsewhere(s, period)]:
         said.add(node, told)
     for n in walk(s.other):
         if (
@@ -780,6 +832,22 @@ def _predicate(p: Any) -> str:
         return (
             f"{_column(p.column)} in [{p.start_days}, {p.end_days}) days of {_point_text(p.anchor)}"
         )
+    if isinstance(p, SemiJoin) and (p.period is not None or p.having is not None):
+        # 정의 표 rows_in.period, rows_in.having: whom the population is.
+        whom = "with" if p.present else "without"
+        said = [f"SemiJoin {whom} {p.table.id} rows of the same {p.subject.id}"]
+        said += [
+            _predicate(n.predicate)
+            for n in walk(p.other)
+            if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate)
+        ]
+        if p.period is not None and p.period.column is not None:
+            said.append(f"{_column(p.period.column)} in {p.period.start}~{p.period.end}")
+        if p.having is not None:
+            h = p.having
+            target = _column(h.column) if h.column is not None else "*"
+            said.append(f"{h.agg}({target}) {h.op} {h.value:g} per subject")
+        return "; ".join(said)
     return type(p).__name__
 
 

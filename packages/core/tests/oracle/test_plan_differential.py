@@ -24,6 +24,7 @@ from oracle.generator import (
     first_value_over_example,
     identity_example,
     over_example,
+    population_example,
     ranged_example,
     sense_example,
     shaped_example,
@@ -95,6 +96,21 @@ def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
     print("rows_in ranges:", dict(kinds))
+    assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def test_a_population_picked_first_answers_as_the_interpreter_counts():
+    """정의 표 rows_in.period, rows_in.having."""
+    kinds: Counter = Counter()
+    wrong = []
+    for i in range(max(200, N // 5)):
+        ex = population_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("populations:", dict(kinds))
     assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
     assert not wrong, wrong[:5]
 

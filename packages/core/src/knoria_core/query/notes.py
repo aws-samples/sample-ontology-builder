@@ -35,6 +35,12 @@ KO = {
     "later.week": " {n}주 뒤에",
     "later.month": " {n}달 뒤에",
     "later.span": " {anchor}부터 {start}일 이상 {end}일 미만에",
+    "having.sum": "{column} 합계",
+    "having.count": "행 수",
+    "having.count_distinct": "{column} 고유 수",
+    "having.avg": "{column} 평균",
+    "having.min": "{column} 최솟값",
+    "having.max": "{column} 최댓값",
     "periods.day": "{n}일",
     "periods.week": "{n}주",
     "periods.month": "{n}달",
@@ -101,6 +107,15 @@ KO = {
     "rows_in.ever": "{other}의 행은 기간과 상관없이 모두 봤습니다.",
     "rows_in.latest": "{other}의 행은 기간을 지정하지 않아 최신 데이터({latest})만 봤습니다.",
     "rows_in.undated": "{other}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.",
+    # Whom a population picked first is (정의 표 rows_in.period, rows_in.having).
+    "rows_in.conditions": "{other}의 행은 {conditions}인 것만 봤습니다.",
+    "rows_in.own_period": "{other}의 행은 질문 기간과 따로 {start}~{end}의 것만 봤습니다.",
+    "rows_in.period_partial": (
+        "{other}의 데이터가 {newest}까지라, {start}~{end} 중 그 뒤의 날은 읽지 못했습니다."
+    ),
+    "rows_in.having": (
+        "{other}의 그 행을 대상마다 모은 {figure}이(가) {op} {value}인 대상만 셌습니다."
+    ),
     "rows_in.no_subject": (
         "{column}이(가) 비어 있는 행이 있다면 {other}에 행이 있는지 알 수 없어 뺐습니다."
     ),
@@ -254,6 +269,7 @@ KO = {
     "relative.named_month": "{month}월",
     "relative.named_day": "{month}월 {day}일",
     "relative.named_range": "{month}월 {day}일~{to_month}월 {to_day}일",
+    "relative.from_day": "{day}로부터 {asked}",
     "period.range": "{start}~{end} 기준입니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.unstated": (

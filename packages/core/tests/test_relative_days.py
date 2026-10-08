@@ -80,6 +80,22 @@ def test_the_clock_is_the_newest_day_of_the_measure_s_table_not_today():
     assert [n.text for n in said] == ["지난주(2026-07-20~2026-07-26) 기준입니다."]
 
 
+def test_a_relative_period_said_from_a_stated_day_is_found_from_that_day():
+    """정의 표 period.from_day: "2026년 6월 22일 기준 최근 2주" is the 14 days before that
+    day, whatever today or the data's newest day is; the day is the question's words."""
+    asked = "2026년 6월 22일 기준 최근 2주 국가별 매출"
+    day = Period(start=D(2026, 6, 22), end=D(2026, 6, 22), quote="2026년 6월 22일")
+    spec = by_country(period_relative=RelativePeriod(relative="last_n_days", n=14, from_day=day))
+    found, said = resolved(SNAPSHOT, spec, date(2026, 9, 24), asked)
+    assert found.period == Period(start=D(2026, 6, 8), end=D(2026, 6, 21))
+    assert [n.text for n in said] == [
+        "2026-06-22로부터 최근 14일(2026-06-08~2026-06-21) 기준입니다."
+    ]
+    with pytest.raises(PlanRefusal) as unasked:
+        resolved(SNAPSHOT, spec, date(2026, 9, 24), "최근 2주 국가별 매출")
+    assert unasked.value.code == "period.quote_not_asked"
+
+
 def test_a_spec_writing_days_for_a_relative_phrase_is_read_once_more():
     written = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19)))
     assert stated_for_relative("지난주 국가별 매출", written)

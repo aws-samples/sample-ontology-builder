@@ -33,6 +33,14 @@ export default {
     month: '{{n}}か月後に',
     span: '{{anchor}}から{{start}}日以上{{end}}日未満に',
   },
+  having: {
+    sum: '{{column}}の合計',
+    count: '行数',
+    count_distinct: '{{column}}のユニーク数',
+    avg: '{{column}}の平均',
+    min: '{{column}}の最小値',
+    max: '{{column}}の最大値',
+  },
   periods: { day: '{{n}}日', week: '{{n}}週', month: '{{n}}か月', year: '{{n}}年' },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
@@ -98,6 +106,11 @@ export default {
     ever: '{{other}}の行は期間に関係なくすべて見ました。',
     latest: '{{other}}の行は、期間の指定がないため最新データ（{{latest}}）のみを見ました。',
     undated: '{{other}}には日付がないため、期間で絞らずすべての行を見ました。',
+    conditions: '{{other}}の行は{{conditions}}のものだけを見ました。',
+    own_period: '{{other}}の行は質問の期間とは別に{{start}}〜{{end}}のものだけを見ました。',
+    period_partial:
+      '{{other}}のデータは{{newest}}までのため、{{start}}〜{{end}}のうちそれ以降の日は読めませんでした。',
+    having: '{{other}}の行を対象ごとにまとめた{{figure}}が{{op}} {{value}}の対象だけを数えました。',
     no_subject: '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
   },
   membership: {
@@ -210,6 +223,7 @@ export default {
     named_month: '{{month}}月',
     named_day: '{{month}}月{{day}}日',
     named_range: '{{month}}月{{day}}日〜{{to_month}}月{{to_day}}日',
+    from_day: '{{day}}から{{asked}}',
   },
   scan: {
     all_partitions:

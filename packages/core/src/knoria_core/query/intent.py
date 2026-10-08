@@ -153,6 +153,19 @@ Rules:
   table's; `subject` is the table of whom it is asked when the two share more than one;
   the table being counted needs none of its own. Two tables with no listed join are
   still tied by an identifier column both name alike (the same subject's id).
+- A population picked first and then measured elsewhere is `rows_in`: the subjects
+  picked on a day or over a period the question names with its year, apart from the
+  figure's (on that day at or holding so much, over that period doing so much), then
+  their figure. One rows_in per condition, all of the same subject (`subject`: the table
+  keyed by those subjects), each with its table's `filters`, its own `period` (those
+  days, its words with their year in `quote`; no `within`) when they are not the figure's,
+  and `having` when the condition is on what each subject's rows there come to (a sum,
+  a count, a highest value against a number). A line on a total the catalog keeps per
+  subject (a cumulative amount column) is a filter on that column, never a sum of
+  another table's rows; a condition on the counted rows themselves is a filter on them,
+  never a `rows_in` of their own table without stated days. The question's period is
+  the figure's own; one relative to the stated day (the two weeks before it) is
+  `period_relative` with `from_day` that day.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.

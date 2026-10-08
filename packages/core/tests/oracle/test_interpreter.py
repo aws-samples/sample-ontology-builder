@@ -18,6 +18,7 @@ from knoria_core.query.spec import (
     Measure,
     Period,
     QuerySpec,
+    RowsHaving,
     RowsIn,
     Step,
     Top,
@@ -764,6 +765,30 @@ def test_rows_in_over_a_range_of_days_counts_the_subjects_with_rows_in_it():
             ),
             RANGED_ROWS,
         )
+
+
+def test_a_population_is_the_subjects_whose_rows_of_its_own_days_come_to_so_much():
+    """정의 표 rows_in.period, rows_in.having (D29)."""
+    counted = Measure(table="x.subjects", aggregation="count", label="대상")
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 8))
+
+    def picked(op, value, present=True) -> RowsIn:
+        having = RowsHaving(aggregation="count", op=op, value=value)
+        return RowsIn(table="x.visits", period=july, having=having, present=present)
+
+    # Of their visits of 07-01..07-08: s1 one (06-30 is before), s2 one, s3 one, s4 none.
+    assert values(RANGED, q(measures=[counted], rows_in=[picked(">=", 1)]), RANGED_ROWS) == [(3,)]
+    # s4 has no visit there and no figure: none of fewer than one, but not in the population.
+    assert values(RANGED, q(measures=[counted], rows_in=[picked("<", 1)]), RANGED_ROWS) == [(0,)]
+    outside = q(measures=[counted], rows_in=[picked(">=", 1, present=False)])
+    assert values(RANGED, outside, RANGED_ROWS) == [(1,)]
+    # Every visit, whatever the period: s1 has two.
+    twice = RowsHaving(aggregation="count", op=">=", value=2)
+    ever = q(measures=[counted], rows_in=[RowsIn(table="x.visits", within="ever", having=twice)])
+    assert values(RANGED, ever, RANGED_ROWS) == [(1,)]
+    with pytest.raises(Undefined, match=r"rows_in\.period_with"):
+        mixed = picked(">=", 1).model_copy(update={"within": "ever"})
+        interpret(RANGED, q(measures=[counted], rows_in=[mixed]), RANGED_ROWS)
 
 
 def test_a_question_over_an_inner_one_counts_the_inner_rows_again():

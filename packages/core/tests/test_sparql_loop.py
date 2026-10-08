@@ -110,15 +110,15 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # held (2026-10-05: COVERED had it write "7월" as 07-01..07-29). Its prompt is byte for
     # byte as it was
     # (with 6.1's terse-join contract, 6.2c's relative periods and "A / B", 6.2's code
-    # set rule, the lifecycle rule (STICKY) and the time breakdown asked only when the
-    # question asks one, each measured by prompt-ab).
+    # set rule, the lifecycle rule (STICKY), the time breakdown asked only when the
+    # question asks one, and a population picked first, each measured by prompt-ab).
     # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
     assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
     assert "Write the period the question asks" in intent.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
-        == "e8a6a1f6211423146c2d3bad10af15d87588c631baed1eb92da4b963d64b66fe"
+        == "8bc6c865b573a97406ae891e7979f9e318b6befe564af0c4d112a888136feadb"
     )
 
 

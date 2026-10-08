@@ -33,6 +33,14 @@ export default {
     month: ' {{n}} months later',
     span: ' from {{start}} up to {{end}} days after {{anchor}}',
   },
+  having: {
+    sum: 'the sum of {{column}}',
+    count: 'the number of rows',
+    count_distinct: 'the distinct {{column}}',
+    avg: 'the average {{column}}',
+    min: 'the lowest {{column}}',
+    max: 'the highest {{column}}',
+  },
   periods: { day: '{{n}} days', week: '{{n}} weeks', month: '{{n}} months', year: '{{n}} years' },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
@@ -99,6 +107,13 @@ export default {
     latest:
       'Rows of {{other}}: no period was given, so only the newest data ({{latest}}) was read.',
     undated: '{{other}} has no date, so every row of it was read, whatever the period.',
+    conditions: 'Of {{other}}, only the rows where {{conditions}} were read.',
+    own_period:
+      "Of {{other}}, only the rows of {{start}}–{{end}} were read, apart from the question's period.",
+    period_partial:
+      '{{other}} holds data up to {{newest}}, so the days of {{start}}–{{end}} after it were not read.',
+    having:
+      'Only the subjects whose rows of {{other}} come to {{figure}} {{op}} {{value}} were counted.',
     no_subject:
       'Rows without a {{column}}, if any, belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
   },
@@ -214,6 +229,7 @@ export default {
     named_month: 'month {{month}}',
     named_day: '{{month}}/{{day}}',
     named_range: '{{month}}/{{day}}–{{to_month}}/{{to_day}}',
+    from_day: '{{asked}} from {{day}}',
   },
   scan: {
     all_partitions:

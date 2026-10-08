@@ -229,7 +229,11 @@ def _tie(
             + "). 어느 대상 기준인지 정해 주세요.",
             entities,
         )
-    _, child, parent_table, parent = min(c for c in candidates if c[0] == nearest)
+    near = [c for c in candidates if c[0] == nearest]
+    # Of two ways to the one subject, the one to its own key: another (a member's highest
+    # character) points at an attribute of it, not at who it is (D8).
+    keyed = [c for c in near if c[3] == own_key(snapshot.table(c[2]))]
+    _, child, parent_table, parent = min(keyed or near)
     if parent_table == base_id:
         return Tie(child, base_id, parent, base_id)
     # One join from the counted rows to the subject: its key is their own column.

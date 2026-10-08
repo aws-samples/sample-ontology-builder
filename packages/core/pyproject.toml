@@ -63,6 +63,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_plan_numbers.py",
     "tests/test_plan_over.py",
     "tests/test_plan_periods.py",
+    "tests/test_plan_population.py",
     "tests/test_plan_resolve.py",
     "tests/test_plan_rewrite.py",
     "tests/test_plan_routed.py",
