@@ -38,7 +38,7 @@ from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.plan_only import plan_only
 from knoria_core.query.read import Read, answer_read
 from knoria_core.query.refusals import KO
-from knoria_core.query.relative_days import days_not_stated, resolved
+from knoria_core.query.relative_days import as_written, days_not_stated, resolved
 from knoria_core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from knoria_core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
@@ -393,6 +393,9 @@ def _spec_path(
     fails on a mistake of its own."""
     snapshot = hinted
     failed: tuple[QuerySpec | None, str] | None = None
+    # The last spec as the model wrote it, before its period was resolved to days: what a
+    # spec sent back says of its period (relative_days.as_written).
+    written: QuerySpec | None = None
     # The compiler's refusal of the last spec and its words, when that is why it was not
     # answered.
     last_refusal: Refusal | None = None
@@ -409,9 +412,10 @@ def _spec_path(
         on_step("retry" if attempt else "interpret")
         started = time.monotonic()
         try:
-            authored = engine.author(
-                SpecRequest(question, hinted, today, history, answered, failed)
-            )
+            sent = failed
+            if failed is not None and failed[0] is not None and written is not None:
+                sent = (as_written(failed[0], written), failed[1])
+            authored = engine.author(SpecRequest(question, hinted, today, history, answered, sent))
         except (ContextTooLarge, ModelBusy) as error:
             # Not asked (the knowledge it reads is past the budget), or not answered (the
             # model is busy): a later path, reading less or asked a moment later, may be.
@@ -427,7 +431,7 @@ def _spec_path(
             failed = None if placeholder_only(error.raw) else (None, error.raw)
             why = "unreadable"
             continue
-        spec = authored.spec
+        spec = written = authored.spec
         if fresh is not None:
             snapshot = fresh(hinted)
         if not authored.replayed and days_not_stated(question, spec):
