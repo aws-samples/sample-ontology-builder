@@ -251,6 +251,9 @@ export default {
     cap_whole:
       '期間なしで読む途中でスキャン上限に達して止まりました（{{spent}} 読込）。期間を決めるか条件を加えて聞き直してください。',
   },
+  source: {
+    unreachable: 'データソースに接続できなかったため、質問を実行できませんでした。{{reason}}',
+  },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',

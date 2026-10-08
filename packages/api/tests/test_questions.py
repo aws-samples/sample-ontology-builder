@@ -2231,3 +2231,42 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
     released.set()
     # Returned while the measurement was held: it did not wait for it (10 s if it had).
     assert replied.status == "chat" and waited < 2
+
+
+def test_a_source_not_reached_is_said_in_its_own_words_and_no_later_path_tries(
+    app, client, project_id, as_user, model, monkeypatch
+):
+    """2026-10-08: an AssumeRole denied raised past the QuerySpec path, said as its crash
+    ("질문을 계산하는 중 오류가 나…"), and the later paths reached the same source. The
+    answer says the source's words, coded (source.unreachable), and goes no further."""
+    from knoria_core.query.path import Path as LaterPath
+    from knoria_core.query.path import PathAnswer
+    from knoria_core.sources.athena_glue import SourceUnreachable
+
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    runner = app.state.question_runner
+    words = "고객 역할에 접속하지 못했습니다. AccessDenied: not authorized to sts:AssumeRole"
+
+    def unreachable(*_args, **_kwargs):
+        def run(*_sql):
+            raise SourceUnreachable(words)
+
+        return run
+
+    monkeypatch.setattr(runner, "sql_runner", unreachable)
+    tried: list[str] = []
+
+    def later(question, snapshot, periods):
+        tried.append(question)
+        return PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]])
+
+    got = runner.ask(
+        project_id, "결제 건수", runner.snapshot(project_id), later=[LaterPath("direct", later)]
+    )
+
+    assert got.status == "failed"
+    assert got.message == f"데이터 원본에 접속하지 못해 질문을 실행하지 못했습니다. {words}"
+    assert [(f.engine, f.kind) for f in got.fallthrough] == [("queryspec", "source.unreachable")]
+    assert got.plan_crash is None
+    assert tried == []
