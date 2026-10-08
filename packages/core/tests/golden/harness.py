@@ -17,8 +17,8 @@ from typing import Any
 
 import duckdb
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.query.spec import QuerySpec
 
 # The tests' executor, in the folder above (build.py runs this module as a script too).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

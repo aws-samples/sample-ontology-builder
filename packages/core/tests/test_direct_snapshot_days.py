@@ -6,9 +6,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.query.direct import catalog
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.spec import Measure, Period, QuerySpec
+from core.query.direct import catalog
+from core.query.plan import compile_plan
+from core.query.spec import Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, snapshot, table

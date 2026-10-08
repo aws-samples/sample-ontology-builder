@@ -9,15 +9,15 @@ import pytest
 from test_query import SNAPSHOT, FakeModel, by_country, told
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.assemble import MAX_DOMAIN_VALUES
-from knoria_core.knowledge.model import CodeDomain, KnowledgeSnapshot, TermKnowledge, TermRef
-from knoria_core.query import plan as plan_compiler
-from knoria_core.query.answer import answer
-from knoria_core.query.code_values import keeps_every_row
-from knoria_core.query.notes import texts
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import Condition, Funnel, Measure, Period, QuerySpec, Step
+from core.analysis.athena import QueryResult
+from core.knowledge.assemble import MAX_DOMAIN_VALUES
+from core.knowledge.model import CodeDomain, KnowledgeSnapshot, TermKnowledge, TermRef
+from core.query import plan as plan_compiler
+from core.query.answer import answer
+from core.query.code_values import keeps_every_row
+from core.query.notes import texts
+from core.query.plan import PlanRefusal
+from core.query.spec import Condition, Funnel, Measure, Period, QuerySpec, Step
 
 TODAY = date(2026, 9, 24)
 

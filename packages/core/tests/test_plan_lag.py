@@ -5,9 +5,9 @@ period's own, no measurement reads the period's own and says rows may be missed.
 import sys
 from pathlib import Path
 
-from knoria_core.knowledge.model import PartitionLag
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.spec import Measure, QuerySpec
+from core.knowledge.model import PartitionLag
+from core.query.plan import compile_plan
+from core.query.spec import Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_partition_lag import JULY, PER_DAY, ROWS, SALES, T, measured
@@ -72,7 +72,7 @@ def test_the_last_days_whose_rows_can_still_arrive_are_said_to_the_reader():
     of 08-01 or 08-02 can still be loaded."""
     from datetime import date
 
-    from knoria_core.query.spec import Period
+    from core.query.spec import Period
 
     knowledge, _ = measured()
     spec = QuerySpec(
@@ -89,9 +89,9 @@ def test_the_last_days_whose_rows_can_still_arrive_are_said_to_the_reader():
 
 
 def test_the_partitions_read_by_a_lag_are_said_in_the_answer_s_read():
-    from knoria_core.knowledge.labels import table_label
-    from knoria_core.query.notes import note
-    from knoria_core.query.read import _period
+    from core.knowledge.labels import table_label
+    from core.query.notes import note
+    from core.query.read import _period
 
     knowledge, _ = measured()
     named = table_label(knowledge, "dw.sales")  # as the plan's note names it

@@ -1,6 +1,6 @@
 """Refuse a deploy that would drop what the running app is deployed with.
 
-The app stack reads local.env at synth time (packages/infra/src/main.ts): the customer
+The app stack reads local.env at synth time (packages/infra/main.ts): the customer
 roles trusted before the External ID check, and whether Ontop is wired in. A deploy from
 a tree without local.env, or with it cut short, would take those away from the running
 app: a customer project loses its access. This compares local.env (as mise loads it) with

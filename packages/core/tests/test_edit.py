@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.edit import (
+from core.analysis.interpret import Filter
+from core.knowledge.edit import (
     ColumnUpdate,
     EditError,
     ExclusionReject,
@@ -24,8 +24,8 @@ from knoria_core.knowledge.edit import (
     recorded,
     replay,
 )
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import (
+from core.knowledge.merge import replace_source
+from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -257,8 +257,8 @@ def test_a_taught_word_is_added_or_replaces_the_same_word():
 def test_a_label_edit_does_not_make_an_invalid_metric_valid():
     from datetime import UTC, datetime
 
-    from knoria_core.knowledge.edit import MetricUpdate, apply_changes
-    from knoria_core.knowledge.model import (
+    from core.knowledge.edit import MetricUpdate, apply_changes
+    from core.knowledge.model import (
         ColumnKnowledge,
         KnowledgeSnapshot,
         MetricKnowledge,

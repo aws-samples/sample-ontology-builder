@@ -5,10 +5,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount, no_value_marker
-from knoria_core.knowledge.edit import ColumnUpdate, EditError, apply_changes, recorded, replay
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.analysis.profile import ColumnProfile, TableProfile, ValueCount, no_value_marker
+from core.knowledge.edit import ColumnUpdate, EditError, apply_changes, recorded, replay
+from core.knowledge.merge import replace_source
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
 
 def sampled(counts: dict[str, int], complete: bool = True) -> ColumnProfile:
@@ -59,8 +59,8 @@ def test_a_code_or_a_stray_symbol_is_not_measured_to_mark_no_value(counts):
 
 
 def assembled(counts: dict[str, int]) -> KnowledgeSnapshot:
-    from knoria_core.knowledge.assemble import assemble
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
 
     profile = sampled(counts).model_copy(update={"name": "c"})
     table = Table(database="d", name="t", columns=[Column(name="c", type="string")])
@@ -157,8 +157,8 @@ def test_a_marker_that_does_not_fit_the_column_type_is_refused():
 
 
 def test_the_interpreting_model_is_told_the_measured_marker_not_asked_to_guess_one():
-    from knoria_core.analysis.interpret import ColumnMeaning, evidence
-    from knoria_core.sources.catalog import Column, Table
+    from core.analysis.interpret import ColumnMeaning, evidence
+    from core.sources.catalog import Column, Table
 
     profile = TableProfile(
         database="d",
@@ -181,7 +181,7 @@ def test_the_interpreting_model_is_told_the_measured_marker_not_asked_to_guess_o
 
 
 def test_a_word_among_numbers_is_out_of_the_column_s_shape_and_proposed():
-    from knoria_core.analysis.profile import dominant_shape, out_of_shape
+    from core.analysis.profile import dominant_shape, out_of_shape
 
     numbers = {str(n): 9 for n in range(1, 12)}
     column = sampled({**numbers, "N/A": 4})
@@ -209,14 +209,14 @@ def test_a_word_among_numbers_is_out_of_the_column_s_shape_and_proposed():
     ],
 )
 def test_values_of_one_list_written_differently_are_not_out_of_shape(counts):
-    from knoria_core.analysis.profile import out_of_shape
+    from core.analysis.profile import out_of_shape
 
     assert out_of_shape(sampled(counts)) == []
     assert no_value_marker(sampled(counts)) is None
 
 
 def test_a_column_s_shape_is_what_both_its_values_and_its_rows_hold():
-    from knoria_core.analysis.profile import dominant_shape, out_of_shape
+    from core.analysis.profile import dominant_shape, out_of_shape
 
     # One frequent word among 30 listed numbers of thousands: a number column still.
     listed = {str(1000 + n): 2 for n in range(30)} | {"null": 400}
@@ -239,7 +239,7 @@ def test_a_column_s_shape_is_what_both_its_values_and_its_rows_hold():
     ids=["U12345", "A-0012"],
 )
 def test_a_word_among_ids_of_letters_and_digits_is_out_of_shape(ids):
-    from knoria_core.analysis.profile import dominant_shape, out_of_shape
+    from core.analysis.profile import dominant_shape, out_of_shape
 
     column = sampled({**dict.fromkeys(ids, 3), "none": 5, "N/A": 2})
     assert dominant_shape(column).kinds == frozenset({"9"})

@@ -4,7 +4,7 @@ synthetic."""
 
 from datetime import UTC, datetime
 
-from knoria_core.analysis.interpret import (
+from core.analysis.interpret import (
     SYSTEM,
     ColumnMeaning,
     InterpretationResult,
@@ -12,12 +12,12 @@ from knoria_core.analysis.interpret import (
     check,
     tool_spec,
 )
-from knoria_core.analysis.profile import TableProfile
-from knoria_core.knowledge.edit import ExclusionReject, ExclusionSet, apply_changes
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from knoria_core.knowledge.sql import rule_scope
-from knoria_core.sources.catalog import Catalog, Column, Table
+from core.analysis.profile import TableProfile
+from core.knowledge.edit import ExclusionReject, ExclusionSet, apply_changes
+from core.knowledge.merge import replace_source
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.knowledge.sql import rule_scope
+from core.sources.catalog import Catalog, Column, Table
 
 TABLE = Table(
     database="d",
@@ -41,7 +41,7 @@ def meaning(**mark) -> TableInterpretation:
 
 
 def assembled(**mark) -> KnowledgeSnapshot:
-    from knoria_core.knowledge.assemble import assemble
+    from core.knowledge.assemble import assemble
 
     result = InterpretationResult(
         database="d", table="t", status="interpreted", interpretation=meaning(**mark)
@@ -116,8 +116,8 @@ def test_a_person_confirms_whom_the_rule_is_about_and_the_proposal_is_settled():
 
 
 def test_a_held_back_or_declined_exclusion_carries_its_scope_proposal_only_while_it_waits():
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.verify import verify_exclusions
+    from core.analysis.athena import QueryResult
+    from core.knowledge.verify import verify_exclusions
 
     fresh = assembled(**FLAGGED)
     # A reference table's rows are not left out: the exclusion waits, with whom it is about.

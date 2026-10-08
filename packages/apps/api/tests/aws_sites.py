@@ -12,9 +12,10 @@ import botocore.session
 from botocore import xform_name
 
 ROOT = Path(__file__).parents[4]
+# Each folder of sources: an app's src/, or a package that is its folder (core).
 SOURCES = [
     ROOT / "packages/apps/api/src",
-    ROOT / "packages/core/src",
+    ROOT / "packages/core",
     ROOT / "packages/apps/steward/src",
     ROOT / "packages/apps/answerer/src",
 ]
@@ -61,11 +62,23 @@ def _operations() -> dict[str, dict[str, str]]:
     }
 
 
+def python_files(root: Path) -> list[tuple[Path, str]]:
+    """A source folder's modules and their paths as imported (knoria_api/app.py, or
+    core/query/answer.py for a folder that is the package: named from its parent, its
+    tests left out)."""
+    if not (root / "__init__.py").exists():
+        return [(f, f.relative_to(root).as_posix()) for f in sorted(root.rglob("*.py"))]
+    return [
+        (f, f.relative_to(root.parent).as_posix())
+        for f in sorted(root.rglob("*.py"))
+        if "tests" not in f.relative_to(root).parts
+    ]
+
+
 def modules() -> dict[str, Module]:
     found = {}
     for root in SOURCES:
-        for file in sorted(root.rglob("*.py")):
-            path = file.relative_to(root).as_posix()
+        for file, path in python_files(root):
             name = path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
             text = file.read_text()
             tree = ast.parse(text)

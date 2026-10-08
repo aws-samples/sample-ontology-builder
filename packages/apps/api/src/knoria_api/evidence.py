@@ -3,16 +3,16 @@
 import logging
 from collections.abc import Callable
 
-from knoria_api import lambdas
-from knoria_api.document_store import DocumentRepository
-from knoria_core.documents.evidence import (
+from core.documents.evidence import (
     DocumentEvidence,
     asked_about,
     document_graph_name,
     read_evidence,
 )
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.spec import QuerySpec
+from knoria_api import lambdas
+from knoria_api.document_store import DocumentRepository
 
 log = logging.getLogger(__name__)
 

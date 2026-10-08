@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-/** How an answer was computed: a code and its values (knoria_core/query/notes.py). */
+/** How an answer was computed: a code and its values (core/query/notes.py). */
 export type Note = {
   code: string;
   params: Record<string, string | number | Note>;

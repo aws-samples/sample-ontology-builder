@@ -216,7 +216,7 @@ def _copy_verify(
 ) -> int:
     """The copy against the source: each table's objects and bytes (the manifest against
     our bucket), then its rows per partition (Athena on each side). Any difference: 1."""
-    from knoria_core.sources.warehouse_copy import copy_key
+    from core.sources.warehouse_copy import copy_key
 
     listed: dict[str, int] = {}
     pages = boto3.client("s3").get_paginator("list_objects_v2")
@@ -337,9 +337,9 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
 def lost_in_candidate(project_id: str, active: int, candidate: int, settings: Any) -> int:
     """Read only: the person edits of version `active` that `candidate` lost, each named;
     1 if any (a re-analysis that dropped a person's ruling is not handed off)."""
+    from core.knowledge.edit import lost_edits
     from knoria_api.artifacts import S3ArtifactStore
     from knoria_api.knowledge_store import DynamoKnowledgeRepository, find_version, load_snapshot
-    from knoria_core.knowledge.edit import lost_edits
 
     repo = DynamoKnowledgeRepository(settings.table_name)
     store = S3ArtifactStore(settings.artifact_bucket)
@@ -397,7 +397,7 @@ def independence_lines(report: dict[str, Any]) -> list[str]:
     """Each path's EX by the comparison by type, and the cascade's, with its Wilson
     interval and, beside it, the same by who wrote each case's gold (an empty gold_by: the
     builder's)."""
-    from knoria_core.stats import wilson
+    from core.stats import wilson
 
     scored = [c for c in report["cases"] if c.get("status") not in ("no_gold", "gold_failed")]
     levels = list(dict.fromkeys(c.get("gold_by") or "builder" for c in scored))
@@ -468,9 +468,9 @@ def fallthroughs_report(args: argparse.Namespace) -> None:
     if args.merge:
         from model_account import as_profile
 
+        from core.bedrock import model_client
+        from core.query.shapes import merge_shapes
         from knoria_api.settings import get_settings as deployed_settings
-        from knoria_core.bedrock import model_client
-        from knoria_core.query.shapes import merge_shapes
 
         as_profile()
 
@@ -965,7 +965,7 @@ def main() -> None:
 
     if args.command == "cost":
         # What questions cost (the worker's Knoria metrics, cost_metrics.py): no alarm
-        # reads them, this does. Dollars at knoria_core.bedrock.PRICES, list prices.
+        # reads them, this does. Dollars at core.bedrock.PRICES, list prices.
         from knoria_api.cost_metrics import spend
 
         cost_days = spend(args.days, boto3.client("cloudwatch"))
@@ -1281,10 +1281,10 @@ def main() -> None:
         return
 
     if args.command == "compare-versions":
+        from core.knowledge.model import STORED
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.comparison import compare_reports, render
         from knoria_api.evaluation import EvaluationReport
-        from knoria_core.knowledge.model import STORED
 
         artifacts = S3ArtifactStore(settings.artifact_bucket)
 
@@ -1344,6 +1344,8 @@ def main() -> None:
 
     if args.command in ("versions", "diff-versions"):
         # Read only: the versions as the worker keeps them, and their snapshots.
+        from core.knowledge.diff import diff_versions
+        from core.knowledge.diff import render as render_diff
         from knoria_api.analysis_store import measured_relationships
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.knowledge_store import (
@@ -1352,8 +1354,6 @@ def main() -> None:
             load_snapshot,
             version_status,
         )
-        from knoria_core.knowledge.diff import diff_versions
-        from knoria_core.knowledge.diff import render as render_diff
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -1426,13 +1426,13 @@ def main() -> None:
     if args.command == "accept-proposal":
         # Take the definition an analysis proposed for a metric, as an editor's change set
         # applied through the same code as the API: a new version, loaded into the graph.
+        from core.knowledge.edit import ProposalAccept
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.change_store import DynamoChangeRepository, new_change_set
         from knoria_api.edit_verification import proposals_verified
         from knoria_api.knowledge_changes import apply_sets
         from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
         from knoria_api.question_starters import graph_loader
-        from knoria_core.knowledge.edit import ProposalAccept
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -1475,13 +1475,13 @@ def main() -> None:
 
         from pydantic import TypeAdapter
 
+        from core.knowledge.edit import Change, apply_changes
+        from core.knowledge.verify import edited_metrics
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.change_store import DynamoChangeRepository, new_change_set
         from knoria_api.knowledge_changes import apply_sets
         from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
         from knoria_api.question_starters import graph_loader
-        from knoria_core.knowledge.edit import Change, apply_changes
-        from knoria_core.knowledge.verify import edited_metrics
 
         given = json.loads(Path(args.edits).read_text(encoding="utf-8"))
         edits = TypeAdapter(list[Change]).validate_python(
@@ -1531,6 +1531,7 @@ def main() -> None:
         import uuid
         from pathlib import Path
 
+        from core.documents.model import Document
         from knoria_api.document_pipeline import StepFunctionsDocumentStarter
         from knoria_api.document_store import (
             DynamoDocumentRepository,
@@ -1538,7 +1539,6 @@ def main() -> None:
             original_key,
         )
         from knoria_api.documents import media_type_of
-        from knoria_core.documents.model import Document
 
         documents = DynamoDocumentRepository(settings.table_name)
         path = Path(args.file)

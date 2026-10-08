@@ -11,7 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from rdflib import Graph
 
-from knoria_core.knowledge.model import (
+from core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
     Concept,
@@ -19,7 +19,7 @@ from knoria_core.knowledge.model import (
     KnowledgeSnapshot,
     TableKnowledge,
 )
-from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
+from core.knowledge.rdf import mapping_graph, ontology_graph
 
 TEXT = st.text(min_size=1, max_size=12).filter(lambda s: s.strip())
 
@@ -83,7 +83,7 @@ def test_any_code_and_column_name_make_graphs_that_are_written_and_read_back(cod
 
 
 def test_a_code_in_korean_keeps_its_iri_and_one_with_a_space_is_written_and_read():
-    from knoria_core.knowledge.rdf import _segment
+    from core.knowledge.rdf import _segment
 
     # IRIs hold Unicode: a Korean code is its own segment, as it was before.
     assert _segment("하늘별") == "하늘별"

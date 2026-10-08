@@ -1,0 +1,143 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { App } from 'aws-cdk-lib';
+import { AppStack } from './stacks/app-stack.js';
+import { DataStack } from './stacks/data-stack.js';
+import { EdgeStack } from './stacks/edge-stack.js';
+import { GraphStack } from './stacks/graph-stack.js';
+import { OntopStack } from './stacks/ontop-stack.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const webAssetPath = path.join(repoRoot, 'packages/apps/web/dist');
+if (!existsSync(path.join(webAssetPath, 'index.html'))) {
+  throw new Error(`Web build not found at ${webAssetPath}. Run "mise run build" first.`);
+}
+
+const account = process.env.CDK_DEFAULT_ACCOUNT;
+const region = process.env.CDK_DEFAULT_REGION;
+if (!account || !region) throw new Error('No AWS account/region resolved from AWS_PROFILE.');
+const env = { account, region };
+
+const app = new App();
+// CloudFront takes its web ACL from us-east-1; the app stack reads the ARN across regions.
+const edge = new EdgeStack(app, 'Knoria-Edge', {
+  env: { account, region: 'us-east-1' },
+  crossRegionReferences: true,
+});
+const data = new DataStack(app, 'Knoria-Data', { env });
+const graph = new GraphStack(app, 'Knoria-Graph', { env });
+// Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
+// when local.env turns it on (KNORIA_ONTOP, or the older KNORIA_ONTOP_PROJECT).
+const ontopOn = Boolean(process.env.KNORIA_ONTOP ?? process.env.KNORIA_ONTOP_PROJECT);
+const ontop = ontopOn
+  ? new OntopStack(app, 'Knoria-Ontop', {
+      env,
+      repoRoot,
+      vpc: graph.vpc,
+      clientSecurityGroup: graph.clientSecurityGroup,
+      table: data.table,
+      artifacts: data.artifacts,
+    })
+  : undefined;
+new AppStack(app, 'Knoria-App', {
+  env,
+  crossRegionReferences: true,
+  repoRoot,
+  table: data.table,
+  artifacts: data.artifacts,
+  datalake: data.datalake,
+  documents: data.documents,
+  copies: data.copies,
+  dbAccessRoleName: 'text2sql-api-role',
+  // Customer roles connected before the External ID check, each for its one project
+  // (local.env: role-arn=project-id, comma-separated).
+  trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
+  currentAccountConnections: process.env.KNORIA_CURRENT_ACCOUNT_CONNECTIONS,
+  currentAccountScopedReaderRoleArn: process.env.KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN,
+  llmModelId: 'global.anthropic.claude-sonnet-5',
+  // The models a person may pick for a data question beside it: Claude alone (customer data
+  // goes to no other family); each granted to the worker and the answerer. As
+  // knoria_api.settings.QUESTION_MODELS (the local default; test_question_models holds them one).
+  questionModels: [
+    'global.anthropic.claude-sonnet-5',
+    'global.anthropic.claude-opus-5',
+    'global.anthropic.claude-haiku-4-5-20251001-v1:0',
+  ],
+  specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
+  commit: process.env.KNORIA_COMMIT || undefined,
+  eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
+  splitQuestions: splitQuestions(process.env.KNORIA_SPLIT_QUESTIONS),
+  answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),
+  stopQuestions: stopQuestions(process.env.KNORIA_STOP_QUESTIONS),
+  alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
+  originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
+  originSecretVersion: process.env.KNORIA_ORIGIN_SECRET_VERSION || undefined,
+  graph: {
+    vpc: graph.vpc,
+    clientSecurityGroup: graph.clientSecurityGroup,
+    endpoint: graph.cluster.attrEndpoint,
+    clusterResourceId: graph.cluster.attrClusterResourceId,
+  },
+  ontopTranslator: ontop?.translator,
+  webAclArn: edge.webAclArn,
+  webAssetPath,
+  localOrigins: ['http://localhost:4400'],
+});
+
+function trustedRoles(value: string): Record<string, string> {
+  if (process.env.KNORIA_TRUSTED_ROLE_ARNS) {
+    // The old name admitted a role for every project; deploying without the new one
+    // would refuse the projects it serves.
+    throw new Error(
+      'KNORIA_TRUSTED_ROLE_ARNS is replaced by KNORIA_TRUSTED_ROLES=role-arn=project-id',
+    );
+  }
+  const roles: Record<string, string> = {};
+  for (const pair of value
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)) {
+    const at = pair.lastIndexOf('=');
+    const [role, project] = [pair.slice(0, at).trim(), pair.slice(at + 1).trim()];
+    if (at < 0 || !role || !project) {
+      throw new Error(`KNORIA_TRUSTED_ROLES: write role-arn=project-id, not ${pair}`);
+    }
+    roles[role] = project;
+  }
+  return roles;
+}
+
+function originCheck(value: string | undefined): 'off' | 'report' | 'enforce' | undefined {
+  if (!value) return undefined;
+  if (value === 'off' || value === 'report' || value === 'enforce') return value;
+  throw new Error(`KNORIA_ORIGIN_CHECK is off, report or enforce, not ${value}`);
+}
+
+function splitQuestions(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  // A misspelt value would deploy split questions off, not as it was meant.
+  throw new Error(`KNORIA_SPLIT_QUESTIONS is 0 or 1, not ${value}`);
+}
+
+function stopQuestions(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  // A misspelt value would deploy stopping off, not as it was meant.
+  throw new Error(`KNORIA_STOP_QUESTIONS is 0 or 1, not ${value}`);
+}
+
+function answerStream(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  // A misspelt value would deploy the web on the path it was meant to leave.
+  throw new Error(`KNORIA_ANSWER_STREAM is 0 or 1, not ${value}`);
+}
+
+function eraseRedrive(value: string | undefined): 'off' | 'dry_run' | 'on' | undefined {
+  if (!value) return undefined;
+  if (value === 'off' || value === 'dry_run' || value === 'on') return value;
+  // A misspelt value would deploy the sweep as the default, not as it was meant.
+  throw new Error(`KNORIA_ERASE_REDRIVE is off, dry_run or on, not ${value}`);
+}

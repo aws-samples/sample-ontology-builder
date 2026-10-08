@@ -1,0 +1,54 @@
+"""The first and the newest day a table holds, as the knowledge says: its dated partition's,
+else its time column's measured oldest and newest. One reading for the compiler and what it
+says of a bucket the data does not cover (D6)."""
+
+import re
+from datetime import date
+
+from core.knowledge.model import TableKnowledge
+
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_COMPACT_DAY = re.compile(r"^\d{8}$")
+
+
+def day_of(text: str) -> date | None:
+    """A partition value or a measured date as its day: 2026-07-01 (a time after it or
+    not) or 20260701 (or 20260701123000); else None."""
+    if _ISO_DAY.match(text[:10]) and (len(text) == 10 or not text[10:11].isdigit()):
+        return date.fromisoformat(text[:10])
+    if _COMPACT_DAY.match(text[:8]) and (len(text) in (8, 14)):
+        return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    return None
+
+
+def newest_day(table: TableKnowledge) -> date | None:
+    """The newest day the table holds: its dated partition's, or its time column's."""
+    for key in table.temporal_partition_keys:
+        found = day_of(table.latest_partition.get(key, ""))
+        if found:
+            return found
+    return day_of(table.newest_date) if table.newest_date else None
+
+
+def earliest_day(table: TableKnowledge) -> date | None:
+    """The first day the table holds: its first dated partition's, or its time column's
+    oldest (measured with its newest), when known."""
+    for key in table.temporal_partition_keys:
+        found = day_of(table.earliest_partition.get(key, ""))
+        if found:
+            return found
+    return day_of(table.earliest_date) if table.earliest_date else None
+
+
+def covered_from(table: TableKnowledge, beside: list[TableKnowledge]) -> date | None:
+    """With no period, the first day of `table`'s data where a bucket of the calendar its
+    figure shares with tables `beside` can come before it: one of them starts earlier, or
+    its first day is not known. None: no bucket can (D6)."""
+    first = earliest_day(table)
+    if first is None:
+        return None
+    for other in beside:
+        theirs = earliest_day(other)
+        if theirs is None or theirs < first:
+            return first
+    return None

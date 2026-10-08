@@ -39,23 +39,24 @@ norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "doc
 python_version = "3.14"
 strict = true
 files = [
-    "packages/core/src/knoria_core/query/plan",
-    "packages/core/src/knoria_core/analysis/link.py",
-    "packages/core/src/knoria_core/analysis/link_axes.py",
-    "packages/core/src/knoria_core/analysis/link_columns.py",
-    "packages/core/src/knoria_core/analysis/link_dates.py",
-    "packages/core/src/knoria_core/analysis/link_dictionaries.py",
-    "packages/core/src/knoria_core/analysis/link_keys.py",
-    "packages/core/src/knoria_core/analysis/link_relationships.py",
-    "packages/core/src/knoria_core/analysis/link_sketches.py",
+    "packages/core/query/plan",
+    "packages/core/analysis/link.py",
+    "packages/core/analysis/link_axes.py",
+    "packages/core/analysis/link_columns.py",
+    "packages/core/analysis/link_dates.py",
+    "packages/core/analysis/link_dictionaries.py",
+    "packages/core/analysis/link_keys.py",
+    "packages/core/analysis/link_relationships.py",
+    "packages/core/analysis/link_sketches.py",
     "packages/apps/answerer/src/knoria_answerer",
     "packages/apps/api/src/knoria_api/question_intake.py",
     "packages/apps/api/src/knoria_api/deployed_runner.py",
     "packages/apps/api/src/knoria_api/streaming.py",
     "scripts",
 ]
-# scripts/ is no package: its modules import one another by their bare names.
-mypy_path = "packages/core/src,packages/apps/api/src,packages/apps/steward/src,packages/apps/answerer/src,scripts"
+# packages: core, the folder that is the package (no src/). scripts/ is no package: its
+# modules import one another by their bare names.
+mypy_path = "packages,packages/apps/api/src,packages/apps/steward/src,packages/apps/answerer/src,scripts"
 explicit_package_bases = true
 # Modules around it are read for their types, their own errors not reported.
 follow_imports = "silent"
@@ -67,7 +68,7 @@ ignore_missing_imports = true
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "knoria_core",
+    "core",
     "knoria_api",
     "knoria_steward",
     "knoria_answerer",

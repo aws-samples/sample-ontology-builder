@@ -1,15 +1,17 @@
-"""Which forms of the Ontop mapping a release reads (knoria_core/knowledge/ontop_rows.py
+"""Which forms of the Ontop mapping a release reads (core/knowledge/ontop_rows.py
 MAPPING_FORMAT), read from its source without importing it: a release rolled back to
 answers through Ontop only an active version of a form it reads."""
 
 import ast
 from pathlib import Path
 
-ROWS = Path("packages/core/src/knoria_core/knowledge/ontop_rows.py")
+ROWS = Path("packages/core/knowledge/ontop_rows.py")
+# Where a release from before core was its own folder keeps it.
+OLD_ROWS = Path("packages/core/src/knoria_core/knowledge/ontop_rows.py")
 
 
 def _constant(tree: Path, name: str) -> object | None:
-    source = tree / ROWS
+    source = tree / ROWS if (tree / ROWS).exists() else tree / OLD_ROWS
     if not source.exists():
         return None
     for node in ast.parse(source.read_text(encoding="utf-8")).body:

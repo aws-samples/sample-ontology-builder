@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.spec import (
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,
@@ -168,7 +168,7 @@ def test_the_reading_sent_back_after_the_refusal_is_told_how_to_write_the_days()
     the refusal's words, and its second reading (the days as conditions) is answered."""
     from test_query import FakeModel, ask, result_rows
 
-    from knoria_core.query.spec import QuerySpec as Spec
+    from core.query.spec import QuerySpec as Spec
 
     ASKED = "2026년 7월 21일~26일"
 
@@ -234,8 +234,8 @@ def test_the_plan_holds_no_window_of_a_row_against_itself():
     whatever resolve lets through (bug.node)."""
     from dataclasses import replace
 
-    from knoria_core.query.plan.errors import PlanBug
-    from knoria_core.query.plan.nodes import InWindow, walk
+    from core.query.plan.errors import PlanBug
+    from core.query.plan.nodes import InWindow, walk
 
     picked = Window(
         column=DAY, anchor=DAY, anchor_pick="latest", per="w.players", start_days=-3, end_days=1

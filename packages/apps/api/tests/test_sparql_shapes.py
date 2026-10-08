@@ -6,9 +6,9 @@ total for a breakdown: refused before it runs."""
 
 from datetime import date
 
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.sparql import dropped_projection, named_keys, ungrouped
 from knoria_api.paths import sparql_path
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.sparql import dropped_projection, named_keys, ungrouped
 
 ROWS = "?r <urn:x:d> ?d . ?r <urn:x:a> ?a"
 MONTH = "SUBSTR(STR(?d), 1, 7)"
@@ -108,7 +108,7 @@ def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_t
     variable is made: the path runs the SQL over Ontop's that makes those alone, in the
     SPARQL's order and names. With no head it runs Ontop's SQL as it is. A variable the
     head makes from no native column is passed on."""
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     sparql = "SELECT ?t (COUNT(?r) AS ?n) WHERE { ?r <urn:x:t> ?t } GROUP BY ?t"
     native = (

@@ -7,7 +7,7 @@ import duckdb
 import sqlglot
 from test_query_semantics import snapshot
 
-from knoria_core.knowledge.ontop_rows import expand
+from core.knowledge.ontop_rows import expand
 
 ONTOP = (
     'SELECT r1."g" AS "g", CASE WHEN NOT (COUNT(DISTINCT r1."p") = 0.0) THEN '

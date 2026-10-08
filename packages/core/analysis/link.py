@@ -1,0 +1,344 @@
+"""Discover join relationships from the values themselves, then measure them.
+
+Names follow conventions only some warehouses keep (`country_iso2_cd` joins
+`first_login_country_cd`), so relationships come from value containment:
+
+1. candidate columns hold key-like values: text or integers, short, not prose,
+   not dates, more than one value;
+2. a value that names nothing (profile.names_nothing: no letter or digit, short), one
+   out of the column's shape (profile.dominant_shape: a word among numbers), or a
+   column's own "no value" marker as known, is no value of it and never compared;
+   values held by many columns (`0`, `1`, `Y`) are dropped from comparison;
+3. every relationship needs a parent: a side whose values are unique in its
+   table. The child's values must be contained in the parent's;
+4. small domains are compared exactly. Large domains are compared through a
+   hash sketch read over the whole partition: the values whose hash falls below
+   a threshold. The threshold is the same in every table, so one domain yields
+   the same subset wherever it appears (row samples of different tables would
+   not overlap). A small domain beside a far larger key keeps too few values at the
+   key's level to tell: where its name points at the key, its own values are looked
+   up in the key's column exactly;
+5. a composite key is formed only when the single best column is not unique on
+   the parent side, and only from columns of the same parent table;
+6. every relationship is measured: matched rows and fan-out in both directions.
+   N:M results are shared value domains, not joins.
+"""
+
+import json
+import logging
+import threading
+import time
+from collections import defaultdict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+from core.analysis.athena import QueryFailed, QueryResult, retrying
+from core.analysis.link_axes import Axis, shared_axes
+from core.analysis.link_columns import Markers, candidate_columns
+from core.analysis.link_dates import align
+from core.analysis.link_dictionaries import (
+    dictionary_sql,
+    dictionary_tables,
+    group_of,
+    is_reference,
+    scoped_candidates,
+)
+from core.analysis.link_keys import row_numbers
+from core.analysis.link_relationships import (
+    Measurement,
+    Relationship,
+    _fanout_parts,
+    _without_redundant_composites,
+    batch_fanout_sql,
+    batch_measurements,
+    best_per_child,
+    composites,
+    fanout_sql,
+    find_candidates,
+    judge,
+    two_own_keys,
+    unconfirm_dense_keys,
+    witnesses,
+)
+from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
+from core.analysis.profile import TableProfile, dominant_shape
+
+log = logging.getLogger(__name__)
+
+# How many children of one parent key are measured in one query: each reads as many
+# as CHILD_MEASURE_ROWS of its rows, so a batch reads up to FANOUT_BATCH times that.
+FANOUT_BATCH = 16
+# Athena's longest query, in bytes: a batch longer is measured in halves.
+QUERY_BYTES = 262_144
+
+
+@dataclass
+class LinkResult:
+    relationships: list[Relationship]
+    # Columns of different tables that read as one breakdown where their figures meet.
+    shared_axes: list[Axis] = field(default_factory=list)
+    widespread_values: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    # The columns of numbers two groups of a dictionary hold alike, given no domain
+    # (DOMAIN_AMBIGUOUS, scoped_candidates).
+    ambiguous_domains: list[str] = field(default_factory=list)
+    # Every row of each small reference table read for code groups, keyed by table id;
+    # columns follow that table's profile.
+    dictionary_rows: dict[str, list[list[str | None]]] = field(default_factory=dict)
+    # What the stage scanned, by the kind of query: sketch, lookup, dictionary, fanout,
+    # align (the cost of each read, to be seen per analysis).
+    scanned: dict[str, int] = field(default_factory=dict)
+
+
+def discover(
+    profiles: list[TableProfile],
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
+    *,
+    measure: bool = True,
+    markers: Markers | None = None,
+) -> LinkResult:
+    """`markers`: each column's "no value" markers the knowledge in force knows (confirmed
+    or proposed), beside the values that name nothing."""
+    scanned: dict[str, int] = defaultdict(int)
+    lock = threading.Lock()
+    # Each stage's time, and what it worked on: what the stage costs as the tables grow.
+    spent: dict[str, int] = defaultdict(int)
+    last = time.monotonic()
+
+    def lap(stage: str) -> None:
+        nonlocal last
+        now = time.monotonic()
+        spent[stage] += int((now - last) * 1000)
+        last = now
+
+    def reading(kind: str) -> Callable[[str], QueryResult]:
+        def run_query(sql: str) -> QueryResult:
+            result = query(sql)
+            with lock:
+                scanned[kind] += result.scanned_bytes
+            return result
+
+        return run_query
+
+    columns = candidate_columns(profiles, markers)
+    shapes = {
+        f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
+    }
+    errors = fill_sketches(columns, filters, reading("sketch")) if measure else []
+    lap("sketch")
+    widespread = drop_widespread(columns)
+    looked_up: Lookups = {}
+    if measure:
+        looked_up, missed = look_up_thin(columns, filters, reading("lookup"))
+        errors += missed
+    lap("lookup")
+    dictionary_rows: dict[str, list[list[str | None]]] = {}
+    ambiguous_domains: list[str] = []
+    keyed, partial = find_candidates(columns, looked_up)
+    reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
+    own = row_numbers(columns)
+    relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
+    lap("candidates")
+    if measure:
+        joined = {
+            (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
+        }
+        relationships += composites(partial, keyed, reference, with_keys=True, own=own)
+        for dictionary in dictionary_tables(profiles):
+            try:
+                table_id = f"{dictionary.database}.{dictionary.table}"
+                rows = reading("dictionary")(
+                    dictionary_sql(dictionary, filters.get(table_id, ""))
+                ).rows
+            except QueryFailed as error:
+                errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
+                continue
+            dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
+            relationships += scoped_candidates(
+                columns, dictionary, rows, joined, markers, ambiguous_domains
+            )
+    lap("dictionary")
+    measured = len(relationships)
+    regrouped: list[Relationship] = []
+    again: list[Relationship] = []
+    if measure:
+
+        def measure_one(rel: Relationship, values: list[int]) -> None:
+            judge(
+                rel,
+                Measurement(
+                    child_rows=values[0],
+                    parent_rows=values[1],
+                    child_matched_rows=values[2],
+                    parent_matched_rows=values[3],
+                    joined_rows=values[4],
+                    max_parent_rows_per_child_key=values[5],
+                    max_child_rows_per_parent_key=values[6],
+                    child_null_key_rows=values[7],
+                    max_rows_per_parent_key=values[8],
+                    parent_duplicate_keys=values[9],
+                ),
+            )
+
+        # Asked again after a wait while the source's engine turns it away (transient).
+        ask = retrying(reading("fanout"))
+
+        def run(rel: Relationship) -> None:
+            sql = fanout_sql(
+                rel,
+                filters.get(rel.child_table, ""),
+                filters.get(rel.parent_table, ""),
+                markers,
+                shapes,
+            )
+            try:
+                values = [int(v or 0) for v in ask(sql).rows[0]]
+            except QueryFailed as error:
+                rel.status, rel.error = "failed", str(error)[:500]
+                rel.turned_away = bool(error.transient)
+                return
+            measure_one(rel, values)
+
+        def measure_all(rels: list[Relationship]) -> None:
+            """Every relationship measured: those of one parent key together, up to
+            FANOUT_BATCH in a query, the parent read once. A batch that fails:
+            - transient (the source's quota or capacity): asked again as it was, after a
+              wait (ask); still turned away, each of its relationships fails turned away
+              with that refusal (no verdict), rather than sending the engine more queries;
+            - too long for Athena (QUERY_BYTES), or failed for itself (a type, memory,
+              the time it took): measured in halves, each half the same way;
+            - one relationship alone: its own query, failing with its own error."""
+            by_parent: dict[str, list[Relationship]] = defaultdict(list)
+            for rel in rels:
+                where = (filters.get(rel.child_table, ""), filters.get(rel.parent_table, ""))
+                by_parent[_fanout_parts(rel, *where, markers, shapes)[2]].append(rel)
+            batches = [
+                group[start : start + FANOUT_BATCH]
+                for group in by_parent.values()
+                for start in range(0, len(group), FANOUT_BATCH)
+            ]
+
+            def halves(batch: list[Relationship]) -> None:
+                half = len(batch) // 2
+                measure_batch(batch[:half])
+                measure_batch(batch[half:])
+
+            def measure_batch(batch: list[Relationship]) -> None:
+                if len(batch) == 1:
+                    run(batch[0])
+                    return
+                sql = batch_fanout_sql(batch, filters, markers, shapes)
+                if len(sql.encode()) > QUERY_BYTES:
+                    halves(batch)
+                    return
+                try:
+                    rows = ask(sql).rows
+                except QueryFailed as error:
+                    if error.transient:
+                        for rel in batch:
+                            rel.status, rel.error = "failed", str(error)[:500]
+                            rel.turned_away = True
+                    else:
+                        halves(batch)
+                    return
+                for rel, values in zip(batch, batch_measurements(rows, len(batch)), strict=True):
+                    measure_one(rel, values)
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(measure_batch, batches))
+
+        measure_all(relationships)
+        # A key into a dictionary that repeats across its groups: measured again within
+        # the group it belongs to.
+        profiled = {f"{p.database}.{p.table}": p for p in profiles}
+        for rel in relationships:
+            m = rel.measurement
+            if (
+                rel.status == "shared_domain"
+                and not rel.parent_conditions
+                and rel.parent_table in dictionary_rows
+                and m is not None
+                and (m.parent_duplicate_keys or 0) > 0
+            ):
+                group = group_of(
+                    rel,
+                    profiled[rel.parent_table],
+                    dictionary_rows[rel.parent_table],
+                    columns,
+                    markers,
+                )
+                if group is not None:
+                    rel.parent_conditions = [group]
+                    rel.why = ""
+                    regrouped.append(rel)
+        measure_all(regrouped)
+        # A code column kept from a dictionary's groups by a composite that measured no
+        # join (formed on a few sketched values) is looked for again among the groups the
+        # dictionary is partitioned by: its own split into code groups.
+        failed = {
+            (f"{r.child_table}.{p.child}", r.parent_table)
+            for r in relationships
+            if len(r.pairs) > 1 and r.status != "join"
+            for p in r.pairs
+        }
+        for dictionary in dictionary_tables(profiles):
+            table_id = f"{dictionary.database}.{dictionary.table}"
+            split = set(dictionary.partition.last) if dictionary.partition else set()
+            if table_id not in dictionary_rows or not split:
+                continue
+            again += [
+                r
+                for r in scoped_candidates(
+                    columns,
+                    dictionary,
+                    dictionary_rows[table_id],
+                    joined - failed,
+                    markers,
+                    ambiguous_domains,
+                )
+                if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
+                and {c.column for c in r.parent_conditions} <= split
+            ]
+        measure_all(again)
+        relationships += again
+        lap("fanout")
+        table_rows = {
+            f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows
+        }
+        witnessed = witnesses(relationships)
+        for rel in relationships:
+            two_own_keys(rel, own, table_rows, witnessed)
+        relationships = _without_redundant_composites(relationships)
+        unconfirm_dense_keys(relationships, columns, own)
+        by_id = {f"{p.database}.{p.table}": p for p in profiles}
+
+        def check(rel: Relationship) -> None:
+            align(rel, by_id, filters, reading("align"))
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(check, relationships))
+        lap("align")
+    line = {
+        "tables": len(profiles),
+        "columns": len(columns),
+        "keyed": len(keyed),
+        "partial": len(partial),
+        "measured": measured,
+        "regrouped": len(regrouped),
+        "again": len(again),
+        "aligned": len(relationships) if measure else 0,
+        "ms": dict(spent),
+    }
+    log.info("link.candidates %s", json.dumps(line, sort_keys=True))
+    relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
+    return LinkResult(
+        relationships=relationships,
+        shared_axes=shared_axes(columns, relationships),
+        widespread_values=widespread[:200],
+        errors=errors,
+        ambiguous_domains=sorted(set(ambiguous_domains)),
+        dictionary_rows=dictionary_rows,
+        scanned=dict(scanned),
+    )

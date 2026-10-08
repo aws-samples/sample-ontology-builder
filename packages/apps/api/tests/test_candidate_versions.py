@@ -332,8 +332,8 @@ def test_a_version_diff_reads_what_the_newest_analysis_of_each_source_measured()
 def _report(project_id, version, cases, paths):
     from datetime import UTC, datetime
 
+    from core.query.path import Fallthrough
     from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
-    from knoria_core.query.path import Fallthrough
 
     def case(id, spec_match, direct_match, ontop_match=None, passed=False):
         return CaseResult(
@@ -394,8 +394,8 @@ def test_a_candidate_is_compared_with_the_active_version_with_ontop_left_out_of_
 
 def _typed(id, spec, ontop=None, passed=False):
     """A case read by type too: `spec` and `ontop` are (match, match_v2)."""
+    from core.query.path import Fallthrough
     from knoria_api.evaluation import CaseResult, EngineResult
-    from knoria_core.query.path import Fallthrough
 
     return CaseResult(
         id=id,
@@ -635,22 +635,22 @@ def test_a_commit_runs_the_tests_of_the_modules_it_changes(tmp_path):
         sys.path.pop(0)
     tests = tmp_path / "packages/core/tests"
     tests.mkdir(parents=True)
-    (tests / "test_link.py").write_text("from knoria_core.analysis.link import discover\n")
-    (tests / "test_other.py").write_text("import knoria_core.analysis.linkage\n")
+    (tests / "test_link.py").write_text("from core.analysis.link import discover\n")
+    (tests / "test_other.py").write_text("import core.analysis.linkage\n")
     (tests / "test_plain.py").write_text("x = 1\n")
-    assert tests_for(["packages/core/src/knoria_core/analysis/link.py"], tmp_path) == [
+    assert tests_for(["packages/core/analysis/link.py"], tmp_path) == [
         "packages/core/tests/test_link.py"
     ]
     assert tests_for(["packages/core/tests/test_plain.py", "scripts/x.py"], tmp_path) == [
         "packages/core/tests/test_plain.py"
     ]
     # A module imported by name from its package is imported too (intent.py's prompt pin
-    # in a test reading `from knoria_core.query import intent, sparql` went unrun).
-    (tests / "test_by_name.py").write_text("from knoria_core.analysis import link, other\n")
-    wrapped = "from knoria_core.analysis import (\n    other,\n    link,\n)\n"
+    # in a test reading `from core.query import intent, sparql` went unrun).
+    (tests / "test_by_name.py").write_text("from core.analysis import link, other\n")
+    wrapped = "from core.analysis import (\n    other,\n    link,\n)\n"
     (tests / "test_wrapped.py").write_text(wrapped)
-    (tests / "test_near.py").write_text("from knoria_core.analysis import linkage\n")
-    assert tests_for(["packages/core/src/knoria_core/analysis/link.py"], tmp_path) == [
+    (tests / "test_near.py").write_text("from core.analysis import linkage\n")
+    assert tests_for(["packages/core/analysis/link.py"], tmp_path) == [
         "packages/core/tests/test_by_name.py",
         "packages/core/tests/test_link.py",
         "packages/core/tests/test_wrapped.py",

@@ -7,17 +7,17 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_core.analysis.interpret import InterpretationResult, TableInterpretation
-from knoria_core.knowledge.assemble import assemble
-from knoria_core.knowledge.labels import (
+from core.analysis.interpret import InterpretationResult, TableInterpretation
+from core.knowledge.assemble import assemble
+from core.knowledge.labels import (
     distinct_table_labels,
     label_collisions,
     table_label,
     table_labels,
 )
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.query import direct, intent, sparql
-from knoria_core.sources.catalog import Catalog, Column, Table
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query import direct, intent, sparql
+from core.sources.catalog import Catalog, Column, Table
 
 LABEL = "공통 회원 원장"
 

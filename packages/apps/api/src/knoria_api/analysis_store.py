@@ -11,12 +11,12 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
+from core.analysis.profile import TableProfile
+from core.knowledge.definitions import PairRead
+from core.knowledge.discriminator import ScopeRead
+from core.knowledge.row_identity import RowIdentityRead
+from core.knowledge.semantics import MovementRead
 from knoria_api.artifacts import ArtifactStore
-from knoria_core.analysis.profile import TableProfile
-from knoria_core.knowledge.definitions import PairRead
-from knoria_core.knowledge.discriminator import ScopeRead
-from knoria_core.knowledge.row_identity import RowIdentityRead
-from knoria_core.knowledge.semantics import MovementRead
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

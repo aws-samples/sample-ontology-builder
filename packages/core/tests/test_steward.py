@@ -3,9 +3,9 @@ from datetime import UTC, date, datetime
 import pytest
 from pydantic import ValidationError
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.steward import (
+from core.analysis.athena import QueryResult
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.steward import (
     LookUp,
     MeasureInput,
     Proposal,
@@ -99,7 +99,7 @@ def test_a_proposal_may_only_apply_or_withdraw_waiting_changes():
 
 
 def test_the_knowledge_goes_to_the_model_once_cached_with_every_exclusion():
-    from knoria_core.untrusted import BLOCK
+    from core.untrusted import BLOCK
 
     system = context_of(SNAPSHOT, date(2026, 7, 30))
     # What the steward reads is material, never an instruction, and is said before it.
@@ -117,9 +117,9 @@ def test_looking_up_what_is_not_there_says_what_is():
 def test_the_knowledge_past_the_target_is_cut_as_a_question_s_is(monkeypatch, caplog):
     import logging
 
-    from knoria_core.query import trim
+    from core.query import trim
 
-    caplog.set_level(logging.WARNING, logger="knoria_core.query.trim")
+    caplog.set_level(logging.WARNING, logger="core.query.trim")
     whole = context_of(SNAPSHOT, date(2026, 7, 30))[2]["text"]
     monkeypatch.setattr(trim, "TARGET_TOKENS", 10)
 
@@ -130,8 +130,8 @@ def test_the_knowledge_past_the_target_is_cut_as_a_question_s_is(monkeypatch, ca
 
 
 def test_the_knowledge_past_the_model_s_budget_is_not_sent(monkeypatch):
-    from knoria_core.query import context
-    from knoria_core.query.context import ContextTooLarge
+    from core.query import context
+    from core.query.context import ContextTooLarge
 
     monkeypatch.setattr(context, "CONTEXT_BUDGET", 10)
     with pytest.raises(ContextTooLarge):

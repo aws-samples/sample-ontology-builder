@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.answer import answer
-from knoria_core.query.firewall import visible
-from knoria_core.query.read import ReadRule, answer_read
-from knoria_core.query.sparql import rules_said
+from core.analysis.athena import QueryResult
+from core.query.answer import answer
+from core.query.firewall import visible
+from core.query.read import ReadRule, answer_read
+from core.query.sparql import rules_said
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import JULY_ASKED, FakeModel
@@ -99,14 +99,14 @@ def test_sql_a_model_wrote_records_its_tables_and_says_nothing_of_rules():
 
 
 def test_an_answer_stored_before_reads_had_none():
-    from knoria_core.query.answer import Answer
+    from core.query.answer import Answer
 
     old = Answer.model_validate({"question": "q", "status": "answered", "knowledge_version": 3})
     assert old.read is None
 
 
 def test_a_question_s_conditions_are_read_and_the_rules_and_partitions_are_not_among_them():
-    from knoria_core.query.spec import Condition
+    from core.query.spec import Condition
 
     spec = REVENUE.model_copy(
         update={

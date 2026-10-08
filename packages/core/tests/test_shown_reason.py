@@ -5,15 +5,15 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from knoria_core.knowledge.model import (
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query.intent import PAYLOAD_KEYS, question_payload
-from knoria_core.query.shown_reason import _TOKEN, shown_reason, spec_words
-from knoria_core.query.spec import QuerySpec
+from core.query.intent import PAYLOAD_KEYS, question_payload
+from core.query.shown_reason import _TOKEN, shown_reason, spec_words
+from core.query.spec import QuerySpec
 
 SALES = TableKnowledge(
     id="dw.shop_orders",

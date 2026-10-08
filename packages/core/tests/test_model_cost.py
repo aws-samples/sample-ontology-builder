@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.bedrock import PRICES, tokens_of, usd
-from knoria_core.query import direct, intent, review, sparql
+from core.bedrock import PRICES, tokens_of, usd
+from core.query import direct, intent, review, sparql
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country

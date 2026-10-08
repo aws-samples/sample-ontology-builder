@@ -10,11 +10,11 @@ from test_ontop_joins import DAILY, ROWS, SNAPSHOT, _p
 from test_query_semantics import column, loaded, run, table
 from test_query_semantics import snapshot as snapshot_of
 
-from knoria_core.knowledge.model import MetricKnowledge, PartitionLag
-from knoria_core.knowledge.ontop_rows import expand, relation_schema
-from knoria_core.query.notes import note
-from knoria_core.query.sparql import asked_periods
-from knoria_core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec
+from core.knowledge.model import MetricKnowledge, PartitionLag
+from core.knowledge.ontop_rows import expand, relation_schema
+from core.query.notes import note
+from core.query.sparql import asked_periods
+from core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec
 
 AMT, DT = _p("dw.sales", "amt"), _p("dw.sales", "base_dt")
 REL = f'"{relation_schema(SNAPSHOT)}"'
@@ -79,7 +79,7 @@ def test_a_snapshot_with_no_period_reads_its_newest_day():
 
 
 def _class(table_id: str) -> str:
-    from knoria_core.knowledge.rdf import table_class
+    from core.knowledge.rdf import table_class
 
     return str(table_class(SNAPSHOT, table_id))
 
@@ -148,7 +148,7 @@ def _compiled_shipped(start: str, end: str) -> int:
 
 
 def _lag_property() -> str:
-    from knoria_core.knowledge.rdf import column_property
+    from core.knowledge.rdf import column_property
 
     return str(column_property(LAGGED, "o.pay", "shipped_on"))
 
@@ -179,9 +179,9 @@ def test_the_notes_are_the_compilers_words():
 def test_a_month_the_data_holds_in_part_is_said_on_both_paths_in_the_same_words():
     """July asked of data to the 29th: the Ontop answer says how far the data holds it,
     by the one rule (knowledge/sql.py coverage) and in the words the compiler says it."""
-    from knoria_core.query.notes import texts
-    from knoria_core.query.plan.bound import BoundPeriod
-    from knoria_core.query.plan.render import head_of
+    from core.query.notes import texts
+    from core.query.plan.bound import BoundPeriod
+    from core.query.plan.render import head_of
 
     sparql = (
         f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a . ?r {DT} ?d . "

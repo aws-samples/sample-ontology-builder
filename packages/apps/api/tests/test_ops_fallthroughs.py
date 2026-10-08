@@ -6,9 +6,9 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from core.query.answer import Answer
+from core.query.path import Fallthrough
 from knoria_api.question_store import Question
-from knoria_core.query.answer import Answer
-from knoria_core.query.path import Fallthrough
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 try:

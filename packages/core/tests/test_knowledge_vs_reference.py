@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from test_query_semantics import column, join, snapshot, table
 
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import CodeDomain, MetricKnowledge
+from core.analysis.interpret import Filter
+from core.knowledge.model import CodeDomain, MetricKnowledge
 
 sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
 import knowledge_vs_reference as kvr

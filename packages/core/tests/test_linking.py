@@ -4,8 +4,8 @@ them, and the knowledge sent holds those tables alone."""
 import sys
 from pathlib import Path
 
-from knoria_core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
-from knoria_core.query.linking import Bm25, documents, expanded, restricted, tokens
+from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
+from core.query.linking import Bm25, documents, expanded, restricted, tokens
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
@@ -124,7 +124,7 @@ class Picking:
 
 
 def test_the_model_picks_among_the_tables_offered_and_nothing_else():
-    from knoria_core.query.linking import pick_tables
+    from core.query.linking import pick_tables
 
     model = Picking("dw.events", "dw.nowhere", "dw.sales", "dw.events")
 

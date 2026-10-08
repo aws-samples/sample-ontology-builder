@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.spec import QuerySpec
+from core.query.spec import QuerySpec
 from oracle.engine import compare, execute
 from oracle.interpreter import interpret
 from oracle.replay import world

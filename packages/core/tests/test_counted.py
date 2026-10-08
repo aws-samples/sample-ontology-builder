@@ -3,8 +3,8 @@ table's measured key, the dated partition left out."""
 
 import pytest
 
-from knoria_core.knowledge.counted import Counted, counted_entity
-from knoria_core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledge
+from core.knowledge.counted import Counted, counted_entity
+from core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledge
 
 
 def table(key, verified=True, dated=("base_dt",)):

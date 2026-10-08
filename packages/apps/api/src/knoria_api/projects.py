@@ -9,12 +9,12 @@ from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
+from core.query.firewall import DataScope
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge_store import load_snapshot
 from knoria_api.project_deletion import busy_with
 from knoria_api.repository import Member, Project, ProjectRepository
-from knoria_core.query.firewall import DataScope
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]

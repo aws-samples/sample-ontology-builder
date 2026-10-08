@@ -12,6 +12,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from core.query.firewall import EVERYTHING, DataScope, visible
+from core.sources import athena_glue
+from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
+from core.sources.catalog import Catalog
 from knoria_api import current_account, lambdas
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.analysis import start_run
@@ -29,10 +33,6 @@ from knoria_api.source_store import (
     load_catalog,
     save_catalog,
 )
-from knoria_core.query.firewall import EVERYTHING, DataScope, visible
-from knoria_core.sources import athena_glue
-from knoria_core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
-from knoria_core.sources.catalog import Catalog
 
 RUNS_AS = {"_current_catalog": ("worker",)}
 

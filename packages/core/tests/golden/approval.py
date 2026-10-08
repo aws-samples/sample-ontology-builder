@@ -17,9 +17,9 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query import plan
-from knoria_core.query.spec import PlanSpec, QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query import plan
+from core.query.spec import PlanSpec, QuerySpec
 
 HERE = Path(__file__).parent
 JSON_VALUE = TypeAdapter(Any)

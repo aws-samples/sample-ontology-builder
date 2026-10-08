@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
-from knoria_core.knowledge.labels import table_families
-from knoria_core.knowledge.model import (
+from core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
+from core.knowledge.labels import table_families
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -17,8 +17,8 @@ from knoria_core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from knoria_core.query.alike_tables import alike_tables, family_choice, family_gate
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.query.alike_tables import alike_tables, family_choice, family_gate
+from core.query.spec import Dimension, Measure, QuerySpec
 
 GAMES = ("alpha", "bravo", "charlie")
 
@@ -145,8 +145,8 @@ def test_through_the_answer_a_family_member_not_picked_is_asked_and_a_default_an
     from datetime import date
     from pathlib import Path
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.answer import answer
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
 
     sys.path.insert(0, str(Path(__file__).parent))
     from test_query import FakeModel
@@ -175,9 +175,9 @@ def _through_a_later_path(known: KnowledgeSnapshot, question: str, engine: str, 
     from datetime import date
     from pathlib import Path as FilePath
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.answer import answer
-    from knoria_core.query.path import Path, PathAnswer
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+    from core.query.path import Path, PathAnswer
 
     sys.path.insert(0, str(FilePath(__file__).parent))
     from test_query import FakeModel
@@ -222,7 +222,7 @@ def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice()
     """A game's own table (its characters) joins that game's user master for its rules:
     an answer from it reads the member without the question naming it, decided by the
     table it reads, and is answered."""
-    from knoria_core.knowledge.model import JoinKnowledge
+    from core.knowledge.model import JoinKnowledge
 
     characters = TableKnowledge(
         id="dw.alpha_character_mst", source_id="s", database="dw", name="alpha_character_mst",
@@ -264,7 +264,7 @@ def test_with_a_default_a_joining_table_decides_the_member_only_if_the_question_
     user master, the question naming no game; the table it chose decided the member. With a
     default, a joining table decides only if the question picked it: else the default is
     answered and said, another member asked back. Without one, as before."""
-    from knoria_core.knowledge.model import JoinKnowledge
+    from core.knowledge.model import JoinKnowledge
 
     def own(game: str, width: int) -> TableKnowledge:
         # Each game's own, of its own shape: no family of their own.
@@ -359,8 +359,8 @@ def test_a_member_picked_earlier_in_the_conversation_answers_the_next_question_a
     from datetime import date
     from pathlib import Path
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.answer import answer
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
 
     sys.path.insert(0, str(Path(__file__).parent))
     from test_query import FakeModel
@@ -411,9 +411,9 @@ def test_every_member_apart_is_one_figure_each_labelled_and_never_a_total():
     from datetime import date
     from pathlib import Path
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.alike_tables import EACH
-    from knoria_core.query.answer import answer
+    from core.analysis.athena import QueryResult
+    from core.query.alike_tables import EACH
+    from core.query.answer import answer
 
     sys.path.insert(0, str(Path(__file__).parent))
     from test_query import FakeModel

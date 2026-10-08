@@ -9,10 +9,10 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_api.analysis_store import AnalysisRun, DynamoAnalysisRepository
 from knoria_api.artifacts import InMemoryArtifactStore
 from knoria_api.knowledge_store import DynamoKnowledgeRepository, publish_version
-from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
 import rollback_to
@@ -197,7 +197,7 @@ def test_a_release_that_cannot_read_an_active_mapping_is_refused_before_anything
 
 
 def test_a_release_that_reads_the_active_mappings_form_rolls_back(table, tree):
-    rows = tree / "packages/core/src/knoria_core/knowledge/ontop_rows.py"
+    rows = tree / "packages/core/knowledge/ontop_rows.py"
     rows.parent.mkdir(parents=True)
     rows.write_text("MAPPING_FORMAT = 2\nREADS_MAPPING_FORMATS = (1, 2)\n")
     subprocess.run(["git", "-C", str(tree), "add", "."], check=True)
@@ -233,7 +233,7 @@ def test_a_published_version_says_its_mapping_form_and_a_release_before_forms_re
 
     from mapping_format import readable
 
-    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT
+    from core.knowledge.ontop_rows import MAPPING_FORMAT
 
     artifacts = published(table, "p1", candidates=0)
     said = json.loads(artifacts.get_json("projects/p1/knowledge/v0001/mapping-format.json"))
@@ -247,7 +247,7 @@ def test_the_same_knowledge_in_an_older_mapping_form_is_published_again(table):
     published anew, in this release's form."""
     import json
 
-    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT
+    from core.knowledge.ontop_rows import MAPPING_FORMAT
 
     artifacts = published(table, "p1", candidates=0)
     knowledge = DynamoKnowledgeRepository(table)

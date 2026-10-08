@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import JoinKnowledge, MetricKnowledge
-from knoria_core.query.plan.bound import OwnRule, ParentRule, TimedMeasure, TimelessMeasure
-from knoria_core.query.plan.errors import ResolveError, Unsupported
-from knoria_core.query.plan.resolve import resolve
-from knoria_core.query.plan.resolve_fields import set_fields
-from knoria_core.query.spec import (
+from core.knowledge.model import JoinKnowledge, MetricKnowledge
+from core.query.plan.bound import OwnRule, ParentRule, TimedMeasure, TimelessMeasure
+from core.query.plan.errors import ResolveError, Unsupported
+from core.query.plan.resolve import resolve
+from core.query.plan.resolve_fields import set_fields
+from core.query.spec import (
     ColumnRef,
     Condition,
     Dimension,

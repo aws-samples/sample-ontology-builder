@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 from test_query_semantics import compiled
 
-from knoria_core.analysis import link, link_relationships
-from knoria_core.query.plan import PlanRefusal
+from core.analysis import link, link_relationships
+from core.query.plan import PlanRefusal
 
 N = 600
 
@@ -126,14 +126,14 @@ def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number(
     them, their players the subject they share. Compiled on the axis published before,
     the members' rows count 1,500 (a day's rows 1..1,500); the rows of the players who
     are members are 4,087."""
-    from knoria_core.knowledge.model import (
+    from core.knowledge.model import (
         ColumnKnowledge,
         KnowledgeSnapshot,
         SharedAxis,
         TableKnowledge,
         UnconfirmedPair,
     )
-    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+    from core.query.spec import Measure, QuerySpec, RowsIn
 
     db = duckdb.connect()
     db.execute("CREATE SCHEMA g")
@@ -291,9 +291,9 @@ def test_a_star_of_tables_numbering_their_rows_gets_only_true_joins_and_no_false
 
 
 def test_the_knowledge_keeps_an_unconfirmed_pair_with_why_and_shows_it_only_where_both_are_seen():
-    from knoria_core.knowledge.assemble import assemble
-    from knoria_core.query.firewall import DataScope, visible
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.knowledge.assemble import assemble
+    from core.query.firewall import DataScope, visible
+    from core.sources.catalog import Catalog, Column, Table
 
     db = warehouse("independent", "bigint", "id")
     profiles = linkbench.profiles(db)

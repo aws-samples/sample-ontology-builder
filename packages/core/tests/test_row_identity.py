@@ -8,17 +8,17 @@ from pathlib import Path
 import pytest
 from test_query_semantics import compiled as plan_compiled
 
-from knoria_core.analysis.athena import QueryResult, ScanStopped
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from knoria_core.knowledge.edit import (
+from core.analysis.athena import QueryResult, ScanStopped
+from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from core.knowledge.edit import (
     EditError,
     RowIdentityAdd,
     RowIdentityRemove,
     recorded,
     replay,
 )
-from knoria_core.knowledge.model import ColumnKnowledge, Concept, RowIdentity, TableKnowledge
-from knoria_core.knowledge.row_identity import (
+from core.knowledge.model import ColumnKnowledge, Concept, RowIdentity, TableKnowledge
+from core.knowledge.row_identity import (
     measure_row_identities,
     read_row_identities,
     row_identity_of,
@@ -249,8 +249,8 @@ def _known_with_identity():
 
 
 def test_a_published_metric_s_sql_counts_who_each_row_is():
-    from knoria_core.knowledge.model import MetricKnowledge
-    from knoria_core.knowledge.sql import metric_sql
+    from core.knowledge.model import MetricKnowledge
+    from core.knowledge.sql import metric_sql
 
     subjects = MetricKnowledge(
         id="dw.sales.subjects", name="subjects", label="대상 수", table="dw.sales",
@@ -265,7 +265,7 @@ def _planned(spec, known, rows=None):
 
     from test_query_semantics import _ran, loaded
 
-    from knoria_core.query.plan import answer_rows, compile_plan
+    from core.query.plan import answer_rows, compile_plan
 
     compiled = compile_plan(known, spec, today_is=date(2026, 7, 30))
     own, _ = answer_rows(compiled, _ran(loaded(known, rows or _sales_rows()), compiled.sql))
@@ -273,7 +273,7 @@ def _planned(spec, known, rows=None):
 
 
 def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
-    from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
+    from core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
 
     known = _known_with_identity()
     count = Measure(table="dw.sales", column="account_ref", aggregation="count_distinct", label="p")
@@ -304,7 +304,7 @@ def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
 
 
 def test_the_direct_catalog_says_who_a_column_s_rows_are_and_how_to_count_them():
-    from knoria_core.query.direct import SYSTEM, catalog
+    from core.query.direct import SYSTEM, catalog
 
     [table] = [t for t in catalog(_known_with_identity())["tables"] if t["table"] == "dw.sales"]
     [user] = [c for c in table["columns"] if c["name"] == "account_ref"]
@@ -317,7 +317,7 @@ def _people():
     the other reference where the account reference is the placeholder."""
     from test_query_semantics import join, table
 
-    from knoria_core.knowledge.model import ColumnKnowledge as Col
+    from core.knowledge.model import ColumnKnowledge as Col
 
     users = table(
         "dw.users", [Col(name="account_ref", type="string", role="identifier")],
@@ -335,7 +335,7 @@ def _people():
 
 def test_rows_of_the_subjects_who_returned_tie_by_who_each_row_is():
 
-    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+    from core.query.spec import Measure, QuerySpec, RowsIn
 
     rows = {
         **_sales_rows(),
@@ -361,9 +361,9 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
     the shown value is text, the marker compared as a number, on DuckDB's types."""
     from test_query_semantics import _ran, loaded
 
-    from knoria_core.knowledge.model import ColumnKnowledge as Col
-    from knoria_core.query.plan import answer_rows
-    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+    from core.knowledge.model import ColumnKnowledge as Col
+    from core.query.plan import answer_rows
+    from core.query.spec import Dimension, Measure, QuerySpec
 
     numbered = SALES.model_copy(
         update={
@@ -406,9 +406,9 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
 def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_for():
     """Met on the value alone, the rows' other m2 met the returns' user m2 (another
     person): the question is refused, never met so (79's review)."""
-    from knoria_core.knowledge.model import SharedAxis
-    from knoria_core.query.plan import PlanRefusal
-    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+    from core.knowledge.model import SharedAxis
+    from core.query.plan import PlanRefusal
+    from core.query.spec import Dimension, Measure, QuerySpec
 
     returns = SALES.model_copy(update={"id": "dw.returns", "name": "returns"})
     axis = SharedAxis(
@@ -434,7 +434,7 @@ def _named_people():
     the rows of the segments keyed so (its account reference their placeholder)."""
     from test_query_semantics import table
 
-    from knoria_core.knowledge.model import ColumnKnowledge as Col
+    from core.knowledge.model import ColumnKnowledge as Col
 
     people = table(
         "dw.people",
@@ -452,10 +452,10 @@ def _named_people():
 def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said():
     from test_query_semantics import _ran, loaded
 
-    from knoria_core.query.answer import _name_label
-    from knoria_core.query.plan import answer_rows as plan_rows
-    from knoria_core.query.plan import compile_plan
-    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+    from core.query.answer import _name_label
+    from core.query.plan import answer_rows as plan_rows
+    from core.query.plan import compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
 
     known, rows = _named_people()
     spec = QuerySpec(
@@ -480,7 +480,7 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said():
 def test_the_first_of_each_group_is_ranked_within_who_the_group_is():
     """The other reference equal to an account reference is another group: ranked apart
     (79's review)."""
-    from knoria_core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
+    from core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
 
     spec = QuerySpec(
         answerable=True,
@@ -506,7 +506,7 @@ def test_the_same_reads_give_the_same_identity_however_a_run_splits_the_concepts
     in two concepts has them merged into the published one, which says they are of one
     thing, and the identity is read as before. Read on the run's own split, none is. The
     query is read once, whatever the publish tries (`done`)."""
-    from knoria_core.knowledge.merge import replace_source
+    from core.knowledge.merge import replace_source
 
     published = knowing()
     [person] = published.concepts
@@ -544,7 +544,7 @@ def test_a_candidate_that_lost_a_person_s_edit_is_named_one_that_kept_it_is_not(
     """A re-analysis that drops a person's ruling in silence is not handed off: an edit
     the active version holds is shown in a candidate when applying it again changes
     nothing; a candidate without its effect has it named (edit.lost_edits)."""
-    from knoria_core.knowledge.edit import lost_edits
+    from core.knowledge.edit import lost_edits
 
     said = RowIdentityAdd(table="dw.sales", column="account_ref", marker="0", instead="alt_ref")
     active = recorded(knowing(), [said])

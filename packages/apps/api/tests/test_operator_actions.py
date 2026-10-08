@@ -31,7 +31,7 @@ def _codes(code: types.CodeType):
 def _ours(value) -> bool:
     """This code base's, and this test's own (its check of the walk)."""
     module = getattr(value, "__module__", "") or ""
-    return module.startswith(("knoria_api", "knoria_core")) or module == __name__
+    return module.startswith(("knoria_api", "core")) or module == __name__
 
 
 def _reached(function) -> tuple[set, set[str]]:

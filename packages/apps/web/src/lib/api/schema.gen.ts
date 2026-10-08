@@ -1672,7 +1672,7 @@ export interface components {
              * Questions
              * @default []
              */
-            questions: components["schemas"]["knoria_core__knowledge__steward__Question"][];
+            questions: components["schemas"]["core__knowledge__steward__Question"][];
         };
         /**
          * ChatProposal
@@ -5909,6 +5909,31 @@ export interface components {
              */
             end_days: number;
         };
+        /**
+         * Question
+         * @description Something the person decides: options to pick, or their own words.
+         */
+        core__knowledge__steward__Question: {
+            /**
+             * Question
+             * @description 한국어 질문 한 문장
+             */
+            question: string;
+            /**
+             * Header
+             * @description 질문을 가리키는 짧은 이름 (12자 이내)
+             * @default
+             */
+            header: string;
+            /** Options */
+            options: components["schemas"]["Choice"][];
+            /**
+             * Multiple
+             * @description 여러 개를 고를 수 있는지
+             * @default false
+             */
+            multiple: boolean;
+        };
         /** Question */
         knoria_api__question_store__Question: {
             /** Id */
@@ -5993,31 +6018,6 @@ export interface components {
              * @default false
              */
             cancel_requested: boolean;
-        };
-        /**
-         * Question
-         * @description Something the person decides: options to pick, or their own words.
-         */
-        knoria_core__knowledge__steward__Question: {
-            /**
-             * Question
-             * @description 한국어 질문 한 문장
-             */
-            question: string;
-            /**
-             * Header
-             * @description 질문을 가리키는 짧은 이름 (12자 이내)
-             * @default
-             */
-            header: string;
-            /** Options */
-            options: components["schemas"]["Choice"][];
-            /**
-             * Multiple
-             * @description 여러 개를 고를 수 있는지
-             * @default false
-             */
-            multiple: boolean;
         };
     };
     responses: never;

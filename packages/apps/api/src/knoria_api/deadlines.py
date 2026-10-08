@@ -26,11 +26,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from core.documents.model import Document
+from core.query.answer import MOST_PARTS
 from knoria_api.analysis_store import AnalysisRun
 from knoria_api.question_store import Question
 from knoria_api.source_store import CsvConfig, Source
-from knoria_core.documents.model import Document
-from knoria_core.query.answer import MOST_PARTS
 
 # The platform's limits, as the infra sets them (infra test: stacks.test.ts).
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons

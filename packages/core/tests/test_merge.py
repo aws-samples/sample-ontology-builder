@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.edit import ExclusionReject, ExclusionSet, ProposalReject, apply_changes
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import (
+from core.analysis.interpret import Filter
+from core.knowledge.edit import ExclusionReject, ExclusionSet, ProposalReject, apply_changes
+from core.knowledge.merge import replace_source
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -97,7 +97,7 @@ def test_no_edit_a_person_makes_sets_a_metric_s_time_semantics():
     """Only an analysis measures them (semantics.py), so the newer measurement winning
     (merge.measured) overwrites no person's decision: no edit carries them, and one that
     names them is read without them."""
-    from knoria_core.knowledge.edit import MetricAdd, MetricDefinition, MetricUpdate, apply_change
+    from core.knowledge.edit import MetricAdd, MetricDefinition, MetricUpdate, apply_change
 
     for change in (MetricDefinition, MetricUpdate, MetricAdd):
         assert "time_semantics" not in change.model_fields
@@ -113,7 +113,7 @@ def test_no_edit_a_person_makes_sets_a_metric_s_time_semantics():
 
 
 def test_a_metric_redefined_by_a_person_keeps_nothing_measured_of_its_old_definition():
-    from knoria_core.knowledge.edit import MetricUpdate, apply_change
+    from core.knowledge.edit import MetricUpdate, apply_change
 
     measured = revenue(time_semantics="event", unverified="turned away")
     known = snapshot(1, measured)
@@ -126,7 +126,7 @@ def test_a_metric_redefined_by_a_person_keeps_nothing_measured_of_its_old_defini
 
 
 def test_terms_users_defined_survive_a_reanalysis():
-    from knoria_core.knowledge.model import TermKnowledge
+    from core.knowledge.model import TermKnowledge
 
     term = TermKnowledge(
         term="하늘별",
@@ -232,8 +232,8 @@ def test_a_republished_run_is_listed_once():
 
 
 def test_a_published_metric_whose_column_is_gone_is_invalid_after_the_reanalysis():
-    from knoria_core.knowledge.edit import replay
-    from knoria_core.knowledge.verify import verify_changed
+    from core.knowledge.edit import replay
+    from core.knowledge.verify import verify_changed
 
     renamed = SALES.model_copy(
         update={
@@ -253,7 +253,7 @@ def test_a_published_metric_whose_column_is_gone_is_invalid_after_the_reanalysis
 
 
 def test_a_metric_the_analysis_found_as_it_was_is_not_asked_again():
-    from knoria_core.knowledge.verify import verify_changed
+    from core.knowledge.verify import verify_changed
 
     fresh = snapshot(2, revenue())
     merged = replace_source(snapshot(1, revenue()), fresh, "s1")
@@ -265,7 +265,7 @@ def test_a_metric_the_analysis_found_as_it_was_is_not_asked_again():
 def test_two_sources_naming_the_same_table_are_refused_not_overwritten():
     import pytest
 
-    from knoria_core.knowledge.merge import SourceConflict
+    from core.knowledge.merge import SourceConflict
 
     other = SALES.model_copy(
         update={"source_id": "s2", "columns": [ColumnKnowledge(name="x", type="bigint")]}
@@ -276,7 +276,7 @@ def test_two_sources_naming_the_same_table_are_refused_not_overwritten():
 
 
 def test_an_accepted_proposal_outlives_the_next_reanalysis():
-    from knoria_core.knowledge.edit import MetricUpdate, ProposalAccept, recorded, replay
+    from core.knowledge.edit import MetricUpdate, ProposalAccept, recorded, replay
 
     corrected = recorded(
         snapshot(1, revenue()),
@@ -291,7 +291,7 @@ def test_an_accepted_proposal_outlives_the_next_reanalysis():
 
 
 def test_accepting_a_proposal_keeps_what_was_declined_before():
-    from knoria_core.knowledge.edit import ProposalAccept, computation
+    from core.knowledge.edit import ProposalAccept, computation
 
     declined = computation(revenue(aggregation="avg"))
     waiting = revenue(proposed=revenue(filters=[]), declined=[declined])
@@ -319,7 +319,7 @@ def test_a_ratio_lost_by_an_older_writer_is_not_folded_into_the_sum_it_now_looks
 
 
 def test_a_metric_whose_words_were_edited_is_not_planned_again_and_keeps_its_verdict():
-    from knoria_core.knowledge.verify import verify_changed
+    from core.knowledge.verify import verify_changed
 
     fresh = snapshot(2, revenue(status="invalid", problems=["SQL 계획 실패: x"]))
     # The published metric kept over the analysis: another label and synonyms, the
@@ -341,8 +341,8 @@ def test_a_metric_whose_words_were_edited_is_not_planned_again_and_keeps_its_ver
 
 
 def test_a_metric_whose_figure_was_edited_is_planned_again():
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.verify import verify_changed
+    from core.analysis.athena import QueryResult
+    from core.knowledge.verify import verify_changed
 
     fresh = snapshot(2, revenue())
     counted = revenue(aggregation="count", target_column=None)
@@ -364,8 +364,8 @@ def test_a_plan_asked_for_by_many_at_once_is_asked_of_the_source_once():
 
     import pytest
 
-    from knoria_core.analysis.athena import QueryFailed, QueryResult
-    from knoria_core.knowledge.verify import plans_once
+    from core.analysis.athena import QueryFailed, QueryResult
+    from core.knowledge.verify import plans_once
 
     sent: list[str] = []
     gate = threading.Event()
@@ -395,8 +395,8 @@ def test_a_plan_asked_for_by_many_at_once_is_asked_of_the_source_once():
 def test_a_publish_asks_the_source_one_plan_per_distinct_sql():
     from collections import Counter
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.verify import plans_once, verify_changed, verify_metrics
+    from core.analysis.athena import QueryResult
+    from core.knowledge.verify import plans_once, verify_changed, verify_metrics
 
     # Three metrics the analysis found computing alike; kept over it, one with its words
     # edited and one redefined: as publish verifies them (analysis.Pipeline.publish).
@@ -453,9 +453,9 @@ def test_a_table_the_analysis_failed_is_held_with_its_joins_to_tables_analysed_a
 def test_a_kept_metric_s_time_column_verdict_is_given_again_on_the_new_profile():
     """2026-10-06: a first analysis whose profiles were refused said its time columns
     held no time; the next one read them, and its metrics kept that verdict."""
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.analysis.interpret import TIME_COLUMN_PROBLEM
-    from knoria_core.knowledge.verify import verify_changed
+    from core.analysis.athena import QueryResult
+    from core.analysis.interpret import TIME_COLUMN_PROBLEM
+    from core.knowledge.verify import verify_changed
 
     dated = SALES.model_copy(
         update={"columns": [*SALES.columns, ColumnKnowledge(name="base_dt", type="string")]}
@@ -485,8 +485,8 @@ def test_a_kept_metric_s_value_absent_from_the_newest_partition_is_counted_again
     """A verdict that the newest partition holds no row of a filter value was judged on
     that analysis's newest partition: a metric carried into a later version has it counted
     on the newest partition now, lifted where rows hold it, kept where none do."""
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.knowledge.verify import ABSENT, verify_changed
+    from core.analysis.athena import QueryResult
+    from core.knowledge.verify import ABSENT, verify_changed
 
     absent = ABSENT.format(column="yn", value="N")
     stale = revenue(status="invalid", problems=[absent])

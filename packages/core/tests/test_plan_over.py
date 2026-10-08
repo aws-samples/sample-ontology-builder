@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.plan.nodes import InnerRows, walk
-from knoria_core.query.spec import (
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.nodes import InnerRows, walk
+from core.query.spec import (
     Condition,
     Derived,
     Dimension,
@@ -106,7 +106,7 @@ def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
 
 
 def test_an_inner_figure_of_gaps_is_said_by_its_label():
-    from knoria_core.query.spec import Gap
+    from core.query.spec import Gap
 
     gaps = InnerQuery(
         measures=[
@@ -159,7 +159,7 @@ def test_a_figure_of_two_outer_ones_by_a_bucket_of_an_inner_value_walks_no_calen
     counts by the month of an inner date walked a calendar on both compilers then, a row of 0
     for a day no inner row was of. An inner query's result has no dated columns (D9): the
     bucket groups its rows, as without the figure."""
-    from knoria_core.query.spec import Derived
+    from core.query.spec import Derived
 
     last_day = InnerQuery(
         measures=[
@@ -197,8 +197,8 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_the_definiti
     from oracle.generator import RandomChooser, over_example
     from oracle.shapes import shapes_of
 
-    from knoria_core.query.plan import PlanRefusal
-    from knoria_core.query.spec import Derived
+    from core.query.plan import PlanRefusal
+    from core.query.spec import Derived
 
     # The first draw of the shape: a figure of two outer ones, by a group (the draws move
     # as the generator grows, so the seed is searched, not fixed).

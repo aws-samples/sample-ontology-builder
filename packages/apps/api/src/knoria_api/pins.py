@@ -7,8 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.evaluate import NotReadOnly, read_only_tables
 
 
 class TablePin(BaseModel):

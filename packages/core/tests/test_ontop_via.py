@@ -7,12 +7,12 @@ import sqlglot
 from r2rml import materialize
 from test_query_semantics import column, join, loaded, run, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.ontop import db_metadata
-from knoria_core.knowledge.ontop_rows import expand, relation_schema, via_joins, via_relation_name
-from knoria_core.knowledge.rdf import column_property, join_property, mapping_graph, table_class
-from knoria_core.query.sparql import aggregates_through_unmapped, vocabulary
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.ontop import db_metadata
+from core.knowledge.ontop_rows import expand, relation_schema, via_joins, via_relation_name
+from core.knowledge.rdf import column_property, join_property, mapping_graph, table_class
+from core.query.sparql import aggregates_through_unmapped, vocabulary
+from core.query.spec import Dimension, Measure, QuerySpec
 
 CODES = table(
     "meta.codes",

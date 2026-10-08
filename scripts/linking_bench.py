@@ -30,8 +30,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from model_budget import Budgeted, BudgetSpent, warmed
 from scale_clone import clone, original
 
-from knoria_core.query.linking import Bm25, documents, expanded
-from knoria_core.query.spec import QuerySpec
+from core.query.linking import Bm25, documents, expanded
+from core.query.spec import QuerySpec
 
 KS = (3, 5, 8, 12, 20)
 
@@ -99,7 +99,7 @@ def main() -> None:
     if args.model:
         from botocore.config import Config
 
-        from knoria_core.bedrock import model_client
+        from core.bedrock import model_client
 
         if args.max_usd <= 0:
             parser.error("--model needs --max-usd")
@@ -162,7 +162,7 @@ def _by_model(
     spent: dict[str, int],
 ) -> list[dict[str, Any]]:
     """R2, R3 and R1 + R2 at --most, their tables expanded as R1's are."""
-    from knoria_core.query.linking import pick_tables
+    from core.query.linking import pick_tables
 
     def one(asked: tuple[str, set[str]]) -> tuple[set[str], str, dict[str, list[str]], Any]:
         question, answer = asked

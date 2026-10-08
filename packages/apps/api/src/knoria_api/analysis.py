@@ -19,6 +19,49 @@ from typing import Any, Protocol
 import boto3
 from botocore.config import Config
 
+from core.analysis.athena import (
+    QueryFailed,
+    QueryResult,
+    ScanStopped,
+    every_row,
+    retrying,
+    run_query,
+)
+from core.analysis.interpret import (
+    InterpretationResult,
+    bedrock_invoke,
+    holds_time,
+    interpret,
+)
+from core.analysis.lag import measure_lags
+from core.analysis.link import discover
+from core.analysis.link_axes import Axis
+from core.analysis.link_columns import Markers
+from core.analysis.link_relationships import Relationship
+from core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
+from core.bedrock import model_client
+from core.knowledge.assemble import assemble, label_notes
+from core.knowledge.code_sets import by_scope
+from core.knowledge.definitions import measure_definition_pairs
+from core.knowledge.discriminator import measure_scope_values
+from core.knowledge.edit import replay
+from core.knowledge.labels import label_collisions
+from core.knowledge.merge import replace_source
+from core.knowledge.row_identity import measure_row_identities
+from core.knowledge.scan_floor import answered, propose_floors
+from core.knowledge.semantics import measure_semantics, propose_labels
+from core.knowledge.verify import (
+    carry_unverified,
+    plans_once,
+    unverified_counts,
+    verify_changed,
+    verify_exclusions,
+    verify_identities,
+    verify_keys,
+    verify_metrics,
+)
+from core.sources.catalog import Catalog, Table
+from core.stopping import Cancelled, Stopped
 from knoria_api import lambdas
 from knoria_api.analysis_store import (
     AnalysisRepository,
@@ -46,49 +89,6 @@ from knoria_api.question_store import QuestionRepository
 from knoria_api.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
-from knoria_core.analysis.athena import (
-    QueryFailed,
-    QueryResult,
-    ScanStopped,
-    every_row,
-    retrying,
-    run_query,
-)
-from knoria_core.analysis.interpret import (
-    InterpretationResult,
-    bedrock_invoke,
-    holds_time,
-    interpret,
-)
-from knoria_core.analysis.lag import measure_lags
-from knoria_core.analysis.link import discover
-from knoria_core.analysis.link_axes import Axis
-from knoria_core.analysis.link_columns import Markers
-from knoria_core.analysis.link_relationships import Relationship
-from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
-from knoria_core.bedrock import model_client
-from knoria_core.knowledge.assemble import assemble, label_notes
-from knoria_core.knowledge.code_sets import by_scope
-from knoria_core.knowledge.definitions import measure_definition_pairs
-from knoria_core.knowledge.discriminator import measure_scope_values
-from knoria_core.knowledge.edit import replay
-from knoria_core.knowledge.labels import label_collisions
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.row_identity import measure_row_identities
-from knoria_core.knowledge.scan_floor import answered, propose_floors
-from knoria_core.knowledge.semantics import measure_semantics, propose_labels
-from knoria_core.knowledge.verify import (
-    carry_unverified,
-    plans_once,
-    unverified_counts,
-    verify_changed,
-    verify_exclusions,
-    verify_identities,
-    verify_keys,
-    verify_metrics,
-)
-from knoria_core.sources.catalog import Catalog, Table
-from knoria_core.stopping import Cancelled, Stopped
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -172,7 +172,7 @@ def source_query(
     stop: Stop | None = None,
 ) -> Callable[[str], QueryResult]:
     """`policy`: the session policy a scoped person's queries are held to by the engine
-    (knoria_core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
+    (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
     session = session_for(source, policy)
     target = target_for(source, get_settings())
 

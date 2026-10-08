@@ -15,6 +15,8 @@ from typing import Any, Protocol
 import boto3
 from pydantic import BaseModel
 
+from core.analysis.athena import QueryFailed
+from core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
 from knoria_api.analysis import Starter, start_run
 from knoria_api.analysis_store import AnalysisRepository
 from knoria_api.artifacts import ArtifactStore
@@ -29,8 +31,6 @@ from knoria_api.source_store import (
     catalog_key,
     save_catalog,
 )
-from knoria_core.analysis.athena import QueryFailed
-from knoria_core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

@@ -10,17 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.model import Filter, MetricKnowledge
-from knoria_core.knowledge.sql import RuleOnly, metric_sql, rule_only
-from knoria_core.knowledge.verify import verify_changed, verify_metrics
-from knoria_core.query import direct
-from knoria_core.query.spec import Condition, Measure, QuerySpec
+from core.analysis.athena import QueryResult
+from core.knowledge.model import Filter, MetricKnowledge
+from core.knowledge.sql import RuleOnly, metric_sql, rule_only
+from core.knowledge.verify import verify_changed, verify_metrics
+from core.query import direct
+from core.query.spec import Condition, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, compiled, run, snapshot, table
 
-from knoria_core.query.plan import PlanRefusal
+from core.query.plan import PlanRefusal
 
 MEMBERS = table(
     "x.members",
@@ -124,6 +124,6 @@ def test_the_compiler_refuses_a_published_one_by_the_code():
 
 
 def test_the_direct_catalog_leaves_it_out_and_says_so(caplog):
-    caplog.set_level(logging.WARNING, logger="knoria_core.query.direct")
+    caplog.set_level(logging.WARNING, logger="core.query.direct")
     assert direct.catalog(KNOWN)["metrics"] == []
     assert f"metric.rule_only metric={ONLY_RULED.id}" in caplog.text

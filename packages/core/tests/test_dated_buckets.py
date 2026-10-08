@@ -8,7 +8,7 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from knoria_core.query.spec import Dimension, InnerQuery, Measure, Period, QuerySpec
+from core.query.spec import Dimension, InnerQuery, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ

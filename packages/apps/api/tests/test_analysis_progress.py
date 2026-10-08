@@ -108,9 +108,9 @@ def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
 def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
     app, client, as_user, stage, monkeypatch
 ):
+    from core.analysis.interpret import TableInterpretation
     from knoria_api.analysis import start_run
     from knoria_api.knowledge_store import load_snapshot
-    from knoria_core.analysis.interpret import TableInterpretation
 
     pipeline = app.state.analysis_starter._pipeline
     interpret_fn = pipeline.interpret_fn

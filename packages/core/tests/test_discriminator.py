@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 
 import sqlglot
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.discriminator import (
+from core.analysis.athena import QueryResult
+from core.knowledge.discriminator import (
     CONTAINED,
     Coded,
     coded_tables,
@@ -16,7 +16,7 @@ from knoria_core.knowledge.discriminator import (
     measure_scope_values,
     scope_values,
 )
-from knoria_core.knowledge.model import (
+from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -25,10 +25,10 @@ from knoria_core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from knoria_core.query.alike_tables import family_choice, family_gate
-from knoria_core.query.firewall import guard_sql, source_columns
-from knoria_core.query.spec import Condition, Measure, QuerySpec
-from knoria_core.stats import wilson
+from core.query.alike_tables import family_choice, family_gate
+from core.query.firewall import guard_sql, source_columns
+from core.query.spec import Condition, Measure, QuerySpec
+from core.stats import wilson
 
 GAMES = ("alpha", "bravo", "charlie")
 
@@ -181,7 +181,7 @@ def test_the_tables_across_a_family_and_the_query_it_is_measured_by():
 
 
 def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     def query(sql: str) -> QueryResult:
         return answered(_own_game, 10)
@@ -204,7 +204,7 @@ def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
 
 
 def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
-    from knoria_core.analysis.athena import ScanStopped
+    from core.analysis.athena import ScanStopped
 
     caps: list[int] = []
     # Two tables across the family: the sales, then a second (its id after) of the game.

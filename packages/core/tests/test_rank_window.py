@@ -12,8 +12,8 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from knoria_core.query.ranks import RankWindow, rank_window
-from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec, Top
+from core.query.ranks import RankWindow, rank_window
+from core.query.spec import Dimension, Measure, Period, QuerySpec, Top
 
 _SEMANTICS = Path(__file__).resolve().parent / "test_query_semantics.py"
 _loader = importlib.util.spec_from_file_location("_rank_semantics", _SEMANTICS)
@@ -93,7 +93,7 @@ BY_PLATFORM = Dimension(table="dw.pay", column="platform", label="플랫폼")
 def test_the_first_n_of_each_group_are_the_same_rows_every_time(n):
     """top_per_group ranks within each group by the measure, highest first, ties by the
     other columns in order: what `shown` says ("플랫폼마다 합 높은 순 1~n위")."""
-    from knoria_core.query.spec import TopPerGroup
+    from core.query.spec import TopPerGroup
 
     spec = QuerySpec(
         answerable=True,

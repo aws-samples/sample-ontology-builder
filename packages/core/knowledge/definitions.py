@@ -1,0 +1,288 @@
+"""Two definitions of one figure: two valid metrics counting one entity on different
+tables, with no filter (a player active by any event, a player with a session row of the
+day). Both are legitimate; which one the business means is not in the data, so it is a
+person's decision (definition.decide), never a rule. What the data does say is measured:
+whether the two are one figure written twice (equal on every day) or two figures, and
+which is the smaller count.
+
+Candidates are two metrics named as one figure (semantics.namesakes: a name of one, its
+label or its label's alias, is the other's label, alias or synonym), so a question's
+word lands on either, that are alike in structure: both count_distinct, no filter, no
+ratio, on two tables of one source, their counted columns holding one entity (a join
+between them on those columns, both joining one parent key, or a shared domain:
+query/subjects.same_subject), on the knowledge as published: after the merge and
+people's corrections (their labels and synonyms name most namesakes). Names only
+nominate: the structure alone pairs every population of one entity (the active and the
+paying players are both players), and which of two namesakes is right is never read from
+a name; it is measured, then a person's decision. Each is measured in one query, the
+plan compiler's, as a question's answer is: the two metrics by day over the newest DAYS
+days both tables hold, each counted on its own date with its rules (an across query),
+within what the analysis' semantics budget has left; tables of no known newest day are
+counted over all their rows when both are small (WHOLE_ROWS, as a CSV upload is), and not
+at all otherwise.
+"""
+
+import logging
+from collections.abc import Callable
+from datetime import timedelta
+from itertools import combinations
+from typing import Literal
+
+from pydantic import BaseModel
+
+from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.days import newest_day
+from core.knowledge.model import (
+    DefinitionDay,
+    DefinitionPair,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+)
+from core.knowledge.read_budget import ReadBudget
+from core.knowledge.semantics import namesakes
+from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
+from core.query.plan.resolve import time_of
+from core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
+from core.query.spec import Dimension, Measure, Period, QuerySpec
+from core.query.subjects import same_subject
+
+log = logging.getLogger(__name__)
+
+DAYS = 14
+# Tables of no known newest day (no dated partition, no measured date) counted whole, by
+# day, when each holds no more rows than this: never a large table read whole.
+WHOLE_ROWS = 5_000_000
+
+
+def _counts_one(m: MetricKnowledge) -> bool:
+    return (
+        m.status == "valid"
+        and m.aggregation == "count_distinct"
+        and m.target_column is not None
+        and not m.filters
+        and m.divide_by is None
+    )
+
+
+def _one_entity(snapshot: KnowledgeSnapshot, a: MetricKnowledge, b: MetricKnowledge) -> bool:
+    assert a.target_column is not None and b.target_column is not None
+    for j in snapshot.joins:
+        if len(j.pairs) != 1 or j.parent_conditions:
+            continue
+        ends = {(j.child_table, j.pairs[0][0]), (j.parent_table, j.pairs[0][1])}
+        if ends == {(a.table, a.target_column), (b.table, b.target_column)}:
+            return True
+    return (a.target_column, b.target_column) in same_subject(snapshot, a.table, b.table)
+
+
+def candidate_pairs(snapshot: KnowledgeSnapshot) -> list[tuple[MetricKnowledge, MetricKnowledge]]:
+    """The metric pairs that may be two definitions of one figure, by id order."""
+    tables = {t.id: t for t in snapshot.tables}
+    counting = sorted((m for m in snapshot.metrics if _counts_one(m)), key=lambda m: m.id)
+    return [
+        (a, b)
+        for a, b in combinations(counting, 2)
+        if a.table != b.table
+        and a.table in tables
+        and b.table in tables
+        and tables[a.table].source_id == tables[b.table].source_id
+        and namesakes(a, b)
+        and _one_entity(snapshot, a, b)
+    ]
+
+
+def measured_pair(
+    pair: tuple[MetricKnowledge, MetricKnowledge], days: list[DefinitionDay]
+) -> DefinitionPair:
+    """The pair as its days measured it: whether it agrees, and its smaller side."""
+    a, b = pair
+    both = [d.values for d in days if None not in d.values]
+    below = {x < y for x, y in both if x != y}  # type: ignore[operator]
+    if not days:
+        return DefinitionPair(metrics=(a.id, b.id))
+    smaller = None
+    if below == {True}:
+        smaller = a.id
+    elif below == {False}:
+        smaller = b.id
+    agree = all(x == y for x, y in (d.values for d in days))
+    return DefinitionPair(metrics=(a.id, b.id), days=days, agree=agree, smaller=smaller)
+
+
+def pair_query(
+    snapshot: KnowledgeSnapshot, pair: tuple[MetricKnowledge, MetricKnowledge]
+) -> tuple[str, Callable[[list[list]], list[DefinitionDay]]] | None:
+    """The SQL counting both metrics by day over the newest days both tables hold, and
+    how its rows read as days; None when the pair has no day to count on."""
+    a, b = pair
+    tables = [snapshot.table(m.table) for m in pair]
+    newest = [newest_day(t) for t in tables]
+    # The day each is counted on, as the plan reads a figure with no period named: none
+    # found, or several to choose from, is no day to count on.
+    bare = QuerySpec(answerable=True)
+    dates = [time_of(bare, t, m.time_column)[0] for m, t in zip(pair, tables, strict=True)]
+    if None in dates:
+        return None
+    period = None
+    if None not in newest:
+        end = min(d for d in newest if d is not None)
+        period = Period(start=end - timedelta(days=DAYS - 1), end=end)
+    elif not all(t.rows is not None and t.rows <= WHOLE_ROWS for t in tables):
+        return None
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=a.id, label="a"), Measure(metric=b.id, label="b")],
+        dimensions=[Dimension(table=a.table, column=dates[0], label="day", time_grain="day")],
+        period=period,
+    )
+    try:
+        compiled = compile_plan(snapshot, spec)
+    except PlanRefusal:
+        # Refused by the plan, which answers questions: not measured, never another reading.
+        return None
+    except PlanBug as error:
+        log.error("definitions: the plan's mistake on %s and %s: %s", a.id, b.id, error)
+        return None
+
+    def read(rows: list[list]) -> list[DefinitionDay]:
+        own, _ = answer_rows(compiled, rows)
+        return [
+            DefinitionDay(day=str(r[0])[:10], values=(_number(r[-2]), _number(r[-1]))) for r in own
+        ]
+
+    return compiled.sql, read
+
+
+def _number(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    return float(value)  # type: ignore[arg-type]
+
+
+class PairRead(BaseModel):
+    """One pair's query of an analysis: the two metrics, what it scanned, how it ended."""
+
+    metrics: tuple[str, str]
+    # What it reads at most (scan_estimate.upper_bound): the partitions it keeps of both
+    # tables, whole. None: a partition size or count not known.
+    bound_bytes: int | None = None
+    scanned_bytes: int | None = None
+    # What a question's estimate says the query scans (scan_estimate.read_estimate).
+    estimate: ReadEstimate | None = None
+    # How the bound stood against what was left when it started (read_budget.py): past
+    # it, or not known. Recorded only: the read ran as any other.
+    bound_note: Literal["", "pair.over_bound", "pair.unbounded"] = ""
+    outcome: Literal["measured", "pair.unmeasurable", "pair.over_budget", "pair.failed"]
+    reason: str = ""
+
+
+def measure_definition_pairs(
+    snapshot: KnowledgeSnapshot,
+    query_within: Callable[[int], Callable[[str], QueryResult]],
+    budget_bytes: int,
+    *,
+    source_id: str,
+    done: dict[tuple[str, str], tuple[DefinitionPair, PairRead]] | None = None,
+) -> tuple[KnowledgeSnapshot, list[PairRead]]:
+    """Every candidate pair of `source_id`'s tables on the knowledge as published (merged,
+    corrections replayed), each measured in one query stopped past what `budget_bytes`
+    has left (`query_within(left)`), its upper bound recorded and noted (read_budget.py).
+    A pair not measured keeps what the version before
+    measured of the same two metrics, said; a person's decision stays with its pair;
+    another source's pairs stay as they were. `done`: pairs already measured by this
+    analysis (a publish tried again over a newer version), not asked again."""
+    done = {} if done is None else done
+    sources = {t.id: t.source_id for t in snapshot.tables}
+    before = {p.metrics: p for p in snapshot.definition_pairs}
+    kept = [
+        p
+        for p in snapshot.definition_pairs
+        if any(sources.get(_table_of(i)) != source_id for i in p.metrics)
+    ]
+    reads: list[PairRead] = []
+    pairs: list[DefinitionPair] = []
+    budget = ReadBudget(
+        budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
+    )
+
+    def keep(pair: DefinitionPair, read: PairRead) -> None:
+        old = before.get(pair.metrics)
+        if pair.agree is None and old is not None and old.agree is not None:
+            pair = pair.model_copy(
+                update={"days": old.days, "agree": old.agree, "smaller": old.smaller}
+            )
+        decided = old.decided if old is not None and old.decided in pair.metrics else None
+        pairs.append(pair.model_copy(update={"decided": decided}))
+        reads.append(read)
+
+    for pair in candidate_pairs(snapshot):
+        ids = (pair[0].id, pair[1].id)
+        if sources.get(pair[0].table) != source_id:
+            continue
+        if ids in done:
+            keep(*done[ids])
+            continue
+        unmeasured = DefinitionPair(metrics=ids)
+        query = pair_query(snapshot, pair)
+        if query is None:
+            keep(unmeasured, PairRead(metrics=ids, outcome="pair.unmeasurable"))
+            continue
+        sql, read = query
+        bound = upper_bound(snapshot, sql)
+        asked = PairRead(
+            metrics=ids,
+            bound_bytes=bound,
+            estimate=read_estimate(snapshot, sql),
+            outcome="measured",
+        )
+        if budget.spent:
+            keep(unmeasured, asked.model_copy(update={"outcome": "pair.over_budget"}))
+            continue
+        if (note := budget.note(bound)) is not None:
+            asked = asked.model_copy(update={"bound_note": f"pair.{note}"})
+        try:
+            result = budget.run(sql)
+        except QueryFailed as error:
+            failed = asked.model_copy(
+                update={
+                    "scanned_bytes": error.scanned_bytes or None,
+                    "outcome": "pair.failed",
+                    "reason": str(error)[:300],
+                }
+            )
+            done[ids] = (unmeasured, failed)
+            keep(unmeasured, failed)
+            continue
+        measured = asked.model_copy(update={"scanned_bytes": result.scanned_bytes})
+        done[ids] = (measured_pair(pair, read(result.rows)), measured)
+        keep(*done[ids])
+    return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
+
+
+def _table_of(metric_id: str) -> str:
+    return metric_id.rsplit(".", 1)[0]
+
+
+def catalog_marks(
+    snapshot: KnowledgeSnapshot, name: Callable[[MetricKnowledge], str]
+) -> dict[str, dict[str, object]]:
+    """What a catalog says beside each metric of a pair measured apart and decided, by
+    metric id, the other one called by `name` (its id, or its label and table where the
+    catalog shows no ids): which is the project's. Undecided, a catalog says nothing: the
+    model picks as the question reads and the answer names the other (definition_notes);
+    marked undecided, the SPARQL writer tried what it otherwise refused and wrote what
+    does not parse (0 -> 3 of 12 at N=3 on csv). A pair equal on every measured day, or not
+    measured, is no mark."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    marks: dict[str, dict[str, object]] = {}
+    for pair in snapshot.definition_pairs:
+        if pair.agree is not False or pair.decided is None:
+            continue
+        if not all(i in metrics for i in pair.metrics):
+            continue
+        for mine, other in (pair.metrics, pair.metrics[::-1]):
+            if pair.decided == mine:
+                marks[mine] = {"project_definition": True}
+            else:
+                marks[mine] = {"project_definition_is": name(metrics[other])}
+    return marks

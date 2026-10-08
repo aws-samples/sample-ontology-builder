@@ -8,8 +8,8 @@ from datetime import date
 
 from test_query_semantics import _ran, column, join, loaded, run, snapshot, table
 
-from knoria_core.query.plan import answer_rows, compile_plan
-from knoria_core.query.spec import Dimension, Measure, MeasureCompare, QuerySpec
+from core.query.plan import answer_rows, compile_plan
+from core.query.spec import Dimension, Measure, MeasureCompare, QuerySpec
 
 CLUBS = table(
     "x.clubs",

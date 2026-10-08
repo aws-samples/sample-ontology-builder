@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
+from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.csv_import import CsvImportStarter, CsvUploadRepository, glue_database_for
@@ -25,7 +26,6 @@ from knoria_api.source_store import (
     save_catalog,
 )
 from knoria_api.sources import Artifacts, Sources, source_or_404
-from knoria_core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
 
 MAX_FILES = 20
 UPLOAD_URL_TTL_S = 3600

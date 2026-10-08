@@ -7,8 +7,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from knoria_core.knowledge.scan_floor import MIN_SQL, answered, propose_floors
-from knoria_core.query.scan_estimate import ReadEstimate
+from core.knowledge.scan_floor import MIN_SQL, answered, propose_floors
+from core.query.scan_estimate import ReadEstimate
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, snapshot, table
@@ -83,7 +83,7 @@ def test_the_same_sql_on_other_days_one_kind_or_a_read_not_of_one_measured_table
 
 
 def test_a_proposal_is_of_the_latest_run_and_another_source_s_table_keeps_its_own():
-    from knoria_core.knowledge.model import ScanFloorProposal
+    from core.knowledge.model import ScanFloorProposal
 
     theirs = ScanFloorProposal(floor=0.5, samples=6, shapes=["a", "b"], low=0.5, high=0.9, run="r0")
     other = table("dw.elsewhere", [column("dt", "string", "time", partition_key=True)])

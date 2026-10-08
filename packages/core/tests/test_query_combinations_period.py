@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import (
+from core.knowledge.model import MetricKnowledge
+from core.query.plan import PlanRefusal
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,

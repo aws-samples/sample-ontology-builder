@@ -5,6 +5,15 @@ from datetime import UTC, datetime
 import pytest
 from strands.models import Model
 
+from core.documents.model import Document, DocumentAnalysis
+from core.knowledge.edit import TermAdd
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+)
+from core.knowledge.steward import Check
 from knoria_api.artifacts import InMemoryArtifactStore
 from knoria_api.change_store import InMemoryChangeRepository, new_change_set
 from knoria_api.chat_store import InMemoryChatRepository, load_transcript
@@ -15,15 +24,6 @@ from knoria_api.document_store import (
 )
 from knoria_api.question_store import InMemoryQuestionRepository
 from knoria_api.repository import InMemoryProjectRepository, Project
-from knoria_core.documents.model import Document, DocumentAnalysis
-from knoria_core.knowledge.edit import TermAdd
-from knoria_core.knowledge.model import (
-    ColumnKnowledge,
-    KnowledgeSnapshot,
-    TableKnowledge,
-    TermKnowledge,
-)
-from knoria_core.knowledge.steward import Check
 from knoria_steward.conversation import Services, turn
 
 NOW = datetime(2026, 9, 24, 10, tzinfo=UTC)
@@ -270,7 +270,7 @@ def test_the_steward_reads_a_documents_analysis_where_documents_are_kept_and_ask
 
 
 def test_a_conversation_about_a_concept_starts_from_what_is_known_of_it(services):
-    from knoria_core.knowledge.model import Concept
+    from core.knowledge.model import Concept
 
     snapshot = SNAPSHOT.model_copy(update={"concepts": [Concept(name="character", label="캐릭터")]})
     services.snapshot = lambda project_id, user: snapshot
@@ -286,8 +286,8 @@ def test_a_conversation_about_a_concept_starts_from_what_is_known_of_it(services
 
 
 def test_a_member_kept_to_part_of_the_data_is_shown_no_documents_or_waiting_changes(services):
+    from core.query.firewall import DataScope
     from knoria_api.access import Role
-    from knoria_core.query.firewall import DataScope
     from knoria_steward.desk import Desk
 
     waiting = new_change_set("p", [term("결제건")], title="문서", author="bob", base_version=3)
@@ -322,8 +322,8 @@ def test_a_member_kept_to_part_of_the_data_is_shown_no_documents_or_waiting_chan
 
 
 def test_a_member_kept_to_part_of_the_data_opens_no_conversation_about_a_document(services):
+    from core.query.firewall import DataScope
     from knoria_api.access import Role
-    from knoria_core.query.firewall import DataScope
 
     services.projects.add_member("p", "vera", Role.VIEWER)
     services.projects.set_scope("p", "vera", DataScope(tables=frozenset({"dw.sales"})))

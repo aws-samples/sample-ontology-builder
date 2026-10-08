@@ -27,9 +27,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, ScanStopped
 from knoria_api.analysis_store import AnalysisRun, run_prefix
 from knoria_api.artifacts import ArtifactStore
-from knoria_core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, ScanStopped
 
 log = logging.getLogger(__name__)
 

@@ -3,8 +3,8 @@ line marked `# refused: <code>` (test_plan_types.py). Never imported, never run.
 
 from datetime import date
 
-from knoria_core.query.plan.bound import BoundTable, TimedMeasure
-from knoria_core.query.plan.nodes import (
+from core.query.plan.bound import BoundTable, TimedMeasure
+from core.query.plan.nodes import (
     Aggregate,
     Combine,
     Derive,

@@ -8,8 +8,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_code_set import CODES, SET
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.query.code_set_choice import code_set_choice
-from knoria_core.query.spec import Condition, Measure, QuerySpec
+from core.query.code_set_choice import code_set_choice
+from core.query.spec import Condition, Measure, QuerySpec
 
 PAY = table(
     "dw.pay",

@@ -4,11 +4,11 @@ reads."""
 
 from datetime import UTC, datetime, timedelta
 
+from core.knowledge.model import TermRef
+from core.query.answer import Answer
+from core.query.spec import Clarification, Option
 from knoria_api.conversation_state import chosen_of
 from knoria_api.question_store import Question, TermAnswer
-from knoria_core.knowledge.model import TermRef
-from knoria_core.query.answer import Answer
-from knoria_core.query.spec import Clarification, Option
 
 T0 = datetime(2026, 10, 5, 3, 0, tzinfo=UTC)
 
@@ -52,7 +52,7 @@ def test_the_picks_answering_choices_asked_earlier_are_kept_oldest_first():
 
 
 def test_every_member_apart_picked_is_carried_as_one_pick_of_them_all():
-    from knoria_core.query.alike_tables import EACH
+    from core.query.alike_tables import EACH
 
     asked = turn("q1", 0)
     both = Option(

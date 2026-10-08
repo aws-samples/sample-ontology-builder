@@ -38,11 +38,11 @@ from strands.models import BedrockModel
 
 import knoria_api.document_pipeline as document_pipeline
 import knoria_steward.agent as steward
-from knoria_core.analysis import interpret
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from knoria_core.documents import extract, pages
-from knoria_core.documents.model import Segment
-from knoria_core.knowledge.model import (
+from core.analysis import interpret
+from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from core.documents import extract, pages
+from core.documents.model import Segment
+from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
     JoinKnowledge,
@@ -50,15 +50,15 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query import direct, intent, linking, review, shapes, sparql, terms
-from knoria_core.query.spec import Clarification, Dimension, Measure, QuerySpec
-from knoria_core.query.tooluse import decoded
-from knoria_core.sources.catalog import Column, Table
+from core.query import direct, intent, linking, review, shapes, sparql, terms
+from core.query.spec import Clarification, Dimension, Measure, QuerySpec
+from core.query.tooluse import decoded
+from core.sources.catalog import Column, Table
 from knoria_steward.desk import Desk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [
-    ROOT / "packages" / "core" / "src",
+    ROOT / "packages" / "core",  # the folder is the package; its tests/ are not sources
     *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp")),
 ]
 MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with_response_stream"}
@@ -503,6 +503,8 @@ def call_sites() -> list[str]:
     found = []
     for base in SOURCES:
         for path in sorted(base.rglob("*.py")):
+            if "tests" in path.relative_to(base).parts:
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -522,7 +524,7 @@ def main() -> int:
     args = parser.parse_args()
     from model_account import as_profile
 
-    from knoria_core.bedrock import QUESTION_CONFIG, model_client
+    from core.bedrock import QUESTION_CONFIG, model_client
 
     as_profile()
     started = time.monotonic()

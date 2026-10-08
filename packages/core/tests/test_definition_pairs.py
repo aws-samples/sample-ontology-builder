@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult, ScanStopped
-from knoria_core.knowledge.definitions import (
+from core.analysis.athena import QueryResult, ScanStopped
+from core.knowledge.definitions import (
     DAYS,
     candidate_pairs,
     measure_definition_pairs,
 )
-from knoria_core.knowledge.model import Filter, MetricKnowledge
+from core.knowledge.model import Filter, MetricKnowledge
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -192,7 +192,7 @@ def test_a_pair_whose_bound_is_past_what_is_left_or_not_known_runs_and_is_noted(
 
 
 def test_a_person_decides_which_definition_is_the_project_s_and_it_outlives_a_reanalysis():
-    from knoria_core.knowledge.edit import (
+    from core.knowledge.edit import (
         DefinitionDecide,
         DefinitionUndecide,
         EditError,
@@ -200,7 +200,7 @@ def test_a_person_decides_which_definition_is_the_project_s_and_it_outlives_a_re
         recorded,
         replay,
     )
-    from knoria_core.knowledge.model import DefinitionPair
+    from core.knowledge.model import DefinitionPair
 
     ids = ("g.daily.active", "g.events.active")
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
@@ -220,8 +220,8 @@ def test_a_person_decides_which_definition_is_the_project_s_and_it_outlives_a_re
 
 
 def test_a_pair_one_of_whose_metrics_a_person_may_not_see_is_no_pair_to_them():
-    from knoria_core.knowledge.model import DefinitionPair
-    from knoria_core.query.firewall import DataScope, visible
+    from core.knowledge.model import DefinitionPair
+    from core.query.firewall import DataScope, visible
 
     ids = ("g.daily.active", "g.events.active")
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
@@ -236,8 +236,8 @@ def test_a_pair_one_of_whose_metrics_a_person_may_not_see_is_no_pair_to_them():
 
 
 def test_a_reanalysis_that_could_not_measure_keeps_what_was_measured():
-    from knoria_core.knowledge.merge import replace_source
-    from knoria_core.knowledge.model import DefinitionDay, DefinitionPair
+    from core.knowledge.merge import replace_source
+    from core.knowledge.model import DefinitionDay, DefinitionPair
 
     ids = ("g.daily.active", "g.events.active")
     measured = DefinitionPair(
@@ -270,7 +270,7 @@ def test_only_metrics_named_as_one_figure_are_a_candidate_never_two_figures_of_o
 
 
 def test_a_pass_that_could_not_measure_keeps_what_was_measured_and_the_person_s_decision():
-    from knoria_core.knowledge.model import DefinitionDay, DefinitionPair
+    from core.knowledge.model import DefinitionDay, DefinitionPair
 
     ids = ("g.daily.active", "g.events.active")
     measured = DefinitionPair(
@@ -299,7 +299,7 @@ def test_a_pair_is_nominated_on_the_knowledge_as_published_a_person_s_synonym_in
 
 
 def test_another_source_s_pairs_stay_as_they_were():
-    from knoria_core.knowledge.model import DefinitionPair
+    from core.knowledge.model import DefinitionPair
 
     theirs = DefinitionPair(metrics=("x.a.n", "x.b.n"), agree=True)
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(
@@ -310,7 +310,7 @@ def test_another_source_s_pairs_stay_as_they_were():
 
 
 def test_tables_of_no_known_day_are_counted_whole_only_when_small():
-    from knoria_core.knowledge.definitions import WHOLE_ROWS, pair_query
+    from core.knowledge.definitions import WHOLE_ROWS, pair_query
 
     undated = {"latest_partition": {}, "temporal_partition_keys": []}
     small = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY).model_copy(

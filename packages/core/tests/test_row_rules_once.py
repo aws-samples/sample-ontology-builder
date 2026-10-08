@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge import sql as rules
-from knoria_core.knowledge.sql import metric_sql, row_rules, with_row_rules
-from knoria_core.knowledge.verify import verify_metrics
-from knoria_core.query import direct
+from core.analysis.athena import QueryResult
+from core.knowledge import sql as rules
+from core.knowledge.sql import metric_sql, row_rules, with_row_rules
+from core.knowledge.verify import verify_metrics
+from core.query import direct
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.generator import RandomChooser, world

@@ -6,7 +6,7 @@ uv run pytest -p tests.golden.capture ...   (see build.py)
 import json
 import os
 
-import knoria_core.query.plan as compile_module
+import core.query.plan as compile_module
 
 _OUT = os.environ.get("KNORIA_GOLDEN_CAPTURE", "/tmp/knoria-golden-capture.jsonl")
 _real = compile_module.compile_plan

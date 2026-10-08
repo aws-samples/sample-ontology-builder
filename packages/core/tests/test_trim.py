@@ -10,8 +10,8 @@ from pathlib import Path as FilePath
 
 import pytest
 
-from knoria_core.query import direct, intent, sparql, trim
-from knoria_core.query.answer import answer
+from core.query import direct, intent, sparql, trim
+from core.query.answer import answer
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows
@@ -69,7 +69,7 @@ def test_past_the_target_detail_is_taken_out_in_order_until_it_fits(monkeypatch,
     cut = "CATALOG " + json.dumps(intent.catalog(shown), ensure_ascii=False)
     assert len(cut) < len(whole)
     monkeypatch.setattr(trim, "TARGET_TOKENS", trim.estimated_tokens(around + cut))
-    caplog.set_level(logging.WARNING, logger="knoria_core.query.trim")
+    caplog.set_level(logging.WARNING, logger="core.query.trim")
 
     got = intent.fitted_catalog(VALUED)
 
@@ -80,7 +80,7 @@ def test_past_the_target_detail_is_taken_out_in_order_until_it_fits(monkeypatch,
 
 def test_a_catalog_that_cannot_reach_the_target_is_sent_cut_as_far_as_it_goes(monkeypatch, caplog):
     monkeypatch.setattr(trim, "TARGET_TOKENS", 1)
-    caplog.set_level(logging.WARNING, logger="knoria_core.query.trim")
+    caplog.set_level(logging.WARNING, logger="core.query.trim")
 
     got = intent.fitted_catalog(SNAPSHOT)
 

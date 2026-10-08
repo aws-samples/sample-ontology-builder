@@ -21,7 +21,7 @@ from datetime import date
 import pytest
 from hypothesis import HealthCheck, Phase, given, settings
 
-from knoria_core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
+from core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
 from oracle.causes import diagnose
 from oracle.engine import differ, execute
 from oracle.generator import RandomChooser, _col, _join, _table, examples, world
@@ -158,7 +158,7 @@ def test_hypothesis_finds_and_shrinks_the_first_difference(ex):
 def _patch_rows_shown(monkeypatch, n: int) -> None:
     """Every loaded module's ROWS_SHOWN (the contract's and any copy of it)."""
     for name, module in list(sys.modules.items()):
-        if name.startswith(("knoria_core", "oracle")) and hasattr(module, "ROWS_SHOWN"):
+        if name.startswith(("core", "oracle")) and hasattr(module, "ROWS_SHOWN"):
             monkeypatch.setattr(module, "ROWS_SHOWN", n)
 
 

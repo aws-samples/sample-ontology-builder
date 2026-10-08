@@ -1,0 +1,222 @@
+"""What each figure and group key means as SQL (part of lower): a key as shown (who the row
+is, bins, an identifier's name), an aggregate (counts, sums, percentiles, first and last),
+its value over no rows by §2.3, a ratio of two; after aggregating, a figure along time
+(previous, change rate, running total, moving average), one derived from two, and a figure
+compared.
+"""
+
+from dataclasses import replace
+
+from sqlglot import exp
+
+from core.knowledge.row_identity import is_text, marker_literal, row_identity_of
+from core.query.plan.bound import BoundColumn
+from core.query.plan.lower_relations import _named, covered_name
+from core.query.plan.lower_rows import _Query
+from core.query.plan.nodes import (
+    AggMeasure,
+    Compared,
+    DerivedFigure,
+    Ratio,
+    TimeSpine,
+    WindowFigure,
+)
+from core.sqltree import all_of, cast, fragment, number, string
+from core.sqltree import column as col
+
+
+def who_shown(q: _Query, column: BoundColumn, part: str, output_type: str) -> exp.Expr:
+    """정의 표 id.per_group, shown: who the row is as the identifier's own value ("value")
+    and which identifier it is ("kind"), the two together a key (never one string)."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    assert found is not None
+    mine = q.ref(column)
+    other = q.ref(replace(column, name=found.instead))
+    text = is_text(column.table.knowledge, column.name)
+    marked = exp.EQ(this=mine.copy(), expression=marker_literal(found, text))
+    if part == "kind":
+        kind = exp.Case(
+            ifs=[exp.If(this=marked, true=string(found.instead))], default=string(column.name)
+        )
+        return cast(kind, output_type)
+    # Each side cast to the key's type (text where the two differ), the whole too (I14).
+    shown = exp.Case(
+        ifs=[exp.If(this=marked, true=cast(other, output_type))], default=cast(mine, output_type)
+    )
+    return cast(shown, output_type)
+
+
+def _unless(q: _Query, column: BoundColumn, value: exp.Expr) -> exp.Expr:
+    """A name of `column`'s identifier, empty on the rows another identifier says who."""
+    found = row_identity_of(column.table.knowledge, column.name)
+    assert found is not None
+    text = is_text(column.table.knowledge, column.name)
+    marked = exp.EQ(this=q.ref(column), expression=marker_literal(found, text))
+    return exp.Case(ifs=[exp.If(this=marked, true=exp.Null())], default=value)
+
+
+def _bins(ref: exp.Expr, edges: tuple[float, ...]) -> exp.Expr:
+    """A number as the range among the edges it falls in (정의 표 dim.bins)."""
+    names = [f"{e:g}" for e in edges]
+    ifs = [exp.If(this=exp.Is(this=ref.copy(), expression=exp.Null()), true=exp.Null())]
+    ifs.append(
+        exp.If(
+            this=exp.LT(this=ref.copy(), expression=number(names[0])), true=string(f"< {names[0]}")
+        )
+    )
+    ifs += [
+        exp.If(
+            this=exp.LT(this=ref.copy(), expression=number(names[i + 1])),
+            true=string(f"{names[i]}~{names[i + 1]}"),
+        )
+        for i in range(len(names) - 1)
+    ]
+    return exp.Case(ifs=ifs, default=string(f"≥ {names[-1]}"))
+
+
+_PERCENTILES = {"median": 0.5, "p90": 0.9, "p95": 0.95, "p99": 0.99}
+
+
+def _aggregate(kind: str, target: exp.Expr | None, by: exp.Expr | None = None) -> exp.Expr:
+    if kind in ("first", "last"):
+        # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
+        # Wrapped in an array so that a NULL value on that row is the answer rather
+        # than skipped for the next row: engines differ on NULL `x` in min_by.
+        assert target is not None and by is not None
+        chosen = "min_by" if kind == "first" else "max_by"
+        picked = f"element_at({chosen}(ARRAY[:x], :o), 1)"
+        return fragment(picked, x=target, o=by)
+    if target is None:
+        return fragment("count(*)")
+    if kind == "count_distinct":
+        return exp.Count(this=exp.Distinct(expressions=[target.copy()]))
+    if kind in _PERCENTILES:
+        return fragment(
+            "approx_percentile(:x, 1, :p, 0.0001)", x=target, p=number(_PERCENTILES[kind])
+        )
+    return fragment(f"{kind}(:x)", x=target)
+
+
+def _empty_as_said(q: _Query, m: AggMeasure, figure: exp.Expr, kept: exp.Expr | None) -> exp.Expr:
+    """§2.3: an adding figure over no rows of its group is 0 where the data covers the
+    group, NULL where it does not; SQL's own (NULL for a sum) is replaced."""
+    empty = m.empty
+    agg = m.measure.agg
+    if agg not in ("sum", "count", "count_distinct") or (kept is None and q.grouped):
+        return figure  # a group of no rows is none: every group has its rows
+    zero_when: list[exp.Expr] = [
+        exp.not_(exp.Is(this=q.keys[name].copy(), expression=exp.Null())) for name in empty.dated
+    ]
+    if empty.bucket is not None and empty.covered_until is not None:
+        zero_when.append(
+            exp.LTE(
+                this=q.keys[empty.bucket].copy(),
+                expression=cast(string(str(empty.covered_until)), "DATE"),
+            )
+        )
+    if empty.bucket is not None and empty.covered_from is not None:
+        zero_when.append(
+            exp.GTE(
+                this=q.keys[empty.bucket].copy(),
+                expression=cast(string(str(empty.covered_from)), "DATE"),
+            )
+        )
+    if empty.covered and not zero_when and agg != "sum":
+        return figure  # SQL's count over no rows is 0 already
+    if not empty.covered:
+        when_empty: exp.Expr = exp.Null()
+    elif zero_when:
+        when_empty = exp.Case(ifs=[exp.If(this=all_of(zero_when), true=number(0))])
+    else:
+        when_empty = number(0)
+    rows = (
+        exp.Count(this=exp.Case(ifs=[exp.If(this=kept, true=number(1))]))
+        if kept is not None
+        else fragment("count(*)")
+    )
+    return exp.Case(
+        ifs=[exp.If(this=exp.EQ(this=rows, expression=number(0)), true=when_empty)],
+        default=figure,
+    )
+
+
+def _output(q: _Query, value: str | Ratio) -> exp.Expr:
+    if isinstance(value, Ratio):
+        return fragment(
+            "CAST(:a AS DOUBLE) / nullif(:b, 0)",
+            a=q.measures[value.above],
+            b=q.measures[value.below],
+        )
+    if value in q.keys:
+        return q.keys[value]
+    return q.measures[value]
+
+
+_COMPARED = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+
+
+def _rows_up_to(start: exp.Expr | str) -> exp.WindowSpec:
+    return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")
+
+
+def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
+    """The figure within each group of the calendar, in time order."""
+
+    def over(value: exp.Expr, frame: exp.WindowSpec | None = None) -> exp.Window:
+        return exp.Window(
+            this=value,
+            partition_by=_named(spine.groups),
+            order=exp.Order(expressions=[exp.Ordered(this=col(None, spine.axis))]),
+            **({"spec": frame} if frame is not None else {}),
+        )
+
+    of = col(None, f.of)
+    if f.op == "previous":
+        return over(fragment("lag(:a)", a=of))
+    if f.op == "change_rate":
+        before = over(fragment("lag(:a)", a=of))
+        return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)
+    if f.op == "running_total":
+        return over(fragment("sum(:a)", a=of), _rows_up_to("UNBOUNDED"))
+    assert f.periods is not None
+    # Of as many buckets as it says, all of them covered and of a value, or none: a window
+    # holding a NULL bucket (an average's empty one) is NULL (§2.3).
+    held = over(
+        fragment("sum(:a)", a=col(None, covered_name(f.of))), _rows_up_to(number(f.periods - 1))
+    )
+    valued = over(fragment("count(:a)", a=of.copy()), _rows_up_to(number(f.periods - 1)))
+    average = over(fragment("avg(:a)", a=of), _rows_up_to(number(f.periods - 1)))
+    whole = exp.and_(
+        exp.EQ(this=held, expression=number(f.periods)),
+        exp.EQ(this=valued, expression=number(f.periods)),
+    )
+    return exp.Case(ifs=[exp.If(this=whole, true=average)])
+
+
+def _dated(axis: exp.Expr, value: exp.Expr) -> exp.Expr:
+    """A figure read along time is of a dated row only."""
+    return exp.Case(
+        ifs=[exp.If(this=exp.Is(this=axis.copy(), expression=exp.Null()), true=exp.Null())],
+        default=value,
+    )
+
+
+def _derived(f: DerivedFigure) -> exp.Expr:
+    of = col(None, f.of)
+    if f.op == "share":
+        total = exp.Window(this=fragment("sum(:a)", a=of), partition_by=_named(f.within))
+        return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=of, b=total)
+    assert f.other is not None
+    other = col(None, f.other)
+    if f.op == "difference":
+        return exp.Sub(this=of, expression=other)
+    if f.op == "sum":
+        return exp.Add(this=of, expression=other)
+    if f.op == "ratio":
+        return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=of, b=other)
+    return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=other)
+
+
+def _compared(c: Compared) -> exp.Expr:
+    right = col(None, c.other) if c.other is not None else number(c.value or 0)
+    return _COMPARED[c.op](this=col(None, c.measure), expression=right)

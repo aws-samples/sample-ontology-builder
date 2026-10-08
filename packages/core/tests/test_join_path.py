@@ -9,14 +9,14 @@ from datetime import UTC, datetime
 
 import pytest
 
-from knoria_core.knowledge.model import (
+from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
 )
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.plan.resolve_tables import join_path
+from core.query.plan import PlanRefusal
+from core.query.plan.resolve_tables import join_path
 
 
 def table(name):

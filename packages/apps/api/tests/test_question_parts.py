@@ -108,8 +108,8 @@ def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
     gold read against the parts' answers: matched when every gold is one part's answer.
     A case whose golds outnumber the parts does not match; the report counts both as
     split, neither a fall-through nor a refusal."""
+    from core.analysis.athena import QueryResult
     from knoria_api.evaluation import EvalCase, EvalPart, evaluate
-    from knoria_core.analysis.athena import QueryResult
 
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
@@ -143,8 +143,8 @@ def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_fals
 ):
     """A case with one gold whose question the answer splits: not matched, and counted
     apart as a false split (the split path's error on a real question), its parts kept."""
+    from core.analysis.athena import QueryResult
     from knoria_api.evaluation import EvalCase, evaluate
-    from knoria_core.analysis.athena import QueryResult
 
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
@@ -338,8 +338,8 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
     """`split` on an evaluate event is the operator's for that run (a flag change measured
     before it is made): the compound case is split while the deployment's setting is off,
     the report says so, and the runner users' questions are answered by is as it was."""
+    from core.analysis.athena import QueryResult
     from knoria_api.workers import analysis_worker
-    from knoria_core.analysis.athena import QueryResult
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)

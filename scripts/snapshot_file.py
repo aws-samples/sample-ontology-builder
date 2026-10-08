@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from knoria_core.knowledge.model import KnowledgeSnapshot
+    from core.knowledge.model import KnowledgeSnapshot
 
 
 def load_snapshot_file(
@@ -19,7 +19,7 @@ def load_snapshot_file(
     expect_version: int | None = None,
 ) -> KnowledgeSnapshot:
     # The core read when called: prompt_ab's sides each run on a core of their own.
-    from knoria_core.knowledge import model
+    from core.knowledge import model
 
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     # As the API stores it, or as a version's record holds it ({"snapshot": ...}).

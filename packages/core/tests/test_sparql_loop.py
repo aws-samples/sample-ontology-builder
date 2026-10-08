@@ -8,10 +8,10 @@ from datetime import date
 
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.knowledge.rdf import column_property, table_class
-from knoria_core.knowledge.semantics import COVERED
-from knoria_core.query import intent, sparql
-from knoria_core.query.sparql import (
+from core.knowledge.rdf import column_property, table_class
+from core.knowledge.semantics import COVERED
+from core.query import intent, sparql
+from core.query.sparql import (
     CONTRADICTORY,
     CUT_OFF,
     EMPTY_ANSWER,
@@ -165,7 +165,7 @@ LINES = table(
 
 
 def _orders(*metrics):
-    from knoria_core.knowledge.model import MetricKnowledge
+    from core.knowledge.model import MetricKnowledge
 
     return snapshot(
         [LINES],
@@ -220,7 +220,7 @@ def test_rows_of_a_table_whose_metrics_count_its_whole_key_are_not_sent_back():
 
 def test_the_sparql_writer_alone_is_told_a_repeated_thing_is_counted_by_its_id():
     """Direct is not: told it, it joined the code dictionary for a code's name (measured)."""
-    from knoria_core.query import direct
+    from core.query import direct
 
     assert sparql.COUNTED in sparql.SYSTEM and "COUNT(?row)" in sparql.SYSTEM
     assert "rows repeat" not in direct.SYSTEM

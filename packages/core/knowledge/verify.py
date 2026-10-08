@@ -1,0 +1,578 @@
+"""Check each metric against the source before it is published.
+
+Every metric's SQL goes through the engine's EXPLAIN, which plans the query
+without reading data. A filter value the profile sample never showed is looked
+up in the newest partition; found, the doubt is lifted, not found, it stays.
+
+Each table's row key (the grain the model stated, plus the temporal partition
+keys) is counted on the newest partition: rows against distinct keys. So are the
+columns said to identify a concept, when they are not the key: counted unique, the
+table's rows are that concept's instances.
+
+A check the engine turned away (athena QueryFailed.transient, after retrying) is no
+verdict: the metric or the table says it as `unverified`, and carry_unverified holds the
+previous version's finding for it until the next analysis counts it.
+"""
+
+import re
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+
+from pydantic import BaseModel, ConfigDict
+from sqlglot import exp
+
+from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.interpret import TIME_COLUMN_PROBLEM
+from core.analysis.link_relationships import key_sql
+from core.analysis.unseen import unseen_values
+from core.knowledge.concepts import uniqueness_candidates
+from core.knowledge.edit import EditError, check_denominator, check_metric
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.sql import (
+    DenominatorMissing,
+    JoinDayMismatch,
+    LiteralError,
+    RuleOnly,
+    condition,
+    metric_sql,
+    newest_partition,
+    rule_only,
+    with_row_rules,
+)
+from core.sqltree import all_of, render
+from core.sqltree import table as table_ref
+
+_UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
+# The verdict on such a value when the newest partition holds no row of it (ABSENT), and
+# how it is read back: a metric carried into a later version has it counted again on that
+# version's newest partition, not kept as judged on an older one (verify_changed).
+ABSENT = "{column} = '{value}'인 행이 최신 파티션에 없음"
+_ABSENT = re.compile(r"^(?P<column>\w+) = '(?P<value>.*)'인 행이 최신 파티션에 없음$")
+# The problem a metric with no verdict and none held for it shows, a release that reads
+# no `unverified` included: a code, "verify.unverified: <the engine's reason>", said in
+# the reader's language by the web (lib/problems.ts).
+UNVERIFIED = "verify.unverified"
+
+
+def plans_once(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:
+    """`query`, each plan (EXPLAIN) asked of the source once however many ask for it:
+    two metrics computing alike, or one checked again after its words were edited, plan
+    one SQL. The answer, or the failure, is each asker's: a plan that failed (after the
+    publish's retries of a transient failure, athena.retrying) marks every metric of that SQL
+    invalid by the same reason, as each one's own plan would have. Other queries pass
+    through."""
+    lock = threading.Lock()
+    asked: dict[str, Future[QueryResult]] = {}
+
+    def ask(sql: str) -> QueryResult:
+        if not sql.startswith("EXPLAIN "):
+            return query(sql)
+        with lock:
+            planned = asked.get(sql)
+            mine = planned is None
+            if planned is None:
+                planned = asked[sql] = Future()
+        if mine:
+            try:
+                planned.set_result(query(sql))
+            except BaseException as error:
+                planned.set_exception(error)
+        return planned.result()
+
+    return ask
+
+
+def _count(table: TableKnowledge, where: list[exp.Expression]) -> str:
+    query = exp.select("count(*)").from_(table_ref(table.database, table.name))
+    return render(query.where(all_of(where)))
+
+
+def _verify(
+    snapshot: KnowledgeSnapshot, metric: MetricKnowledge, query: Callable[[str], QueryResult]
+) -> MetricKnowledge:
+    problems: list[str] = []
+    unverified: list[str] = []
+    for problem in metric.problems:
+        unseen = _UNSEEN.match(problem) or _ABSENT.match(problem)
+        if not unseen:
+            problems.append(problem)
+            continue
+        table = snapshot.table(metric.table)
+        try:
+            where = [condition(table, unseen["column"], "=", unseen["value"])]
+        except LiteralError as error:
+            problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
+            continue
+        sql = _count(table, [*where, *newest_partition(table)])
+        try:
+            found = int(query(sql).rows[0][0] or 0)
+        except QueryFailed as error:
+            if error.transient:
+                unverified.append(str(error))
+            else:
+                problems.append(f"값 확인 실패: {error}"[:300])
+            continue
+        if found == 0:
+            problems.append(ABSENT.format(column=unseen["column"], value=unseen["value"]))
+    try:
+        query(f"EXPLAIN {metric_sql(snapshot, metric)}")
+    except (JoinDayMismatch, DenominatorMissing, RuleOnly) as error:
+        problems.append(f"[{error.code}] {error}")
+    except LiteralError as error:
+        problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
+    except QueryFailed as error:
+        if error.transient:
+            unverified.append(str(error))
+        else:
+            problems.append(f"SQL 계획 실패: {error}"[:300])
+    if problems or not unverified:
+        # A definite problem is the verdict whatever was turned away beside it.
+        return metric.model_copy(
+            update={
+                "problems": problems,
+                "status": "invalid" if problems else "valid",
+                "unverified": None,
+            }
+        )
+    reason = "; ".join(unverified)[:300]
+    return metric.model_copy(
+        update={"problems": [f"{UNVERIFIED}: {reason}"], "status": "invalid", "unverified": reason}
+    )
+
+
+def _turned_away(
+    table: TableKnowledge, part: str, error: QueryFailed | None
+) -> dict[str, dict[str, str]]:
+    """The update saying `part` of `table` was not counted, the engine turning it away."""
+    if error is None:
+        return {}
+    return {"unverified": {**table.unverified, part: str(error)[:300]}}
+
+
+def row_key(table: TableKnowledge) -> list[str]:
+    names = {c.name for c in table.columns}
+    grain = [c for c in table.grain_columns if c in names]
+    return [
+        *table.temporal_partition_keys,
+        *(c for c in grain if c not in table.temporal_partition_keys),
+    ]
+
+
+MAX_KEY_TRIES = 5
+
+
+def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]) -> bool:
+    where = all_of(newest_partition(table))
+    counting = exp.select("count(*)", f"count(DISTINCT {key_sql(key)})").from_(
+        table_ref(table.database, table.name)
+    )
+    sql = render(counting.where(where) if where is not None else counting)
+    try:
+        rows, distinct = (int(v or 0) for v in query(sql).rows[0])
+    except QueryFailed as error:
+        if error.transient:
+            raise  # not counted: no verdict
+        return False
+    return rows == distinct > 0
+
+
+def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
+    """The stated grain, or the grain plus one more identifier when the grain repeats
+    (a payment line id is unique only within its payment)."""
+    key = row_key(table)
+    if not key or key == table.temporal_partition_keys:
+        return table.model_copy(update={"key_columns": key, "key_verified": False})
+    extra = [c.name for c in table.columns if c.role == "identifier" and c.name not in key]
+    away = None
+    for candidate in [key, *([*key, c] for c in extra[: MAX_KEY_TRIES - 1])]:
+        try:
+            if _unique(table, candidate, query):
+                return table.model_copy(update={"key_columns": candidate, "key_verified": True})
+        except QueryFailed as error:
+            away = error
+    return table.model_copy(
+        update={"key_columns": key, "key_verified": False, **_turned_away(table, "key", away)}
+    )
+
+
+def _excluded_rows(table: TableKnowledge, column: str, value: str, query) -> int | None:
+    try:
+        sql = _count(table, [condition(table, column, "=", value), *newest_partition(table)])
+        return int(query(sql).rows[0][0] or 0)
+    except QueryFailed as error:
+        if error.transient:
+            raise  # not counted: no verdict
+        return None
+    except LiteralError:
+        return None
+
+
+# An exclusion flag marks exceptions (test or excluded users). One that would leave out
+# more than this share of the newest partition is a way of dividing rows, not a flag.
+MAX_EXCLUDED_SHARE = 0.05
+
+
+def _count_excluded(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
+    if all(c.excludes_rows_when is None for c in table.columns):
+        return table
+    reference = table.role in {"dimension", "dictionary"}
+    columns = []
+    for column in table.columns:
+        value = column.excludes_rows_when
+        if value is None:
+            columns.append(column)
+            continue
+        # A reference table names things; its rows are not figures to leave out.
+        try:
+            rows = None if reference else _excluded_rows(table, column.name, value, query)
+        except QueryFailed as error:
+            # Not counted: a proposal, as one too wide is, unless the previous version
+            # applied it (carry_unverified).
+            table = table.model_copy(update=_turned_away(table, f"exclusion:{column.name}", error))
+            rows = None
+        share = rows / table.rows if rows is not None and table.rows else None
+        if reference or rows is None or (share is not None and share > MAX_EXCLUDED_SHARE):
+            column = column.model_copy(
+                update={
+                    "excludes_rows_when": None,
+                    "excluded_rows": rows,
+                    "proposed_exclusion": value,
+                }
+            )
+        else:
+            column = column.model_copy(update={"excluded_rows": rows})
+        columns.append(column)
+    return table.model_copy(update={"columns": columns})
+
+
+def verify_exclusions(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    """Count what each proposed exclusion leaves out of the newest partition, and apply
+    only those that look like flags for exceptions; the rest become proposals."""
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tables = list(pool.map(lambda t: _count_excluded(t, query), snapshot.tables))
+    return snapshot.model_copy(update={"tables": tables})
+
+
+def verify_keys(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tables = list(pool.map(lambda t: _verify_key(t, query), snapshot.tables))
+    return snapshot.model_copy(update={"tables": tables})
+
+
+def _computes_alike(
+    snapshot: KnowledgeSnapshot,
+    metric: MetricKnowledge,
+    fresh: KnowledgeSnapshot,
+    verified: MetricKnowledge,
+) -> bool:
+    """Whether `metric` reads as the SQL the analysis verified `verified` as, so that its
+    verdict is `verified`'s. Everything the verdict reads is in that SQL: the metric's
+    filters, its denominator, the table's row rules (excluded and inherited) and its
+    newest partition (metric_query), so a rule edited or a partition moved writes other
+    SQL and is planned again. What the verdict reads besides the plan, the rows holding
+    a filter value the profile did not see, asks of those same filter values over the
+    same newest partition, from the same run's profiles: unchanged when only the words
+    (label, synonyms, description) are. A person's scope is no input: it is applied to
+    questions, not to the knowledge verified."""
+    try:
+        return metric_sql(snapshot, metric) == metric_sql(fresh, verified)
+    except Exception:  # one it cannot write is verified again, to say why
+        return False
+
+
+def verify_changed(
+    snapshot: KnowledgeSnapshot,
+    fresh: KnowledgeSnapshot,
+    query: Callable[[str], QueryResult],
+    holds_time: Callable[[str, str], bool] | None = None,
+) -> KnowledgeSnapshot:
+    """Check again, after the merge and the replayed edits, each metric of the analysed
+    tables that is not the one the analysis verified: a published metric kept over a
+    new analysis, or one a person's edit redefined. Against the tables as they are now
+    (a column gone is known without asking), then planned like any metric.
+
+    `holds_time(table, column)`: whether a column holds time, on this analysis's profile.
+    A metric's time-column verdict is its interpretation's, on the profile of the run
+    that made it: kept, it is given again on this one (2026-10-06: a first analysis whose
+    profiles were refused said 71 time columns held none, and the next analysis, which
+    read them, kept 46 of those verdicts). So is its verdict that the newest partition
+    holds no row of a filter value (ABSENT): counted again on the newest partition now."""
+    found = {m.id: m for m in fresh.metrics}
+    analysed = {t.id for t in fresh.tables}
+    # Each metric's SQL reads its table's rules: worked out once for each side.
+    ruled, fresh_ruled = with_row_rules(snapshot), with_row_rules(fresh)
+
+    held = {m.id for m in snapshot.metrics}
+
+    def check(metric: MetricKnowledge) -> MetricKnowledge:
+        if metric.divide_by is not None and metric.divide_by not in held:
+            # Whichever analysis verified it, its denominator is not in this knowledge
+            # (merged away): a figure of its numerator alone is no figure.
+            error = DenominatorMissing(metric.id, metric.divide_by)
+            return metric.model_copy(
+                update={"status": "invalid", "problems": [f"[{error.code}] {error}"]}
+            )
+        if (only := rule_only(snapshot, metric)) is not None:
+            # Whichever analysis verified it: 0 by construction is no figure.
+            return metric.model_copy(
+                update={"status": "invalid", "problems": [f"[{only.code}] {only}"]}
+            )
+        if metric.table not in analysed or found.get(metric.id) == metric:
+            return metric
+        try:
+            check_metric(metric, snapshot.table(metric.table))
+            check_denominator(snapshot, metric)
+        except EditError as error:
+            return metric.model_copy(update={"status": "invalid", "problems": [str(error)]})
+        if holds_time is not None:
+            metric = _time_column_again(metric, holds_time)
+        verified = found.get(metric.id)
+        if verified is not None and _computes_alike(ruled, metric, fresh_ruled, verified):
+            # Its words changed (a label, synonyms, a description), not what it computes:
+            # the analysis planned this SQL already, and its verdict stands.
+            return metric.model_copy(
+                update={
+                    "status": verified.status,
+                    "problems": verified.problems,
+                    "unverified": verified.unverified,
+                }
+            )
+        return _verify(ruled, metric, query)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        metrics = list(pool.map(check, snapshot.metrics))
+    return snapshot.model_copy(update={"metrics": metrics})
+
+
+def _time_column_again(
+    metric: MetricKnowledge, holds_time: Callable[[str, str], bool]
+) -> MetricKnowledge:
+    """A metric's time-column verdict given on this analysis's profile, not carried."""
+    problems = [p for p in metric.problems if not p.startswith(TIME_COLUMN_PROBLEM)]
+    if metric.time_column and not holds_time(metric.table, metric.time_column):
+        problems.append(f"{TIME_COLUMN_PROBLEM}{metric.time_column}")
+    return metric.model_copy(update={"problems": problems})
+
+
+def verify_metrics(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    # Each metric's SQL reads its table's rules: worked out once, not per metric. Only the
+    # metrics are returned on `snapshot`, so the rules are not carried past the checks.
+    ruled = with_row_rules(snapshot)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        metrics = list(pool.map(lambda m: _verify(ruled, m, query), snapshot.metrics))
+    return snapshot.model_copy(update={"metrics": metrics})
+
+
+def verify_identities(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    """Count each concept claim that is not a table's key, within the newest partition."""
+    tables = {t.id: t for t in snapshot.tables}
+    candidates = uniqueness_candidates(snapshot)
+
+    def unique(candidate: tuple[str, list[str]]) -> bool | QueryFailed:
+        table = tables[candidate[0]]
+        try:
+            return _unique(table, [*table.temporal_partition_keys, *candidate[1]], query)
+        except QueryFailed as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        found = list(pool.map(unique, candidates))
+    unique_sets: dict[str, list[list[str]]] = {}
+    away: dict[str, QueryFailed] = {}
+    for (table_id, columns), is_unique in zip(candidates, found, strict=True):
+        if isinstance(is_unique, QueryFailed):
+            away[table_id] = is_unique
+        elif is_unique:
+            unique_sets.setdefault(table_id, []).append(columns)
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "unique_sets": unique_sets.get(t.id, []),
+                        **_turned_away(t, "unique_sets", away.get(t.id)),
+                    }
+                )
+                for t in snapshot.tables
+            ]
+        }
+    )
+
+
+def carry_unverified(
+    snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None
+) -> KnowledgeSnapshot:
+    """What this analysis could not count (unverified) holds what `previous` found for it:
+    a metric the verdict of the same SQL (as verify_changed reads alike); a table its key,
+    its unique sets and its date lags, over columns it still has; an exclusion the value
+    it applied; a join the previous version held, over columns both its tables still have.
+    With none to hold (a new metric, a first analysis, the SQL changed) the
+    metric stays invalid saying why, the key unverified, the exclusion a proposal. What
+    was held still says `unverified`, and the next analysis counts it again."""
+    if previous is None:
+        return snapshot
+    # A held metric's SQL is written on both sides: each side's rules worked out once.
+    ruled, previous_ruled = with_row_rules(snapshot), with_row_rules(previous)
+    metrics_before = {m.id: m for m in previous.metrics}
+    tables_before = {t.id: t for t in previous.tables}
+
+    def metric(m: MetricKnowledge) -> MetricKnowledge:
+        before = metrics_before.get(m.id)
+        if m.unverified is None or before is None:
+            return m
+        if not _computes_alike(ruled, m, previous_ruled, before):
+            return m
+        return m.model_copy(update={"status": before.status, "problems": before.problems})
+
+    def table(t: TableKnowledge) -> TableKnowledge:
+        before = tables_before.get(t.id)
+        if not t.unverified or before is None:
+            return t
+        names = {c.name for c in t.columns}
+        update: dict[str, object] = {}
+        if "key" in t.unverified and set(before.key_columns) <= names:
+            update["key_columns"] = before.key_columns
+            update["key_verified"] = before.key_verified
+        if "unique_sets" in t.unverified:
+            update["unique_sets"] = [u for u in before.unique_sets if set(u) <= names]
+        if "partition_lag" in t.unverified:
+            update["partition_lag"] = {
+                c: lag for c, lag in before.partition_lag.items() if c in names
+            }
+        columns_before = {c.name: c for c in before.columns}
+        columns = []
+        for c in t.columns:
+            was = columns_before.get(c.name)
+            if (
+                f"exclusion:{c.name}" in t.unverified
+                and was is not None
+                and c.proposed_exclusion is not None
+                and was.excludes_rows_when == c.proposed_exclusion
+            ):
+                c = c.model_copy(
+                    update={
+                        "excludes_rows_when": c.proposed_exclusion,
+                        "excluded_rows": was.excluded_rows,
+                        "proposed_exclusion": None,
+                    }
+                )
+            columns.append(c)
+        return t.model_copy(update={**update, "columns": columns})
+
+    # A join turned away: the previous version's, over columns both tables still have.
+    columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables}
+    joins_before = {j.id: j for j in previous.joins}
+    have = {j.id for j in snapshot.joins}
+    held = [
+        before
+        for t in snapshot.tables
+        for part in t.unverified
+        if part.startswith("join:")
+        and (before := joins_before.get(part.removeprefix("join:"))) is not None
+        and before.id not in have
+        and {c for c, _ in before.pairs} <= columns.get(before.child_table, set())
+        and {p for _, p in before.pairs} | {c for c, _ in before.parent_conditions}
+        <= columns.get(before.parent_table, set())
+    ]
+    return snapshot.model_copy(
+        update={
+            "metrics": [metric(m) for m in snapshot.metrics],
+            "tables": [table(t) for t in snapshot.tables],
+            "joins": [*snapshot.joins, *held],
+        }
+    )
+
+
+def unverified_counts(snapshot: KnowledgeSnapshot, table_ids: set[str]) -> dict[str, int]:
+    """How much of the tables `table_ids` the engine turned away, by kind, for a run's
+    summary: none counted, none said."""
+    counts = {
+        "metrics": sum(m.unverified is not None for m in snapshot.metrics if m.table in table_ids)
+    }
+    for t in snapshot.tables:
+        if t.id not in table_ids:
+            continue
+        for part in t.unverified:
+            kind = {"exclusion": "exclusions", "join": "joins"}.get(part.split(":")[0], part)
+            counts[kind] = counts.get(kind, 0) + 1
+    return {kind: n for kind, n in counts.items() if n}
+
+
+class EditVerdict(BaseModel):
+    """What verifying a person's edit found: the knowledge with each metric it added or
+    redefined verified, and those that are not (verify_edited)."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    snapshot: KnowledgeSnapshot
+    # Metric id -> its problems: what it computes is wrong (no edit applies).
+    invalid: dict[str, list[str]] = {}
+    # Metric id -> why it has no verdict: the engine turned it away for now (try again).
+    unverified: dict[str, str] = {}
+    # Metric ids whose verification did not end within the budget (try again).
+    unfinished: list[str] = []
+
+    @property
+    def verified(self) -> bool:
+        return not (self.invalid or self.unverified or self.unfinished)
+
+
+def edited_metrics(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[MetricKnowledge]:
+    """The metrics `after` holds that `before` does not, or computes otherwise: what a
+    person's edit gave the engine to run that no verification has seen."""
+    from core.knowledge.edit import computation
+
+    was = {m.id: computation(m) for m in before.metrics}
+    return [m for m in after.metrics if was.get(m.id) != computation(m)]
+
+
+def verify_edited(
+    before: KnowledgeSnapshot,
+    after: KnowledgeSnapshot,
+    query_for: Callable[[MetricKnowledge], Callable[[str], QueryResult]],
+    *,
+    budget_s: float,
+    workers: int = 6,
+) -> EditVerdict:
+    """Each metric a person's edit added or redefined, held to the bar an analysis's are
+    (the same checks: a value its conditions name that the column is not seen to hold,
+    unseen.unseen_values, counted again; its SQL planned, _verify), at most `workers` at
+    once and within `budget_s` for them all; one not done by then is unfinished, not
+    waited for. `query_for(metric)`: where its SQL runs."""
+    ruled = with_row_rules(after)
+    edited = edited_metrics(before, after)
+
+    def one(metric: MetricKnowledge) -> MetricKnowledge:
+        table = ruled.table(metric.table)
+        listed = {c.name: set(c.values) for c in table.columns if c.values}
+        seeded = metric.model_copy(
+            update={"problems": unseen_values(metric.filters, listed.get), "unverified": None}
+        )
+        return _verify(ruled, seeded, query_for(metric))
+
+    pool = ThreadPoolExecutor(max_workers=workers)
+    futures = {pool.submit(one, m): m for m in edited}
+    done, _ = wait(futures, timeout=budget_s)
+    pool.shutdown(wait=False, cancel_futures=True)
+    verified = {futures[f].id: f.result() for f in done}
+    unfinished = sorted(m.id for f, m in futures.items() if f not in done)
+    invalid = {
+        i: m.problems for i, m in verified.items() if m.status == "invalid" and not m.unverified
+    }
+    unverified = {i: m.unverified for i, m in verified.items() if m.unverified}
+    metrics = [verified.get(m.id, m) for m in after.metrics]
+    return EditVerdict(
+        snapshot=after.model_copy(update={"metrics": metrics}),
+        invalid=invalid,
+        unverified=unverified,
+        unfinished=unfinished,
+    )

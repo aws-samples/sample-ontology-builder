@@ -146,7 +146,7 @@ def _definitions() -> str:
 
 def published(snapshot: Any) -> dict[str, Any]:
     """What writer A reads: the catalog the SQL the model writes reads."""
-    from knoria_core.query.direct import catalog
+    from core.query.direct import catalog
 
     return catalog(snapshot)
 
@@ -202,7 +202,7 @@ TOOL = {
 def write(
     client: Any, model: str, system: str, context: dict[str, Any], question: str, today: str
 ) -> dict[str, Any]:
-    from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+    from core.query.evaluate import NotReadOnly, read_only_tables
 
     request = {
         "modelId": model,
@@ -256,7 +256,7 @@ def _client() -> Any:
     from botocore.config import Config
     from model_account import as_profile
 
-    from knoria_core.bedrock import model_client
+    from core.bedrock import model_client
 
     as_profile()  # said where the model is asked, not before agree or resolve
     return model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))
@@ -427,7 +427,7 @@ class Warehouse:
 
     def run(self, sql: str) -> Any:
         """The result, or why it did not run."""
-        from knoria_core.analysis.athena import QueryResult
+        from core.analysis.athena import QueryResult
 
         if sql not in self._ran:
             body = self._invoke(
@@ -454,8 +454,8 @@ class Warehouse:
         return self._ran[sql]
 
     def _one_way(self, first: str, second: str) -> tuple[bool, str]:
-        from knoria_core.analysis.athena import QueryResult
-        from knoria_core.query.evaluate import compare_results, tie_query
+        from core.analysis.athena import QueryResult
+        from core.query.evaluate import compare_results, tie_query
 
         found_a, found_b = self.run(first), self.run(second)
         if isinstance(found_a, str) or isinstance(found_b, str):
@@ -656,8 +656,8 @@ def rescore(args: argparse.Namespace) -> int:
     code names to them; the days the gold's conditions fix as the evaluation reads them
     (fixed_days). Writes the report with each case's match_v2 and verdict_v2 read
     again, and `rescored` saying which."""
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.evaluate import compare_results, fixed_days, tie_query
+    from core.analysis.athena import QueryResult
+    from core.query.evaluate import compare_results, fixed_days, tie_query
 
     report = json.loads(Path(args.report).read_text())
     gold = {

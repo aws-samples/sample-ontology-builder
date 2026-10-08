@@ -1,6 +1,6 @@
 import pytest
 
-from knoria_core.analysis.athena import AthenaTarget, run_query
+from core.analysis.athena import AthenaTarget, run_query
 
 
 class Athena:
@@ -45,7 +45,7 @@ class GoesOn(Athena):
 
 
 def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs_and_says_what_was_billed():
-    from knoria_core.analysis.athena import ScanStopped
+    from core.analysis.athena import ScanStopped
 
     athena = GoesOn()
     target = AthenaTarget(workgroup="primary", output_location="s3://r/")
@@ -58,8 +58,8 @@ def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs_and_says_what_wa
 
 
 def test_a_stopped_query_that_does_not_end_says_the_most_seen_by_the_deadline(monkeypatch):
-    from knoria_core.analysis import athena as module
-    from knoria_core.analysis.athena import ScanStopped
+    from core.analysis import athena as module
+    from core.analysis.athena import ScanStopped
 
     clock = [0.0]
     monkeypatch.setattr(module, "_now", lambda: clock[0])
@@ -110,7 +110,7 @@ class Finished(Athena):
 
 
 def test_a_result_cut_at_its_row_limit_says_so_and_a_whole_one_fails_loudly(caplog):
-    from knoria_core.analysis.athena import QueryTruncated
+    from core.analysis.athena import QueryTruncated
 
     target = AthenaTarget(workgroup="primary", output_location="s3://r/")
     sql = 'SELECT n FROM "db"."users"'
@@ -157,7 +157,7 @@ class Lasting(Finished):
 
 
 def polled(monkeypatch, seconds, throttled=0):
-    from knoria_core.analysis import athena as module
+    from core.analysis import athena as module
 
     clock = Clock()
     monkeypatch.setattr(module, "_sleep", clock.sleep)
@@ -201,7 +201,7 @@ def test_a_result_says_each_columns_type_a_decimal_with_its_scale():
 
 def test_a_query_stopped_at_its_time_says_what_was_billed(monkeypatch):
     """Every byte a query we started scanned is charged: one stopped at its timeout too."""
-    from knoria_core.analysis import athena as module
+    from core.analysis import athena as module
 
     clock = [0.0]
     monkeypatch.setattr(module, "_now", lambda: clock[0])
@@ -226,7 +226,7 @@ class FailedAfterReading(Athena):
 
 
 def test_a_query_that_failed_after_reading_says_what_it_scanned():
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     target = AthenaTarget(workgroup="primary", output_location="s3://r/")
     with pytest.raises(QueryFailed, match="HIVE_BAD_DATA") as failed:

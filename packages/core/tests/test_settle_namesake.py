@@ -12,9 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.settle import by_sense
-from knoria_core.query.spec import Measure, Period, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.query.settle import by_sense
+from core.query.spec import Measure, Period, QuerySpec
 
 PAID = table(
     "n.paid",
@@ -112,7 +112,7 @@ def test_a_measured_cumulative_beside_an_event_is_read_as_the_event_over_a_perio
 def test_a_breakdown_the_event_s_rows_do_not_reach_keeps_the_snapshot_s_figure():
     """A breakdown by the snapshot's own column: no event row reaches it, so the figure
     stays the snapshot's (3 sg pins compiled no more when it moved)."""
-    from knoria_core.query.spec import Dimension
+    from core.query.spec import Dimension
 
     spec = asked(JULY).model_copy(
         update={"dimensions": [Dimension(table="n.daily", column="guid", label="대상")]}

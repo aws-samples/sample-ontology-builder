@@ -9,11 +9,11 @@ from datetime import date
 import pytest
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, day_format
-from knoria_core.query.direct import catalog
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.sql import JoinDayMismatch, aligned_days, day_format
+from core.query.direct import catalog
+from core.query.plan import PlanRefusal
+from core.query.spec import Dimension, Measure, Period, QuerySpec
 
 
 def daily(day_type="string", newest="2026-07-29", **extra):
@@ -122,7 +122,7 @@ def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql(
     days not written alike, the rule could leave nothing out: the compiler refuses, the
     catalog for the SQL the model writes leaves the table out, and the metric is not
     valid."""
-    from knoria_core.knowledge.verify import verify_metrics
+    from core.knowledge.verify import verify_metrics
 
     flagged = snapshot(
         [
@@ -140,7 +140,7 @@ def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql(
     with pytest.raises(PlanRefusal) as refused:
         compiled(flagged, total)
     assert refused.value.code == "join.day_form"
-    with caplog.at_level("WARNING", logger="knoria_core.query.direct"):
+    with caplog.at_level("WARNING", logger="core.query.direct"):
         offered = {t["table"] for t in catalog(flagged)["tables"]}
     assert "dw.sales" not in offered
     # Left out with its code, the table and the join (no values): explained and counted.
@@ -151,8 +151,8 @@ def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql(
 
 
 def test_the_plan_compiler_refuses_it_with_its_code():
-    from knoria_core.query.plan.errors import ResolveError
-    from knoria_core.query.plan.resolve import resolve
+    from core.query.plan.errors import ResolveError
+    from core.query.plan.resolve import resolve
 
     with pytest.raises(ResolveError) as refused:
         resolve(MISMATCHED, BY_COUNTRY, today=date(2026, 7, 30))

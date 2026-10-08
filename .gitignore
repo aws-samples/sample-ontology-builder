@@ -20,7 +20,7 @@ playwright-report/
 # CI's caches (uv, the pnpm store, Playwright's browsers: .gitlab-ci.yml), under the project folder.
 .ci-cache/
 .model-smoke-ok
-packages/core/mutants/
+packages/mutants/
 # CDK's cache of what it looked up (availability zones), keyed by our account ID: kept
 # where cdk runs, never committed. A fresh checkout looks the zones up again on synth.
 packages/infra/cdk.context.json

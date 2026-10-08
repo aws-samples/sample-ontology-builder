@@ -95,7 +95,7 @@ def _create() -> None:
 
 
 def _note_params(code: str, template: str) -> dict[str, Any]:
-    from knoria_core.query.notes import KO, note
+    from core.query.notes import KO, note
 
     params: dict[str, Any] = {}
     for _, name, _, _ in string.Formatter().parse(template):
@@ -114,7 +114,7 @@ def _note_params(code: str, template: str) -> dict[str, Any]:
 
 def _notes() -> list[Any]:
     """A note of every code this tree says, each value filled, phrases held as notes."""
-    from knoria_core.query.notes import KO, note
+    from core.query.notes import KO, note
 
     said = [note(code, **_note_params(code, template)) for code, template in KO.items()]
     # A phrase stored inside the note that holds it, as the compiler says them.
@@ -141,8 +141,8 @@ def _notes() -> list[Any]:
 
 
 def _snapshot() -> Any:
-    from knoria_core.analysis.interpret import ColumnRole, Filter, TableRole
-    from knoria_core.knowledge.model import (
+    from core.analysis.interpret import ColumnRole, Filter, TableRole
+    from core.knowledge.model import (
         CodeDomain,
         ColumnKnowledge,
         Concept,
@@ -384,10 +384,10 @@ def _snapshot() -> Any:
 
 
 def _answer(notes: list[Any]) -> Any:
-    from knoria_core.knowledge.model import TermRef
-    from knoria_core.query.answer import Answer, Refusal
-    from knoria_core.query.path import Fallthrough
-    from knoria_core.query.read import (
+    from core.knowledge.model import TermRef
+    from core.query.answer import Answer, Refusal
+    from core.query.path import Fallthrough
+    from core.query.read import (
         Read,
         ReadFilter,
         ReadJoin,
@@ -395,7 +395,7 @@ def _answer(notes: list[Any]) -> Any:
         ReadRule,
         ReadTable,
     )
-    from knoria_core.query.spec import (
+    from core.query.spec import (
         AssumedTerm,
         ColumnRef,
         Condition,
@@ -477,10 +477,10 @@ def _answer(notes: list[Any]) -> Any:
 def _plan_answered() -> Any:
     """One spec answered on the answer path, by the plan compiler (the only one since
     phase 1 went, 2026-10-07): what it stored must be read back as it was stored."""
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.answer import answer
-    from knoria_core.query.engines import ReplayEngine
-    from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+    from core.query.engines import ReplayEngine
+    from core.query.spec import Dimension, Measure, Period, QuerySpec
 
     spec = QuerySpec(
         answerable=True,
@@ -548,6 +548,12 @@ def _write() -> dict[str, Any]:
             QuestionRunner,
             TablePin,
         )
+    from core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        Issue,
+        TableInterpretation,
+    )
     from knoria_api.question_store import (
         Conversation,
         DynamoConversationRepository,
@@ -558,33 +564,27 @@ def _write() -> dict[str, Any]:
     )
     from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
-    from knoria_core.analysis.interpret import (
-        ColumnMeaning,
-        InterpretationResult,
-        Issue,
-        TableInterpretation,
-    )
 
     # Likewise from before link.py was split (2026-10-07).
     try:
-        from knoria_core.analysis.link_axes import Axis
-        from knoria_core.analysis.link_relationships import (
+        from core.analysis.link_axes import Axis
+        from core.analysis.link_relationships import (
             Evidence,
             Measurement,
             Pair,
             Relationship,
         )
     except ModuleNotFoundError:
-        from knoria_core.analysis.link import (  # type: ignore[attr-defined,no-redef]
+        from core.analysis.link import (  # type: ignore[attr-defined,no-redef]
             Axis,
             Evidence,
             Measurement,
             Pair,
             Relationship,
         )
-    from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-    from knoria_core.documents.model import Document
-    from knoria_core.knowledge.edit import (
+    from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from core.documents.model import Document
+    from core.knowledge.edit import (
         Change,
         ColumnUpdate,
         MetricUpdate,
@@ -593,12 +593,12 @@ def _write() -> dict[str, Any]:
         TermUpdate,
         recorded,
     )
-    from knoria_core.knowledge.model import TermKnowledge
-    from knoria_core.knowledge.steward import Check, Choice
-    from knoria_core.knowledge.steward import Question as StewardQuestion
-    from knoria_core.query.notes import KO
-    from knoria_core.sources.athena_glue import AthenaGlueConfig
-    from knoria_core.sources.catalog import Catalog, Column, Table
+    from core.knowledge.model import TermKnowledge
+    from core.knowledge.steward import Check, Choice
+    from core.knowledge.steward import Question as StewardQuestion
+    from core.query.notes import KO
+    from core.sources.athena_glue import AthenaGlueConfig
+    from core.sources.catalog import Catalog, Column, Table
 
     artifacts = S3ArtifactStore(BUCKET)
     knowledge = DynamoKnowledgeRepository(TABLE)
@@ -1120,19 +1120,19 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         from knoria_api.question_runner import QuestionRunner
     except ModuleNotFoundError:
         from knoria_api.questions import QuestionRunner  # type: ignore[attr-defined]
+    from core.analysis.interpret import InterpretationResult
     from knoria_api.question_store import DynamoConversationRepository, DynamoQuestionRepository
     from knoria_api.source_store import DynamoSourceRepository, load_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository
-    from knoria_core.analysis.interpret import InterpretationResult
 
     try:  # the deployed release's tree, from before link.py was split (see above)
-        from knoria_core.analysis.link_axes import Axis
-        from knoria_core.analysis.link_relationships import Relationship
+        from core.analysis.link_axes import Axis
+        from core.analysis.link_relationships import Relationship
     except ModuleNotFoundError:
-        from knoria_core.analysis.link import Axis, Relationship  # type: ignore[attr-defined]
-    from knoria_core.analysis.profile import TableProfile
-    from knoria_core.knowledge.edit import replay
-    from knoria_core.query.notes import CODES
+        from core.analysis.link import Axis, Relationship  # type: ignore[attr-defined]
+    from core.analysis.profile import TableProfile
+    from core.knowledge.edit import replay
+    from core.query.notes import CODES
 
     artifacts = S3ArtifactStore(BUCKET)
     added = sorted(set(written["codes"]) - CODES)
@@ -1367,10 +1367,15 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
 
 def _read(out: Path, tree: Path) -> None:
-    import knoria_api
-    import knoria_core
+    if old_core(tree):
+        sys.path.insert(0, str(Path(__file__).parent))
+        from core_alias import read_old_core_as_core
 
-    for module in (knoria_api, knoria_core):
+        read_old_core_as_core()
+    import core
+    import knoria_api
+
+    for module in (knoria_api, core):
         where = Path(module.__file__ or "").resolve()
         if tree.resolve() not in where.parents:
             raise SystemExit(f"{module.__name__} is read from {where}, not from {tree}")
@@ -1395,7 +1400,7 @@ def _read(out: Path, tree: Path) -> None:
                         "detail": f"{type(error).__name__} at {failed_at}: {message}",
                     }
                 )
-    from knoria_core.query.notes import CODES
+    from core.query.notes import CODES
 
     report = {"codes": sorted(CODES), "results": results}
     (out / "read.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
@@ -1415,11 +1420,20 @@ def _archive(ref: str, into: Path) -> Path:
     return into
 
 
+def old_core(tree: Path) -> bool:
+    """Whether a tree is from before core was its own folder: packages/core/src/knoria_core,
+    read as `core` (core_alias)."""
+    return (tree / "packages" / "core" / "src" / "knoria_core").is_dir()
+
+
 def source_paths(tree: Path) -> list[str]:
-    """The Python source folders of a tree, in either layout: a release from before the apps
-    moved holds packages/api/src, one after packages/apps/api/src; knoria_core is
-    packages/core/src in both."""
+    """The Python source folders of a tree, in any of its layouts: a release from before the
+    apps moved holds packages/api/src, one after packages/apps/api/src; core is
+    packages/core/src/knoria_core in the older ones, packages/core (the folder is the
+    package, found from packages/) after."""
     found = [*(tree / "packages").glob("*/src"), *(tree / "packages").glob("apps/*/src")]
+    if (tree / "packages" / "core" / "__init__.py").exists():
+        found.append(tree / "packages")
     return sorted(str(p) for p in found if p.is_dir())
 
 
@@ -1496,9 +1510,9 @@ def _mapping_form(reads: tuple[int, ...], name: str) -> None:
 
 def _writer() -> str:
     """The tree whose code stored the objects, and its commit when it is this one."""
-    import knoria_core
+    import core
 
-    tree = Path(knoria_core.__file__ or "").resolve().parents[4]
+    tree = Path(core.__file__ or "").resolve().parents[2]  # packages/core/__init__.py
     if tree != ROOT:
         return str(tree)
     found = subprocess.run(

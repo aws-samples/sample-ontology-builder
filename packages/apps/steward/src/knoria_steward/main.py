@@ -16,6 +16,7 @@ from typing import Any
 import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
+from core.knowledge.steward import Check, MeasureInput
 from knoria_api import deadlines
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.auth import Unauthenticated, build_authenticator
@@ -29,7 +30,6 @@ from knoria_api.question_store import DynamoQuestionRepository
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
-from knoria_core.knowledge.steward import Check, MeasureInput
 from knoria_steward.conversation import Services, turn
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,

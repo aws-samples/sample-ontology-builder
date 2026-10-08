@@ -37,7 +37,7 @@ def test_the_owner_deletes_a_project_by_its_name_and_it_leaves_every_list(client
 
 
 def test_a_project_still_analysing_a_document_is_not_deleted(client, as_user):
-    from knoria_core.documents.model import Document
+    from core.documents.model import Document
 
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()
     client.app.state.documents.put(
@@ -328,11 +328,11 @@ def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywher
 
 
 def test_csv_queries_write_their_results_in_the_projects_folder(monkeypatch):
+    from core.analysis.athena import AthenaTarget, QueryResult
     from knoria_api import csv_warehouse
     from knoria_api.settings import Settings
     from knoria_api.source_access import target_for
     from knoria_api.source_store import CsvConfig, Source
-    from knoria_core.analysis.athena import AthenaTarget, QueryResult
 
     settings = Settings(csv_query_output="s3://lake/athena-results/", auth_mode="dev")
     now = datetime(2026, 9, 25, tzinfo=UTC)

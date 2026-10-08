@@ -13,10 +13,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.bound import TimedMeasure
-from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.plan import compile_plan
+from core.query.plan.bound import TimedMeasure
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from oracle.engine import Refused, sensed
 from oracle.generator import (
     HAVING_AGGREGATIONS,

@@ -9,9 +9,9 @@ import pytest
 from test_query_semantics import column, compiled, join, snapshot, table
 from test_tie_counted_subject import MASTERS, REGIONS, VISITS, _members
 
-from knoria_core.knowledge.model import SharedAxis
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.spec import ColumnRef, During, Measure, QuerySpec, Window
+from core.knowledge.model import SharedAxis
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.spec import ColumnRef, During, Measure, QuerySpec, Window
 
 BY_REGION = [
     join("club.visits", "club.regions", ("region_cd", "region_cd")),

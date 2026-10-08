@@ -5,8 +5,8 @@ import pytest
 import sqlglot
 from moto import mock_aws
 
-from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
-from knoria_core.analysis.profile import (
+from core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
+from core.analysis.profile import (
     ROWS_KEY,
     PartitionPin,
     ScanMeter,
@@ -16,7 +16,7 @@ from knoria_core.analysis.profile import (
     profile_table,
     sample_percent,
 )
-from knoria_core.sources.catalog import Column, Table
+from core.sources.catalog import Column, Table
 
 TARGET = AthenaTarget(workgroup="primary", output_location="s3://out/")
 
@@ -231,7 +231,7 @@ def test_a_value_most_rows_hold_is_among_the_frequent_whatever_the_hash_sample_k
     measures): a placeholder most rows hold falls out of it in a column of many values.
     Its most frequent values come back beside it, read from a fifth field (an answer of
     four, from before, reads none). Run on Athena: profile's live check."""
-    from knoria_core.analysis.profile import FREQUENT_PER_COLUMN, _parse
+    from core.analysis.profile import FREQUENT_PER_COLUMN, _parse
 
     sql = profile_sql(SALES, "", ["account_ref"], sample_rows=1000, per_column=3)
     tree = sqlglot.parse_one(sql, dialect="trino")
@@ -248,7 +248,7 @@ def test_a_value_most_rows_hold_is_among_the_frequent_whatever_the_hash_sample_k
 @pytest.mark.parametrize("marker", ["-", "~", "#"])
 def test_a_placeholder_out_of_the_sample_is_found_among_the_frequent_values(marker):
     """By what it is made of (no letter or digit), whatever symbol it is."""
-    from knoria_core.analysis.profile import ColumnProfile, ValueCount, no_value_marker
+    from core.analysis.profile import ColumnProfile, ValueCount, no_value_marker
 
     ids = [ValueCount(value=f"a{i:07}", count=1) for i in range(250)]
     column = ColumnProfile(
@@ -299,7 +299,7 @@ def test_a_query_turned_away_then_answered_in_halves_lost_nothing_and_says_no_ca
 
 
 def test_what_is_outside_the_data_is_told_from_the_data_s_own():
-    from knoria_core.analysis.athena import outside_the_data
+    from core.analysis.athena import outside_the_data
 
     class Denied(Exception):
         def __init__(self, message):

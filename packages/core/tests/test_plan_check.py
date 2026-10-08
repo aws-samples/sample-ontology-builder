@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 from sqlglot import exp
 
-from knoria_core.knowledge.model import Filter as MetricFilter
-from knoria_core.query import refusals as refusal_table
-from knoria_core.query.firewall import Refused, guard_sql, source_columns
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.bound import Additivity
-from knoria_core.query.plan.check import (
+from core.knowledge.model import Filter as MetricFilter
+from core.query import refusals as refusal_table
+from core.query.firewall import Refused, guard_sql, source_columns
+from core.query.plan import compile_plan
+from core.query.plan.bound import Additivity
+from core.query.plan.check import (
     changes_meaning,
     check_i1,
     check_i2,
@@ -33,10 +33,10 @@ from knoria_core.query.plan.check import (
     check_plan,
     project_of,
 )
-from knoria_core.query.plan.derived import plan_derived
-from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
-from knoria_core.query.plan.lower import lower
-from knoria_core.query.plan.nodes import (
+from core.query.plan.derived import plan_derived
+from core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
+from core.query.plan.lower import lower
+from core.query.plan.nodes import (
     Aggregate,
     Combine,
     Coverage,
@@ -56,9 +56,9 @@ from knoria_core.query.plan.nodes import (
     TimeSpine,
     walk,
 )
-from knoria_core.query.plan.resolve import resolve
-from knoria_core.query.plan.single import plan_single
-from knoria_core.query.spec import (
+from core.query.plan.resolve import resolve
+from core.query.plan.single import plan_single
+from core.query.spec import (
     Between,
     ColumnRef,
     Condition,
@@ -81,7 +81,7 @@ from knoria_core.query.spec import (
     TopPerGroup,
     Window,
 )
-from knoria_core.sqltree import DIALECT
+from core.sqltree import DIALECT
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_join_days import BY_COUNTRY as DAYS_ASKED
@@ -975,7 +975,7 @@ def _derived_refusals() -> set[str]:
 def _measured_lag(knowledge):
     """The orders' date measured on the same day as its partition: a period on it reads
     its own partitions (never measured: every partition, sized only when known)."""
-    from knoria_core.knowledge.model import PartitionLag
+    from core.knowledge.model import PartitionLag
 
     lag = PartitionLag(min_days=0, max_days=0, first="2026-07-16", last="2026-07-29", rows=9)
     return knowledge.model_copy(
@@ -1354,7 +1354,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     assert _bugs() == {c for c in refusal_table.PLAN if c.startswith("bug.")} - {"bug.date_form"}
     # bug.date_form: lower's own guard, behind I9 (a text date of no form never reaches it).
     bound, _ = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
-    from knoria_core.query.plan.lower_values import as_day
+    from core.query.plan.lower_values import as_day
 
     with pytest.raises(PlanBug) as guarded:
         as_day(replace(bound.measures[0].time, type="string", form=None), exp.column("x"))

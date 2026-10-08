@@ -1,0 +1,360 @@
+"""One reading of a spec that can be written two ways: before it is compiled, an ad-hoc
+aggregate that computes exactly a published metric is that metric, and a metric carries
+no aggregation of its own beside it.
+
+A spec engine writes the revenue of a table as its published metric one time and as
+sum(amount) over the table the next; both say the same, yet the metric carries what the
+analysis decided about it (its time column, its caveats). Settled here, every run
+computes it the same way.
+"""
+
+from dataclasses import dataclass
+
+from core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+)
+from core.query.notes import Note, note
+from core.query.spec import Measure, QuerySpec
+
+
+def _plain(measure: Measure) -> bool:
+    """An aggregate of one column with nothing of its own around it."""
+    return (
+        measure.metric is None
+        and measure.derive is None
+        and measure.aggregation not in {None, "first", "last"}
+        and measure.table is not None
+        and not (measure.filters or measure.rows_in or measure.window)
+        and not (measure.gap or measure.between or measure.period_shift or measure.divide_by)
+    )
+
+
+def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    published = [m for m in snapshot.metrics if m.status == "valid"]
+    measures = []
+    for measure in spec.measures:
+        if measure.metric and (measure.aggregation or measure.table or measure.column):
+            # A metric computes itself: an aggregation written beside it says nothing.
+            measure = measure.model_copy(
+                update={"aggregation": None, "table": None, "column": None, "by": None}
+            )
+        if _plain(measure):
+            same = [
+                m
+                for m in published
+                if m.table == measure.table
+                and m.aggregation == measure.aggregation
+                and m.target_column == measure.column
+                and not m.filters
+                and not m.divide_by
+            ]
+            if len(same) == 1:
+                measure = Measure(metric=same[0].id, label=measure.label)
+        measures.append(measure)
+    return spec.model_copy(update={"measures": measures}) if measures != spec.measures else spec
+
+
+# The question's sense of time as the metric semantics that answer it, and the order a
+# question that says none reads them in (the decision of 2026-09-29: a count of an
+# activity means its events, then a day's state, then a total to date).
+_SENSE = {"period": "event", "day_state": "state", "to_date": "cumulative"}
+DEFAULT_ORDER = ("event", "state", "cumulative")
+_SAID = {"event": "기간 내 발생", "state": "그날 상태", "cumulative": "그날까지 누적"}
+
+
+@dataclass(frozen=True)
+class SenseReading:
+    """The spec with each metric read as the question's sense of time says, what the
+    answer says of it, and the refusal when a stated sense has no metric of it."""
+
+    spec: QuerySpec
+    notes: tuple[Note, ...] = ()
+    refused: str = ""
+    code: str = ""  # the refusal's
+    # The measures time_sense was read for (each naming a valid metric, among namesakes
+    # or not): what a compiler counts it consumed by (the plan's I1).
+    read: tuple[int, ...] = ()
+
+
+def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
+    """The sense of time a table's own figure has: an event table's is what happened over
+    the period; a snapshot's of each day (its day a dated partition, the plan's day_key)
+    is that day's state; any other table's, none."""
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    if table is None:
+        return None
+    if table.role == "event":
+        return "period"
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return "day_state"
+    return None
+
+
+def _dated(column: ColumnKnowledge) -> bool:
+    return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
+    """Whether a daily snapshot's own figure answers what happened over a period without
+    adding its days' states up (정의 표 sense.snapshot_period): (a) split day by day by a
+    time bucket of a day, each value is that day's; (b) a count of distinct values, each
+    held on any day of the period counted once; (c) along another of its dates (the day a
+    subject first did something), the subjects of that date in the period, counted on one
+    day of the snapshot (정의 표 snap.as_of)."""
+    tables = {t.id: t for t in snapshot.tables}
+    table = tables[measure.table or ""]
+    day = table.temporal_partition_keys[0]
+    # The date the figure is read along (§2.1): the period's column of its table, else
+    # its own time bucket's, else its day.
+    named = spec.period.column if spec.period is not None else None
+    if named is not None and named.table == table.id:
+        along = {named.column}
+    else:
+        dated = {c.name for c in table.columns if _dated(c)}
+        along = {d.column for d in spec.dimensions if d.time_grain and d.table == table.id}
+        along = (along & dated) or {day}
+    if along != {day}:
+        return len(along) == 1 and measure.aggregation in ("count", "count_distinct")
+    if measure.aggregation == "count_distinct":
+        return True
+    return _split_by_day(snapshot, spec, table.id, {day})
+
+
+def _split_by_day(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, table_id: str, own: set[str]
+) -> bool:
+    """Whether a time bucket of a day splits the figure of `table_id` day by day: on one
+    of its own dates (`own`), or on the time axis of another figure's table (met on its
+    days)."""
+    tables = {t.id: t for t in snapshot.tables}
+    metrics = {m.id: m.table for m in snapshot.metrics}
+    figures = {m.table or metrics.get(m.metric or "") for m in spec.measures}
+    for d in spec.dimensions:
+        if d.time_grain != "day" or d.table not in figures:
+            continue
+        if d.table == table_id:
+            if d.column in own:
+                return True
+        elif any(c.name == d.column and c.role == "time" for c in tables[d.table].columns):
+            return True
+    return False
+
+
+def _a_day_of_events(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure, entries: bool
+) -> bool:
+    """Whether the question's own grain is a day for a figure of what happened (an event
+    table's own figure, or a daily snapshot's entries; 정의 표 sense.event_day): a period
+    of one day, or a time bucket of a day splitting it by its date (its table's own, a
+    snapshot's day for its entries, or another figure table's time axis). Each day's
+    events are then the day's; asked "as of a day" with no day grain, its events would
+    be a total running to it, which no definition gives."""
+    period = spec.period
+    if period is not None and period.start == period.end:
+        return True
+    table = next(t for t in snapshot.tables if t.id == measure.table)
+    own = (
+        {table.temporal_partition_keys[0]}
+        if entries
+        else {c.name for c in table.columns if _dated(c)}
+    )
+    return _split_by_day(snapshot, spec, table.id, own)
+
+
+def _apart_from_its_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str:
+    """A daily snapshot the figure's rows reach for a condition or a breakdown (a state of
+    the subject) by a join that does not meet each row on its own day (not measured
+    aligned: it is read as it is on its newest day), or "": the state of the day asked
+    would be another day's (정의 표 sense.event_day)."""
+    asked = {c.table for c in [*spec.filters, *measure.filters]}
+    asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
+    for target in sorted(asked - {measure.table}):
+        for chain in _shortest_paths(snapshot, measure.table or "", target):
+            for j in chain:
+                if _own_sense(snapshot, j.parent_table) == "day_state" and not j.aligned_on:
+                    return j.parent_table
+    return ""
+
+
+def _shortest_paths(
+    snapshot: KnowledgeSnapshot, start: str, goal: str
+) -> list[list[JoinKnowledge]]:
+    """Every shortest N:1 chain of joins from one table to another (none: unreached)."""
+    joins = [j for j in snapshot.joins if j.cardinality in ("N:1", "1:1")]
+    frontier: list[list[JoinKnowledge]] = [[]]
+    seen = {start}
+    while frontier:
+        found, nxt = [], []
+        for chain in frontier:
+            here = chain[-1].parent_table if chain else start
+            for j in joins:
+                if j.child_table != here:
+                    continue
+                if j.parent_table == goal:
+                    found.append([*chain, j])
+                elif j.parent_table not in seen:
+                    nxt.append([*chain, j])
+        if found:
+            return found
+        seen |= {chain[-1].parent_table for chain in nxt}
+        frontier = nxt
+    return []
+
+
+def _reads_entries(spec: QuerySpec, measure: Measure) -> bool:
+    """Whether the measure counts a sticky value's entries: its own conditions or the
+    question's say so, or its reading of its metric."""
+    return measure.reading == "entries" or any(
+        c.reading == "entries" for c in [*measure.filters, *spec.filters]
+    )
+
+
+def _over_a_period(
+    snapshot: KnowledgeSnapshot,
+    valid: dict[str, MetricKnowledge],
+    chosen: MetricKnowledge,
+    spec: QuerySpec,
+) -> MetricKnowledge | None:
+    """The namesake defined over a period for a figure of a daily snapshot whose time
+    semantics was never measured, when the question asks over more than a day and not
+    for the day's state (e5's ruling of 2026-10-01): an event metric of the same label.
+    Unmeasured never qualifies as a period's figure; None keeps the figure as it is."""
+    period = spec.period
+    if period is None or period.end <= period.start or spec.time_sense == "day_state":
+        return None
+    if (
+        chosen.time_semantics not in (None, "unknown")
+        or _own_sense(snapshot, chosen.table) != "day_state"
+    ):
+        return None
+    # Of one figure: the same label, or the same name on another table (its label told
+    # apart there, "유저 ARPPU" beside "ARPPU").
+    # Read only where the spec's other columns are reached from it too (a breakdown by
+    # the snapshot's own column stays the snapshot's figure: no event row reaches it).
+    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
+    events = sorted(
+        (
+            m
+            for m in valid.values()
+            if (m.label == chosen.label or m.name == chosen.name) and m.time_semantics == "event"
+        ),
+        key=lambda m: m.id,
+    )
+    events = [m for m in events if asked <= _reached(snapshot, m.table)]
+    return events[0] if events else None
+
+
+def _reached(snapshot: KnowledgeSnapshot, start: str) -> set[str]:
+    """The tables a table's rows reach N:1, itself among them."""
+    found, frontier = {start}, [start]
+    while frontier:
+        here = frontier.pop()
+        for j in snapshot.joins:
+            if (
+                j.child_table == here
+                and j.cardinality in ("N:1", "1:1")
+                and j.parent_table not in found
+            ):
+                found.add(j.parent_table)
+                frontier.append(j.parent_table)
+    return found
+
+
+def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
+    """Each measure's metric among its namesakes (valid metrics of one label and another
+    measured semantics): the one of the question's stated sense; none stated, the first
+    of DEFAULT_ORDER there is; a stated sense no namesake has is refused, never
+    substituted. A metric with no namesake of another semantics is as it was.
+
+    A figure of a table's own rows (no metric) has its table's sense: an event table's is
+    what happened over the period (read by its aggregation), a snapshot's is one day's
+    state (read by its day selection). That sense asked is read for it; another is
+    refused, never read as its own (a snapshot's last day, a period's events). A period
+    asked of a snapshot's figure is read where its days give one without adding their
+    states up (_a_period_of_days); a day's state asked of what happened, where the
+    question's grain is a day: that day's events (_a_day_of_events), a state of the
+    subject from another daily table met on the row's own day (_apart_from_its_day)."""
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    measures, notes, read = [], [], []
+    for index, measure in enumerate(spec.measures):
+        chosen = valid.get(measure.metric or "")
+        if chosen is None:
+            own = _own_sense(snapshot, measure.table) if not measure.metric else None
+            entries = own == "day_state" and _reads_entries(spec, measure)
+            if entries:
+                # Its entries are the events of each day (query/sticky.py): over a
+                # period, what happened then.
+                own = "period"
+            a_day = (
+                own == "period"
+                and spec.time_sense == "day_state"
+                and _a_day_of_events(snapshot, spec, measure, entries)
+            )
+            if a_day and (apart := _apart_from_its_day(snapshot, spec, measure)):
+                said = note("sense.state_newest", measure=measure.label, table=apart)
+                return SenseReading(spec, refused=said.text, code=said.code)
+            if own is not None and (
+                spec.time_sense == own
+                or a_day
+                or (
+                    own == "day_state"
+                    and spec.time_sense == "period"
+                    and _a_period_of_days(snapshot, spec, measure)
+                )
+            ):
+                read.append(index)
+            elif own is not None and spec.time_sense != "unstated":
+                code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
+                said = note(code, measure=measure.label, sense=_SAID[_SENSE[spec.time_sense]])
+                return SenseReading(spec, refused=said.text, code=said.code)
+            measures.append(measure)
+            continue
+        read.append(index)
+        namesakes = [
+            m
+            for m in valid.values()
+            if m.label == chosen.label and m.time_semantics not in (None, "unknown")
+        ]
+        kinds = {m.time_semantics for m in namesakes}
+        if len(kinds) < 2:
+            over = _over_a_period(snapshot, valid, chosen, spec)
+            if over is not None:
+                measure = measure.model_copy(update={"metric": over.id})
+                notes.append(note("measure.namesake_period", metric=chosen.label))
+            measures.append(measure)
+            continue
+        if spec.time_sense != "unstated":
+            wanted = _SENSE[spec.time_sense]
+            if wanted not in kinds:
+                have = ", ".join(_SAID[k] for k in DEFAULT_ORDER if k in kinds)
+                said = note(
+                    "metric.sense_missing", metric=chosen.label, sense=_SAID[wanted], have=have
+                )
+                return SenseReading(spec, refused=said.text, code=said.code)
+        else:
+            wanted = next(k for k in DEFAULT_ORDER if k in kinds)
+        if chosen.time_semantics != wanted:
+            same = [m for m in namesakes if m.time_semantics == wanted]
+            # The model's table first, when it has one of that sense; then the id's order.
+            same.sort(key=lambda m: (m.table != chosen.table, m.id))
+            chosen = same[0]
+            measure = measure.model_copy(update={"metric": chosen.id})
+        others = ", ".join(_SAID[k] for k in DEFAULT_ORDER if k in kinds and k != wanted)
+        notes.append(
+            note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
+        )
+        measures.append(measure)
+    if spec.time_sense != "unstated" and not read:
+        # A sense of time stated, and no figure has a time to read it by (a count of a
+        # table of no time, figures made of others): read as all of it, "over the period"
+        # would be answered with everything (d5, 2026-10-03). Refused before either
+        # compiler; the plan's I1 is never reached by a question.
+        named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
+        said = note("sense.no_time", measure=", ".join(named))
+        return SenseReading(spec, refused=said.text, code=said.code)
+    return SenseReading(
+        spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
+    )

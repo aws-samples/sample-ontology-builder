@@ -1,5 +1,5 @@
-from knoria_core.query.evaluate import result_digest
-from knoria_core.query.spec import QuerySpec, spec_hash
+from core.query.evaluate import result_digest
+from core.query.spec import QuerySpec, spec_hash
 
 
 def spec(**more):

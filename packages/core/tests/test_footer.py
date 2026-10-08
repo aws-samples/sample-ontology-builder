@@ -7,7 +7,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from knoria_core.analysis.footer import TAIL, NotParquet, column_bytes, footer_length
+from core.analysis.footer import TAIL, NotParquet, column_bytes, footer_length
 
 
 def _written(tmp_path: Path, row_groups: int) -> Path:

@@ -7,7 +7,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from knoria_core.query.ontop_head import Unread, parse, projected
+from core.query.ontop_head import Unread, parse, projected
 
 sys.path.insert(0, str(Path(__file__).parent))
 from trino_duckdb import to_duckdb

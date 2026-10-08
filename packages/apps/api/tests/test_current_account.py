@@ -8,12 +8,12 @@ import pytest
 from moto import mock_aws
 from pydantic import ValidationError
 
+from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from knoria_api import current_account, source_access
 from knoria_api.access import Role
 from knoria_api.settings import Settings
 from knoria_api.source_store import Source, WarehouseCopyConfig
 from knoria_api.sources import BotoAthenaGlueConnector, connect
-from knoria_core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 
 REGION = "ap-northeast-2"
 
@@ -261,7 +261,7 @@ def test_current_scope_passes_policy_to_internal_reader_without_external_id(monk
 
 
 def test_scoped_editor_cannot_list_current_account_metadata(app, client, as_user):
-    from knoria_core.query.firewall import DataScope
+    from core.query.firewall import DataScope
 
     owned = project(client, as_user)
     copy(app, owned)

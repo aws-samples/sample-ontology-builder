@@ -6,8 +6,8 @@ guessed. Pairs are exact, so a reviewer sees why two were paired."""
 
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.knowledge.semantics import (
+from core.knowledge.model import MetricKnowledge
+from core.knowledge.semantics import (
     COUNTS,
     UNMEASURED_SNAPSHOT,
     catalog_counts,
@@ -73,7 +73,7 @@ def test_namesakes_that_count_alike_or_of_no_measured_kind_are_said_nothing():
 
 
 def test_the_spec_writer_s_catalog_says_what_each_namesake_counts():
-    from knoria_core.query.intent import catalog
+    from core.query.intent import catalog
 
     listed = {m["id"]: m for m in catalog(snapshot([TXN, DAILY], [], [EVENT, BY_ALIAS]))["metrics"]}
     assert listed[EVENT.id]["counts"] == COUNTS["event"]

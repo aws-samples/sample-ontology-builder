@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
-from knoria_core.knowledge.diff import diff_versions, relationship_id, render
-from knoria_core.knowledge.model import (
+from core.knowledge.diff import diff_versions, relationship_id, render
+from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,

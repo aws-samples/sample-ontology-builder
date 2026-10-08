@@ -6,8 +6,8 @@ the columns read (measured), any other the whole partition (an upper bound)."""
 import sys
 from pathlib import Path
 
-from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge
-from knoria_core.query.scan_estimate import estimate, fits
+from core.knowledge.model import ColumnKnowledge, TableKnowledge
+from core.query.scan_estimate import estimate, fits
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.generator import RandomChooser, world
@@ -112,7 +112,7 @@ def test_a_key_s_bounds_are_its_days_whichever_way_they_are_written():
 def test_a_measuring_read_keeps_its_estimate_one_table_s_by_its_columns_and_its_digest():
     """A table's scan_floor is read from its measuring reads: of one table, estimated by
     its columns' bytes, one sample per distinct SQL text."""
-    from knoria_core.query.scan_estimate import read_estimate
+    from core.query.scan_estimate import read_estimate
 
     one = "SELECT SUM(amt) FROM dw.sales WHERE dt BETWEEN '2026-07-01' AND '2026-07-12'"
     read = read_estimate(SNAPSHOT, one)
@@ -133,7 +133,7 @@ def test_an_upper_bound_is_the_partitions_kept_whole_as_often_as_each_is_read():
     """Never the columns' bytes (a columnar read scans by more than its columns); a key
     bounded only by another row's, every partition; a CTE named twice, read twice; a
     table of no size, of no partition count, or outside the knowledge, no bound."""
-    from knoria_core.query.scan_estimate import upper_bound
+    from core.query.scan_estimate import upper_bound
 
     sized = SNAPSHOT.model_copy(
         update={"tables": [SALES.model_copy(update={"partition_bytes": 4 * GB}), FLAGS]}

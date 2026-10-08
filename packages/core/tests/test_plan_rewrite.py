@@ -9,11 +9,11 @@ from pathlib import Path
 import sqlglot
 from sqlglot import exp
 
-from knoria_core.knowledge.model import PartitionLag
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.nodes import Combine, Filter, InPeriod, walk
-from knoria_core.query.plan.rewrite import shared
-from knoria_core.query.spec import Dimension, Measure, Period
+from core.knowledge.model import PartitionLag
+from core.query.plan import compile_plan
+from core.query.plan.nodes import Combine, Filter, InPeriod, walk
+from core.query.plan.rewrite import shared
+from core.query.spec import Dimension, Measure, Period
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_derived import (

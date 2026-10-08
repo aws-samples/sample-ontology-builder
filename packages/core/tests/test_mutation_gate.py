@@ -2,10 +2,10 @@
 falls below its baseline fails it, the score is read from files, and an equivalent
 entry that names no mutant any more fails it too."""
 
+import configparser
 import json
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -27,7 +27,7 @@ from mutation_gate import (
     verdict,
 )
 
-PERIODS = "knoria_core.query.plan.periods"
+PERIODS = "core.query.plan.periods"
 
 
 def mutant(name, status="survived", before="x = 1", after="x = 2", context=()):
@@ -37,9 +37,9 @@ def mutant(name, status="survived", before="x = 1", after="x = 2", context=()):
 
 def test_a_mutant_is_named_by_its_module_and_function():
     assert module_of(f"{PERIODS}.x_estimate__mutmut_3") == "periods"
-    assert module_of("knoria_core.query.plan.x_compile_plan__mutmut_1") == "__init__"
+    assert module_of("core.query.plan.x_compile_plan__mutmut_1") == "__init__"
     assert function_of(f"{PERIODS}.x__grain__mutmut_2") == "_grain"
-    assert function_of("knoria_core.query.plan.nodes.xǁTrimǁ__post_init____mutmut_1") == (
+    assert function_of("core.query.plan.nodes.xǁTrimǁ__post_init____mutmut_1") == (
         "Trim.__post_init__"
     )
 
@@ -49,7 +49,7 @@ def test_the_modules_changed_are_the_plan_s_own_files():
         f"{PLAN}/periods.py",
         f"{PLAN}/__init__.py",
         f"{PLAN}/README.md",
-        "packages/core/src/knoria_core/query/answer.py",
+        "packages/core/query/answer.py",
     ]
     assert changed_modules(paths) == {"periods", "__init__"}
 
@@ -113,8 +113,8 @@ def test_a_module_below_its_baseline_fails_and_a_new_one_holds_the_target():
         mutant(f"{PERIODS}.x_a__mutmut_3", "timeout"),
         mutant(f"{PERIODS}.x_a__mutmut_4", "skipped"),
         mutant(f"{PERIODS}.x_a__mutmut_5", "survived"),
-        mutant("knoria_core.query.plan.shadow.x_b__mutmut_1", "killed"),
-        mutant("knoria_core.query.plan.shadow.x_b__mutmut_2", "survived"),
+        mutant("core.query.plan.shadow.x_b__mutmut_1", "killed"),
+        mutant("core.query.plan.shadow.x_b__mutmut_2", "survived"),
     ]
     scores = tally(mutants, {f"{PERIODS}.x_a__mutmut_5"})
     # Killed and timed out, of those counted: the equivalent and the skipped are not.
@@ -142,16 +142,16 @@ def test_a_baseline_is_raised_where_a_module_rose_and_never_lowered():
 
 
 def test_mutants_are_grouped_correctness_before_text():
-    join = "knoria_core.query.plan.nodes.xǁJoinN1ǁ__post_init____mutmut_15"
+    join = "core.query.plan.nodes.xǁJoinN1ǁ__post_init____mutmut_15"
     assert group_of(mutant(join, before='if c not in ("N:1", "1:1"):')) == "joins"
-    resolve = "knoria_core.query.plan.resolve.x__measure__mutmut_9"
+    resolve = "core.query.plan.resolve.x__measure__mutmut_9"
     opened = ("raise ResolveError(", '"measure.by",')
     assert group_of(mutant(resolve, before="measure=m.label,", context=opened)) == "refusals"
     closed = ("raise ResolveError(", '"measure.by",', ")")
     assert group_of(mutant(resolve, before="measure=m.label,", context=closed)) is None
-    render = "knoria_core.query.plan.render.x__later__mutmut_2"
+    render = "core.query.plan.render.x__later__mutmut_2"
     assert group_of(mutant(render, before='return note("later.span", n=1)')) == "notes"
-    assert group_of(mutant("knoria_core.query.plan.render.x_describe__mutmut_4")) == "explain"
+    assert group_of(mutant("core.query.plan.render.x_describe__mutmut_4")) == "explain"
 
 
 def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
@@ -164,7 +164,7 @@ def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
     (tmp_path / "mutants").mkdir()
     monkeypatch.setattr(gate, "BASELINE", baseline)
     monkeypatch.setattr(gate, "EQUIVALENTS", equivalents)
-    monkeypatch.setattr(gate, "CORE", tmp_path)
+    monkeypatch.setattr(gate, "MUTMUT", tmp_path)
     monkeypatch.setattr(gate, "ROOT", tmp_path)
     monkeypatch.setattr(gate, "git_changed", lambda: [f"{PLAN}/periods.py"])
     ran: list = []
@@ -196,47 +196,51 @@ def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
 
 
 def test_every_test_importing_the_plan_is_one_a_mutant_runs_and_no_other():
-    """A test of the plan left out of [tool.mutmut] would kill nothing, silently (three were,
-    each found late): the list written is the one derived from the imports."""
-    core = Path(__file__).parents[1]
-    config = tomllib.loads((core / "pyproject.toml").read_text())["tool"]["mutmut"]
-    assert config["pytest_add_cli_args_test_selection"] == gate.selection()
+    """A test of the plan left out of [mutmut] would kill nothing, silently (three were,
+    each found late): the list written is the one derived from the imports, as mutmut reads
+    it (setup.cfg's list: a line each)."""
+    config = configparser.ConfigParser()
+    config.read(Path(__file__).parents[2] / "setup.cfg")
+    listed = config.get("mutmut", "pytest_add_cli_args_test_selection")
+    assert [line for line in listed.split("\n") if line] == gate.selection()
 
 
 def test_a_new_test_importing_the_plan_is_selected_by_its_import_whatever_its_name(tmp_path):
     tests = tmp_path / "packages/core/tests"
     (tests / "oracle").mkdir(parents=True)
     for name, text in {
-        "test_new.py": "from knoria_core.query.plan import compile_plan\n",
-        "test_nodes.py": "from knoria_core.query.plan.nodes import Scan\n",
-        "test_by_name.py": "from knoria_core.query import (\n    notes,\n    plan,\n)\n",
-        "test_other.py": "from knoria_core.query.direct import catalog\n",
-        "test_plan_types.py": "from knoria_core.query.plan import compile_plan\n",
-        "test_trino_conformance.py": "from knoria_core.query.plan import compile_plan\n",
-        "oracle/test_survey.py": "from knoria_core.query.plan import compile_plan\n",
+        "test_new.py": "from core.query.plan import compile_plan\n",
+        "test_nodes.py": "from core.query.plan.nodes import Scan\n",
+        "test_by_name.py": "from core.query import (\n    notes,\n    plan,\n)\n",
+        "test_other.py": "from core.query.direct import catalog\n",
+        "test_plan_types.py": "from core.query.plan import compile_plan\n",
+        "test_trino_conformance.py": "from core.query.plan import compile_plan\n",
+        "oracle/test_survey.py": "from core.query.plan import compile_plan\n",
     }.items():
         (tests / name).write_text(text)
     assert gate.selection(tmp_path) == [
-        "tests/test_by_name.py",
-        "tests/test_new.py",
-        "tests/test_nodes.py",
+        "core/tests/test_by_name.py",
+        "core/tests/test_new.py",
+        "core/tests/test_nodes.py",
     ]
 
 
 def test_the_selection_is_written_in_place_and_checked_against_the_derived_one(
     tmp_path, monkeypatch, capsys
 ):
-    text = (Path(__file__).parents[1] / "pyproject.toml").read_text()
-    written = gate.with_selection(text, ["tests/test_a.py", "tests/test_b.py"])
-    assert gate.written_selection(written) == ["tests/test_a.py", "tests/test_b.py"]
-    assert written.replace("tests/test_a.py", "x") != text  # the rest of the file is kept
-    config = tmp_path / "pyproject.toml"
+    text = (Path(__file__).parents[2] / "setup.cfg").read_text()
+    written = gate.with_selection(text, ["core/tests/test_a.py", "core/tests/test_b.py"])
+    assert gate.written_selection(written) == ["core/tests/test_a.py", "core/tests/test_b.py"]
+    kept = written.partition("\npytest_add_cli_args_test_selection =")[0]
+    assert kept == text.partition("\npytest_add_cli_args_test_selection =")[0]  # the rest kept
+    config = tmp_path / "setup.cfg"
     config.write_text(written)
-    monkeypatch.setattr(gate, "PYPROJECT", config)
-    monkeypatch.setattr(gate, "selection", lambda: ["tests/test_a.py", "tests/test_c.py"])
+    monkeypatch.setattr(gate, "CONFIG", config)
+    monkeypatch.setattr(gate, "selection", lambda: ["core/tests/test_a.py", "core/tests/test_c.py"])
     assert gate.main(["--check-selection"]) == 1
     said = capsys.readouterr().out
-    assert "tests/test_c.py imports the plan" in said and "tests/test_b.py is in" in said
+    assert "core/tests/test_c.py imports the plan" in said
+    assert "core/tests/test_b.py is in" in said
     assert gate.main(["--write-selection"]) == 0
     assert gate.main(["--check-selection"]) == 0
 
@@ -294,9 +298,7 @@ def test_a_function_s_digest_moves_with_each_test_that_reaches_it(tmp_path):
     # A function with no digest kept is as mutmut keeps it.
     assert gate.tests_changed({}, first) == set()
     assert gate.function_of_key(f"{PERIODS}.x_a__mutmut_3") == f"{PERIODS}.x_a"
-    assert gate.function_of_key("knoria_core.query.plan.__init__.x_c__mutmut_1") == (
-        "knoria_core.query.plan.x_c"
-    )
+    assert gate.function_of_key("core.query.plan.__init__.x_c__mutmut_1") == ("core.query.plan.x_c")
 
 
 def test_every_digest_moves_with_a_conftest_above_the_tests_up_to_the_repository_s_root(
@@ -356,7 +358,7 @@ def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_
     core = tmp_path
     _tests(core, **{"test_a.py": "def test_t():\n    assert 1 == 1\n", "test_b.py": ""})
     mutants = core / "mutants"
-    meta = mutants / "src" / "knoria_core" / "query" / "plan" / "periods.py.meta"
+    meta = mutants / "core" / "query" / "plan" / "periods.py.meta"
     meta.parent.mkdir(parents=True)
     keys = {
         f"{a}__mutmut_1": killed_code,
@@ -377,7 +379,7 @@ def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_
     for name, value in {
         "BASELINE": baseline,
         "EQUIVALENTS": tmp_path / "equivalents.tsv",
-        "CORE": core,
+        "MUTMUT": core,
         "ROOT": tmp_path,
     }.items():
         monkeypatch.setattr(gate, name, value)

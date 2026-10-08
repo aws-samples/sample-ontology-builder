@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.spec import (
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,
@@ -595,14 +595,14 @@ def test_the_grains_of_the_calendar():
     ],
 )
 def test_the_predicate_table(op, value, literal, kept):
-    from knoria_core.knowledge.model import ColumnKnowledge
+    from core.knowledge.model import ColumnKnowledge
 
     col = ColumnKnowledge(name="c", type="string", role="code")
     assert holds(op, col, value, literal) is kept
 
 
 def test_a_rule_inherited_from_a_parent_leaves_the_child_row_out_and_keeps_an_orphan():
-    from knoria_core.knowledge.model import ColumnKnowledge
+    from core.knowledge.model import ColumnKnowledge
 
     players = S.table(
         "g.players",
@@ -625,7 +625,7 @@ def test_a_rule_inherited_from_a_parent_leaves_the_child_row_out_and_keeps_an_or
 
 def test_rules_come_before_gaps():
     """§2.3 order 1 (k_gap): a row a rule leaves out is never the previous row."""
-    from knoria_core.knowledge.model import ColumnKnowledge
+    from core.knowledge.model import ColumnKnowledge
 
     pay = S.table(
         "g.pay",
@@ -793,7 +793,7 @@ def test_a_population_is_the_subjects_whose_rows_of_its_own_days_come_to_so_much
 
 def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
     """정의 표 over.inner (D20): the 1단계 case, and a count of the inner rows kept."""
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     per_payer = InnerQuery(
         measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
@@ -947,7 +947,7 @@ def test_every_group_every_bucket_is_cut_at_the_rows_shown_the_same_way_and_said
 def test_new_subjects_by_their_first_day_count_each_by_the_min_of_a_date():
     """An inner min of a date column read as the day it is (not a number): the payers of
     each first day (u1 and u2 both first paid July 1st)."""
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     first_day = InnerQuery(
         measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫날")],
@@ -1066,7 +1066,7 @@ def test_a_snapshot_s_bucket_with_no_day_taken_is_null_with_no_period():
 
 def test_a_window_of_each_row_against_itself_is_undefined():
     """D25 (5.1.1): the live answer's shape; the oracle had agreed with its tautology."""
-    from knoria_core.query.spec import ColumnRef, Window
+    from core.query.spec import ColumnRef, Window
 
     day = ColumnRef(table="dw.pay", column="paid_on")
     for window in (
@@ -1084,7 +1084,7 @@ def test_a_compare_reads_a_covered_empty_count_as_zero_and_an_unknown_value_as_n
     """Ruled 2026-10-03 (D6): an additive figure of a group with no rows, where coverage is
     known, is 0 for certain, compared as 0 (its row kept, required); a figure whose value is
     unknown (a sum of values all NULL) satisfies no compare, so its row is never kept."""
-    from knoria_core.query.spec import MeasureCompare
+    from core.query.spec import MeasureCompare
 
     clubs = S.table(
         "x.clubs",

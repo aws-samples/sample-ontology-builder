@@ -6,8 +6,8 @@ first day out, and a day alone bounds a time only from below or above."""
 import pytest
 from test_query_semantics import column, snapshot, table
 
-from knoria_core.knowledge.rdf import column_property
-from knoria_core.query.sparql import literal_mismatches, to_sparql
+from core.knowledge.rdf import column_property
+from core.query.sparql import literal_mismatches, to_sparql
 
 EVENTS = table(
     "dw.events",
@@ -96,8 +96,8 @@ def test_a_mismatched_value_goes_back_once_with_how_the_column_writes_it():
 
 
 def test_a_class_written_as_a_property_goes_back():
-    from knoria_core.knowledge.rdf import table_class
-    from knoria_core.query.sparql import classes_as_properties
+    from core.knowledge.rdf import table_class
+    from core.query.sparql import classes_as_properties
 
     cls = table_class(SNAPSHOT, "dw.events")
     assert classes_as_properties(SNAPSHOT, f"SELECT ?r WHERE {{ ?r <{cls}> ?x }}")
@@ -137,8 +137,8 @@ def test_the_sql_and_the_spec_written_again_never_send_an_empty_turn_either():
     import contextlib
     from datetime import date
 
-    from knoria_core.query.direct import write_sql
-    from knoria_core.query.intent import IntentError, to_spec
+    from core.query.direct import write_sql
+    from core.query.intent import IntentError, to_spec
 
     sent: list = []
 

@@ -3,9 +3,9 @@ from datetime import UTC, datetime
 from rdflib import RDF, RDFS, Namespace
 from rdflib.namespace import OWL
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.concepts import derive_concepts, uniqueness_candidates
-from knoria_core.knowledge.edit import (
+from core.analysis.athena import QueryResult
+from core.knowledge.concepts import derive_concepts, uniqueness_candidates
+from core.knowledge.edit import (
     ConceptBind,
     ConceptMerge,
     ConceptUnbind,
@@ -13,16 +13,16 @@ from knoria_core.knowledge.edit import (
     recorded,
     replay,
 )
-from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.model import (
+from core.knowledge.merge import replace_source
+from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
     JoinKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
 )
-from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
-from knoria_core.knowledge.verify import verify_identities
+from core.knowledge.rdf import mapping_graph, ontology_graph
+from core.knowledge.verify import verify_identities
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
 

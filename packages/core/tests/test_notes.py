@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.notes import KO, Note, note
+from core.query.notes import KO, Note, note
 
 WEB_KO = Path(__file__).parents[2] / "apps/web/src/i18n/locales/ko/notes.ts"
 

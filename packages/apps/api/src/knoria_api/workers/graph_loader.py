@@ -13,11 +13,11 @@ from typing import Any
 
 from rdflib import Graph
 
+from core.documents.evidence import document_graph_name, graph_name
 from knoria_api import graph, logs
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.settings import get_settings
-from knoria_core.documents.evidence import document_graph_name, graph_name
 
 log = logging.getLogger(__name__)
 

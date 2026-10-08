@@ -131,8 +131,8 @@ def test_an_earlier_version_is_there_to_look_back_at(client, project_id, as_user
 def test_a_metric_whose_plan_the_engine_turned_away_once_is_planned_again_not_invalid(
     app, client, project_id, as_user, source_queries, monkeypatch
 ):
-    from knoria_core.analysis import athena
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis import athena
+    from core.analysis.athena import QueryFailed
 
     monkeypatch.setattr(athena, "_sleep", lambda seconds: None)
     turned_away: set[str] = set()
@@ -159,8 +159,8 @@ def test_a_metric_whose_plan_the_engine_turned_away_once_is_planned_again_not_in
 def test_a_reanalysis_whose_plans_the_engine_kept_turning_away_holds_the_verdicts_it_had(
     app, client, project_id, as_user, source_queries, monkeypatch
 ):
-    from knoria_core.analysis import athena
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis import athena
+    from core.analysis.athena import QueryFailed
 
     monkeypatch.setattr(athena, "_sleep", lambda seconds: None)
     source = connect(client, project_id, as_user)
@@ -188,7 +188,7 @@ def test_a_reanalysis_whose_plans_the_engine_kept_turning_away_holds_the_verdict
 def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_miss(
     app, client, project_id, as_user, model, monkeypatch
 ):
-    from knoria_core.query import linking
+    from core.query import linking
 
     connect(client, project_id, as_user)
     monkeypatch.setattr(linking, "needed", lambda snapshot: True)
@@ -209,7 +209,7 @@ def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_
 def test_a_linked_question_counts_every_model_call_it_made(
     app, client, project_id, as_user, model, monkeypatch
 ):
-    from knoria_core.query import linking
+    from core.query import linking
 
     connect(client, project_id, as_user)
     monkeypatch.setattr(linking, "needed", lambda snapshot: True)

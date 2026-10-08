@@ -9,8 +9,8 @@ import duckdb
 import pytest
 import sqlglot
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.evaluate import (
+from core.analysis.athena import QueryResult
+from core.query.evaluate import (
     compare_results,
     fixed_days,
     range_edges,
@@ -122,7 +122,7 @@ def test_a_gold_that_is_no_top_n_has_no_tie_query():
 
 
 def test_a_share_is_said_with_its_wilson_interval():
-    from knoria_core.stats import wilson
+    from core.stats import wilson
 
     low, high = wilson(27, 30)
     assert 0.73 < low < 0.75 and 0.96 < high < 0.97

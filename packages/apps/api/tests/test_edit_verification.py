@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from core.analysis.athena import QueryFailed, QueryResult
+from core.query.firewall import Refused
 from knoria_api import edit_verification
 from knoria_api.access import Role
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.query.firewall import Refused
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_knowledge_chat import chat_with

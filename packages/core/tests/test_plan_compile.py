@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
-from knoria_core.query.plan import PlanCompiled, PlanRefusal, Unsupported, answer_rows, compile_plan
-from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
-from knoria_core.query.spec import (
+from core.query.firewall import Refused, guard_sql, source_columns, visible
+from core.query.plan import PlanCompiled, PlanRefusal, Unsupported, answer_rows, compile_plan
+from core.query.plan.errors import PlanBug
+from core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,
@@ -303,7 +303,7 @@ def test_a_member_s_checked_query_keeping_a_rule_they_may_not_see_is_refused_as_
     (here the rules left in), the plan is refused, never run."""
     from test_scope_rules import KEPT, REVENUE, WHOLE
 
-    import knoria_core.query.plan as plan
+    import core.query.plan as plan
 
     monkeypatch.setattr(plan, "_without_hidden", lambda p: p)
     seen = visible(WHOLE, next(iter(KEPT.values())))
@@ -604,7 +604,7 @@ def test_a_sum_of_no_column_is_refused_as_the_plan_s_bug_not_typed():
     (measure.needs_column); one reaching the plan anyway is its bug, in every runtime."""
     from test_plan_resolve import bound
 
-    from knoria_core.query.plan.single import plan_single
+    from core.query.plan.single import plan_single
 
     asked = bound(spec(measures=[amount()]))
     lost = replace(asked, measures=tuple(replace(m, target=None) for m in asked.measures))

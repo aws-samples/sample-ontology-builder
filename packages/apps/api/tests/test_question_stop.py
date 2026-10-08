@@ -8,13 +8,13 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from core.analysis.athena import QueryResult
+from core.stopping import Cancelled
 from knoria_api import analysis
 from knoria_api.access import Role
 from knoria_api.question_intake import cancel_question
 from knoria_api.question_store import Question, new_id
 from knoria_api.settings import Settings
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.stopping import Cancelled
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

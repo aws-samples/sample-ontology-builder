@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan import ResolveError, compile_plan
-from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.plan.nodes import JoinN1, SemiJoin, walk
-from knoria_core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec, RowsIn
+from core.query.plan import ResolveError, compile_plan
+from core.query.plan.errors import PlanBug
+from core.query.plan.nodes import JoinN1, SemiJoin, walk
+from core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec, RowsIn
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T

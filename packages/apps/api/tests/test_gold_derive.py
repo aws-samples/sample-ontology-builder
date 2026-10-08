@@ -75,7 +75,7 @@ class Client:
 
 
 def derive(tmp_path, monkeypatch, cases, max_usd, **more):
-    from knoria_core.knowledge.model import KnowledgeSnapshot
+    from core.knowledge.model import KnowledgeSnapshot
 
     client = Client()
     monkeypatch.setattr(gold_derive, "_client", lambda: client)
@@ -417,7 +417,7 @@ def test_a_gold_whose_figure_is_one_value_on_every_row_is_flagged_before_it_is_w
     import duckdb
     import sqlglot
 
-    from knoria_core.analysis.athena import QueryResult
+    from core.analysis.athena import QueryResult
 
     def result(rows, types_=()):
         return QueryResult(["d", "n"], rows, 0, types=types_)

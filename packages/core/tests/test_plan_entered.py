@@ -7,10 +7,10 @@ from datetime import date
 import pytest
 from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
 
-from knoria_core.knowledge.model import ValueDynamics
-from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.errors import ResolveError
-from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from core.knowledge.model import ValueDynamics
+from core.query.plan import compile_plan
+from core.query.plan.errors import ResolveError
+from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 USERS = table(
     "dw.users",
@@ -173,7 +173,7 @@ def _with_country(lifecycle=None, user_type_lifecycle=None):
 
 
 def test_a_column_of_sticky_values_alone_is_an_attribute_and_takes_no_reading():
-    from knoria_core.query.sticky import problems
+    from core.query.sticky import problems
 
     known = _with_country()
     korean = Condition(table="dw.users", column="country", op="=", value="KR")
@@ -183,8 +183,8 @@ def test_a_column_of_sticky_values_alone_is_an_attribute_and_takes_no_reading():
 
 
 def test_a_person_says_which_columns_are_lifecycles_where_the_measure_cannot():
-    from knoria_core.knowledge.edit import ColumnUpdate, apply_change
-    from knoria_core.query.sticky import problems
+    from core.knowledge.edit import ColumnUpdate, apply_change
+    from core.query.sticky import problems
 
     korean = Condition(table="dw.users", column="country", op="=", value="KR")
     assert [c for c, _ in problems(_with_country(lifecycle=True), spec(korean))] == [
@@ -200,7 +200,7 @@ def test_a_person_says_which_columns_are_lifecycles_where_the_measure_cannot():
 
 
 def _with_metrics():
-    from knoria_core.knowledge.model import Filter, MetricKnowledge
+    from core.knowledge.model import Filter, MetricKnowledge
 
     churn = MetricKnowledge(
         id="dw.users.churned",

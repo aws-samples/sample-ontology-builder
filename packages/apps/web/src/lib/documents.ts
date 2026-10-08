@@ -2,7 +2,7 @@ import i18n from '../i18n';
 import { putFile, request } from './api';
 
 // A document, the segments it is cut into, and what its analysis asserts, each claim
-// resting on an exact quote of a segment. Mirrors knoria_core/documents/model.py.
+// resting on an exact quote of a segment. Mirrors core/documents/model.py.
 
 export type DocumentStatus = 'uploaded' | 'processing' | 'analyzed' | 'failed';
 export type DocumentStage = 'prepare' | 'extract' | 'resolve' | 'publish' | 'done';

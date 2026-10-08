@@ -11,9 +11,9 @@ through the counted identifier, or through another identifier, is kept."""
 import pytest
 from test_query_semantics import column, compiled, join, snapshot, table
 
-from knoria_core.knowledge.model import SharedAxis
-from knoria_core.query.plan import PlanRefusal, compile_plan
-from knoria_core.query.spec import Condition, Measure, QuerySpec, RowsIn
+from core.knowledge.model import SharedAxis
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.spec import Condition, Measure, QuerySpec, RowsIn
 
 VISITS = table(
     "club.visits",

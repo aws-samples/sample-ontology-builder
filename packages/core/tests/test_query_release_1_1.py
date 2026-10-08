@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.spec import (
+from core.knowledge.model import MetricKnowledge
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,
@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from aliases import repeated_checks
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
-from knoria_core.query.plan import PlanRefusal
+from core.query.plan import PlanRefusal
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 

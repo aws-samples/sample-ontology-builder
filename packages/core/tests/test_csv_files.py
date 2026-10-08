@@ -2,7 +2,7 @@ import pytest
 import sqlglot
 from pydantic import ValidationError
 
-from knoria_core.sources.csv_files import (
+from core.sources.csv_files import (
     CsvColumn,
     CsvFormatError,
     CsvTableSpec,

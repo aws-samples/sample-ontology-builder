@@ -11,10 +11,10 @@ from pathlib import Path as FilePath
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
 
-from knoria_core import bedrock
-from knoria_core.query.answer import answer
-from knoria_core.query.context import ModelBusy, converse_within
-from knoria_core.query.path import Path, PathAnswer
+from core import bedrock
+from core.query.answer import answer
+from core.query.context import ModelBusy, converse_within
+from core.query.path import Path, PathAnswer
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, result_rows

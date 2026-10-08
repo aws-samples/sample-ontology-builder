@@ -1,0 +1,447 @@
+"""Assemble a snapshot from one analysis run: catalog, profiles, joins, interpretations."""
+
+import re
+from collections import defaultdict
+from datetime import UTC, datetime
+
+from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
+from core.analysis.link_axes import Axis
+from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
+from core.analysis.link_relationships import Relationship, confirmed
+from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
+from core.knowledge.code_sets import code_sets
+from core.knowledge.labels import a_name, distinct_table_labels
+from core.knowledge.model import (
+    CodeDomain,
+    ColumnKnowledge,
+    Concept,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    SharedAxis,
+    TableKnowledge,
+    UnconfirmedPair,
+)
+from core.sources.catalog import Catalog
+
+MAX_DOMAIN_VALUES = 500
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
+
+
+MAX_LISTED_VALUES = 40
+MAX_LISTED_LENGTH = 40
+
+
+def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    if found is None or not found.values_complete or found.distinct > MAX_LISTED_VALUES:
+        return []
+    values = [v.value for v in sorted(found.values, key=lambda v: -v.count)]
+    if any(len(v) > MAX_LISTED_LENGTH for v in values):
+        return []  # free text, not a set of codes
+    return [v for v in values if not no_value(v, _measured(found))]
+
+
+def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
+    """Whom the model said the exclusion it proposed is about, as a proposal (never
+    applied here): only beside an exclusion."""
+    if known is None or known.excludes_rows_when is None or known.exclusion_scope is None:
+        return {}
+    return {
+        "proposed_exclusion_scope": known.exclusion_scope,
+        "proposed_exclusion_scope_reason": known.exclusion_scope_reason,
+    }
+
+
+def _no_value_proposal(profile: TableProfile | None, column: str) -> dict[str, object]:
+    """The placeholder the column's sample holds for "no value", as a proposal a person
+    confirms (never applied here), with the share of sampled values it takes."""
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    marker = no_value_marker(found) if found else None
+    if found is None or marker is None:
+        return {}
+    return {
+        "proposed_no_value_marker": marker.value,
+        "proposed_no_value_share": round(marker.count / found.non_null, 4),
+    }
+
+
+def _measured(column: ColumnProfile) -> frozenset[str]:
+    """The column's "no value" marker as its profile measures it."""
+    marker = no_value_marker(column)
+    return frozenset({marker.value}) if marker else frozenset()
+
+
+def _table_label(meaning: TableInterpretation | None, name: str) -> str:
+    """The table's short name: the model's when it is one (labels.a_name), else the name
+    before a description's dash ("매출 거래 — ..."), else the table's own name, never a
+    description's sentence."""
+    if meaning is None:
+        return ""
+    if a_name(meaning.label):
+        return meaning.label
+    head, dash, _ = meaning.description.partition(" — ")
+    return head if dash and a_name(head) else name
+
+
+def _described(label: str, description: str) -> str:
+    """The description, or a label that is no name written where the description was
+    left empty (a model that put the one in the other's place)."""
+    return description or ("" if a_name(label) else label)
+
+
+def label_notes(interpretations: dict[str, InterpretationResult]) -> list[str]:
+    """Each label the model gave that is no name (labels.a_name), coded, by where: the
+    analysis wrote its description, or its derived name, in its place (assemble)."""
+    notes = []
+    for table_id, result in sorted(interpretations.items()):
+        meaning = result.interpretation
+        if meaning is None:
+            continue
+        named = [("table", table_id, meaning.label)]
+        named += [("column", f"{table_id}.{c.column}", c.label) for c in meaning.columns]
+        named += [("metric", f"{table_id}.{_slug(m.name)}", m.label) for m in meaning.metrics]
+        named += [("concept", _slug(c.name) or "entity", c.label) for c in meaning.concepts]
+        notes += [
+            f"[label.not_a_name] {kind} {where}"
+            for kind, where, label in named
+            if label.strip() and not a_name(label)
+        ]
+    return notes
+
+
+def label_column(
+    dictionary: TableProfile, code_column: str, condition_columns: set[str]
+) -> str | None:
+    """The column naming each code: text, as varied as the codes, preferably Korean."""
+    best = None
+    for column in dictionary.columns:
+        if column.name in condition_columns or column.name == code_column:
+            continue
+        values = [v.value for v in column.values if not no_value(v.value, _measured(column))]
+        if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
+            continue
+        if dated_share(column) >= DATE_SHARE:
+            continue  # a time is when, not what a code is called
+        korean = sum(bool(_HANGUL.search(v)) for v in values) / len(values)
+        rank = (column.distinct, korean)
+        if best is None or rank > best[0]:
+            best = (rank, column.name)
+    return best[1] if best else None
+
+
+def name_column(profile: TableProfile, key: str, condition_columns: set[str]) -> str | None:
+    """The column naming each value of a key: what label_column picks among the columns
+    about as varied as the key (a name per key: not a grouping of them, nor free text
+    more varied than they are). A key that is part of a composite one (a server within a
+    game) is named as varied as the whole key can be."""
+    distinct = {c.name: c.distinct for c in profile.columns}
+    keys = distinct.get(key, 0)
+    if not keys:
+        return None
+    whole = keys
+    for other in condition_columns:
+        whole *= max(distinct.get(other, 1), 1)
+    fitting = [
+        c for c in profile.columns if c.name == key or 0.8 * keys <= c.distinct <= 1.05 * whole
+    ]
+    return label_column(profile.model_copy(update={"columns": fitting}), key, condition_columns)
+
+
+def join_id(rel: Relationship) -> str:
+    """A join's id: its tables and child columns, the same for the same join each analysis."""
+    return f"{rel.child_table}->{rel.parent_table}:" + "+".join(p.child for p in rel.pairs)
+
+
+def assemble(
+    *,
+    project_id: str,
+    version: int,
+    source_id: str,
+    run_id: str,
+    catalog: Catalog,
+    profiles: dict[str, TableProfile],
+    relationships: list[Relationship],
+    interpretations: dict[str, InterpretationResult],
+    dictionary_rows: dict[str, list[list[str | None]]] | None = None,
+    shared_axes: list[Axis] | None = None,
+) -> KnowledgeSnapshot:
+    dictionary_rows = dictionary_rows or {}
+    tables: list[TableKnowledge] = []
+    concepts: dict[str, Concept] = {}
+    metrics: list[MetricKnowledge] = []
+
+    code_domains: dict[str, CodeDomain] = {}
+    code_of: dict[tuple[str, str], str] = {}  # (table, column) -> domain id
+    joins: list[JoinKnowledge] = []
+    for rel in relationships:
+        if rel.status != "join":
+            continue
+        conditions = [(c.column, c.value) for c in rel.parent_conditions]
+        joins.append(
+            JoinKnowledge(
+                id=join_id(rel),
+                child_table=rel.child_table,
+                parent_table=rel.parent_table,
+                pairs=[(p.child, p.parent) for p in rel.pairs],
+                parent_conditions=conditions,
+                cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
+                inner_safe=bool(rel.inner_safe),
+                coverage=round(rel.measurement.child_containment, 4) if rel.measurement else None,
+                parent_unique=(
+                    rel.measurement.max_rows_per_parent_key <= 1
+                    if rel.measurement and rel.measurement.max_rows_per_parent_key is not None
+                    else None
+                ),
+                aligned_on=(rel.aligned_on.child, rel.aligned_on.parent)
+                if rel.aligned_on
+                else None,
+                aligned_coverage=rel.aligned_coverage,
+            )
+        )
+        if conditions and len(rel.pairs) == 1:
+            dictionary = profiles.get(rel.parent_table)
+            code_column = rel.pairs[0].parent
+            domain_id = rel.parent_table + ":" + ",".join(f"{c}={v}" for c, v in conditions)
+            if domain_id not in code_domains and dictionary is not None:
+                label = label_column(dictionary, code_column, {c for c, _ in conditions})
+                code_domains[domain_id] = CodeDomain(
+                    id=domain_id,
+                    table=rel.parent_table,
+                    code_column=code_column,
+                    label_column=label,
+                    conditions=conditions,
+                    values=_domain_values(
+                        dictionary,
+                        dictionary_rows.get(rel.parent_table, []),
+                        code_column,
+                        label,
+                        conditions,
+                    ),
+                )
+            code_of[(rel.child_table, rel.pairs[0].child)] = domain_id
+
+    # The keys the other tables join to, each with the columns that join beside it (a
+    # server code's game id): their names are measured on the table's own profile.
+    # A composite key is named once, beside its most varied part (a server within a game):
+    # its other parts are what that part is within.
+    keyed: dict[str, dict[str, set[str]]] = defaultdict(dict)
+    for rel in relationships:
+        if rel.status != "join":
+            continue
+        parent = profiles.get(rel.parent_table)
+        distinct = {c.name: c.distinct for c in parent.columns} if parent else {}
+        part = max((p.parent for p in rel.pairs), key=lambda c: (distinct.get(c, 0), c))
+        beside = {p.parent for p in rel.pairs} | {c.column for c in rel.parent_conditions}
+        keyed[rel.parent_table][part] = beside - {part}
+    shared_domains = [
+        SharedAxis(
+            id=f"{rel.child_table}.{rel.pairs[0].child}~{rel.parent_table}.{rel.pairs[0].parent}",
+            table=rel.child_table,
+            column=rel.pairs[0].child,
+            other_table=rel.parent_table,
+            other_column=rel.pairs[0].parent,
+            shared=max(e.shared for e in rel.evidence),
+            overlap=max(e.containment for e in rel.evidence),
+        )
+        for rel in relationships
+        if rel.status == "shared_domain" and len(rel.pairs) == 1 and rel.evidence and confirmed(rel)
+    ]
+    unconfirmed_pairs = [
+        UnconfirmedPair(
+            id=f"{rel.child_table}.{rel.pairs[0].child}~{rel.parent_table}.{rel.pairs[0].parent}",
+            table=rel.child_table,
+            column=rel.pairs[0].child,
+            other_table=rel.parent_table,
+            other_column=rel.pairs[0].parent,
+            shared=max((e.shared for e in rel.evidence), default=0),
+            overlap=max((e.containment for e in rel.evidence), default=0.0),
+            reason=rel.why,
+        )
+        for rel in relationships
+        if len(rel.pairs) == 1 and not confirmed(rel)
+    ]
+
+    for source_table in catalog.tables:
+        table_id = f"{source_table.database}.{source_table.name}"
+        profile = profiles.get(table_id)
+        result = interpretations.get(table_id)
+        meaning = result.interpretation if result and result.interpretation else None
+        by_column = {c.column: c for c in meaning.columns} if meaning else {}
+        pin = profile.partition if profile else None
+        columns = []
+        for column in [*source_table.columns, *source_table.partition_keys]:
+            known = by_column.get(column.name)
+            columns.append(
+                ColumnKnowledge(
+                    name=column.name,
+                    type=column.type,
+                    label=known.label if known and a_name(known.label) else "",
+                    description=_described(known.label, known.description) if known else "",
+                    source_description=column.description,
+                    role=known.role if known else "other",
+                    synonyms=known.synonyms if known else [],
+                    unit=known.unit if known else None,
+                    **_no_value_proposal(profile, column.name),
+                    excludes_rows_when=known.excludes_rows_when if known else None,
+                    **_scope_proposal(known),
+                    partition_key=column in source_table.partition_keys,
+                    code_domain=code_of.get((table_id, column.name)),
+                    values=_observed_values(profile, column.name),
+                )
+            )
+        tables.append(
+            TableKnowledge(
+                id=table_id,
+                source_id=source_id,
+                database=source_table.database,
+                name=source_table.name,
+                label=_table_label(meaning, source_table.name),
+                description=_described(meaning.label, meaning.description)
+                if meaning
+                else source_table.description,
+                role=meaning.role if meaning else "other",
+                grain=meaning.grain if meaning else "",
+                grain_columns=meaning.grain_columns if meaning else [],
+                temporal_partition_keys=pin.temporal_keys if pin else [],
+                latest_partition=pin.values if pin else {},
+                earliest_partition={k: pin.first[k] for k in pin.values if k in pin.first}
+                if pin
+                else {},
+                rows=profile.partition_rows if profile else None,
+                partition_bytes=profile.partition_bytes if profile else None,
+                storage_format=profile.storage_format if profile else None,
+                column_bytes=profile.column_bytes if profile else {},
+                file_layout=profile.file_layout if profile else None,
+                columns=columns,
+                names=_names(profile, keyed.get(table_id, {}), columns, meaning),
+            )
+        )
+        if not meaning:
+            continue
+        for concept in meaning.concepts:
+            name = _slug(concept.name) or "entity"
+            label = concept.label if a_name(concept.label) else name
+            merged = concepts.setdefault(name, Concept(name=name, label=label))
+            merged.synonyms = sorted(set(merged.synonyms) | set(concept.synonyms))
+            merged.identifiers = sorted(
+                set(merged.identifiers) | {f"{table_id}.{c}" for c in concept.identifier_columns}
+            )
+        problems_by_metric: dict[str, list[str]] = defaultdict(list)
+        for issue in result.issues:
+            if issue.where.startswith("metric "):
+                problems_by_metric[issue.where.removeprefix("metric ")].append(issue.problem)
+        for metric in meaning.metrics:
+            problems = problems_by_metric.get(metric.name, [])
+            metrics.append(
+                MetricKnowledge(
+                    id=f"{table_id}.{_slug(metric.name)}",
+                    name=_slug(metric.name),
+                    label=metric.label if a_name(metric.label) else _slug(metric.name),
+                    description=_described(metric.label, metric.description),
+                    synonyms=metric.synonyms,
+                    table=table_id,
+                    aggregation=metric.aggregation,
+                    target_column=metric.target_column,
+                    filters=metric.filters,
+                    time_column=metric.time_column,
+                    divide_by=f"{table_id}.{_slug(metric.divide_by)}" if metric.divide_by else None,
+                    unknowns=metric.unknowns,
+                    status="invalid" if problems else "valid",
+                    problems=problems,
+                )
+            )
+
+    # A relationship whose measuring the engine turned away is no verdict: its child table
+    # says so, and the previous version's join holds (verify.carry_unverified).
+    turned_away: dict[str, dict[str, str]] = {}
+    for rel in relationships:
+        if rel.status == "failed" and rel.turned_away:
+            turned_away.setdefault(rel.child_table, {})[f"join:{join_id(rel)}"] = rel.error
+    tables = [
+        t.model_copy(update={"unverified": {**t.unverified, **turned_away[t.id]}})
+        if t.id in turned_away
+        else t
+        for t in tables
+    ]
+    # Tables the model named alike, each labelled by what its structure has that the
+    # others' do not (labels.py); any nothing tells apart are said by the run.
+    relabelled, _ = distinct_table_labels(tables)
+    tables = [
+        t.model_copy(update={"label": relabelled[t.id]}) if t.id in relabelled else t
+        for t in tables
+    ]
+    return KnowledgeSnapshot(
+        project_id=project_id,
+        version=version,
+        created_at=datetime.now(UTC),
+        analysis_runs=[run_id],
+        tables=tables,
+        joins=joins,
+        shared_domains=shared_domains,
+        unconfirmed_pairs=unconfirmed_pairs,
+        shared_axes=[
+            SharedAxis(
+                id=f"{a.table}.{a.column}~{a.other_table}.{a.other_column}",
+                **a.model_dump(),
+            )
+            for a in shared_axes or []
+        ],
+        code_domains=list(code_domains.values()),
+        # The sets of codes the dictionaries list, on the columns holding their codes.
+        code_sets=code_sets(
+            list(code_domains.values()),
+            profiles,
+            dictionary_rows,
+            catalog.captured_at.date(),
+            code_of,
+        ),
+        concepts=sorted(concepts.values(), key=lambda c: c.name),
+        metrics=metrics,
+    )
+
+
+def _names(
+    profile: TableProfile | None,
+    keyed: dict[str, set[str]],
+    columns: list[ColumnKnowledge],
+    meaning: object | None,
+) -> dict[str, str]:
+    """Each key's name column: the keys other tables join to, and the table's own key
+    when it is one column."""
+    if profile is None:
+        return {}
+    keys = dict(keyed)
+    grain = getattr(meaning, "grain_columns", None) or []
+    if len(grain) == 1:
+        keys.setdefault(grain[0], set())
+    found = {key: name_column(profile, key, beside) for key, beside in keys.items()}
+    return {key: name for key, name in found.items() if name and name != key}
+
+
+def _domain_values(
+    dictionary: TableProfile,
+    rows: list[list[str | None]],
+    code_column: str,
+    label: str | None,
+    conditions: list[tuple[str, str]],
+) -> dict[str, str]:
+    if not rows or label is None:
+        return {}
+    names = [c.name for c in dictionary.columns]
+    index = {n: i for i, n in enumerate(names)}
+    if code_column not in index or label not in index:
+        return {}
+    values: dict[str, str] = {}
+    for row in rows:
+        if all(row[index[c]] == v for c, v in conditions if c in index):
+            code, name = row[index[code_column]], row[index[label]]
+            if code is not None and name is not None:
+                values[code] = name
+        if len(values) >= MAX_DOMAIN_VALUES:
+            break
+    return values

@@ -14,9 +14,9 @@ from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from core.documents.model import Document, DocumentAnalysis, Segment
 from knoria_api.analysis_store import as_json
 from knoria_api.artifacts import ArtifactStore
-from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

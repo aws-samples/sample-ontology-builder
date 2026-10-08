@@ -7,10 +7,10 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from knoria_core.analysis.athena import ScanStopped
-from knoria_core.knowledge.model import PartitionLag
-from knoria_core.query.path import Path as LaterPath
-from knoria_core.query.spec import Period
+from core.analysis.athena import ScanStopped
+from core.knowledge.model import PartitionLag
+from core.query.path import Path as LaterPath
+from core.query.spec import Period
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country
@@ -128,7 +128,7 @@ def test_an_answer_keeps_its_estimate_beside_what_it_scanned_a_sample_of_the_flo
     scanned: a sample of the table's scan floor (knowledge/scan_floor.py)."""
     import hashlib
 
-    from knoria_core.query.scan_estimate import read_estimate
+    from core.query.scan_estimate import read_estimate
 
     sized = _sized({"country_cd": 2 * 1024**2, "amt": 1024**2}, 10 * 1024**3)
     found, ran = _asked(sized)

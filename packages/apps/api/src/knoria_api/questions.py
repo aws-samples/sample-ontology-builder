@@ -16,6 +16,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.shapes import merge_shapes
+from core.query.terms import term_from_assumption
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.deadlines import START_FAILED
@@ -43,9 +46,6 @@ from knoria_api.question_store import (
     update,
 )
 from knoria_api.verified_store import VerifiedQuery
-from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.shapes import merge_shapes
-from knoria_core.query.terms import term_from_assumption
 
 log = logging.getLogger(__name__)
 

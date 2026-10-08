@@ -24,12 +24,12 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict
 
+from core.knowledge.concepts import derive_concepts
+from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
+from core.knowledge.ontop import db_metadata
+from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
+from core.knowledge.rdf import mapping_graph, ontology_graph
 from knoria_api.artifacts import ArtifactStore
-from knoria_core.knowledge.concepts import derive_concepts
-from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
-from knoria_core.knowledge.ontop import db_metadata
-from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
-from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).

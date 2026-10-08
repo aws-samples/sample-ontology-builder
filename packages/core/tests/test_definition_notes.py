@@ -9,12 +9,12 @@ from pathlib import Path as FilePath
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.model import DefinitionPair
-from knoria_core.query.answer import answer
-from knoria_core.query.path import Path, PathAnswer
-from knoria_core.query.read import answer_read
-from knoria_core.query.spec import Measure, Period, QuerySpec
+from core.analysis.athena import QueryResult
+from core.knowledge.model import DefinitionPair
+from core.query.answer import answer
+from core.query.path import Path, PathAnswer
+from core.query.read import answer_read
+from core.query.spec import Measure, Period, QuerySpec
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_definition_pairs import ACTIVE_BY_DAY, ACTIVE_BY_EVENT, knowing
@@ -113,7 +113,7 @@ def test_sql_whose_count_cannot_be_told_to_be_a_pair_metric_says_nothing(sql):
 
 
 def test_every_catalog_marks_a_pair_measured_apart_and_which_is_the_project_s(monkeypatch):
-    from knoria_core.query import direct, intent, sparql
+    from core.query import direct, intent, sparql
 
     # Ontop's graph offered every table (keyless tables are not mapped otherwise).
     monkeypatch.setattr(sparql, "mapped_tables", lambda known: list(known.tables))

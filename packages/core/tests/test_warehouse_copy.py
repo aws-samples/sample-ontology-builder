@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import test_partition_bytes
 from test_partition_bytes import BUCKET
 
-from knoria_core.sources import warehouse_copy
-from knoria_core.sources.warehouse_copy import (
+from core.sources import warehouse_copy
+from core.sources.warehouse_copy import (
     clients,
     copy_key,
     copy_location,
@@ -85,8 +85,8 @@ def test_a_source_s_tables_are_made_again_in_our_database_their_locations_the_co
     import's prefix; every partition registered. Run again, nothing is made twice."""
     from test_partition_bytes import catalogued, partition
 
-    from knoria_core.analysis.profile import glue_partitions
-    from knoria_core.sources.warehouse_copy import copy_catalog, glue_clients
+    from core.analysis.profile import glue_partitions
+    from core.sources.warehouse_copy import copy_catalog, glue_clients
 
     table = catalogued("events", ["part_day"], location=f"s3://{BUCKET}/events/")
     for day in ("2026-09-01", "2026-09-02"):
@@ -114,7 +114,7 @@ def test_a_copy_is_deleted_by_its_own_prefix_and_database_alone(aws, buckets):
     objects, and anything not a copy's own, stay."""
     from test_partition_bytes import catalogued
 
-    from knoria_core.sources.warehouse_copy import copy_catalog, delete_copy, glue_clients
+    from core.sources.warehouse_copy import copy_catalog, delete_copy, glue_clients
 
     for key in ("imp1/lake/a.orc", "imp1/manifest.jsonl", "imp2/lake/b.orc"):
         buckets.put_object(Bucket=COPIES, Key=key, Body=b"x")
@@ -139,7 +139,7 @@ def test_a_copy_is_deleted_by_its_own_prefix_and_database_alone(aws, buckets):
 def test_a_table_s_rows_are_counted_per_partition_or_whole(aws):
     from test_partition_bytes import catalogued
 
-    from knoria_core.sources.warehouse_copy import count_sql
+    from core.sources.warehouse_copy import count_sql
 
     with_keys = catalogued("events2", ["part_day", "part_group"])
     assert count_sql(with_keys) == (

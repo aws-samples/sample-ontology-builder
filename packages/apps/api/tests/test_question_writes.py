@@ -5,8 +5,8 @@ what another step wrote meanwhile is kept, and a step that keeps meeting writes 
 import logging
 from datetime import UTC, datetime
 
+from core.query.answer import Answer
 from knoria_api.question_store import OntopRun, Question, QuestionChanged, update
-from knoria_core.query.answer import Answer
 
 
 def asked(status: str = "running", **fields) -> Question:

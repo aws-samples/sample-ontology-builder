@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from core.sources.athena_glue import AthenaGlueConfig
 from knoria_api.analysis import AlreadyRunning, start_run
 from knoria_api.analysis_store import InMemoryAnalysisRepository
 from knoria_api.source_store import CaptureSummary, Source
-from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 NOW = datetime.now(UTC)
 SOURCE = Source(

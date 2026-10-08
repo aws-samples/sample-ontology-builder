@@ -1,0 +1,966 @@
+"""Edits people make to the knowledge, as changes applied to a snapshot.
+
+A change says what to do in the knowledge's own terms (a table, a column, a metric,
+a term). Applying checks it against the snapshot deterministically (the column
+exists, a sum is over numbers, a filter value fits its column) so an edit that
+could not run is refused before it becomes a version.
+"""
+
+import re
+from collections import defaultdict
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from core.analysis.interpret import Aggregation, Filter
+from core.knowledge.labels import NAME_LENGTH, a_name, table_families
+from core.knowledge.model import (
+    NO_SCOPE_PROPOSAL,
+    STORED,
+    ColumnKnowledge,
+    Concept,
+    KnowledgeSnapshot,
+    MetricComputation,
+    MetricKnowledge,
+    RelationType,
+    RowIdentity,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+)
+from core.knowledge.sql import LiteralError, typed
+
+_NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
+
+
+class EditError(ValueError):
+    """The change cannot be applied; the message says why, for the user."""
+
+
+class TableUpdate(BaseModel):
+    kind: Literal["table.update"] = "table.update"
+    table: str
+    label: str | None = None
+    description: str | None = None
+
+
+class ColumnUpdate(BaseModel):
+    kind: Literal["column.update"] = "column.update"
+    table: str
+    column: str
+    label: str | None = None
+    description: str | None = None
+    synonyms: list[str] | None = None
+    # The value the column writes instead of NULL, as a person confirms it (the one the
+    # analysis proposed, or another); `declined_no_value_marker`: one they decline, the
+    # proposal or the marker in force, which no later analysis proposes again.
+    no_value_marker: str | None = None
+    declined_no_value_marker: str | None = None
+    # Whether the column is a lifecycle, its states entered by events, as a person says
+    # it: the measured rule (dynamics.lifecycle) decides only where no one has.
+    lifecycle: bool | None = None
+
+
+class ExclusionSet(BaseModel):
+    """Leave rows holding `value` out of every figure from the table; `value=None` clears it.
+    `scope`: whom the rule is about, as confirmed: "entity" (rows referring to what is
+    marked are left out too) or "row" (this table's rows alone); None: as proposed."""
+
+    kind: Literal["exclusion.set"] = "exclusion.set"
+    table: str
+    column: str
+    value: str | None
+    scope: Literal["entity", "row"] | None = None
+
+
+class ExclusionReject(BaseModel):
+    kind: Literal["exclusion.reject"] = "exclusion.reject"
+    table: str
+    column: str
+
+
+class MetricDefinition(BaseModel):
+    label: str
+    description: str = ""
+    synonyms: list[str] = []
+    aggregation: Aggregation
+    target_column: str | None = None
+    filters: list[Filter] = []
+    time_column: str | None = None
+    # Another metric of the same table (its id) this one is divided by: a ratio.
+    divide_by: str | None = None
+
+
+class MetricUpdate(BaseModel):
+    kind: Literal["metric.update"] = "metric.update"
+    metric: str
+    label: str | None = None
+    description: str | None = None
+    synonyms: list[str] | None = None
+    aggregation: Aggregation | None = None
+    target_column: str | None = None
+    filters: list[Filter] | None = None
+    time_column: str | None = None
+    divide_by: str | None = None
+    # target_column/time_column/divide_by set to None is "no change"; these clear them.
+    clear_target: bool = False
+    clear_time: bool = False
+    clear_divide_by: bool = False
+
+
+class MetricAdd(BaseModel):
+    kind: Literal["metric.add"] = "metric.add"
+    table: str
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,62}$")
+    definition: MetricDefinition
+
+
+class MetricRemove(BaseModel):
+    kind: Literal["metric.remove"] = "metric.remove"
+    metric: str
+
+
+class ProposalAccept(BaseModel):
+    """Take the definition a later analysis proposed for a metric."""
+
+    kind: Literal["proposal.accept"] = "proposal.accept"
+    metric: str
+
+
+class ProposalReject(BaseModel):
+    kind: Literal["proposal.reject"] = "proposal.reject"
+    metric: str
+
+
+class TermAdd(BaseModel):
+    """A word someone taught: added, or replacing an earlier one of the same word."""
+
+    kind: Literal["term.add"] = "term.add"
+    term: TermKnowledge
+
+
+class TermUpdate(BaseModel):
+    kind: Literal["term.update"] = "term.update"
+    term: str
+    meaning: str | None = None
+    refers: list[TermRef] | None = None
+    synonyms: list[str] | None = None
+    default_scope: bool | None = None
+
+
+class TermRemove(BaseModel):
+    kind: Literal["term.remove"] = "term.remove"
+    term: str
+
+
+class JoinRemove(BaseModel):
+    kind: Literal["join.remove"] = "join.remove"
+    join: str
+
+
+class ConceptUpdate(BaseModel):
+    kind: Literal["concept.update"] = "concept.update"
+    concept: str
+    label: str | None = None
+    synonyms: list[str] | None = None
+
+
+class ConceptAdd(BaseModel):
+    kind: Literal["concept.add"] = "concept.add"
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,62}$")
+    label: str
+    synonyms: list[str] = []
+    description: str = ""
+    source: str = ""
+
+
+class RelationTypeAdd(BaseModel):
+    kind: Literal["relation_type.add"] = "relation_type.add"
+    relation: RelationType
+
+
+class RelationTypeRemove(BaseModel):
+    kind: Literal["relation_type.remove"] = "relation_type.remove"
+    name: str
+
+
+class ConceptRemove(BaseModel):
+    kind: Literal["concept.remove"] = "concept.remove"
+    concept: str
+
+
+class ConceptMerge(BaseModel):
+    """Two names for one thing: `concept`'s columns and names move to `into`."""
+
+    kind: Literal["concept.merge"] = "concept.merge"
+    concept: str
+    into: str
+
+
+class ConceptBind(BaseModel):
+    """These columns of the table point at one instance of the concept (or stop to)."""
+
+    kind: Literal["concept.bind"] = "concept.bind"
+    concept: str
+    table: str
+    columns: list[str] = Field(min_length=1)
+
+
+class ConceptUnbind(BaseModel):
+    kind: Literal["concept.unbind"] = "concept.unbind"
+    concept: str
+    table: str
+    columns: list[str] = Field(min_length=1)
+
+
+class CodeSetAttach(BaseModel):
+    """The column's values are codes of the set (or, detached, are not): a person's
+    decision over what an analysis measured (code_sets.py), kept by every re-analysis."""
+
+    kind: Literal["code_set.attach"] = "code_set.attach"
+    code_set: str
+    column: str = Field(description="database.table.column")
+
+
+class RowIdentityAdd(BaseModel):
+    """Who a row of the table is where `column` holds `marker`: `instead` (another
+    identifier of the same thing), a person's word over what an analysis measured
+    (knowledge/row_identity.py): a marker made of digits is found by no analysis."""
+
+    kind: Literal["row_identity.add"] = "row_identity.add"
+    table: str
+    column: str
+    marker: str
+    instead: str
+
+
+class RowIdentityRemove(BaseModel):
+    kind: Literal["row_identity.remove"] = "row_identity.remove"
+    table: str
+    column: str
+
+
+class DefinitionDecide(BaseModel):
+    """Which of two definitions of one figure (DefinitionPair) is the project's: a
+    person's decision, the measured days beside it; never a rule (definitions.py)."""
+
+    kind: Literal["definition.decide"] = "definition.decide"
+    metrics: tuple[str, str] = Field(description="the pair's two metric ids, as it holds them")
+    metric: str = Field(description="the one the project means")
+
+
+class DefinitionUndecide(BaseModel):
+    kind: Literal["definition.undecide"] = "definition.undecide"
+    metrics: tuple[str, str]
+
+
+class CodeSetDetach(BaseModel):
+    kind: Literal["code_set.detach"] = "code_set.detach"
+    code_set: str
+    column: str = Field(description="database.table.column")
+
+
+Change = Annotated[
+    TableUpdate
+    | ColumnUpdate
+    | ExclusionSet
+    | ExclusionReject
+    | MetricUpdate
+    | MetricAdd
+    | MetricRemove
+    | ProposalAccept
+    | ProposalReject
+    | TermAdd
+    | TermUpdate
+    | TermRemove
+    | JoinRemove
+    | ConceptUpdate
+    | ConceptAdd
+    | ConceptRemove
+    | ConceptMerge
+    | ConceptBind
+    | ConceptUnbind
+    | RelationTypeAdd
+    | RelationTypeRemove
+    | CodeSetAttach
+    | CodeSetDetach
+    | RowIdentityAdd
+    | RowIdentityRemove
+    | DefinitionDecide
+    | DefinitionUndecide,
+    Field(discriminator="kind"),
+]
+
+
+def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:
+    for table in snapshot.tables:
+        if table.id == table_id:
+            return table
+    raise EditError(f"없는 테이블 {table_id}")
+
+
+def _concept(snapshot: KnowledgeSnapshot, name: str) -> Concept:
+    for concept in snapshot.concepts:
+        if concept.name == name:
+            return concept
+    raise EditError(f"없는 개념 {name}")
+
+
+def _with_concepts(snapshot: KnowledgeSnapshot, concepts: list[Concept]) -> KnowledgeSnapshot:
+    return snapshot.model_copy(update={"concepts": sorted(concepts, key=lambda c: c.name)})
+
+
+def _replace_concept(snapshot: KnowledgeSnapshot, concept: Concept) -> KnowledgeSnapshot:
+    return _with_concepts(
+        snapshot, [concept if c.name == concept.name else c for c in snapshot.concepts]
+    )
+
+
+def _metric_index(snapshot: KnowledgeSnapshot, metric_id: str) -> int:
+    for index, metric in enumerate(snapshot.metrics):
+        if metric.id == metric_id:
+            return index
+    raise EditError(f"없는 지표 {metric_id}")
+
+
+def _with_table(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> KnowledgeSnapshot:
+    return snapshot.model_copy(
+        update={"tables": [table if t.id == table.id else t for t in snapshot.tables]}
+    )
+
+
+def _column(snapshot: KnowledgeSnapshot, table_id: str, name: str) -> ColumnKnowledge:
+    for column in _table(snapshot, table_id).columns:
+        if column.name == name:
+            return column
+    raise EditError(f"{table_id}에 없는 컬럼 {name}")
+
+
+def _with_column(
+    snapshot: KnowledgeSnapshot, table_id: str, column: str, **update
+) -> KnowledgeSnapshot:
+    table = _table(snapshot, table_id)
+    if not any(c.name == column for c in table.columns):
+        raise EditError(f"{table_id}에 없는 컬럼 {column}")
+    columns = [c.model_copy(update=update) if c.name == column else c for c in table.columns]
+    return _with_table(snapshot, table.model_copy(update={"columns": columns}))
+
+
+def check_denominator(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> None:
+    if metric.divide_by is None:
+        return
+    denominator = next((m for m in snapshot.metrics if m.id == metric.divide_by), None)
+    if denominator is None or denominator.id == metric.id:
+        raise EditError(f"분모 지표가 없습니다: {metric.divide_by}")
+    if denominator.table != metric.table:
+        raise EditError("분모 지표는 같은 테이블의 지표여야 합니다.")
+    if denominator.divide_by is not None:
+        raise EditError("분모 지표가 다시 비율일 수는 없습니다.")
+
+
+def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
+    """What makes a metric runnable, checked without running it."""
+    types = {c.name: c.type.lower() for c in table.columns}
+
+    def known(name: str | None, what: str) -> None:
+        if name is not None and name not in types:
+            raise EditError(f"{what}: {table.id}에 없는 컬럼 {name}")
+
+    known(metric.target_column, "대상 컬럼")
+    known(metric.time_column, "시간 컬럼")
+    if metric.target_column is None and metric.aggregation != "count":
+        raise EditError("대상 컬럼 없이 계산할 수 있는 것은 행 수(count)뿐입니다.")
+    numeric = metric.target_column is not None and _NUMERIC.match(types[metric.target_column])
+    if metric.aggregation in {"sum", "avg"} and metric.target_column is not None and not numeric:
+        raise EditError(f"{metric.aggregation}은(는) 숫자 컬럼에만 쓸 수 있습니다.")
+    for f in metric.filters:
+        known(f.column, "조건")
+        for value in f.value if isinstance(f.value, list) else [f.value]:
+            try:
+                typed(types[f.column], value)
+            except LiteralError as error:
+                raise EditError(f"조건 {f.column}: {error}") from error
+
+
+def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
+    """What a person's decision on the column's "no value" marker changes: confirmed, it
+    is in force and the proposal is settled; declined, neither it nor its proposal is."""
+    update: dict = {}
+    declined = column.declined_no_value_markers
+    proposal = {
+        "proposed_no_value_marker": None,
+        "proposed_no_value_share": None,
+        "proposed_no_value_marker_by": None,
+    }
+    if (marker := change.no_value_marker) is not None:
+        try:
+            typed(column.type, marker)
+        except LiteralError as error:
+            raise EditError(f"값 없음 표시: {error}") from error
+        declined = [v for v in declined if v != marker]
+        update |= {"no_value_marker": marker, **proposal}
+    if (value := change.declined_no_value_marker) is not None:
+        declined = list(dict.fromkeys([*declined, value]))
+        if column.no_value_marker == value:
+            update["no_value_marker"] = None
+        if column.proposed_no_value_marker == value:
+            update |= proposal
+    if declined != column.declined_no_value_markers:
+        update["declined_no_value_markers"] = declined
+    return update
+
+
+def default_scope_problems(snapshot: KnowledgeSnapshot) -> list[str]:
+    """What is wrong with the knowledge's default scopes (TermKnowledge.default_scope):
+    one naming no table of a family, a family with more than one. Read from the tables'
+    structure (labels.table_families), as the answer reads them."""
+    families = {
+        t.id: tuple(sorted(m.id for m in f)) for f in table_families(snapshot.tables) for t in f
+    }
+    problems, claimed = [], defaultdict(list)
+    for term in snapshot.terms:
+        if not term.default_scope:
+            continue
+        reached = {families[r.table] for r in term.refers if r.table in families}
+        if len(reached) != 1 or len([r for r in term.refers if r.table]) != 1:
+            problems.append(
+                f"[term.default_scope_no_family] {term.term}: 기본 범위는 같은 구조의 "
+                "테이블 묶음 중 테이블 하나를 가리켜야 합니다."
+            )
+            continue
+        claimed[reached.pop()].append(term.term)
+    for family, terms in sorted(claimed.items()):
+        if len(terms) > 1:
+            problems.append(
+                f"[term.default_scope_taken] {', '.join(sorted(terms))}: "
+                f"같은 묶음({', '.join(family)})의 기본 범위는 하나만 둘 수 있습니다."
+            )
+    return problems
+
+
+def _one_default(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    if problems := default_scope_problems(snapshot):
+        raise EditError(" ".join(problems))
+    return snapshot
+
+
+def _labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """Each label the knowledge names something by, keyed by what it names."""
+    found = {f"table {t.id}": t.label for t in snapshot.tables}
+    found |= {f"column {t.id}.{c.name}": c.label for t in snapshot.tables for c in t.columns}
+    found |= {f"metric {m.id}": m.label for m in snapshot.metrics}
+    return found | {f"concept {c.name}": c.label for c in snapshot.concepts}
+
+
+def label_problems(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[str]:
+    """Each label `after` writes that `before` did not and that is no name (labels.a_name,
+    the rule an analysis writes labels by): a label already there is not the edit's."""
+    was = _labels(before)
+    return [
+        f"[label.not_a_name] {where}: 라벨은 짧은 이름이어야 합니다"
+        f"({NAME_LENGTH}자 이하, 문장이 아닌 것). 설명은 description에 적어 주세요."
+        for where, label in _labels(after).items()
+        if label != was.get(where) and label.strip() and not a_name(label)
+    ]
+
+
+def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
+    """The snapshot with `change` applied, or EditError saying why it cannot be: a person's
+    edit, a replayed one or an accepted proposal writes no label that is no name."""
+    applied = _applied(snapshot, change)
+    if problems := label_problems(snapshot, applied):
+        raise EditError(" ".join(problems))
+    return applied
+
+
+def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
+    match change:
+        case TableUpdate():
+            table = _table(snapshot, change.table)
+            update = {
+                k: v
+                for k, v in {"label": change.label, "description": change.description}.items()
+                if v is not None
+            }
+            return _with_table(snapshot, table.model_copy(update=update))
+        case ColumnUpdate():
+            update = {
+                k: v
+                for k, v in {
+                    "label": change.label,
+                    "description": change.description,
+                    "synonyms": change.synonyms,
+                    "lifecycle": change.lifecycle,
+                }.items()
+                if v is not None
+            }
+            column = _column(snapshot, change.table, change.column)
+            update |= _no_value_decision(column, change)
+            return _with_column(snapshot, change.table, change.column, **update)
+        case ExclusionSet():
+            table = _table(snapshot, change.table)
+            if change.value is not None:
+                kind = next((c.type for c in table.columns if c.name == change.column), None)
+                if kind is None:
+                    raise EditError(f"{change.table}에 없는 컬럼 {change.column}")
+                try:
+                    typed(kind, change.value)
+                except LiteralError as error:
+                    raise EditError(f"제외 값: {error}") from error
+            return _with_column(
+                snapshot,
+                change.table,
+                change.column,
+                excludes_rows_when=change.value,
+                proposed_exclusion=None,
+                proposed_exclusion_by=None,
+                exclusion_scope=change.scope if change.value is not None else None,
+                # Decided (confirmed, or cleared with the rule): no longer a proposal.
+                **(NO_SCOPE_PROPOSAL if change.scope is not None or change.value is None else {}),
+            )
+        case ExclusionReject():
+            column = _column(snapshot, change.table, change.column)
+            declined = column.declined_exclusions
+            if column.proposed_exclusion is not None:
+                declined = list(dict.fromkeys([*declined, column.proposed_exclusion]))
+            return _with_column(
+                snapshot,
+                change.table,
+                change.column,
+                proposed_exclusion=None,
+                proposed_exclusion_by=None,
+                declined_exclusions=declined,
+                # Whom a declined rule would be about is moot; one in force keeps its own.
+                **(NO_SCOPE_PROPOSAL if column.excludes_rows_when is None else {}),
+            )
+        case MetricUpdate():
+            index = _metric_index(snapshot, change.metric)
+            metric = snapshot.metrics[index]
+            names = ("label", "description", "synonyms", "aggregation", "target_column")
+            names += ("filters", "time_column", "divide_by")
+            fields = {n: getattr(change, n) for n in names if getattr(change, n) is not None}
+            if change.clear_target:
+                fields["target_column"] = None
+            if change.clear_time:
+                fields["time_column"] = None
+            if change.clear_divide_by:
+                fields["divide_by"] = None
+            defined = ("aggregation", "target_column", "filters", "time_column", "divide_by")
+            if any(fields.get(n, getattr(metric, n)) != getattr(metric, n) for n in defined):
+                # What it computes changed, checked below: the analysis's verdict no longer
+                # applies, nor what it measured of the old definition (its time semantics,
+                # measured again at the next analysis), nor why that verdict was missing.
+                # A new name alone leaves them as they were.
+                fields |= {
+                    "status": "valid",
+                    "problems": [],
+                    "unverified": None,
+                    "time_semantics": None,
+                }
+            edited = metric.model_copy(update=fields)
+            check_metric(edited, _table(snapshot, metric.table))
+            check_denominator(snapshot, edited)
+            return _with_metric(snapshot, index, edited)
+        case MetricAdd():
+            table = _table(snapshot, change.table)
+            metric_id = f"{table.id}.{change.name}"
+            if any(m.id == metric_id for m in snapshot.metrics):
+                raise EditError(f"이미 있는 지표 {change.name}")
+            metric = MetricKnowledge(
+                id=metric_id, name=change.name, table=table.id, **change.definition.model_dump()
+            )
+            check_metric(metric, table)
+            check_denominator(snapshot, metric)
+            return snapshot.model_copy(update={"metrics": [*snapshot.metrics, metric]})
+        case MetricRemove():
+            _metric_index(snapshot, change.metric)
+            return snapshot.model_copy(
+                update={"metrics": [m for m in snapshot.metrics if m.id != change.metric]}
+            )
+        case ProposalAccept():
+            index = _metric_index(snapshot, change.metric)
+            proposed = snapshot.metrics[index].proposed
+            if proposed is None:
+                raise EditError("이 지표에는 검토할 제안이 없습니다.")
+            declined = snapshot.metrics[index].declined
+            return _with_metric(
+                snapshot,
+                index,
+                proposed.model_copy(
+                    update={"proposed": None, "proposed_by": None, "declined": declined}
+                ),
+            )
+        case ProposalReject():
+            # Declined once, the definition is remembered: a re-analysis does not ask again.
+            index = _metric_index(snapshot, change.metric)
+            metric = snapshot.metrics[index]
+            declined = metric.declined
+            if metric.proposed is not None:
+                declined = [
+                    *declined,
+                    # The computation of the declined definition, not the metric around it.
+                    computation(metric.proposed),
+                ]
+            return _with_metric(
+                snapshot,
+                index,
+                metric.model_copy(
+                    update={"proposed": None, "proposed_by": None, "declined": declined}
+                ),
+            )
+        case TermAdd():
+            others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
+            return _one_default(snapshot.model_copy(update={"terms": [*others, change.term]}))
+        case TermUpdate():
+            terms = [t for t in snapshot.terms if t.term == change.term]
+            if not terms:
+                raise EditError(f"없는 용어 {change.term}")
+            fields = change.model_dump(exclude={"kind", "term"}, exclude_none=True)
+            edited = terms[0].model_validate(terms[0].model_dump() | fields, context=STORED)
+            return _one_default(
+                snapshot.model_copy(
+                    update={
+                        "terms": [edited if t.term == change.term else t for t in snapshot.terms]
+                    }
+                )
+            )
+        case RowIdentityAdd() | RowIdentityRemove():
+            table = _table(snapshot, change.table)
+            _column(snapshot, table.id, change.column)
+            kept = [r for r in table.row_identities if r.column != change.column]
+            if isinstance(change, RowIdentityAdd):
+                _column(snapshot, table.id, change.instead)
+                if change.instead == change.column:
+                    raise EditError(f"{change.column}: 대신할 컬럼은 다른 컬럼이어야 합니다")
+                said = RowIdentity(
+                    column=change.column, marker=change.marker, instead=change.instead
+                )
+                kept.append(said)
+            return _with_table(snapshot, table.model_copy(update={"row_identities": kept}))
+        case DefinitionDecide() | DefinitionUndecide():
+            pairs = list(snapshot.definition_pairs)
+            at = next((i for i, p in enumerate(pairs) if p.metrics == tuple(change.metrics)), None)
+            if at is None:
+                named = ", ".join(change.metrics)
+                raise EditError(f"{named}: 같은 수치의 두 정의로 잰 짝이 없습니다")
+            decided = change.metric if isinstance(change, DefinitionDecide) else None
+            if decided is not None and decided not in change.metrics:
+                raise EditError(f"{decided}: 이 짝의 지표가 아닙니다")
+            pairs[at] = pairs[at].model_copy(update={"decided": decided})
+            return snapshot.model_copy(update={"definition_pairs": pairs})
+        case CodeSetAttach() | CodeSetDetach():
+            code_set = next((c for c in snapshot.code_sets if c.id == change.code_set), None)
+            if code_set is None:
+                raise EditError(f"없는 코드 묶음 {change.code_set}")
+            table_id, _, name = change.column.rpartition(".")
+            _column(snapshot, table_id, name)
+            others = [c for c in code_set.columns if c != change.column]
+            columns = [*others, change.column] if isinstance(change, CodeSetAttach) else others
+            updated = code_set.model_copy(update={"columns": columns})
+            return snapshot.model_copy(
+                update={
+                    "code_sets": [updated if c.id == code_set.id else c for c in snapshot.code_sets]
+                }
+            )
+        case TermRemove():
+            if not any(t.term == change.term for t in snapshot.terms):
+                raise EditError(f"없는 용어 {change.term}")
+            return snapshot.model_copy(
+                update={"terms": [t for t in snapshot.terms if t.term != change.term]}
+            )
+        case JoinRemove():
+            if not any(j.id == change.join for j in snapshot.joins):
+                raise EditError(f"없는 조인 {change.join}")
+            return snapshot.model_copy(
+                update={"joins": [j for j in snapshot.joins if j.id != change.join]}
+            )
+        case ConceptUpdate():
+            concept = _concept(snapshot, change.concept)
+            fields = change.model_dump(exclude={"kind", "concept"}, exclude_none=True)
+            return _replace_concept(snapshot, concept.model_copy(update=fields))
+        case ConceptAdd():
+            if any(c.name == change.name for c in snapshot.concepts):
+                if change.source.startswith("document:"):
+                    # Every document proposes the kinds it needs; one is enough.
+                    return snapshot
+                raise EditError(f"이미 있는 개념 {change.name}")
+            added = Concept(**change.model_dump(exclude={"kind"}))
+            return _with_concepts(snapshot, [*snapshot.concepts, added])
+        case ConceptRemove():
+            _concept(snapshot, change.concept)
+            return _with_concepts(
+                snapshot, [c for c in snapshot.concepts if c.name != change.concept]
+            )
+        case ConceptMerge():
+            gone, into = _concept(snapshot, change.concept), _concept(snapshot, change.into)
+            if gone.name == into.name:
+                raise EditError("같은 개념끼리는 합칠 수 없습니다.")
+            merged = into.model_copy(
+                update={
+                    "identifiers": sorted({*into.identifiers, *gone.identifiers}),
+                    "synonyms": sorted({*into.synonyms, gone.label, *gone.synonyms} - {into.label}),
+                }
+            )
+            kept = [merged if c.name == into.name else c for c in snapshot.concepts]
+            return _with_concepts(snapshot, [c for c in kept if c.name != gone.name])
+        case ConceptBind() | ConceptUnbind():
+            concept = _concept(snapshot, change.concept)
+            table = _table(snapshot, change.table)
+            names = {c.name for c in table.columns}
+            for column in change.columns:
+                if column not in names:
+                    raise EditError(f"{table.id}에 없는 컬럼 {column}")
+            refs = {f"{table.id}.{c}" for c in change.columns}
+            if isinstance(change, ConceptBind):
+                identifiers = sorted({*concept.identifiers, *refs})
+            else:
+                if not refs & set(concept.identifiers):
+                    raise EditError(
+                        f"{concept.label}의 식별 컬럼이 아닙니다. 측정된 조인으로 이어졌다면 "
+                        "그 조인을 지우세요."
+                    )
+                identifiers = [i for i in concept.identifiers if i not in refs]
+            return _replace_concept(
+                snapshot, concept.model_copy(update={"identifiers": identifiers})
+            )
+        case RelationTypeAdd():
+            relation = change.relation
+            if any(r.name == relation.name for r in snapshot.relation_types):
+                if relation.source.startswith("document:"):
+                    return snapshot
+                raise EditError(f"이미 있는 관계 {relation.name}")
+            for end in (relation.domain, relation.range):
+                _concept(snapshot, end)
+            return snapshot.model_copy(
+                update={"relation_types": [*snapshot.relation_types, relation]}
+            )
+        case RelationTypeRemove():
+            if not any(r.name == change.name for r in snapshot.relation_types):
+                raise EditError(f"없는 관계 {change.name}")
+            return snapshot.model_copy(
+                update={
+                    "relation_types": [r for r in snapshot.relation_types if r.name != change.name]
+                }
+            )
+    raise EditError(f"알 수 없는 변경 {change}")
+
+
+def _with_metric(
+    snapshot: KnowledgeSnapshot, index: int, metric: MetricKnowledge
+) -> KnowledgeSnapshot:
+    metrics = list(snapshot.metrics)
+    metrics[index] = metric
+    return snapshot.model_copy(update={"metrics": metrics})
+
+
+def apply_changes(snapshot: KnowledgeSnapshot, changes: list[Change]) -> KnowledgeSnapshot:
+    """All changes in order, or none: the first that cannot apply says which and why."""
+    for number, change in enumerate(changes, start=1):
+        try:
+            snapshot = apply_change(snapshot, change)
+        except EditError as error:
+            raise EditError(f"변경 {number}: {error}") from error
+    return snapshot
+
+
+# What a re-analysis replays: corrections of what analysis finds. Terms stay by
+# themselves, and a proposal is decided once, not again for every new proposal.
+_REPLAYED = {
+    "table.update",
+    "column.update",
+    "exclusion.set",
+    "metric.update",
+    "metric.add",
+    "metric.remove",
+    "join.remove",
+    "concept.update",
+    "concept.add",
+    "concept.remove",
+    "concept.merge",
+    "concept.bind",
+    "concept.unbind",
+    "code_set.attach",
+    "code_set.detach",
+    "row_identity.add",
+    "row_identity.remove",
+    "definition.decide",
+    "definition.undecide",
+}
+
+
+class _Edit(BaseModel):
+    change: Change
+
+
+def recorded(snapshot: KnowledgeSnapshot, changes: list[Change]) -> KnowledgeSnapshot:
+    """The snapshot with `changes` applied and remembered for replay.
+
+    An accepted proposal is remembered as the definition it took: replayed as "accept",
+    it would take whatever the next analysis proposes, or be skipped; replayed as the
+    definition, it outlives the earlier corrections it replaced.
+    """
+    applied = apply_changes(snapshot, changes)
+    kept, at = [], snapshot
+    for change in changes:
+        kept.append(_as_decided(at, change).model_dump(mode="json"))
+        at = apply_change(at, change)
+    return applied.model_copy(update={"edits": [*snapshot.edits, *kept]})
+
+
+def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
+    if not isinstance(change, ProposalAccept):
+        return change
+    proposed = snapshot.metrics[_metric_index(snapshot, change.metric)].proposed
+    assert proposed is not None  # apply_changes refused it otherwise
+    return MetricUpdate(
+        metric=change.metric,
+        label=proposed.label,
+        description=proposed.description,
+        synonyms=proposed.synonyms,
+        aggregation=proposed.aggregation,
+        target_column=proposed.target_column,
+        filters=proposed.filters,
+        time_column=proposed.time_column,
+        divide_by=proposed.divide_by,
+        clear_target=proposed.target_column is None,
+        clear_time=proposed.time_column is None,
+        clear_divide_by=proposed.divide_by is None,
+    )
+
+
+def computation(metric: MetricKnowledge) -> MetricComputation:
+    """What a metric computes, apart from what it is called and where it stands."""
+    return MetricComputation.model_validate(
+        metric.model_dump(include=set(MetricComputation.model_fields))
+    )
+
+
+# What names the thing an update edits, not what the edit changes of it.
+_TARGET = {"kind", "table", "column", "metric", "concept"}
+
+
+def _label_taken(change: Change) -> tuple[Change, str, bool] | None:
+    """A recorded edit's label that is no name (labels.a_name: an edit made before the
+    rule), taken out: the edit without it, the label, and whether the label was all the
+    edit changed. None when its label is a name, or it has none."""
+    match change:
+        case TableUpdate() | ColumnUpdate() | MetricUpdate() | ConceptUpdate():
+            if change.label is None or a_name(change.label):
+                return None
+            rest = change.model_copy(update={"label": None})
+            alone = not set(rest.model_dump(exclude_defaults=True)) - _TARGET
+            return rest, change.label, alone
+        case MetricAdd() if not a_name(change.definition.label):
+            named = change.definition.model_copy(update={"label": change.name})
+            return change.model_copy(update={"definition": named}), change.definition.label, False
+        case ConceptAdd() if not a_name(change.label):
+            return change.model_copy(update={"label": change.name}), change.label, False
+    return None
+
+
+def _as_description(
+    snapshot: KnowledgeSnapshot, change: Change, text: str
+) -> tuple[KnowledgeSnapshot, bool]:
+    """`text` as the description of what `change` edits, where that has none, and whether
+    it was: what an analysis does with a label that is no name (assemble._described)."""
+    where = _where(change)
+    match change:
+        case TableUpdate() if not _table(snapshot, where).description:
+            return apply_change(snapshot, TableUpdate(table=where, description=text)), True
+        case ColumnUpdate() if not _column(snapshot, change.table, change.column).description:
+            described = ColumnUpdate(table=change.table, column=change.column, description=text)
+            return apply_change(snapshot, described), True
+        case MetricUpdate() | MetricAdd() if not snapshot.metrics[
+            _metric_index(snapshot, where)
+        ].description:
+            return apply_change(snapshot, MetricUpdate(metric=where, description=text)), True
+        case ConceptUpdate() | ConceptAdd() if not _concept(snapshot, where).description:
+            described = [
+                c.model_copy(update={"description": text}) if c.name == where else c
+                for c in snapshot.concepts
+            ]
+            return _with_concepts(snapshot, described), True
+    return snapshot, False
+
+
+def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
+    """Apply the snapshot's recorded edits again, over a new analysis.
+
+    An edit that no longer applies (its table or metric is gone) is skipped and named. An
+    edit made before labels were held to be names (labels.a_name) is applied without a
+    label that is none, as an analysis writes one (to the description when that is empty,
+    dropped otherwise), and said: a person's other decisions in it stand.
+    """
+    skipped = []
+    for raw in snapshot.edits:
+        if raw.get("kind") not in _REPLAYED:
+            continue
+        change = _Edit.model_validate({"change": raw}, context=STORED).change
+        if isinstance(change, ConceptMerge | ConceptRemove) and not any(
+            c.name == change.concept for c in snapshot.concepts
+        ):
+            continue  # already gone: a re-analysis that kept the names folded it in
+        taken = _label_taken(change)
+        if taken is not None and taken[2]:
+            skipped.append(
+                f"{raw.get('kind')}: [label.not_a_name] replayed edit {_where(change)}: "
+                "its label alone, which is no name: not applied"
+            )
+            continue
+        try:
+            if taken is None:
+                snapshot = apply_change(snapshot, change)
+                continue
+            change, label, _ = taken
+            snapshot, moved = _as_description(apply_change(snapshot, change), change, label)
+            kept = "kept as description" if moved else "dropped"
+            skipped.append(
+                f"{raw.get('kind')}: [label.not_a_name] replayed edit {_where(change)}: "
+                f"label {kept}"
+            )
+        except EditError as error:
+            skipped.append(f"{raw.get('kind')}: {error}")
+    return snapshot, skipped
+
+
+def _where(change: Change) -> str:
+    """The id of what a recorded edit that writes a label edits."""
+    match change:
+        case TableUpdate():
+            return change.table
+        case ColumnUpdate():
+            return f"{change.table}.{change.column}"
+        case MetricUpdate():
+            return change.metric
+        case MetricAdd():
+            return f"{change.table}.{change.name}"
+        case ConceptUpdate():
+            return change.concept
+        case ConceptAdd():
+            return change.name
+    return ""
+
+
+def lost_edits(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[str]:
+    """The person edits the active version holds whose effect a candidate does not show,
+    each named (its kind and what it edits): a re-analysis that drops a person's ruling in
+    silence is not handed off (d5, 2026-10-05). An edit's effect is shown when applying it
+    to the candidate again changes nothing; one that no longer applies there is lost."""
+    lost = []
+    for raw in active.edits:
+        if raw.get("kind") not in _REPLAYED:
+            continue
+        change = _Edit.model_validate({"change": raw}, context=STORED).change
+        what = _where(change) or ".".join(
+            str(v)
+            for k in ("table", "metric", "term", "concept", "column")
+            if (v := getattr(change, k, None))
+        )
+        try:
+            again = apply_change(candidate, change)
+        except EditError as error:
+            lost.append(f"{raw.get('kind')} {what}: {error}")
+            continue
+        if again.model_dump(exclude={"edits"}) != candidate.model_dump(exclude={"edits"}):
+            lost.append(f"{raw.get('kind')} {what}: not in the candidate")
+    return lost

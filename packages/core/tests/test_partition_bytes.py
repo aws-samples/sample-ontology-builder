@@ -12,14 +12,14 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from knoria_core.analysis.profile import (
+from core.analysis.profile import (
     RECENT_PARTITIONS,
     glue_partitions,
     pin_of,
     profile_table,
 )
-from knoria_core.analysis.size import partition_bytes
-from knoria_core.sources.catalog import Column, Table
+from core.analysis.size import partition_bytes
+from core.sources.catalog import Column, Table
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_profile import TARGET, FakeAthena, budget_of

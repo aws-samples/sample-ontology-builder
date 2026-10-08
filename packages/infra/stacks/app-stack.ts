@@ -1,0 +1,1517 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  CfnOutput,
+  Duration,
+  RemovalPolicy,
+  SecretValue,
+  Size,
+  Stack,
+  type StackProps,
+} from 'aws-cdk-lib';
+import { CfnStage, HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import {
+  AllowedMethods,
+  CachePolicy,
+  Distribution,
+  Function as CloudFrontFunction,
+  FunctionCode,
+  FunctionEventType,
+  OriginRequestPolicy,
+  ViewerProtocolPolicy,
+} from 'aws-cdk-lib/aws-cloudfront';
+import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
+import {
+  AccountRecovery,
+  CfnManagedLoginBranding,
+  ManagedLoginVersion,
+  OAuthScope,
+  UserPool,
+} from 'aws-cdk-lib/aws-cognito';
+import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
+import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
+import {
+  ArnPrincipal,
+  Effect,
+  type IRole,
+  Policy,
+  PolicyStatement,
+  Role,
+} from 'aws-cdk-lib/aws-iam';
+import {
+  Architecture,
+  DockerImageCode,
+  DockerImageFunction,
+  Tracing,
+  type IFunction,
+} from 'aws-cdk-lib/aws-lambda';
+import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
+import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
+import {
+  Choice,
+  Condition,
+  DefinitionBody,
+  Fail,
+  JitterType,
+  JsonPath,
+  LogLevel,
+  Map as MapState,
+  Parallel,
+  Pass,
+  Result,
+  StateMachine,
+  Succeed,
+  TaskInput,
+} from 'aws-cdk-lib/aws-stepfunctions';
+import { LambdaInvoke, StepFunctionsStartExecution } from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import { CfnWorkGroup } from 'aws-cdk-lib/aws-athena';
+import {
+  AgentRuntimeArtifact,
+  Runtime,
+  RuntimeAuthorizerConfiguration,
+  RuntimeNetworkConfiguration,
+} from 'aws-cdk-lib/aws-bedrockagentcore';
+import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
+import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { type ISecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
+import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
+import type { Construct } from 'constructs';
+import { Monitoring } from '../constructs/monitoring.js';
+import { PythonFunction } from '../constructs/python-function.js';
+import { webSecurityHeaders } from '../constructs/web-security.js';
+import { loginBrandingSettings } from './login-branding.js';
+
+export interface AppStackProps extends StackProps {
+  repoRoot: string;
+  table: ITableV2;
+  artifacts: IBucket;
+  datalake: IBucket;
+  documents: IBucket;
+  /** Warehouses copied into our account (DataStack.copies). */
+  copies: IBucket;
+  /**
+   * Existing IAM role the worker runs as: the one function that reaches customer accounts.
+   * Customer roles trust it by name, so it lives outside every stack; CDK only attaches
+   * policies to it. Everything else runs as a role of its own.
+   */
+  dbAccessRoleName: string;
+  /**
+   * Customer roles admitted although their trust does not check the External ID, each
+   * for the one project it serves (role ARN -> project id).
+   */
+  trustedRoles?: Record<string, string>;
+  /** Project-bound catalog grants in our account, serialized for the shared settings model. */
+  currentAccountConnections?: string;
+  /** Optional deployment-managed reader for scoped queries on non-copy Glue databases. */
+  currentAccountScopedReaderRoleArn?: string;
+  /** Who writes the QuerySpec (core.query.engines); default "llm". */
+  specEngine?: string;
+  /** The commit deployed (deploy-app sets it): what rollback-check and rollback-to read as the release running. */
+  commit?: string;
+  /** What the erasure sweep does: says what it would erase (dry_run, the default), erases (on), or nothing (off). */
+  eraseRedrive?: 'off' | 'dry_run' | 'on';
+  /** Whether a question of independent computations is answered in parts (RUNBOOK: two steps); off by default. */
+  splitQuestions?: boolean;
+  /**
+   * Whether the web asks questions of the answerer, streamed (config.json answerStream);
+   * off by default: the API's POST, the worker, and the web polling.
+   */
+  answerStream?: boolean;
+  /** Where alarms are emailed; none: they go to the topic only. */
+  alarmEmail?: string;
+  /**
+   * What the API does with a request that did not come through CloudFront (no origin
+   * secret): refuses it (enforce, the default), answers and logs it (report: the first
+   * deploy, while CloudFront and the function take the secret in either order), or nothing.
+   */
+  originCheck?: 'off' | 'report' | 'enforce';
+  /**
+   * The OriginVerify version CloudFront and the API take (docs/RUNBOOK.md, rotating it):
+   * a new one given, both are updated with it; none, the current one.
+   */
+  originSecretVersion?: string;
+  /** Bedrock model (inference profile) used by analysis. */
+  llmModelId: string;
+  /**
+   * The models a person may pick for a data question beside llmModelId (Claude alone:
+   * customer data goes to no other family), each an inference profile. Granted to the
+   * worker and the answerer only, profile and foundation model; none: llmModelId alone.
+   */
+  questionModels?: string[];
+  /**
+   * Whether a person may stop a question while it is answered (status cancelled); off by
+   * default, until the release before it reads a cancelled question (RUNBOOK).
+   */
+  stopQuestions?: boolean;
+  graph: {
+    vpc: IVpc;
+    clientSecurityGroup: ISecurityGroup;
+    endpoint: string;
+    clusterResourceId: string;
+  };
+  /** Carries SPARQL to Ontop, when it is deployed. */
+  ontopTranslator?: IFunction;
+  /** The web ACL (in us-east-1) in front of the distribution. */
+  webAclArn: string;
+
+  /** Built web app (packages/apps/web/dist). */
+  webAssetPath: string;
+  /** Extra OAuth callback origins, e.g. the local dev server. */
+  localOrigins: string[];
+}
+
+/** How many rounds an analysis's publish runs in at most (knoria_api/deadlines.py). */
+export const PUBLISH_ROUNDS = 6;
+
+/** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
+// /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
+// the steward's runtime at /steward/*, the answerer's at /answerer/*.
+const runtimeRewrite = (prefix: string) => `function handler(event) {
+  var request = event.request;
+  request.uri = request.uri.replace(/^\\/${prefix}/, '');
+  return request;
+}`;
+
+const SPA_REWRITE = `function handler(event) {
+  var request = event.request;
+  if (!request.uri.includes('.')) request.uri = '/index.html';
+  return request;
+}`;
+
+export class AppStack extends Stack {
+  constructor(scope: Construct, id: string, props: AppStackProps) {
+    super(scope, id, props);
+    // The models a question may be answered with: the default first (Settings.model_choices).
+    const questionModels = [
+      props.llmModelId,
+      ...(props.questionModels ?? []).filter((m) => m !== props.llmModelId),
+    ];
+    for (const model of questionModels) {
+      // Customer data goes to Claude alone: a model of another family is not deployed.
+      if (!/^(?:[a-z]{2,6}\.)?anthropic\.claude-[a-z0-9.:-]+$/.test(model)) {
+        throw new Error(`a question model is a Claude model, not ${model}`);
+      }
+    }
+
+    // Identity: administrators create users; there is no self sign-up. Users sign in
+    // with a username; email is an alias. Sign-in aliases are fixed at pool creation.
+    const userPool = new UserPool(this, 'UserPool', {
+      selfSignUpEnabled: false,
+      signInAliases: { username: true, email: true },
+      signInCaseSensitive: false,
+      accountRecovery: AccountRecovery.EMAIL_ONLY,
+      removalPolicy: RemovalPolicy.RETAIN,
+      // Every sign-in lives here: a stack mistake must not take it.
+      deletionProtection: true,
+    });
+    // The hosted sign-in on Managed Login (v2), so it can wear the app's look (below).
+    const domain = userPool.addDomain('LoginDomain', {
+      cognitoDomain: { domainPrefix: `knoria-login-${this.account}` },
+      managedLoginVersion: ManagedLoginVersion.NEWER_MANAGED_LOGIN,
+    });
+
+    // A run's failures, kept a month (execution data left out: it names customer tables).
+    const machineLogs = (name: string) =>
+      new LogGroup(this, `${name}RunLogs`, {
+        retention: RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      });
+
+    // Web: a private bucket served only through CloudFront.
+    const site = new Bucket(this, 'Site', {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+    });
+    const spaRewrite = new CloudFrontFunction(this, 'SpaRewrite', {
+      code: FunctionCode.fromInline(SPA_REWRITE),
+    });
+    const stewardRewrite = new CloudFrontFunction(this, 'StewardRewrite', {
+      code: FunctionCode.fromInline(runtimeRewrite('steward')),
+    });
+    const answererRewrite = new CloudFrontFunction(this, 'AnswererRewrite', {
+      code: FunctionCode.fromInline(runtimeRewrite('answerer')),
+    });
+
+    // The worker's role: the one customer accounts trust. Only the worker runs as it; the
+    // internet-facing API asks the worker for what reaches a customer account.
+    const workerRole = Role.fromRoleName(this, 'DbAccessRole', props.dbAccessRoleName, {
+      mutable: true,
+    });
+
+    // API: FastAPI on Lambda behind an HTTP API, reached through CloudFront at /api/*.
+    // It runs as a role of its own, without access to customer accounts or the graph.
+    const apiLogs = new LogGroup(this, 'ApiLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const apiFunction = new PythonFunction(this, 'ApiFunction', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.lambda_handler.handler',
+      logGroup: apiLogs,
+      // Its own share of the account's concurrency: a flood of API calls neither starves
+      // the worker's analyses and questions nor grows past it. Measured (2026-09-30, 14
+      // days): at most 14 at once, p99 0.54 s; the stage below admits no more than this.
+      reservedConcurrentExecutions: 50,
+    });
+    const apiRole = apiFunction.role!;
+    // What their calls need (docs/aws-calls.txt), no more: CDK's grantReadWriteData and
+    // grantReadWrite add streams, table descriptions and object locks and tags.
+    grantItems(props.table, apiRole);
+    grantItems(props.table, workerRole, [...ITEMS, 'dynamodb:Scan']);
+    grantObjects(props.artifacts, apiRole);
+    grantObjects(props.artifacts, workerRole);
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        effect: Effect.ALLOW,
+        actions: ['sts:AssumeRole'],
+        resources: ['*'],
+        // Customer roles admit only sessions named text2sql-*.
+        conditions: { StringLike: { 'sts:RoleSessionName': 'text2sql-*' } },
+      }),
+    );
+
+    // Analysis: Step Functions drives the worker Lambda through the pipeline stages.
+    const workerLogs = new LogGroup(this, 'AnalysisWorkerLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    // An imported role cannot take AWS managed policies, so grant logging directly.
+    workerLogs.grantWrite(workerRole);
+    const worker = new PythonFunction(this, 'AnalysisWorker', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.workers.analysis_worker.handler',
+      role: workerRole,
+      logGroup: workerLogs,
+      timeout: Duration.minutes(15),
+      // Room to convert a large CSV to UTF-8 before uploading it again.
+      ephemeralStorageSize: Size.gibibytes(4),
+      memorySize: 2048,
+      // Questions arrive as async invocations; the worker records its own failures, and a
+      // retry would run the question's query again.
+      retryAttempts: 0,
+    });
+    // Projects their owner deleted whose erasure did not end (its start lost, or it
+    // stopped): erased again by the worker's sweep (project_deletion.redrive), which
+    // says what it would erase until KNORIA_ERASE_REDRIVE turns it on.
+    new Rule(this, 'EraseRedrive', {
+      schedule: Schedule.rate(Duration.minutes(30)),
+      targets: [
+        new LambdaFunction(worker, {
+          event: RuleTargetInput.fromObject({ action: 'redrive_erasures' }),
+          retryAttempts: 0,
+        }),
+      ],
+    });
+    const stage = (
+      id: string,
+      action: string,
+      fields: Record<string, string>,
+      resultPath?: string,
+    ) =>
+      throttledAgain(
+        new LambdaInvoke(this, id, {
+          lambdaFunction: worker,
+          payload: TaskInput.fromObject({ action, ...fields }),
+          payloadResponseOnly: true,
+          retryOnServiceExceptions: true,
+          resultPath,
+        }),
+      );
+    const ids = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'run_id.$': '$$.Execution.Input.run_id',
+    };
+    // One table of a per-table stage (a Map item).
+    const table = {
+      'project_id.$': '$.project_id',
+      'run_id.$': '$.run_id',
+      'database.$': '$.database',
+      'table.$': '$.table',
+    };
+    // Profiling runs Athena in the customer's account, whose concurrent-query limit (about
+    // 20 per account) their own work shares: eight at a time leaves them room.
+    const profileTables = new MapState(this, 'ProfileTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 8,
+      resultPath: '$.results',
+    }).itemProcessor(
+      // A table whose stage crashed (the worker timed out, ran out of memory, or kept
+      // failing) is failed alone, with what was caught: the other tables go on.
+      stage('Profile', 'profile', table).addCatch(
+        stage('ProfileFailed', 'profile_failed', { ...table, 'error.$': '$.error' }),
+        { resultPath: '$.error' },
+      ),
+    );
+    // One model call per table, nearly all at once: the calls wait on the model, and a
+    // throttled one retries with backoff (see analysis.py).
+    const interpretTables = new MapState(this, 'InterpretTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 16,
+      resultPath: '$.interpretations',
+    }).itemProcessor(
+      stage('Interpret', 'interpret', table).addCatch(
+        stage('InterpretFailed', 'interpret_failed', { ...table, 'error.$': '$.error' }),
+        { resultPath: '$.error' },
+      ),
+    );
+    // The graph is rebuilt from the published Turtle, from inside the graph VPC.
+    const graphLogs = new LogGroup(this, 'GraphLoaderLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const graphLoader = new PythonFunction(this, 'GraphLoader', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.workers.graph_loader.handler',
+      logGroup: graphLogs,
+      timeout: Duration.minutes(10),
+      memorySize: 2048,
+      vpc: props.graph.vpc,
+      vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+      securityGroups: [props.graph.clientSecurityGroup],
+    });
+    // Its own role: the graph's only writer. It reads the published Turtle and records
+    // whether the version loaded.
+    const graphLoaderRole = graphLoader.role!;
+    // Exactly what it does (docs/narrow-roles.json): reads a version's record and its
+    // Turtle, says whether it loaded; no more of the table or the buckets.
+    grantItems(props.table, graphLoaderRole, [
+      'dynamodb:GetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+    ]);
+    grantReads([props.artifacts, props.documents], graphLoaderRole);
+    graphLoaderRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: [
+          'neptune-db:connect',
+          'neptune-db:ReadDataViaQuery',
+          'neptune-db:WriteDataViaQuery',
+          'neptune-db:DeleteDataViaQuery',
+        ],
+        resources: [
+          `arn:aws:neptune-db:${this.region}:${this.account}:${props.graph.clusterResourceId}/*`,
+        ],
+      }),
+    );
+    // The graph read at answer time: what the documents say about an answer. Its own
+    // role reads the graph and nothing else.
+    const graphReader = new PythonFunction(this, 'GraphReader', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.workers.graph_reader.handler',
+      logGroup: new LogGroup(this, 'GraphReaderLogs', {
+        retention: RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+      timeout: Duration.seconds(30),
+      memorySize: 512,
+      vpc: props.graph.vpc,
+      vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+      securityGroups: [props.graph.clientSecurityGroup],
+      environment: { KNORIA_GRAPH_ENDPOINT: props.graph.endpoint },
+    });
+    graphReader.role!.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['neptune-db:connect', 'neptune-db:ReadDataViaQuery'],
+        resources: [
+          `arn:aws:neptune-db:${this.region}:${this.account}:${props.graph.clusterResourceId}/*`,
+        ],
+      }),
+    );
+
+    const loadGraph = throttledAgain(
+      new LambdaInvoke(this, 'LoadGraph', {
+        lambdaFunction: graphLoader,
+        payload: TaskInput.fromObject({
+          'project_id.$': '$$.Execution.Input.project_id',
+          'version.$': '$.publish.version',
+        }),
+        payloadResponseOnly: true,
+        retryOnServiceExceptions: true,
+        resultPath: '$.graph',
+      }),
+    );
+
+    // A large source's publish reads for longer than one worker invocation: a read that
+    // would not end within it is not started, and the publish returns "continue" with what
+    // it read kept (knoria_api/publish_reads.py). It is run again, the next round, up to
+    // PUBLISH_ROUNDS rounds in all (knoria_api/deadlines.py: they fit the machine's
+    // timeout), then the run fails, said why.
+    const publish = stage(
+      'Publish',
+      'publish',
+      { ...ids, 'round.$': '$.publish.round' },
+      '$.publish',
+    );
+    const published = new Choice(this, 'Published')
+      .when(
+        Condition.and(
+          Condition.booleanEquals('$.publish.continue', true),
+          Condition.numberLessThan('$.publish.round', PUBLISH_ROUNDS),
+        ),
+        publish,
+      )
+      .when(
+        Condition.booleanEquals('$.publish.continue', true),
+        new Fail(this, 'PublishUnfinished', {
+          error: 'PublishUnfinished',
+          cause:
+            `[analysis.publish_unfinished] 게시가 ${PUBLISH_ROUNDS}번의 실행에도 끝나지 ` +
+            '않았습니다: 원본을 읽는 데 걸리는 시간이 분석에 주어진 시간보다 깁니다.',
+        }),
+      )
+      .otherwise(
+        loadGraph.next(
+          stage('Finalize', 'finalize', {
+            ...ids,
+            'results.$': '$.results',
+            'link.$': '$.link',
+            'interpretations.$': '$.interpretations',
+            'publish.$': '$.publish',
+          }),
+        ),
+      );
+    const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('Prepare', 'prepare', ids)
+          .next(profileTables)
+          .next(stage('Link', 'link', ids, '$.link'))
+          .next(interpretTables)
+          .next(
+            new Pass(this, 'PublishFirst', {
+              result: Result.fromObject({ round: 0 }),
+              resultPath: '$.publish',
+            }),
+          )
+          .next(publish)
+          .next(published),
+      )
+      .addCatch(
+        stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' }).next(
+          new Fail(this, 'AnalysisFailed'),
+        ),
+      );
+    const analysis = new StateMachine(this, 'Analysis', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('Analysis'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(pipeline),
+      timeout: Duration.hours(2),
+    });
+    // A policy of its own: in the role's shared policy it would make the worker (which
+    // needs that policy) and the state machine (which needs the worker) a cycle.
+    new Policy(this, 'InvokeModel', {
+      roles: [apiRole, workerRole],
+      statements: [
+        new PolicyStatement({
+          // Converse alone: only the steward streams (its own statement).
+          actions: ['bedrock:InvokeModel'],
+          resources: this.modelArns([props.llmModelId]),
+        }),
+      ],
+    });
+    // The models a person may pick for a question beside the default, to the worker alone
+    // of the two: it answers the questions asked of the API (the API answers none itself).
+    const picked = questionModels.filter((m) => m !== props.llmModelId);
+    if (picked.length) {
+      new Policy(this, 'InvokeQuestionModels', {
+        roles: [workerRole],
+        statements: [
+          new PolicyStatement({
+            actions: ['bedrock:InvokeModel'],
+            resources: this.modelArns(picked),
+          }),
+        ],
+      });
+    }
+    new Policy(this, 'StartAnalysis', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['states:StartExecution'],
+          resources: [analysis.stateMachineArn],
+        }),
+      ],
+    });
+
+    // Questions: the API records a question and invokes the worker without waiting.
+    new Policy(this, 'AskQuestion', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [worker.functionArn],
+        }),
+      ],
+    });
+
+    // CSV sources: our own Glue databases and Athena workgroup over the data lake.
+    const csvWorkgroupName = 'knoria';
+    const csvQueryOutput = `s3://${props.datalake.bucketName}/athena-results/`;
+    const csvWorkgroup = new CfnWorkGroup(this, 'CsvWorkgroup', {
+      name: csvWorkgroupName,
+      recursiveDeleteOption: true,
+      workGroupConfiguration: {
+        // Not enforced: a CSV import is a CTAS that writes its table where the table
+        // lives (external_location), which a workgroup enforcing its settings refuses.
+        // Every query of ours names this output location itself; the per-query scan
+        // limit and the engine hold either way.
+        enforceWorkGroupConfiguration: false,
+        resultConfiguration: { outputLocation: csvQueryOutput },
+        bytesScannedCutoffPerQuery: 10 * 1024 ** 3,
+        engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
+      },
+    });
+    grantObjects(props.datalake, apiRole);
+    grantObjects(props.datalake, workerRole);
+    new Policy(this, 'CsvCatalog', {
+      roles: [apiRole, workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: [
+            'athena:StartQueryExecution',
+            'athena:GetQueryExecution',
+            'athena:GetQueryResults',
+            'athena:StopQueryExecution',
+            'athena:GetWorkGroup',
+          ],
+          resources: [
+            `arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`,
+          ],
+        }),
+        new PolicyStatement({
+          actions: [
+            'glue:CreateDatabase',
+            'glue:GetDatabase',
+            'glue:CreateTable',
+            'glue:DeleteTable',
+            'glue:GetTable',
+            'glue:GetTables',
+            // A query naming a partition's values reads it by GetPartition, not
+            // GetPartitions (2026-10-06: the copy's first analysis, refused).
+            'glue:GetPartition',
+            'glue:GetPartitions',
+            'glue:BatchCreatePartition',
+          ],
+          resources: [
+            `arn:aws:glue:${this.region}:${this.account}:catalog`,
+            `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
+            `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+          ],
+        }),
+      ],
+    });
+
+    // A scoped member's CSV questions are read as this role, the worker assuming it with a
+    // session policy naming their tables alone (core.sources.scope_policy): the
+    // engine holds their scope beside our firewall. It reads CSV data and writes query
+    // results, nothing else; only the worker may assume it.
+    const csvScopedReader = new Role(this, 'CsvScopedReader', {
+      assumedBy: new ArnPrincipal(workerRole.roleArn),
+      maxSessionDuration: Duration.hours(1),
+    });
+    csvScopedReader.addToPolicy(
+      new PolicyStatement({
+        actions: [
+          'athena:StartQueryExecution',
+          'athena:GetQueryExecution',
+          'athena:GetQueryResults',
+          'athena:StopQueryExecution',
+          'athena:GetWorkGroup',
+        ],
+        resources: [`arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`],
+      }),
+    );
+    csvScopedReader.addToPolicy(
+      new PolicyStatement({
+        actions: [
+          'glue:GetDatabase',
+          'glue:GetTable',
+          'glue:GetTables',
+          'glue:GetPartition',
+          'glue:GetPartitions',
+        ],
+        resources: [
+          `arn:aws:glue:${this.region}:${this.account}:catalog`,
+          `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
+          `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+        ],
+      }),
+    );
+    props.datalake.grantRead(csvScopedReader);
+    props.datalake.grantPut(csvScopedReader, 'athena-results/*');
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({ actions: ['sts:AssumeRole'], resources: [csvScopedReader.roleArn] }),
+    );
+
+    // Copied warehouses (a warehouse_copy source): their own Glue databases (kcopy_*, apart
+    // from the CSV ones' knoria_*), workgroup and bucket, read with the worker's own role,
+    // no customer role. The worker writes the copy (reading the customer's objects with
+    // its session) and erases it; a scoped member reads as the copy reader, held to their
+    // session policy, as the CSV reader is, but reaching the copies alone.
+    const copyWorkgroupName = 'knoria-copy';
+    const copyGlue = [
+      `arn:aws:glue:${this.region}:${this.account}:catalog`,
+      `arn:aws:glue:${this.region}:${this.account}:database/kcopy_*`,
+      `arn:aws:glue:${this.region}:${this.account}:table/kcopy_*/*`,
+    ];
+    const copyAthena = [
+      `arn:aws:athena:${this.region}:${this.account}:workgroup/${copyWorkgroupName}`,
+    ];
+    const currentConnections = JSON.parse(props.currentAccountConnections ?? '{}') as Record<
+      string,
+      { catalog?: string; region: string }[]
+    >;
+    const currentCatalogs = [
+      `arn:aws:athena:${this.region}:${this.account}:datacatalog/AwsDataCatalog`,
+      ...Object.values(currentConnections)
+        .flat()
+        .filter((c) => c.catalog)
+        .map((c) => {
+          if (
+            !/^[A-Za-z0-9_@/-]{1,256}$/.test(c.catalog!) ||
+            !/^[a-z]{2}(-[a-z]+)+-\d$/.test(c.region)
+          ) {
+            throw new Error('Invalid current-account catalog or region');
+          }
+          return `arn:aws:athena:${c.region}:${this.account}:datacatalog/${c.catalog}`;
+        }),
+    ];
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['athena:ListTableMetadata'],
+        resources: [...new Set(currentCatalogs)],
+      }),
+    );
+    const athenaReads = [
+      'athena:StartQueryExecution',
+      'athena:GetQueryExecution',
+      'athena:GetQueryResults',
+      'athena:StopQueryExecution',
+      'athena:GetWorkGroup',
+    ];
+    new CfnWorkGroup(this, 'CopyWorkgroup', {
+      name: copyWorkgroupName,
+      recursiveDeleteOption: true,
+      workGroupConfiguration: {
+        // Not enforced: every query of ours names its project's folder under this output
+        // (project_output), and a scoped member's session may write there alone. Enforced,
+        // Athena wrote every result to the root instead, which that session is refused
+        // (measured 2026-10-07), and a project's results outlived it. The bucket encrypts
+        // by default; the per-query scan limit and the engine hold either way.
+        enforceWorkGroupConfiguration: false,
+        resultConfiguration: {
+          outputLocation: `s3://${props.copies.bucketName}/athena-results/`,
+          encryptionConfiguration: { encryptionOption: 'SSE_S3' },
+        },
+        bytesScannedCutoffPerQuery: 100 * 1024 ** 3,
+        engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
+      },
+    });
+    grantObjects(props.copies, workerRole);
+    new Policy(this, 'CopyCatalog', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({ actions: athenaReads, resources: copyAthena }),
+        new PolicyStatement({
+          actions: [
+            'glue:CreateDatabase',
+            'glue:GetDatabase',
+            'glue:DeleteDatabase',
+            'glue:CreateTable',
+            'glue:DeleteTable',
+            'glue:GetTable',
+            'glue:GetTables',
+            // A query naming a partition's values reads it by GetPartition, not
+            // GetPartitions (2026-10-06: the copy's first analysis, refused).
+            'glue:GetPartition',
+            'glue:GetPartitions',
+            'glue:BatchCreatePartition',
+          ],
+          resources: [
+            ...copyGlue,
+            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/kcopy_*/*`,
+          ],
+        }),
+      ],
+    });
+    const copyScopedReader = new Role(this, 'CopyScopedReader', {
+      assumedBy: new ArnPrincipal(workerRole.roleArn),
+      maxSessionDuration: Duration.hours(1),
+    });
+    copyScopedReader.addToPolicy(
+      new PolicyStatement({ actions: athenaReads, resources: copyAthena }),
+    );
+    copyScopedReader.addToPolicy(
+      new PolicyStatement({
+        actions: [
+          'glue:GetDatabase',
+          'glue:GetTable',
+          'glue:GetTables',
+          'glue:GetPartition',
+          'glue:GetPartitions',
+        ],
+        resources: copyGlue,
+      }),
+    );
+    props.copies.grantRead(copyScopedReader);
+    props.copies.grantPut(copyScopedReader, 'athena-results/*');
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({ actions: ['sts:AssumeRole'], resources: [copyScopedReader.roleArn] }),
+    );
+    if (props.currentAccountScopedReaderRoleArn) {
+      workerRole.addToPrincipalPolicy(
+        new PolicyStatement({
+          actions: ['sts:AssumeRole'],
+          resources: [props.currentAccountScopedReaderRoleArn],
+        }),
+      );
+    }
+
+    // A deleted project's CSV databases go with it; projects are erased in the worker.
+    // DeleteDatabase is also authorized on the database's functions (none are made): without
+    // them it is refused, and the project stays deleting (release 4's scratch run).
+    new Policy(this, 'EraseCsvDatabases', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['glue:DeleteDatabase', 'glue:DeleteTable', 'glue:GetTables'],
+          resources: [
+            `arn:aws:glue:${this.region}:${this.account}:catalog`,
+            `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
+            `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/knoria_*/*`,
+          ],
+        }),
+        // Results written before each project had a folder of its own are found by the
+        // queries Athena still remembers of the workgroup.
+        new PolicyStatement({
+          actions: ['athena:ListQueryExecutions', 'athena:BatchGetQueryExecution'],
+          resources: [
+            `arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`,
+          ],
+        }),
+      ],
+    });
+
+    const csvIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'source_id.$': '$$.Execution.Input.source_id',
+    };
+    const importTables = new MapState(this, 'ImportTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 4,
+    }).itemProcessor(
+      stage('ImportTable', 'csv_import_table', {
+        'project_id.$': '$.project_id',
+        'source_id.$': '$.source_id',
+        'table_name.$': '$.table_name',
+      }),
+    );
+    // The state machine, not the worker, starts the analysis: the worker naming a state
+    // machine that invokes it would be a dependency cycle.
+    const startAnalysis = new StepFunctionsStartExecution(this, 'StartAnalysisRun', {
+      stateMachine: analysis,
+      input: TaskInput.fromObject({
+        'project_id.$': '$.analysis.project_id',
+        'run_id.$': '$.analysis.run_id',
+      }),
+      name: JsonPath.stringAt('$.analysis.run_id'),
+    });
+    const csvPipeline = new Parallel(this, 'CsvPipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('CsvPrepare', 'csv_prepare', csvIds)
+          .next(importTables)
+          .next(stage('CsvFinalize', 'csv_finalize', { ...csvIds, 'results.$': '$' }))
+          .next(
+            new Choice(this, 'AnyTableImported')
+              .when(Condition.isNotNull('$.analysis'), startAnalysis)
+              .otherwise(new Succeed(this, 'NothingToAnalyze')),
+          ),
+      )
+      .addCatch(
+        stage('CsvRecordFailure', 'csv_fail', { ...csvIds, 'error.$': '$' }).next(
+          new Fail(this, 'CsvImportFailed'),
+        ),
+      );
+    const csvImport = new StateMachine(this, 'CsvImport', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('CsvImport'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(csvPipeline),
+      timeout: Duration.hours(2),
+    });
+    new Policy(this, 'StartCsvImport', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['states:StartExecution'],
+          resources: [csvImport.stateMachineArn],
+        }),
+      ],
+    });
+
+    // OCR finds the lines on scanned pages (PP-OCRv5 on ONNX Runtime): too large for a
+    // zip bundle, so a container image with its models built in.
+    const ocrLogs = new LogGroup(this, 'DocumentOcrLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const ocr = new DockerImageFunction(this, 'DocumentOcr', {
+      tracing: Tracing.ACTIVE,
+      code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/apps/ocr'), {
+        platform: Platform.LINUX_ARM64,
+      }),
+      architecture: Architecture.ARM_64,
+      logGroup: ocrLogs,
+      memorySize: 3008,
+      timeout: Duration.minutes(2),
+      environment: { KNORIA_DOCUMENT_BUCKET: props.documents.bucketName },
+    });
+    // Its own role: it reads page images and nothing else.
+    props.documents.grantRead(ocr);
+    new Policy(this, 'ReadPageLines', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [ocr.functionArn] }),
+      ],
+    });
+    worker.addEnvironment('KNORIA_OCR_FUNCTION_NAME', ocr.functionName);
+    // What the OCR image is (its sources' digest): a page read by another is read again.
+    worker.addEnvironment('KNORIA_OCR_READER', ocrReader(props.repoRoot));
+
+    // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
+    // model; a throttled call retries with backoff (document_pipeline.py).
+    grantObjects(props.documents, apiRole);
+    grantObjects(props.documents, workerRole);
+    const documentIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'document_id.$': '$$.Execution.Input.document_id',
+    };
+    // One batch of a document's segments (a Map item).
+    const batch = {
+      'project_id.$': '$.project_id',
+      'document_id.$': '$.document_id',
+      'version.$': '$.version',
+      'number.$': '$.number',
+      'segments.$': '$.segments',
+    };
+    // Each page without a text layer read on its own (OCR and the vision model), eight at
+    // once: a run cut short is asked again from the pages not yet read.
+    const readPages = new MapState(this, 'ReadPages', {
+      itemsPath: JsonPath.stringAt('$.unread'),
+      itemSelector: {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'index.$': '$$.Map.Item.Value',
+        'reader.$': '$.reader',
+      },
+      maxConcurrency: 8,
+      resultPath: '$.read',
+    }).itemProcessor(
+      stage('DocumentReadPage', 'document_read_page', {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'index.$': '$.index',
+        'reader.$': '$.reader',
+      }),
+    );
+    const extractBatches = new MapState(this, 'ExtractBatches', {
+      itemsPath: JsonPath.stringAt('$.batches'),
+      itemSelector: {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'version.$': '$.version',
+        'number.$': '$$.Map.Item.Value.number',
+        'segments.$': '$$.Map.Item.Value.segments',
+      },
+      maxConcurrency: 8,
+      resultPath: '$.extracted',
+    }).itemProcessor(
+      // A batch whose extraction crashed (the worker timed out, after its retries) is
+      // written as extracting nothing, with why: the document is analyzed from the rest.
+      stage('DocumentExtract', 'document_extract', batch).addCatch(
+        stage('DocumentExtractFailed', 'document_extract_failed', {
+          ...batch,
+          'error.$': '$.error',
+        }),
+        { resultPath: '$.error' },
+      ),
+    );
+    const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('DocumentPrepare', 'document_prepare', documentIds)
+          .next(readPages)
+          .next(
+            stage('DocumentBatches', 'document_batches', {
+              ...documentIds,
+              'version.$': '$.version',
+              'segments.$': '$.segments',
+            }),
+          )
+          .next(extractBatches)
+          .next(
+            stage('DocumentPublish', 'document_publish', {
+              ...documentIds,
+              'version.$': '$.version',
+              'batches.$': '$.batches',
+            }),
+          ),
+      )
+      .addCatch(
+        stage('DocumentRecordFailure', 'document_fail', { ...documentIds, 'error.$': '$' }).next(
+          new Fail(this, 'DocumentAnalysisFailed'),
+        ),
+      );
+    const documentAnalysis = new StateMachine(this, 'DocumentAnalysis', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('DocumentAnalysis'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(documentPipeline),
+      timeout: Duration.hours(2),
+    });
+    new Policy(this, 'StartDocumentAnalysis', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['states:StartExecution'],
+          resources: [documentAnalysis.stateMachineArn],
+        }),
+      ],
+    });
+
+    // Only CloudFront reaches the API: its origin requests carry this secret, which the
+    // API's entry point checks, so the execute-api address alone (past the web ACL) is
+    // refused. Both take it at deploy time as a dynamic reference: no template holds it.
+    const originVerify = new Secret(this, 'OriginVerify', {
+      description:
+        'Knoria: the header CloudFront sends the API, proving the request came through it',
+      generateSecretString: { passwordLength: 48, excludePunctuation: true },
+    });
+    const originValue = originSecret(originVerify, props.originSecretVersion);
+    apiFunction.addEnvironment('KNORIA_ORIGIN_SECRET', originValue);
+    apiFunction.addEnvironment('KNORIA_ORIGIN_CHECK', props.originCheck ?? 'enforce');
+
+    const httpApi = new HttpApi(this, 'HttpApi', {
+      defaultIntegration: new HttpLambdaIntegration('Api', apiFunction),
+    });
+    // A ceiling for the whole API: screens poll every few seconds, so this is far above
+    // what people make, and below what a runaway client (or a caller past CloudFront) could.
+    // A request past CloudFront is refused in milliseconds, so at this rate it holds few
+    // of the function's reserved executions; it does spend the stage's rate, which is
+    // shared (an HTTP API takes no web ACL): the residual a flood still has.
+    const defaultStage = httpApi.defaultStage?.node.defaultChild as CfnStage;
+    defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 50 };
+
+    // The same headers on the app, the API, the steward and the answerer.
+    const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
+      region: this.region,
+      cognitoDomain: domain.baseUrl(),
+      csvUploadBucket: props.datalake.bucketName,
+      documentBucket: props.documents.bucketName,
+    });
+    const distribution = new Distribution(this, 'Distribution', {
+      defaultRootObject: 'index.html',
+      webAclId: props.webAclArn,
+      defaultBehavior: {
+        origin: S3BucketOrigin.withOriginAccessControl(site),
+        viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        responseHeadersPolicy,
+        functionAssociations: [
+          { function: spaRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
+        ],
+      },
+      additionalBehaviors: {
+        '/api/*': {
+          origin: new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
+            customHeaders: { 'x-knoria-origin': originValue },
+          }),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
+        },
+        // The knowledge steward, streamed from AgentCore Runtime. A turn may be quiet while
+        // it measures; the steward sends a heartbeat well inside the read timeout.
+        '/steward/*': {
+          origin: new HttpOrigin(`bedrock-agentcore.${this.region}.amazonaws.com`, {
+            readTimeout: Duration.seconds(60),
+          }),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
+          functionAssociations: [
+            { function: stewardRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
+          ],
+        },
+        // Data questions, answered and streamed from AgentCore Runtime. An Athena query may
+        // be quiet for minutes; the answerer sends a heartbeat well inside the read timeout.
+        '/answerer/*': {
+          origin: new HttpOrigin(`bedrock-agentcore.${this.region}.amazonaws.com`, {
+            readTimeout: Duration.seconds(60),
+          }),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
+          functionAssociations: [
+            { function: answererRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
+          ],
+        },
+      },
+    });
+    const appUrl = `https://${distribution.distributionDomainName}`;
+
+    // The client comes after the distribution so its domain can be a callback URL.
+
+    const client = userPool.addClient('WebClient', {
+      generateSecret: false,
+      authFlows: {},
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, OAuthScope.PROFILE],
+        callbackUrls: [`${appUrl}/`, ...props.localOrigins.map((o) => `${o}/`)],
+        logoutUrls: [`${appUrl}/`, ...props.localOrigins.map((o) => `${o}/`)],
+      },
+      accessTokenValidity: Duration.hours(1),
+      idTokenValidity: Duration.hours(1),
+      refreshTokenValidity: Duration.days(30),
+      preventUserExistenceErrors: true,
+    });
+    // The hosted sign-in in Knoria's palette (login-branding.ts). `assets` empty, not
+    // absent: an absent property leaves an asset uploaded before in place.
+    new CfnManagedLoginBranding(this, 'LoginBranding', {
+      userPoolId: userPool.userPoolId,
+      clientId: client.userPoolClientId,
+      useCognitoProvidedValues: false,
+      settings: loginBrandingSettings,
+      assets: [],
+    });
+
+    // The API and the worker share one settings model, so they get the same environment.
+    const environment = {
+      KNORIA_AUTH_MODE: 'cognito',
+      KNORIA_COGNITO_REGION: this.region,
+      KNORIA_COGNITO_USER_POOL_ID: userPool.userPoolId,
+      KNORIA_COGNITO_CLIENT_ID: client.userPoolClientId,
+      KNORIA_TABLE_NAME: props.table.tableName,
+      KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
+      KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
+      KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
+      KNORIA_CSV_WORKGROUP: csvWorkgroupName,
+      KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
+      KNORIA_CSV_SCOPED_READER_ROLE_ARN: csvScopedReader.roleArn,
+      KNORIA_COPIES_BUCKET: props.copies.bucketName,
+      KNORIA_COPY_WORKGROUP: copyWorkgroupName,
+      KNORIA_COPY_SCOPED_READER_ROLE_ARN: copyScopedReader.roleArn,
+      KNORIA_CURRENT_ACCOUNT_CONNECTIONS: props.currentAccountConnections ?? '{}',
+      KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN: props.currentAccountScopedReaderRoleArn ?? '',
+      KNORIA_LLM_MODEL_ID: props.llmModelId,
+      KNORIA_QUESTION_MODELS: questionModels.join(','),
+      KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
+      KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
+      KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
+      KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
+      KNORIA_COMMIT: props.commit ?? '',
+    };
+    for (const fn of [apiFunction, worker, graphLoader]) {
+      for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
+    }
+    // Only the API starts runs; the worker referring to its own state machine is a cycle.
+    apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
+    graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
+    apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
+    // Connection tests, catalog captures and measured edits reach customer accounts
+    // through the worker.
+    apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);
+    worker.addEnvironment(
+      'KNORIA_TRUSTED_ROLES',
+      Object.entries(props.trustedRoles ?? {})
+        .map(([role, project]) => `${role}=${project}`)
+        .join(','),
+    );
+    apiFunction.addEnvironment(
+      'KNORIA_DOCUMENT_STATE_MACHINE_ARN',
+      documentAnalysis.stateMachineArn,
+    );
+    // A term learned in a conversation is loaded into the graph as soon as it is published.
+    worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
+    worker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
+    new Policy(this, 'ReadDocumentEvidence', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [graphReader.functionArn],
+        }),
+      ],
+    });
+    // A split question's parts: each a run of the worker of its own, which it starts
+    // itself (its own name from AWS_LAMBDA_FUNCTION_NAME: an environment naming it would
+    // be a cycle).
+    new Policy(this, 'AnswerQuestionParts', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [worker.functionArn],
+        }),
+      ],
+    });
+    apiFunction.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
+    new Policy(this, 'LoadLearnedKnowledge', {
+      roles: [apiRole, workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [graphLoader.functionArn],
+        }),
+      ],
+    });
+    if (props.ontopTranslator) {
+      worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
+      new Policy(this, 'TranslateSparql', {
+        roles: [workerRole],
+        statements: [
+          new PolicyStatement({
+            actions: ['lambda:InvokeFunction'],
+            resources: [props.ontopTranslator.functionArn],
+          }),
+        ],
+      });
+    }
+    worker.node.addDependency(csvWorkgroup);
+
+    // The knowledge steward: a Strands agent on AgentCore Runtime. AgentCore admits only
+    // this pool's access tokens for the web client; the steward reads and records with a
+    // role of its own and measures through the worker, which reaches customer data.
+    const steward = new Runtime(this, 'Steward', {
+      runtimeName: 'knoria_steward',
+      description: 'Knoria knowledge steward',
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
+        file: 'packages/apps/steward/Dockerfile',
+        platform: Platform.LINUX_ARM64,
+        exclude: stewardContext(props.repoRoot),
+      }),
+      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
+      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
+      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
+      environmentVariables: {
+        ...environment,
+        KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
+      },
+    });
+    // Exactly what it does (docs/narrow-roles.json): the stores it reads and writes
+    // through the API's code, knowledge it publishes, and document analyses it reads
+    // (kept beside the documents); no deletion of files, no member changes.
+    grantItems(props.table, steward.role, [
+      'dynamodb:GetItem',
+      'dynamodb:BatchGetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+      'dynamodb:DeleteItem',
+    ]);
+    grantReads([props.artifacts, props.documents], steward.role);
+    steward.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.artifacts.arnForObjects('*')],
+      }),
+    );
+    worker.grantInvoke(steward.role);
+    steward.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+        resources: [...this.modelArns([props.llmModelId])],
+      }),
+    );
+
+    // Data questions on AgentCore Runtime, streamed as they are answered: the worker's own
+    // answer loop, run here. AgentCore admits only this pool's access tokens for the web
+    // client. It runs as a role of its own, never the one customer accounts trust: every
+    // query of a customer's data runs in the worker, which it invokes, as the steward's
+    // measurements do; it assumes no role.
+    const answererEnvironment: Record<string, string> = {
+      ...environment,
+      KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
+      KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
+    };
+    if (props.ontopTranslator) {
+      answererEnvironment.KNORIA_ONTOP_FUNCTION_NAME = props.ontopTranslator.functionName;
+    }
+    const answerer = new Runtime(this, 'Answerer', {
+      runtimeName: 'knoria_answerer',
+      description: 'Knoria data questions, answered and streamed',
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
+        file: 'packages/apps/answerer/Dockerfile',
+        platform: Platform.LINUX_ARM64,
+        exclude: answererContext(props.repoRoot),
+      }),
+      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
+      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
+      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
+      environmentVariables: answererEnvironment,
+    });
+    // Exactly what it does (docs/narrow-roles.json): questions and conversations recorded
+    // and read through the API's code (DeleteItem and ConditionCheckItem: the question
+    // store's transaction), the knowledge and its stores read, a word taught kept waiting.
+    grantItems(props.table, answerer.role, [
+      'dynamodb:GetItem',
+      'dynamodb:BatchGetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+      'dynamodb:DeleteItem',
+      'dynamodb:ConditionCheckItem',
+    ]);
+    // The artifacts read; written only where an answer keeps something: a large question's
+    // body, and the newest data it measured.
+    grantReads([props.artifacts], answerer.role);
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [
+          props.artifacts.arnForObjects('projects/*/questions/*'),
+          props.artifacts.arnForObjects('projects/*/knowledge/newest.json'),
+        ],
+      }),
+    );
+    // A question body another write replaced.
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:DeleteObject'],
+        resources: [props.artifacts.arnForObjects('projects/*/questions/*')],
+      }),
+    );
+    // The worker (its SQL, a split question's parts), the graph reader (what the
+    // documents say about an answer) and the Ontop translator, as the worker invokes them.
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['lambda:InvokeFunction'],
+        resources: [
+          worker.functionArn,
+          graphReader.functionArn,
+          ...(props.ontopTranslator ? [props.ontopTranslator.functionArn] : []),
+        ],
+      }),
+    );
+    // Converse alone: the answer path does not stream from the model. Each model a person
+    // may pick for a question (questionModels), the default first.
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['bedrock:InvokeModel'],
+        resources: this.modelArns(questionModels),
+      }),
+    );
+
+    const runtimeConfig = {
+      auth: 'cognito',
+      region: this.region,
+      userPoolId: userPool.userPoolId,
+      clientId: client.userPoolClientId,
+      cognitoDomain: domain.baseUrl(),
+      stewardRuntimeArn: steward.agentRuntimeArn,
+      // The web streams questions from it only once answerStream is turned on (local.env
+      // KNORIA_ANSWER_STREAM=1), the API's POST and poll until then.
+      answererRuntimeArn: answerer.agentRuntimeArn,
+      answerStream: props.answerStream ?? false,
+    };
+    new BucketDeployment(this, 'DeploySite', {
+      destinationBucket: site,
+      sources: [
+        // The local dev config.json is replaced by the deployed one below.
+        Source.asset(path.resolve(props.webAssetPath), { exclude: ['config.json'] }),
+        Source.jsonData('config.json', runtimeConfig),
+      ],
+      distribution,
+      distributionPaths: ['/*'],
+    });
+
+    const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
+    monitoring.watchFunction('Api', apiFunction);
+    monitoring.watchFunction('Worker', worker);
+    monitoring.watchFunction('GraphLoader', graphLoader);
+    monitoring.watchFunction('GraphReader', graphReader);
+    monitoring.watchFunction('DocumentOcr', ocr);
+    monitoring.watchMachine('Analysis', analysis);
+    monitoring.watchMachine('CsvImport', csvImport);
+    monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
+    monitoring.watchApi(httpApi);
+
+    new CfnOutput(this, 'AppUrl', { value: appUrl });
+    new CfnOutput(this, 'AlarmTopicArn', { value: monitoring.topic.topicArn });
+    new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
+    new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
+    new CfnOutput(this, 'AnswererRuntimeArn', { value: answerer.agentRuntimeArn });
+    new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
+  }
+
+  /**
+   * What calling each of `models` takes: its inference profile in this account and region,
+   * and the foundation model it routes to (a global profile routes in any region).
+   */
+  private modelArns(models: string[]): string[] {
+    return models.flatMap((model) => [
+      `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${model}`,
+      `arn:aws:bedrock:*::foundation-model/${model.replace(/^[a-z]{2,6}\.(?=anthropic\.)/, '')}`,
+    ]);
+  }
+}
+
+/**
+ * The origin secret as CloudFront's header and the API's environment take it: a dynamic
+ * reference, resolved at deploy time. CloudFormation resolves it again only for a resource
+ * it updates, so a rotation names the new version, and both change with it.
+ */
+export function originSecret(secret: ISecret, versionId?: string): string {
+  const value = versionId
+    ? SecretValue.secretsManager(secret.secretArn, { versionId })
+    : secret.secretValue;
+  return value.unsafeUnwrap();
+}
+
+// A table's items as the API's and the worker's calls read and write them.
+const ITEMS = [
+  'dynamodb:GetItem',
+  'dynamodb:BatchGetItem',
+  'dynamodb:Query',
+  'dynamodb:PutItem',
+  'dynamodb:UpdateItem',
+  'dynamodb:DeleteItem',
+  'dynamodb:BatchWriteItem',
+  'dynamodb:ConditionCheckItem',
+];
+
+/** `actions` (ITEMS unless said) on a table's items and its indexes. */
+function grantItems(table: ITableV2, role: IRole, actions: string[] = ITEMS) {
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions,
+      resources: [table.tableArn, `${table.tableArn}/index/*`],
+    }),
+  );
+}
+
+/** Objects read, and listed so that a missing key is a 404, not a 403. */
+function grantReads(buckets: IBucket[], role: IRole) {
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: ['s3:GetObject'],
+      resources: buckets.map((b) => b.arnForObjects('*')),
+    }),
+  );
+  role.addToPrincipalPolicy(
+    new PolicyStatement({ actions: ['s3:ListBucket'], resources: buckets.map((b) => b.bucketArn) }),
+  );
+}
+
+/** A bucket's objects read, listed (versions too), written and deleted: its calls' needs. */
+function grantObjects(bucket: IBucket, role: IRole) {
+  bucket.grantRead(role);
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: ['s3:PutObject', 's3:DeleteObject*', 's3:Abort*'],
+      resources: [bucket.arnForObjects('*')],
+    }),
+  );
+}
+
+// A runtime image's build context: exactly what its Dockerfile copies (the steward's,
+// packages/apps/steward/Dockerfile; the answerer's, packages/apps/answerer/Dockerfile), by
+// construction. Every other entry of the repository root, of packages/ and of packages/apps/
+// is named as an exclusion, read from the tree at synth time, with no negated pattern: an
+// excluded folder is then not walked (a `**` with re-inclusions walked cdk.out and
+// docs/local, minutes). A denylist written by hand drifted: a web-only change rebuilt the
+// image via pnpm-lock.yaml.
+const IMAGE_COPIES = ['pyproject.toml', 'uv.lock', 'packages'];
+const IMAGE_NEVER = [
+  // Tests and their fixtures are not shipped: a test-only change does not rebuild it.
+  '**/tests',
+  '**/node_modules',
+  '**/.venv',
+  '**/__pycache__',
+  '**/.pytest_cache',
+  '**/.mypy_cache',
+  '**/.*',
+];
+
+/** `packages`: the folders copied, under packages/ (`core`, `apps/api`). */
+function imageContext(root: string, packages: string[]): string[] {
+  const outside = readdirSync(root).filter((name) => !IMAGE_COPIES.includes(name));
+  const copied = packages.map((name) => `packages/${name}`);
+  // An entry copied is kept; one holding a copied folder (packages/apps) is walked; any
+  // other is excluded whole.
+  const others = (folder: string): string[] =>
+    existsSync(path.join(root, folder))
+      ? readdirSync(path.join(root, folder)).flatMap((name) => {
+          const entry = `${folder}/${name}`;
+          if (copied.includes(entry)) return [];
+          if (copied.some((kept) => kept.startsWith(`${entry}/`))) return others(entry);
+          return [entry];
+        })
+      : [];
+  return [...outside, ...others('packages'), ...IMAGE_NEVER];
+}
+
+export function stewardContext(root: string): string[] {
+  return imageContext(root, ['core', 'apps/api', 'apps/steward']);
+}
+
+export function answererContext(root: string): string[] {
+  return imageContext(root, ['core', 'apps/api', 'apps/answerer']);
+}
+
+/** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
+export function ocrReader(repoRoot: string): string {
+  const digest = createHash('sha256');
+  for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {
+    const file = path.join(repoRoot, 'packages/apps/ocr', name);
+    if (existsSync(file)) digest.update(`${name}\n`).update(readFileSync(file));
+  }
+  return `ocr-${digest.digest('hex').slice(0, 12)}`;
+}
+
+/**
+ * A worker invocation the Lambda service throttled (TooManyRequests: the account's or the
+ * function's concurrency full) is asked again, waiting longer each time; the retries the
+ * task has for the service's own errors (retryOnServiceExceptions) do not cover it.
+ */
+function throttledAgain<T extends LambdaInvoke>(task: T): T {
+  task.addRetry({
+    errors: ['Lambda.TooManyRequestsException'],
+    interval: Duration.seconds(2),
+    maxAttempts: 6,
+    backoffRate: 2,
+    jitterStrategy: JitterType.FULL,
+  });
+  return task;
+}

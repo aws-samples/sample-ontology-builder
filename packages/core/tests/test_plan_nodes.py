@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan.bound import BoundPredicate, JoinEvidence, OwnRule
-from knoria_core.query.plan.errors import PlanBug
-from knoria_core.query.plan.nodes import (
+from core.query.plan.bound import BoundPredicate, JoinEvidence, OwnRule
+from core.query.plan.errors import PlanBug
+from core.query.plan.nodes import (
     NOT_SNAPSHOT,
     Aggregate,
     Combine,
@@ -41,8 +41,8 @@ from knoria_core.query.plan.nodes import (
     Within,
     consumed,
 )
-from knoria_core.query.plan.resolve import resolve
-from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
+from core.query.plan.resolve import resolve
+from core.query.spec import Dimension, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import DAILY, SHOP, T
@@ -269,8 +269,8 @@ def _drawn(kind: str, seed: int, typed: bool = True):
     first draw that plans one (the generator's worlds change, a seed's draw with them)."""
     from oracle.generator import RandomChooser, example, typed_example
 
-    from knoria_core.query.plan import PlanRefusal, compile_plan
-    from knoria_core.query.plan.nodes import walk
+    from core.query.plan import PlanRefusal, compile_plan
+    from core.query.plan.nodes import walk
 
     for at in range(seed, seed + 200):
         ex = (typed_example if typed else example)(RandomChooser(at))

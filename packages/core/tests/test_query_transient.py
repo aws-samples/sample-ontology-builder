@@ -8,8 +8,8 @@ from collections.abc import Callable
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 
-from knoria_core.analysis import athena
-from knoria_core.analysis.athena import (
+from core.analysis import athena
+from core.analysis.athena import (
     RETRY_TRIES,
     AthenaTarget,
     QueryFailed,

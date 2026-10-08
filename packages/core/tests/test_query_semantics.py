@@ -12,9 +12,9 @@ import duckdb
 import pytest
 from trino_duckdb import to_duckdb
 
-from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import (
+from core.analysis.athena import QueryResult
+from core.analysis.interpret import Filter
+from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -22,8 +22,8 @@ from knoria_core.knowledge.model import (
     SharedAxis,
     TableKnowledge,
 )
-from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
-from knoria_core.query.spec import (
+from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
+from core.query.spec import (
     ColumnRef,
     Condition,
     Derived,
@@ -430,7 +430,7 @@ PLAY_ROWS = {
 
 
 def test_a_funnel_counts_a_step_only_after_the_one_before_it():
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     def step(label, action):
         return Step(
@@ -471,7 +471,7 @@ def test_days_without_rows_are_zero_when_filled():
 
 
 def test_the_first_n_of_each_group_are_ranked_within_it():
-    from knoria_core.query.spec import TopPerGroup
+    from core.query.spec import TopPerGroup
 
     spec = QuerySpec(
         answerable=True,
@@ -555,7 +555,7 @@ JULY_FIRST_DAYS = Period(start=date(2026, 7, 1), end=date(2026, 7, 4))
     ],
 )
 def test_the_top_days_are_the_highest_ones_shown_in_time_order(extra):
-    from knoria_core.query.spec import Top
+    from core.query.spec import Top
 
     spec = QuerySpec(
         answerable=True,
@@ -572,7 +572,7 @@ def test_the_top_days_are_the_highest_ones_shown_in_time_order(extra):
 
 
 def test_the_lowest_days_are_the_lowest_ones_and_offset_skips_by_rank():
-    from knoria_core.query.spec import Top
+    from core.query.spec import Top
 
     lowest = QuerySpec(
         answerable=True,
@@ -658,7 +658,7 @@ def test_two_figures_of_one_table_are_each_counted_by_their_own_date():
 
 
 def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_said():
-    from knoria_core.query.spec import ColumnRef
+    from core.query.spec import ColumnRef
 
     count = QuerySpec(
         answerable=True,
@@ -715,7 +715,7 @@ PLAYED_ROWS = {
 
 @pytest.mark.parametrize("present, players", [(True, 2), (False, 0)])
 def test_whether_a_subject_has_rows_elsewhere_does_not_hang_on_its_master_row(present, players):
-    from knoria_core.query.spec import RowsIn
+    from core.query.spec import RowsIn
 
     spec = QuerySpec(
         answerable=True,
@@ -770,7 +770,7 @@ SHOPPING_ROWS = {
 
 @pytest.mark.parametrize("within, buyers", [("question", 1), ("ever", 2)])
 def test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period(within, buyers):
-    from knoria_core.query.spec import RowsIn
+    from core.query.spec import RowsIn
 
     spec = QuerySpec(
         answerable=True,
@@ -1072,7 +1072,7 @@ def test_days_written_without_dashes_are_read_as_days_in_a_period_and_a_trend():
 
 
 def test_a_funnel_over_days_written_without_dashes_counts_its_steps():
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     spec = QuerySpec(
         answerable=True,
@@ -1171,7 +1171,7 @@ EVENTED = snapshot([EVENTS])
 
 
 def _funnel(*names):
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     return QuerySpec(
         answerable=True,
@@ -1220,7 +1220,7 @@ def test_a_step_repeating_the_one_before_is_another_row_after_it():
 
 
 def test_a_funnel_refuses_what_it_would_leave_out():
-    from knoria_core.query.spec import RowsIn
+    from core.query.spec import RowsIn
 
     spec = _funnel("signup", "purchase")
     with pytest.raises(PlanRefusal):
@@ -1238,7 +1238,7 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     """A table's own rows of the month after (D8): its subject is itself, by its verified
     key less its day. (Unkeyed and with no parent it has none: refused, rows_in.tie, as the
     definition leaves it undefined; phase 1 tied it by the counted column.)"""
-    from knoria_core.query.spec import ColumnRef, RowsIn
+    from core.query.spec import ColumnRef, RowsIn
 
     logins = table(
         "g.logins",
@@ -1357,7 +1357,7 @@ def test_equals_a_list_keeps_every_value_listed():
 
 
 def test_a_question_over_an_inner_one_keeps_its_period():
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     per_payer = InnerQuery(
         measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
@@ -1374,7 +1374,7 @@ def test_a_question_over_an_inner_one_keeps_its_period():
 
 
 def test_new_subjects_by_their_first_day_are_0_on_the_days_between_and_so_many_so_far():
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     first_paid = InnerQuery(
         measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫 결제일")],
@@ -1436,7 +1436,7 @@ TWO_FIGURES = QuerySpec(
 
 
 def test_figures_of_two_tables_are_ranked_and_read_along_time_like_one():
-    from knoria_core.query.spec import Top
+    from core.query.spec import Top
 
     top = run(BOTH, TWO_FIGURES.model_copy(update={"top": Top(n=1)}), BOTH_ROWS)
     assert [(row[1], row[2]) for row in top] == [(330.0, 7.0)]
@@ -1476,7 +1476,7 @@ def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before(
 
 
 def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
-    from knoria_core.query.spec import RowsIn
+    from core.query.spec import RowsIn
 
     spec = QuerySpec(
         answerable=True,
@@ -1592,8 +1592,8 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
     metric's filter keeps (prefilter_keeps_groups): its first, a middle and its last
     month, none of whose rows the filter keeps, are each 0, as with the filter inside the
     aggregate beside another figure; on phase 1 and the plan alike."""
-    from knoria_core.query.plan.resolve import resolve
-    from knoria_core.query.plan.single import _prefilter_keeps_groups
+    from core.query.plan.resolve import resolve
+    from core.query.plan.single import _prefilter_keeps_groups
 
     def prefilter_keeps_groups(knowledge, spec):
         return _prefilter_keeps_groups(resolve(knowledge, spec, today=TODAY))
@@ -1655,7 +1655,7 @@ def test_a_statistic_over_an_inner_query_counts_the_subjects_its_figure_counts_a
     """An inner query's rows are not shown: they are the subjects of the statistic over
     them (ruled 2026-10-01). A subject none of whose rows the inner figure's filter keeps
     is not one (it would silently halve a median), and the answer says whom it counts."""
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     large = MetricKnowledge(
         id="dw.pay.large",

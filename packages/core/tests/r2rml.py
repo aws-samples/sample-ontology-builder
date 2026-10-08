@@ -16,8 +16,8 @@ import sqlglot
 from rdflib import RDF, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import XSD
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.ontop_rows import (
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.ontop_rows import (
     NEWEST,
     expand,
     relation_name,
@@ -27,7 +27,7 @@ from knoria_core.knowledge.ontop_rows import (
     via_relation_name,
     via_view,
 )
-from knoria_core.sqltree import render
+from core.sqltree import render
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
 

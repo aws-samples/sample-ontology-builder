@@ -12,8 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.spec import QuerySpec
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.spec import QuerySpec
 from oracle.engine import Refused, Unplanned, compare, execute
 from oracle.interpreter import Undefined, interpret
 

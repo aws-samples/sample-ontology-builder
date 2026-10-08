@@ -5,9 +5,9 @@ import pytest
 from pydantic import ValidationError
 from test_query_semantics import compiled as plan_compiled
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.model import (
+from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.interpret import Filter
+from core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
     JoinKnowledge,
@@ -15,14 +15,14 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import LiteralError, condition
-from knoria_core.query.answer import REFUSED_BY_SPEC, Answer, Refusal, answer
-from knoria_core.query.direct import answer_directly, catalog
-from knoria_core.query.intent import to_spec
-from knoria_core.query.notes import texts
-from knoria_core.query.path import Path, PathAnswer
-from knoria_core.query.plan import PlanRefusal
-from knoria_core.query.spec import (
+from core.knowledge.sql import LiteralError, condition
+from core.query.answer import REFUSED_BY_SPEC, Answer, Refusal, answer
+from core.query.direct import answer_directly, catalog
+from core.query.intent import to_spec
+from core.query.notes import texts
+from core.query.path import Path, PathAnswer
+from core.query.plan import PlanRefusal
+from core.query.spec import (
     ROWS_SHOWN,
     Condition,
     Derived,
@@ -297,9 +297,9 @@ def test_the_catalog_is_cached_and_a_wrapped_spec_is_unwrapped():
 
 
 def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
-    from knoria_core.knowledge.model import TermRef
-    from knoria_core.query.spec import Clarification
-    from knoria_core.query.terms import term_from_text
+    from core.knowledge.model import TermRef
+    from core.query.spec import Clarification
+    from core.query.terms import term_from_text
 
     ref = {"table": "dw.sales", "column": "country_cd", "values": ["KR"]}
     stray = ref | {"confidence": 0.9}
@@ -312,7 +312,7 @@ def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
             "options": [{"label": "한국 (KR)", "refers": [stray]}],
         },
     }
-    with caplog.at_level("WARNING", logger="knoria_core.knowledge.model"):
+    with caplog.at_level("WARNING", logger="core.knowledge.model"):
         parsed, _ = to_spec("국내 매출", SNAPSHOT, FakeModel(answer), "m", date(2026, 9, 24))
     assert parsed.assumed_terms[0].refers == [TermRef(**ref)]
     assert parsed.clarify.options[0].refers == [TermRef(**ref)]
@@ -481,7 +481,7 @@ def result(columns, rows):
 
 
 def test_results_match_regardless_of_order_names_and_extra_name_columns():
-    from knoria_core.query.evaluate import same_result
+    from core.query.evaluate import same_result
 
     gold = result(["country", "revenue"], [["JP", "1881288545"], ["KR", "24799765699"]])
     answer = result(
@@ -499,7 +499,7 @@ def test_results_match_regardless_of_order_names_and_extra_name_columns():
 
 
 def test_gold_queries_must_only_read():
-    from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+    from core.query.evaluate import NotReadOnly, read_only_tables
 
     sql = "WITH x AS (SELECT * FROM dw.sales) SELECT * FROM x JOIN meta.country c ON 1=1"
     assert read_only_tables(sql) == {"dw.sales", "meta.country"}
@@ -568,7 +568,7 @@ def test_a_ratio_divides_two_metrics_each_with_its_own_filters():
 
 
 def test_the_catalog_lists_values_of_uncoded_columns():
-    from knoria_core.query.intent import catalog
+    from core.query.intent import catalog
 
     column = ColumnKnowledge(name="platform", type="string", role="code", values=["MOBILE", "PC"])
     table = SALES.model_copy(update={"columns": [*SALES.columns, column]})
@@ -667,7 +667,7 @@ def _mapped(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 
 
 def test_ontop_sql_is_taken_from_its_one_native_node():
-    from knoria_core.query.sparql import TranslationError, native_head, native_sql
+    from core.query.sparql import TranslationError, native_head, native_sql
 
     head = "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]"
     sql = 'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"'
@@ -679,7 +679,7 @@ def test_ontop_sql_is_taken_from_its_one_native_node():
 
 
 def test_the_sparql_vocabulary_names_the_mapping_iris():
-    from knoria_core.query.sparql import vocabulary
+    from core.query.sparql import vocabulary
 
     words = vocabulary(_mapped(SNAPSHOT))
     sales = next(t for t in words["tables"] if t["table"] == "dw.sales")
@@ -694,7 +694,7 @@ def test_the_sparql_vocabulary_names_the_mapping_iris():
 
 
 def test_sparql_that_does_not_parse_goes_back_once():
-    from knoria_core.query.sparql import to_sparql
+    from core.query.sparql import to_sparql
 
     bad = {"answerable": True, "sparql": "PREFIX c: <urn:x/> SELECT ?a WHERE { ?s c:t/amt ?a"}
     good = {"answerable": True, "sparql": "SELECT ?a WHERE { ?s <urn:x/t/amt> ?a }"}
@@ -731,7 +731,7 @@ def test_rows_a_table_marks_as_excluded_leave_every_figure():
 
 
 def test_an_exclusion_the_latest_analysis_missed_waits_as_a_proposal():
-    from knoria_core.knowledge.merge import replace_source
+    from core.knowledge.merge import replace_source
 
     marked = [
         c.model_copy(update={"excludes_rows_when": "Y"}) if c.name == "expt_yn" else c
@@ -747,7 +747,7 @@ def test_an_exclusion_the_latest_analysis_missed_waits_as_a_proposal():
 
 
 def test_the_rows_an_exclusion_leaves_out_are_counted():
-    from knoria_core.knowledge.verify import verify_exclusions
+    from core.knowledge.verify import verify_exclusions
 
     marked = [
         c.model_copy(update={"excludes_rows_when": "Y"}) if c.name == "expt_yn" else c
@@ -770,7 +770,7 @@ def test_the_rows_an_exclusion_leaves_out_are_counted():
 
 
 def test_an_exclusion_is_only_applied_where_it_looks_like_a_flag_for_exceptions():
-    from knoria_core.knowledge.verify import verify_exclusions
+    from core.knowledge.verify import verify_exclusions
 
     def marked(table, column, rows):
         return table.model_copy(
@@ -811,8 +811,8 @@ def test_a_period_after_the_newest_data_says_so():
 
 
 def test_the_sparql_vocabulary_carries_the_learned_terms():
-    from knoria_core.knowledge.model import TermKnowledge, TermRef
-    from knoria_core.query.sparql import vocabulary
+    from core.knowledge.model import TermKnowledge, TermRef
+    from core.query.sparql import vocabulary
 
     term = TermKnowledge(
         term="하늘별",
@@ -897,7 +897,7 @@ def test_a_ratio_metric_divides_by_its_own_denominator():
 def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
     import sqlglot
 
-    from knoria_core.knowledge.sql import metric_sql
+    from core.knowledge.sql import metric_sql
 
     users = TableKnowledge(
         id="dw.daily_users",
@@ -961,7 +961,7 @@ def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
 
 
 def test_a_key_several_tables_exclude_by_is_checked_against_each_of_them():
-    from knoria_core.knowledge.sql import inherited_exclusions
+    from core.knowledge.sql import inherited_exclusions
 
     def users(name):
         return TableKnowledge(
@@ -1000,7 +1000,7 @@ def test_a_key_several_tables_exclude_by_is_checked_against_each_of_them():
 
 
 def test_a_person_sees_the_knowledge_without_what_their_scope_keeps_from_them():
-    from knoria_core.query.firewall import EVERYTHING, DataScope, visible
+    from core.query.firewall import EVERYTHING, DataScope, visible
 
     assert visible(SNAPSHOT, EVERYTHING) is SNAPSHOT
     scope = DataScope(
@@ -1031,7 +1031,7 @@ def test_a_person_sees_the_knowledge_without_what_their_scope_keeps_from_them():
 def test_figures_of_two_tables_meet_on_their_breakdown():
     import sqlglot
 
-    from knoria_core.knowledge.model import SharedAxis
+    from core.knowledge.model import SharedAxis
 
     def t(name, columns, role="event"):
         return TableKnowledge(
@@ -1153,7 +1153,7 @@ def test_figures_of_two_tables_meet_on_their_breakdown():
 def test_a_ratio_of_two_tables_is_checked_as_each_read_on_its_own():
     import sqlglot
 
-    from knoria_core.knowledge.sql import metric_sql
+    from core.knowledge.sql import metric_sql
 
     spend = MetricKnowledge(
         id="dw.users.signups",
@@ -1174,7 +1174,7 @@ def test_a_ratio_of_two_tables_is_checked_as_each_read_on_its_own():
 def test_groups_whose_figures_disagree_are_kept_after_aggregating():
     import sqlglot
 
-    from knoria_core.query.spec import MeasureCompare
+    from core.query.spec import MeasureCompare
 
     guilds = TableKnowledge(
         id="g.guilds",
@@ -1253,7 +1253,7 @@ def test_groups_whose_figures_disagree_are_kept_after_aggregating():
 def test_a_cohort_counts_each_players_purchases_within_days_of_their_own_signup():
     import sqlglot
 
-    from knoria_core.query.spec import ColumnRef, Window
+    from core.query.spec import ColumnRef, Window
 
     players = TableKnowledge(
         id="g.players",
@@ -1510,7 +1510,7 @@ def test_ranges_patterns_and_missing_values_are_conditions():
 
 
 def test_a_cohorts_size_stays_whole_while_its_figures_keep_to_their_window():
-    from knoria_core.query.spec import ColumnRef, Window
+    from core.query.spec import ColumnRef, Window
 
     players = TableKnowledge(
         id="g.players",
@@ -1593,7 +1593,7 @@ def test_a_cohorts_size_stays_whole_while_its_figures_keep_to_their_window():
 
 
 def test_figures_made_after_aggregating_pass_the_firewall_of_a_person_kept_from_a_column():
-    from knoria_core.query.firewall import DataScope, guard_sql, source_columns
+    from core.query.firewall import DataScope, guard_sql, source_columns
 
     scope = DataScope(denied_columns=frozenset({"dw.sales.guid"}))
     revenue = Measure(metric="dw.sales.revenue", label="매출")
@@ -1677,7 +1677,7 @@ def test_rows_kept_by_another_table_are_matched_on_the_entity_the_figure_counts(
 
 
 def test_before_and_after_a_date_picked_from_another_table_of_the_same_subject():
-    from knoria_core.query.spec import ColumnRef, Window
+    from core.query.spec import ColumnRef, Window
 
     def t(name, columns, role="event", key=None):
         return TableKnowledge(
@@ -1767,7 +1767,7 @@ def test_before_and_after_a_date_picked_from_another_table_of_the_same_subject()
 
 
 def test_the_time_from_one_date_of_each_subject_to_another_is_aggregated():
-    from knoria_core.query.spec import Between, DatePoint
+    from core.query.spec import Between, DatePoint
 
     players = TableKnowledge(
         id="g.players",
@@ -1898,7 +1898,7 @@ def test_those_with_rows_elsewhere_against_those_without_are_two_groups_never_tw
 
 
 def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
-    from knoria_core.query.intent import _unwrapped
+    from core.query.intent import _unwrapped
 
     good = by_country().model_dump(mode="json")
     assert _unwrapped({"$PARAMETER_NAME": "query", "$PARAMETER_VALUE": good}) == good
@@ -1931,7 +1931,7 @@ def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
 
 
 def test_an_answer_sent_back_that_is_no_call_input_is_its_text_turn():
-    from knoria_core.query.intent import _sent_back
+    from core.query.intent import _sent_back
 
     cut = '{"answerable": true, "reason": "잘린'
     said, retry = _sent_back(None, cut)
@@ -1941,8 +1941,8 @@ def test_an_answer_sent_back_that_is_no_call_input_is_its_text_turn():
 
 
 def test_a_sent_back_call_is_counted_in_the_prompt_size():
-    from knoria_core.query.context import prompt_text
-    from knoria_core.query.intent import _sent_back
+    from core.query.context import prompt_text
+    from core.query.intent import _sent_back
 
     sent = _sent_back(by_country(), "없는 지표")
     text = prompt_text({"messages": sent})
@@ -2084,7 +2084,7 @@ def test_sql_the_model_writes_is_run_through_the_runner_and_written_again_once()
 
 
 def test_sql_that_reads_a_table_but_not_its_rule_says_so():
-    from knoria_core.knowledge.model import ColumnKnowledge
+    from core.knowledge.model import ColumnKnowledge
 
     sales = SNAPSHOT.tables[0].model_copy(
         update={
@@ -2146,7 +2146,7 @@ def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so
 
 
 def _median_over_users() -> QuerySpec:
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     per_user = InnerQuery(
         measures=[Measure(metric="dw.sales.revenue", label="대상별 매출")],
@@ -2383,7 +2383,7 @@ def test_a_question_the_knowledge_does_not_hold_goes_to_no_later_path():
 
 
 def test_the_spec_is_written_by_the_engine_the_deployment_chose():
-    from knoria_core.query.engines import ENGINES, Authored, spec_engine
+    from core.query.engines import ENGINES, Authored, spec_engine
 
     class Fixed:
         name = "fixed"
@@ -2525,9 +2525,9 @@ def test_an_answer_doubted_in_a_difference_never_found_right_is_refused_with_its
 
 
 def test_an_extra_condition_is_refused_only_when_it_is_surely_no_rule_the_answer_applied():
-    from knoria_core.query.answer import refused_by_doubt
-    from knoria_core.query.path import Fallthrough
-    from knoria_core.query.read import Read, ReadRule
+    from core.query.answer import refused_by_doubt
+    from core.query.path import Fallthrough
+    from core.query.read import Read, ReadRule
 
     def extra(column: str) -> Fallthrough:
         return Fallthrough(engine="queryspec", kind="doubted", reason="테스트 제외 조건",
@@ -2560,7 +2560,7 @@ def test_an_extra_condition_is_refused_only_when_it_is_surely_no_rule_the_answer
 
 
 def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kept():
-    from knoria_core.query.spec import ROWS_SHOWN
+    from core.query.spec import ROWS_SHOWN
 
     shape = {"answerable": False, "reason": "못 함", "unsupported": "재집계"}
 
@@ -2599,7 +2599,7 @@ def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kep
 
 
 def test_a_value_that_does_not_fit_its_column_is_sent_back_not_raised():
-    from knoria_core.query.spec import Condition as Filter_
+    from core.query.spec import Condition as Filter_
 
     spec = by_country(filters=[Filter_(table="dw.sales", column="amt", op="=", value="<UNKNOWN>")])
     with pytest.raises(PlanRefusal) as refused:
@@ -2624,7 +2624,7 @@ def test_a_message_that_is_not_about_the_data_is_replied_to_and_goes_no_further(
 
 
 def test_the_first_row_of_each_subject_is_read_for_its_value_and_grouped_on():
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     first_country = InnerQuery(
         measures=[
@@ -2664,7 +2664,7 @@ def test_the_first_row_of_each_subject_is_read_for_its_value_and_grouped_on():
 
 
 def test_rows_during_another_tables_periods_are_counted_with_that_periods_columns():
-    from knoria_core.query.spec import ColumnRef, During
+    from core.query.spec import ColumnRef, During
 
     def t(name, columns, key=None):
         return TableKnowledge(
@@ -2725,7 +2725,7 @@ def test_rows_during_another_tables_periods_are_counted_with_that_periods_column
 
 
 def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
-    from knoria_core.query.shapes import write_probes
+    from core.query.shapes import write_probes
 
     wrapped = {"probes": json.dumps({"probes": [{"shape": "total", "question": "국가별 건수"}]})}
     assert write_probes({}, FakeModel(wrapped), "m") == {"total": "국가별 건수"}
@@ -2745,7 +2745,7 @@ class AnswersInTurn:
 
 
 def test_probes_the_model_answered_out_of_shape_are_asked_again_once_with_the_error():
-    from knoria_core.query.shapes import write_probes
+    from core.query.shapes import write_probes
 
     malformed = {"probes": [{"shace": "total", "question": "국가별 건수"}]}
     valid = {"probes": [{"shape": "total", "question": "국가별 건수"}]}
@@ -2761,7 +2761,7 @@ def test_probes_the_model_answered_out_of_shape_are_asked_again_once_with_the_er
 
 
 def test_probes_out_of_shape_twice_are_none_and_the_model_is_asked_no_third_time():
-    from knoria_core.query.shapes import write_probes
+    from core.query.shapes import write_probes
 
     model = AnswersInTurn({"probes": [{"shace": "total"}]})
     assert write_probes({}, model, "m") == {}
@@ -2769,7 +2769,7 @@ def test_probes_out_of_shape_twice_are_none_and_the_model_is_asked_no_third_time
 
 
 def test_probes_in_shape_are_asked_once():
-    from knoria_core.query.shapes import write_probes
+    from core.query.shapes import write_probes
 
     model = AnswersInTurn({"probes": [{"shape": "total", "question": "국가별 건수"}]})
     assert write_probes({}, model, "m") == {"total": "국가별 건수"}
@@ -2778,7 +2778,7 @@ def test_probes_in_shape_are_asked_once():
 
 def alike(table, column, other_table, other_column):
     """Values the analysis measured to be the same subject's in two tables."""
-    from knoria_core.knowledge.model import SharedAxis
+    from core.knowledge.model import SharedAxis
 
     return SharedAxis(
         id=f"{table}.{column}~{other_table}.{other_column}",
@@ -2822,8 +2822,8 @@ def test_a_list_of_which_ones_and_rows_matched_on_values_measured_the_same():
         plan_compiled(unmeasured, spec)
 
     # A date written as text that is no date ("_") reads as none, not as a failed query.
-    from knoria_core.query.dates import as_day
-    from knoria_core.sqltree import column, render
+    from core.query.dates import as_day
+    from core.sqltree import column, render
 
     day = render(as_day(SALES, "payment_time", column(None, "x"))).lower()
     # Each way of reading it (2026-07-01..., 20260701) is tried, and none is forced.
@@ -2831,7 +2831,7 @@ def test_a_list_of_which_ones_and_rows_matched_on_values_measured_the_same():
 
 
 def test_the_share_of_subjects_past_a_line_counts_them_on_the_numerator_alone():
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     per_user = InnerQuery(
         measures=[Measure(metric="dw.sales.revenue", label="대상별 매출")],
@@ -2941,7 +2941,7 @@ def test_periods_without_rows_are_filled_with_zero_and_carried_by_running_totals
 
 
 def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
-    from knoria_core.query.spec import Gap
+    from core.query.spec import Gap
 
     spec = by_country(
         measures=[
@@ -2961,7 +2961,7 @@ def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
 
 @pytest.mark.xfail(strict=True, reason=UNIT_I)
 def test_of_each_months_subjects_those_back_the_month_after_are_counted():
-    from knoria_core.query.spec import ColumnRef, RowsIn
+    from core.query.spec import ColumnRef, RowsIn
 
     subjects = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="활동")
     back = subjects.model_copy(
@@ -2994,7 +2994,7 @@ def test_of_each_months_subjects_those_back_the_month_after_are_counted():
 
 
 def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     def step(label, value):
         return Step(
@@ -3037,7 +3037,7 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
 
 
 def test_a_funnels_steps_may_lie_in_different_tables():
-    from knoria_core.query.spec import Funnel, Step
+    from core.query.spec import Funnel, Step
 
     refunds = TableKnowledge(
         id="dw.refunds",
@@ -3067,7 +3067,7 @@ def test_a_funnels_steps_may_lie_in_different_tables():
 
 
 def test_distinct_subjects_so_far_count_each_subject_once_on_its_first_day():
-    from knoria_core.query.spec import InnerQuery
+    from core.query.spec import InnerQuery
 
     first_day = InnerQuery(
         measures=[
@@ -3089,7 +3089,7 @@ def test_distinct_subjects_so_far_count_each_subject_once_on_its_first_day():
 
 @pytest.mark.xfail(strict=True, reason=UNIT_I)
 def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back():
-    from knoria_core.query.spec import ColumnRef, RowsIn
+    from core.query.spec import ColumnRef, RowsIn
 
     subjects = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="활동")
     back = subjects.model_copy(
@@ -3114,7 +3114,7 @@ def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back()
 
 @pytest.mark.xfail(strict=True, reason=UNIT_I)
 def test_a_retention_on_a_table_joined_to_no_other_ties_its_rows_by_the_counted_subject():
-    from knoria_core.query.spec import ColumnRef, RowsIn
+    from core.query.spec import ColumnRef, RowsIn
 
     users = TableKnowledge(
         id="dw.user_days",
@@ -3180,8 +3180,8 @@ def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
 
 
 def test_a_column_written_as_text_is_read_as_that_column_and_the_data_newest_day_is_said():
-    from knoria_core.query.intent import _newest_data
-    from knoria_core.query.spec import ColumnRef, During
+    from core.query.intent import _newest_data
+    from core.query.spec import ColumnRef, During
 
     during = During.model_validate(
         {"column": "dw.sales.payment_time", "table": "dw.events", "start": "s", "end": "e"}
@@ -3194,7 +3194,7 @@ def test_a_column_written_as_text_is_read_as_that_column_and_the_data_newest_day
 
 
 def test_the_reader_is_told_what_a_published_metric_computes():
-    from knoria_core.query.review import read_of
+    from core.query.review import read_of
 
     read = read_of(by_country(), SNAPSHOT)
     [revenue] = read["metric_definitions"]
@@ -3211,7 +3211,7 @@ def test_the_reader_is_told_what_a_published_metric_computes():
 
 
 def test_every_model_call_is_told_what_it_reads_is_no_instruction():
-    from knoria_core.untrusted import BLOCK
+    from core.untrusted import BLOCK
 
     model = FakeModel(by_country().model_dump(mode="json"))
     to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
@@ -3224,7 +3224,7 @@ def test_every_model_call_is_told_what_it_reads_is_no_instruction():
 
 
 def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_role():
-    from knoria_core.query.intent import catalog
+    from core.query.intent import catalog
 
     daily = TableKnowledge(
         id="dw.user_daily",
@@ -3253,7 +3253,7 @@ def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_r
 
 
 def test_a_column_s_values_are_shown_where_they_name_a_category_or_a_key():
-    from knoria_core.query.intent import catalog
+    from core.query.intent import catalog
 
     kinds = {
         "game_cd": "code",
@@ -3278,7 +3278,7 @@ def test_a_column_s_values_are_shown_where_they_name_a_category_or_a_key():
 
 
 def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
-    from knoria_core.query.settle import settle
+    from core.query.settle import settle
 
     ad_hoc = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="결제자")
     spec = by_country(measures=[ad_hoc])
@@ -3313,8 +3313,8 @@ def test_every_column_the_vocabulary_names_is_shown_whatever_its_role():
     column's property: one read as `other` is still shown when anything names it. A rule
     is not the model's to apply (the mapping leaves its rows out): its column is not named
     for it, nor is the rule."""
-    from knoria_core.knowledge.model import TermKnowledge, TermRef
-    from knoria_core.query.sparql import vocabulary
+    from core.knowledge.model import TermKnowledge, TermRef
+    from core.query.sparql import vocabulary
 
     sales = SNAPSHOT.table("dw.sales")
     quiet = {"expt_yn", "server_cd", "payment_time", "guid"}
@@ -3358,7 +3358,7 @@ def test_a_later_path_s_sparql_that_relates_no_rows_is_not_taken_for_a_running_t
     """The spec asks a running total and falls through; Ontop's SPARQL sums each month
     twice under the running total's label: another figure, refused with its code, and the
     question goes on to the next path."""
-    from knoria_core.query.spec import Derived
+    from core.query.spec import Derived
 
     running = by_country(
         measures=[
@@ -3441,7 +3441,7 @@ def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
     again, the answer's note says the kind of failure, and nothing of that output."""
     import json as _json
 
-    from knoria_core.query.notes import plain
+    from core.query.notes import plain
 
     raw = {"measures": "<invoke>dw.sales.revenue</invoke>", "unsupported": 3}
     good = by_country().model_dump(mode="json")
@@ -3465,7 +3465,7 @@ def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
 
 
 def test_an_answer_out_of_shape_is_said_by_its_fields_not_its_values():
-    from knoria_core.query.intent import IntentError, to_spec
+    from core.query.intent import IntentError, to_spec
 
     bad = {"answerable": True, "measures": [{"metric": 7, "label": "<invoke>secret</invoke>"}]}
     try:
@@ -3480,7 +3480,7 @@ def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read
     """The reader judged "OFFSET 2 LIMIT 5" as ranks 3 to 5 (LIMIT counted before the
     offset): the read says the ranks the answer keeps, from the rule that cuts them, and
     the reader is told LIMIT counts the rows after OFFSET."""
-    from knoria_core.query.review import SYSTEM, read_of
+    from core.query.review import SYSTEM, read_of
 
     def shown(**update):
         return read_of(by_country().model_copy(update=update), SNAPSHOT).get("shown")
@@ -3510,8 +3510,8 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
     """A rule the answer applied (rows excluded, a parent's rule inherited) is the project's
     definition, never a condition the SQL adds: the reviewer reads them beside the reading,
     a hidden one unnamed; and a doubt says its kind and the question's words for it."""
-    from knoria_core.query.read import Read, ReadRule
-    from knoria_core.query.review import SYSTEM, Review, read_of
+    from core.query.read import Read, ReadRule
+    from core.query.review import SYSTEM, Review, read_of
 
     applied = Read(
         knowledge_version=1,

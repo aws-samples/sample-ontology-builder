@@ -16,22 +16,22 @@ from typing import Any
 
 from sqlglot import exp
 
+from core.analysis.athena import every_row
+from core.analysis.profile import TEMPORAL_PARTITION
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.query.answer import Answer
+from core.query.dates import as_day
+from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.notes import note
+from core.sqltree import all_of, any_of, cast, fragment, render, string, subquery
+from core.sqltree import column as col
+from core.sqltree import table as table_ref
 from knoria_api import local_time
 from knoria_api.analysis_store import profile_path
 from knoria_api.knowledge_store import version_prefix
 from knoria_api.local_time import LOCAL_ZONE
 from knoria_api.pins import Pins, TablePin
 from knoria_api.scoped_sql import ScopedSql
-from knoria_core.analysis.athena import every_row
-from knoria_core.analysis.profile import TEMPORAL_PARTITION
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.answer import Answer
-from knoria_core.query.dates import as_day
-from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.notes import note
-from knoria_core.sqltree import all_of, any_of, cast, fragment, render, string, subquery
-from knoria_core.sqltree import column as col
-from knoria_core.sqltree import table as table_ref
 
 log = logging.getLogger(__name__)
 

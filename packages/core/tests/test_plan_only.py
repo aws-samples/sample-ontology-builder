@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.plan_only import PlanOnly, register
+from core.query.plan_only import PlanOnly, register
 
 sys.path.insert(0, str(Path(__file__).parent))
 

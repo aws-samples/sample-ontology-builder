@@ -9,13 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.query.firewall import DataScope, Refused
+from core.sources import athena_glue, scope_policy
+from core.sources.athena_glue import AthenaGlueConfig
+from core.sources.catalog import Catalog, Column, Table
 from knoria_api import analysis
 from knoria_api.question_runner import QuestionRunner
 from knoria_api.source_store import CaptureSummary, Source
-from knoria_core.query.firewall import DataScope, Refused
-from knoria_core.sources import athena_glue, scope_policy
-from knoria_core.sources.athena_glue import AthenaGlueConfig
-from knoria_core.sources.catalog import Catalog, Column, Table
 
 NOW = datetime.now(UTC)
 CONFIG = AthenaGlueConfig(
@@ -271,9 +271,9 @@ def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_
 
 
 def test_the_scope_probe_reads_inside_and_is_refused_outside_saying_what_aws_took(monkeypatch):
+    from core.analysis.athena import QueryFailed, QueryResult
     from knoria_api.settings import get_settings
     from knoria_api.workers import analysis_worker
-    from knoria_core.analysis.athena import QueryFailed, QueryResult
 
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     get_settings.cache_clear()
@@ -330,10 +330,10 @@ def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reade
 ):
     """2026-10-06: a query naming a partition's values is read by glue:GetPartition; the
     probe asks one, as a scoped person's would be, on a copied warehouse too."""
+    from core.analysis.athena import QueryFailed, QueryResult
     from knoria_api.settings import get_settings
     from knoria_api.source_store import WarehouseCopyConfig
     from knoria_api.workers import analysis_worker
-    from knoria_core.analysis.athena import QueryFailed, QueryResult
 
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     reader = "arn:aws:iam::123456789012:role/CopyScopedReader"
@@ -416,8 +416,8 @@ def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypa
 def test_the_owner_sees_whether_the_engine_holds_each_member_s_scope_where_scopes_are_kept(
     app, client, as_user
 ):
+    from core.query.firewall import DataScope
     from knoria_api.repository import Role
-    from knoria_core.query.firewall import DataScope
 
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     connected = client.post(
@@ -447,7 +447,7 @@ def test_a_table_the_engine_says_is_not_there_under_a_scope_is_out_of_the_person
     """Athena says a table outside the session's policy does not exist (scope-probe,
     release 3: TABLE_NOT_FOUND). Told so, the person would read that the table is gone;
     it is theirs not to read, and said so by its code."""
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     held, _ = runner(source())
 
@@ -470,7 +470,7 @@ def test_a_table_the_engine_says_is_not_there_under_a_scope_is_out_of_the_person
 
 
 def _not_there(table):
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     def made(*_args, **_kwargs):
         def query(sql):
@@ -486,7 +486,7 @@ def _not_there(table):
 def test_a_table_in_the_person_s_scope_that_is_not_there_is_said_missing_not_out_of_scope():
     """Only a table outside what the session's policy was built from is out of scope: one
     inside it that Athena cannot find is missing (or the catalog is stale), and says so."""
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     held, _ = runner(source())
     held.scoped_query = _not_there("dw.sales")
@@ -499,7 +499,7 @@ def test_a_table_in_the_person_s_scope_that_is_not_there_is_said_missing_not_out
 
 
 def test_an_owner_s_missing_table_is_missing():
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     held, _ = runner(source())
     held.query_factory = _not_there("dw.salaries")
@@ -510,7 +510,7 @@ def test_an_owner_s_missing_table_is_missing():
 
 
 def test_a_refusal_that_names_no_table_is_left_as_it_came():
-    from knoria_core.analysis.athena import QueryFailed
+    from core.analysis.athena import QueryFailed
 
     held, _ = runner(source())
 

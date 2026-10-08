@@ -11,12 +11,6 @@ import botocore.session
 from botocore import xform_name
 
 ROOT = Path(__file__).parents[4]
-SOURCES = [
-    ROOT / "packages/apps/api/src",
-    ROOT / "packages/core/src",
-    ROOT / "packages/apps/steward/src",
-    ROOT / "packages/apps/answerer/src",
-]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
 
 
@@ -37,8 +31,8 @@ def called() -> dict[str, set[str]]:
         s: {xform_name(o): o for o in models.get_service_model(s).operation_names} for s in SERVICES
     }
     found: dict[str, set[str]] = {}
-    for root in SOURCES:
-        for file in root.rglob("*.py"):
+    for root in aws_sites.SOURCES:
+        for file, _ in aws_sites.python_files(root):
             text = file.read_text()
             here = {s for s in SERVICES if re.search(rf'client\(\s*"{s}"', text)}
             if 'resource("dynamodb")' in text or "self._table" in text:
