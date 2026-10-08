@@ -10,7 +10,7 @@ computes it the same way.
 
 from dataclasses import dataclass
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Measure, QuerySpec
 
@@ -88,6 +88,46 @@ def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
     return None
 
 
+def _dated(column: ColumnKnowledge) -> bool:
+    return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
+    """Whether a daily snapshot's own figure answers what happened over a period without
+    adding its days' states up (정의 표 sense.snapshot_period): (a) split day by day by a
+    time bucket of a day, each value is that day's; (b) a count of distinct values, each
+    held on any day of the period counted once; (c) along another of its dates (the day a
+    subject first did something), the subjects of that date in the period, counted on one
+    day of the snapshot (정의 표 snap.as_of)."""
+    tables = {t.id: t for t in snapshot.tables}
+    table = tables[measure.table or ""]
+    day = table.temporal_partition_keys[0]
+    # The date the figure is read along (§2.1): the period's column of its table, else
+    # its own time bucket's, else its day.
+    named = spec.period.column if spec.period is not None else None
+    if named is not None and named.table == table.id:
+        along = {named.column}
+    else:
+        dated = {c.name for c in table.columns if _dated(c)}
+        along = {d.column for d in spec.dimensions if d.time_grain and d.table == table.id}
+        along = (along & dated) or {day}
+    if along != {day}:
+        return len(along) == 1 and measure.aggregation in ("count", "count_distinct")
+    if measure.aggregation == "count_distinct":
+        return True
+    metrics = {m.id: m.table for m in snapshot.metrics}
+    figures = {m.table or metrics.get(m.metric or "") for m in spec.measures}
+    for d in spec.dimensions:
+        if d.time_grain != "day" or d.table not in figures:
+            continue
+        if d.table == table.id:
+            if d.column == day:
+                return True
+        elif any(c.name == d.column and c.role == "time" for c in tables[d.table].columns):
+            return True  # the time axis of another figure's table: met on its days
+    return False
+
+
 def _reads_entries(spec: QuerySpec, measure: Measure) -> bool:
     """Whether the measure counts a sticky value's entries: its own conditions or the
     question's say so, or its reading of its metric."""
@@ -156,7 +196,9 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     A figure of a table's own rows (no metric) has its table's sense: an event table's is
     what happened over the period (read by its aggregation), a snapshot's is one day's
     state (read by its day selection). That sense asked is read for it; another is
-    refused, never read as its own (a snapshot's last day, a period's events)."""
+    refused, never read as its own (a snapshot's last day, a period's events). A period
+    asked of a snapshot's figure is read where its days give one without adding their
+    states up (_a_period_of_days)."""
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     for index, measure in enumerate(spec.measures):
@@ -167,7 +209,14 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 # Its entries are the events of each day (query/sticky.py): over a
                 # period, what happened then.
                 own = "period"
-            if own is not None and spec.time_sense == own:
+            if own is not None and (
+                spec.time_sense == own
+                or (
+                    own == "day_state"
+                    and spec.time_sense == "period"
+                    and _a_period_of_days(snapshot, spec, measure)
+                )
+            ):
                 read.append(index)
             elif own is not None and spec.time_sense != "unstated":
                 code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"

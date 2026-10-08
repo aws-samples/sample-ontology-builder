@@ -18,6 +18,7 @@ from trino_duckdb import to_duckdb
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.plan import answer_rows as plan_rows
+from knoria_core.query.settle import by_sense
 from knoria_core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret
 
@@ -108,12 +109,25 @@ class Refused(Exception):
     """The compiler refused the spec: its code and words."""
 
 
+def sensed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, tuple[int, ...]]:
+    """The spec as the answer path reads its sense of time before the compiler
+    (settle.by_sense), and the measures it was read for; a sense refused there is a
+    refusal (Refused)."""
+    reading = by_sense(snapshot, spec)
+    if reading.refused:
+        raise Refused(f"{reading.code}: {reading.refused}")
+    return reading.spec, reading.read
+
+
 def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
-    """The compiled answer as the answer path shows it (query/answer.py): the SQL's rows,
-    the columns carried after them taken off (answer_rows), and cut to spec.limit (T3:
-    a series keeps its newest rows)."""
+    """The compiled answer as the answer path shows it (query/answer.py): its sense of time
+    read first (sensed), the SQL's rows, the columns carried after them taken off
+    (answer_rows), and cut to spec.limit (T3: a series keeps its newest rows)."""
+    spec, read = sensed(snapshot, spec)
     try:
-        planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE)
+        planned = compile_plan(
+            snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE, sense_read=read
+        )
     except PlanRefusal as error:
         if error.code == "plan.unplanned":
             raise Unplanned(error.params["field"]) from error
