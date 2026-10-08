@@ -56,6 +56,8 @@ export default {
     no_time: '{{measure}} has no time to read a period by.',
     event_period:
       '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
+    state_newest:
+      '{{measure}}: the table a condition or breakdown reads as the day’s state ({{table}}) does not meet each row on its own day, so only its newest day’s state is read; it cannot be counted as of that day.',
     snapshot_state:
       '{{measure}}: a value of a table that holds each day’s state is counted as a day’s state only; no metric counts it as {{sense}}.',
   },

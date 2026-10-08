@@ -65,6 +65,8 @@ export default {
     no_time: '{{measure}}에는 기간을 읽을 시간이 없습니다.',
     event_period:
       '{{measure}}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
+    state_newest:
+      '{{measure}}: 조건이나 기준을 그날 상태로 읽을 표({{table}})가 행마다 그 행의 날과 이어지지 않아 최신일의 상태로만 읽힙니다. 그날 상태 기준으로 셀 수 없습니다.',
     snapshot_state:
       '{{measure}}: 날마다의 상태를 담은 표의 값이라 그날 상태로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
   },

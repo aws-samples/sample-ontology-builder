@@ -98,6 +98,16 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 #   on in the period (its rows before the rules), for every bucket of its own date. No
 #   day taken in the period: no rows. No period: the newest partition (D4).
 AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
+# D29 (정의 표 sense.event_day) The day's state (time_sense day_state) asked of a figure
+#   of what happened (an event table's own figure, a daily snapshot's entries): read when
+#   the question's grain is a day, a period of one day or a time bucket of a day
+#   splitting it by its date (its table's own, a snapshot's day for its entries, or
+#   another figure table's time). Each day's events are that day's; the answer is the one
+#   of no sense. With no day grain refused (sense.event_period): a total running to a
+#   day is no definition's. A state of the subject read from another daily snapshot is
+#   that same day's (a join meeting each row on its own day; one that does not is
+#   refused, sense.state_newest): the worlds here have no daily snapshot a figure's rows
+#   reach, so a draw reaching one is not covered.
 # D6 = F2 (decided: "missing data is not 0"), one rule for a time bucket a figure has no
 # rows in, whichever way the figures meet (one table, drill-across, a figure's own
 # filter, a bucket read back): where the table's data covers the bucket, sum, count and
@@ -2017,12 +2027,26 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             continue
         own = "period" if t.role == "event" else "day_state" if snapshot_day(t) else None
         entries = [c for c in [*m.filters, *spec.filters] if c.reading == "entries"]
-        if own == "day_state" and (m.reading == "entries" or entries):
+        entered = own == "day_state" and bool(m.reading == "entries" or entries)
+        if entered:
             own = "period"  # a day's entries are what happened that day
         if own is None:
             continue
-        if asked == own or (
-            own == "day_state" and asked == "period" and _of_the_days(tables, t, spec, m, figures)
+        a_day = (
+            own == "period"
+            and asked == "day_state"
+            and _of_a_day(tables, t, spec, figures, entered)
+        )
+        if a_day:
+            _states_of_its_day(snapshot, tables, t, spec, m)
+        if (
+            asked == own
+            or a_day
+            or (
+                own == "day_state"
+                and asked == "period"
+                and _of_the_days(tables, t, spec, m, figures)
+            )
         ):
             read = True
             continue
@@ -2061,6 +2085,49 @@ def _of_the_days(
         if d.table != t.id and d.column in time_columns(tables[d.table]):
             return True  # another figure table's time: met on the days
     return False
+
+
+def _of_a_day(
+    tables: dict[str, TableKnowledge],
+    t: TableKnowledge,
+    spec: QuerySpec,
+    figures: set[str | None],
+    entered: bool,
+) -> bool:
+    """D29: the question's grain is a day for a figure of what happened: a period of one
+    day, or a time bucket of a day on its date (its table's own; a snapshot's day for its
+    entries) or on another figure table's time."""
+    period = spec.period
+    if period is not None and period.start == period.end:
+        return True
+    own = {snapshot_day(t)} if entered else set(dated_columns(t))
+    for d in spec.dimensions:
+        if d.time_grain != "day" or d.table not in figures:
+            continue
+        if d.table == t.id and d.column in own:
+            return True
+        if d.table != t.id and d.column in time_columns(tables[d.table]):
+            return True
+    return False
+
+
+def _states_of_its_day(
+    snapshot: KnowledgeSnapshot,
+    tables: dict[str, TableKnowledge],
+    t: TableKnowledge,
+    spec: QuerySpec,
+    m: Measure,
+) -> None:
+    """D29: a condition or breakdown on another daily snapshot the figure's rows reach is
+    that same day's state; the interpreter's parent rows carry no day, so it is not
+    covered here."""
+    data = Data(snapshot, {})
+    asked = {c.table for c in [*spec.filters, *m.filters]}
+    asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
+    for other in sorted(asked - {t.id}):
+        found = tables.get(other)
+        if found is not None and snapshot_day(found) and data.reaches(t.id, other):
+            raise uncovered("sense.state_joined", f"{t.id} -> {other}")
 
 
 def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
