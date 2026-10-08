@@ -365,6 +365,38 @@ def test_a_condition_on_the_periods_table_chooses_the_periods():
     assert rows == [(10.0,)]
 
 
+D_DATED = D_KNOWN.model_copy(
+    update={
+        "tables": [
+            D_PLAYERS,
+            D_PAY,
+            D_EVENTS.model_copy(
+                update={
+                    "columns": [
+                        column("base_dt", "string", "time", partition_key=True),
+                        *D_EVENTS.columns,
+                    ],
+                    "temporal_partition_keys": ["base_dt"],
+                    "latest_partition": {"base_dt": "2026-07-29"},
+                }
+            ),
+        ]
+    }
+)
+BY_KIND = Dimension(table="g.events", column="kind", label="이벤트")
+
+
+@pytest.mark.parametrize("dimensions,said", [([], "during.once"), ([BY_KIND], "during.each")])
+def test_a_dated_periods_table_s_every_partition_is_said_by_the_during_note(dimensions, said):
+    # The periods are read from every partition of their table, once or each: said by
+    # the during note alone, not as a scan of the question's own (with no period to name).
+    spec = QuerySpec(answerable=True, measures=[TOTAL], dimensions=dimensions, during=DURING)
+    c = compile_plan(D_DATED, spec, today_is=T)
+    read = [n for n in walk(c.plan) if isinstance(n, Filter) and n.scope == "partition"]
+    assert [f.predicate.table.id for f in read] == ["g.events"]
+    assert [n.code for n in c.notes] == [said]
+
+
 def test_a_figure_of_the_periods_themselves_is_not_planned():
     events = Measure(table="g.events", aggregation="count", label="이벤트 수")
     with pytest.raises(PlanRefusal) as refused:
