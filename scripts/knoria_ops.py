@@ -1066,7 +1066,12 @@ def main() -> None:
 
     if args.command == "republish":
         ids = {"project_id": args.project_id, "run_id": args.run_id}
-        published = invoke(deployed_function("AnalysisWorker"), {"action": "publish", **ids})
+        worker = deployed_function("AnalysisWorker")
+        published = invoke(worker, {"action": "publish", **ids})
+        # A large source's publish runs in rounds, as the state machine runs it.
+        while published.get("continue"):
+            print("publish round", published["round"])
+            published = invoke(worker, {"action": "publish", **ids, "round": published["round"]})
         print("published", published)
         graph = invoke(
             deployed_function("GraphLoader"),

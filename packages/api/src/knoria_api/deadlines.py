@@ -36,6 +36,9 @@ from knoria_core.query.answer import MOST_PARTS
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
 API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's decision
 PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
+# An analysis's publish, run again while it says "continue" (publish_reads.py), one worker
+# invocation a round: this many rounds at most, within the pipeline's timeout.
+PUBLISH_ROUNDS = 6
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
 # A split question's parts answered at once, at most: one question asks the model no more

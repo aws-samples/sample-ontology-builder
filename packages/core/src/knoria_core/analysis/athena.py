@@ -204,6 +204,11 @@ def _now() -> float:
     return time.monotonic()
 
 
+# How long a query may run before it is stopped (run_query): a caller that must end by a
+# time of its own (a publish within its invocation) starts none with less left than this.
+QUERY_TIMEOUT_S = 240
+
+
 @dataclass(frozen=True)
 class AthenaTarget:
     workgroup: str
@@ -217,7 +222,7 @@ def run_query(
     sql: str,
     *,
     max_rows: int = 5000,
-    timeout_s: float = 240,
+    timeout_s: float = QUERY_TIMEOUT_S,
     poll_s: float = 1.0,
     max_scanned_bytes: int | None = None,
     whole: bool = False,

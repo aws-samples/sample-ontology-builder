@@ -8,6 +8,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
   AppStack,
+  PUBLISH_ROUNDS,
   answererContext,
   ocrReader,
   originSecret,
@@ -632,6 +633,60 @@ describe('app', () => {
         stage,
       ).toEqual([failed]);
     }
+  });
+
+  test('a publish that stopped for its time is run again, its rounds bounded, then failed said why', () => {
+    const source = readFileSync(
+      path.join(repoRoot, 'packages/api/src/knoria_api/deadlines.py'),
+      'utf8',
+    );
+    const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
+    expect(PUBLISH_ROUNDS).toBe(limit('PUBLISH_ROUNDS'));
+    // Every round a whole worker invocation, and the stages before them, within the machine.
+    expect(PUBLISH_ROUNDS * limit('WORKER_TIMEOUT_SECONDS')).toBeLessThanOrEqual(
+      limit('PIPELINE_TIMEOUT_SECONDS') - 30 * 60,
+    );
+    const [body] = Object.values(app.findResources('AWS::StepFunctions::StateMachine'))
+      .map((m) => m.Properties.DefinitionString)
+      .filter((d) => JSON.stringify(d).includes('\\"action\\":\\"publish\\"'));
+    const parts = body['Fn::Join'] ? body['Fn::Join'][1] : [body];
+    const definition = JSON.parse(
+      parts.map((p: unknown) => (typeof p === 'string' ? p : 'ARN')).join(''),
+    );
+    type State = Record<string, unknown> & { Type: string; Next?: string };
+    const [branch] = definition.States.Pipeline.Branches as { States: Record<string, State> }[];
+    const states = branch.States;
+    expect(states.PublishFirst).toMatchObject({
+      Type: 'Pass',
+      Result: { round: 0 },
+      ResultPath: '$.publish',
+      Next: 'Publish',
+    });
+    expect(states.Publish).toMatchObject({
+      Parameters: { action: 'publish', 'round.$': '$.publish.round' },
+      ResultPath: '$.publish',
+      Next: 'Published',
+    });
+    const choice = states.Published as State & {
+      Choices: Record<string, unknown>[];
+      Default: string;
+    };
+    expect(choice.Type).toBe('Choice');
+    const going = { Variable: '$.publish.continue', BooleanEquals: true };
+    expect(choice.Choices).toEqual([
+      {
+        And: [going, { Variable: '$.publish.round', NumericLessThan: PUBLISH_ROUNDS }],
+        Next: 'Publish',
+      },
+      { ...going, Next: 'PublishUnfinished' },
+    ]);
+    expect(choice.Default).toBe('LoadGraph');
+    expect(states.PublishUnfinished).toMatchObject({ Type: 'Fail', Error: 'PublishUnfinished' });
+    // Coded, as the run's error is read (analysis._failure_message, web lib/jobs.ts).
+    expect(String(states.PublishUnfinished.Cause)).toMatch(/^\[analysis\.publish_unfinished\] /);
+    // A Fail in the branch fails the Parallel, whose catch writes the run failed.
+    const catches = (definition.States.Pipeline.Catch as { Next: string }[]).map((c) => c.Next);
+    expect(catches).toEqual(['RecordFailure']);
   });
 
   test('CSV imports run as their own state machine that starts the analysis', () => {

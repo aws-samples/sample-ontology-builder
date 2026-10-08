@@ -8,6 +8,7 @@ records they write are the same.
 import contextlib
 import json
 import logging
+import math
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
+from knoria_api.publish_reads import Factory, PublishPaused, PublishReads
 from knoria_api.question_store import QuestionRepository
 from knoria_api.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
@@ -559,16 +561,41 @@ class Pipeline:
             "error": error,
         }
 
-    def publish(self, event: dict[str, Any]) -> dict[str, Any]:
+    def publish(
+        self, event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
+    ) -> dict[str, Any]:
         """Assemble, check every metric against the source, and activate a new version.
 
         The first knowledge of a project is applied automatically; so is the initial
         analysis of a newly connected source. A candidate run publishes its version
         beside the active one instead, and a candidate it published before (from an
         active version since replaced) is discarded for it.
+
+        Run in rounds (`round` of the event, 0 the first) while a read would not end
+        within the invocation (`remaining_s`: what is left of it): a round that stops
+        returns "continue" and the next, the state machine's, resumes it with every read
+        made before kept (publish_reads.py).
         """
         run = self._run(event)
         self.runs.put(run.model_copy(update={"stage": "publish"}))
+        round_ = int(event.get("round", 0))
+        reads = PublishReads(self.artifacts, run, resumed=round_ > 0, remaining_s=remaining_s)
+        try:
+            published = self._publish(event, run, reads.factory(self.query_factory))
+        except PublishPaused:
+            reads.save()
+            log.info(
+                "publish.paused %s",
+                json.dumps(
+                    {"run": run.id, "round": round_, "kept": reads.kept, "made": reads.made}
+                ),
+            )
+            return {"continue": True, "round": round_ + 1}
+        return {**published, "continue": False, "round": round_}
+
+    def _publish(
+        self, event: dict[str, Any], run: AnalysisRun, query_factory: Factory
+    ) -> dict[str, Any]:
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
         ids = [f"{t.database}.{t.name}" for t in catalog.tables]
@@ -603,7 +630,7 @@ class Pipeline:
         # A query the engine turned away for its load is asked again: a failure that
         # stood would stand as a verdict (a metric invalid, a key not unique) until the
         # next analysis.
-        query = retrying(every_row(self.query_factory(source, consume)))
+        query = retrying(every_row(query_factory(source, consume)))
         # How far each date is from its partition: one pruned query per partitioned table.
         fresh = measure_lags(fresh, profiles, query)
         # A plan is asked of the source once for this publish, whoever asks for it.
@@ -620,7 +647,7 @@ class Pipeline:
         movements_budget = int(semantics_budget * MOVEMENT_SHARE)
         fresh, movements = measure_semantics(
             fresh,
-            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            lambda cap: every_row(query_factory(source, measuring, cap)),
             movements_budget,
         )
         # The reserve and what the movements left of theirs: the scope values (DAYS partitions
@@ -636,7 +663,7 @@ class Pipeline:
         # naming the code then picks the table (knowledge/discriminator.py).
         fresh, scopes = measure_scope_values(
             fresh,
-            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            lambda cap: every_row(query_factory(source, measuring, cap)),
             max(0, left - held_for_publish),
         )
         # A family member reads the code sets keyed by its own scope value (code_sets.py).
@@ -700,7 +727,7 @@ class Pipeline:
             snapshot, identities = measure_row_identities(
                 snapshot,
                 profiles,
-                lambda cap: every_row(self.query_factory(source, measuring, cap)),
+                lambda cap: every_row(query_factory(source, measuring, cap)),
                 left,
                 done=identified,
             )
@@ -717,7 +744,7 @@ class Pipeline:
             # and synonyms name most namesakes, and the fresh analysis holds none of them.
             snapshot, pairs = measure_definition_pairs(
                 snapshot,
-                lambda cap: every_row(self.query_factory(source, measuring, cap)),
+                lambda cap: every_row(query_factory(source, measuring, cap)),
                 left - sum(r.scanned_bytes or 0 for r in identities),
                 source_id=run.source_id,
                 done=paired,
@@ -915,6 +942,9 @@ class InlineStarter:
                 for i in items
             ]
             published = self._pipeline.publish(ids)
+            # The state machine's loop: a round that stopped is resumed.
+            while published["continue"]:
+                published = self._pipeline.publish({**ids, "round": published["round"]})
             self._pipeline.finalize(
                 {
                     **ids,
