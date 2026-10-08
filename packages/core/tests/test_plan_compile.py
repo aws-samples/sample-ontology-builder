@@ -278,12 +278,18 @@ def test_each_output_is_the_sql_type_its_project_declares():
 def test_a_member_s_query_is_checked_without_the_rule_they_may_not_see_and_only_it():
     from test_scope_rules import KEPT, REVENUE, WHOLE
 
+    def hidden(c):
+        # The rules the plan as the web draws it marks as not seen by the member.
+        return [n for n in _nodes(c.explain_json) if n["node"] == "Filter" and "hidden" in n]
+
     everyone = compile_plan(WHOLE, REVENUE, today_is=T)
     assert everyone.checked_sql == "" and "rows.hidden_rule" not in said(everyone)
+    assert hidden(everyone) == []
     for scope in KEPT.values():
         seen = visible(WHOLE, scope)
         member = compile_plan(seen, REVENUE, today_is=T)
         assert member.sql == everyone.sql and "rows.hidden_rule" in said(member)
+        assert [n["hidden"] for n in hidden(member)] == [True]
         assert "EXISTS" in member.sql and "EXISTS" not in member.checked_sql
         guard_sql(member.checked_sql, source_columns(seen), scope)
         with pytest.raises(Refused):
