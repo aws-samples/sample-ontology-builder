@@ -268,3 +268,16 @@ Frozen on 7411657a, two cases changed with units landed on main since, each revi
   alone, or the day as a breakdown for a share within each day), as 5a made it say.
 - 89b16d19f3a0e697: figures each on a partition key with a breakdown are planned since
   unit (d) (`measure.partition_range`): the case is an answer now, not a refusal.
+
+## Cases added for render's surviving mutants
+
+Each case below was added to kill render.py mutants no test failed. Its expectation was
+read against its synthetic world and spec before it was recorded. Only new cases; none of
+the cases above was re-recorded.
+
+- 8f11d0b41fe21b27 (during.each over a dated periods table): the periods are read from
+  every partition of their table, and the during note alone says how they were read. Before
+  the fix in the same commit, the answer also said scan.all_partitions for the periods
+  table with an empty column ("기간을  기준으로"), though the question has no period: the
+  periods' own reading was said as if it were the counted rows'. during.once already left
+  it out.

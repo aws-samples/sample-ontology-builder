@@ -21528,6 +21528,441 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "216fd78da4f9a207": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-06T12:08:21.997587Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "e.games",
+     "source_id": "s",
+     "database": "e",
+     "name": "games",
+     "label": "",
+     "description": "",
+     "role": "dimension",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "game_id",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "e.sales",
+     "source_id": "s",
+     "database": "e",
+     "name": "sales",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "game_id",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "paid_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amount",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "e.events",
+     "source_id": "s",
+     "database": "e",
+     "name": "events",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [
+      "base_dt"
+     ],
+     "latest_partition": {
+      "base_dt": "2026-07-29"
+     },
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "base_dt",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": true,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "game_id",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "kind",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "dimension",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "starts",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "ends",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "e.sales->e.games",
+     "child_table": "e.sales",
+     "parent_table": "e.games",
+     "pairs": [
+      [
+       "game_id",
+       "game_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    },
+    {
+     "id": "e.events->e.games",
+     "child_table": "e.events",
+     "parent_table": "e.games",
+     "pairs": [
+      [
+       "game_id",
+       "game_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
   }
  },
  "cases": [
@@ -40504,6 +40939,182 @@
    },
    "features": [
     "refusal:check.check_i9:date.form_unknown"
+   ]
+  },
+  {
+   "id": "8f11d0b41fe21b27",
+   "snapshot": "216fd78da4f9a207",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "e.sales",
+      "column": "amount",
+      "label": "매출",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "e.events",
+      "column": "kind",
+      "label": "이벤트",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": {
+     "column": {
+      "table": "e.sales",
+      "column": "paid_on"
+     },
+     "table": "e.events",
+     "start": "starts",
+     "end": "ends",
+     "per": null,
+     "filters": []
+    },
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "during.each",
+      "params": {
+       "column": "paid_on",
+       "whose": {
+        "code": "whose.same",
+        "params": {
+         "subject": "games"
+        },
+        "text": "같은 games의 "
+       },
+       "periods": "events",
+       "start": "starts",
+       "end": "ends"
+      },
+      "text": "paid_on이(가) 같은 games의 events 기간(starts~ends) 안에 든 행만 셌습니다. 기간이 겹치면 기간마다 한 번씩 셉니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last, d0 asc nulls last\n    Project outputs: d0 VARCHAR, m0 DOUBLE\n      Aggregate grain: d0=e.events.kind <- dimensions[0]; measures: m0=sum(e.sales.amount) by e.sales.paid_on <- measures[0]\n        JoinPeriods  <- during\n          Scan table: e.sales; days: notsnapshot; reads: e.sales",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last",
+       "d0 asc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "d0",
+         "label": "이벤트",
+         "type": "VARCHAR",
+         "value": "d0"
+        },
+        {
+         "name": "m0",
+         "label": "매출",
+         "type": "DOUBLE",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [
+         {
+          "name": "d0",
+          "column": "e.events.kind",
+          "source": [
+           "dimensions[0]"
+          ]
+         }
+        ],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "매출",
+          "aggregation": "sum",
+          "target": "e.sales.amount",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "time": "e.sales.paid_on"
+         }
+        ],
+        "input": {
+         "node": "JoinPeriods",
+         "source": [
+          "during"
+         ],
+         "input": {
+          "node": "Scan",
+          "source": [],
+          "table": "e.sales",
+          "days": "notsnapshot",
+          "reads": [
+           "e.sales"
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "explain:Aggregate:grain,input,measures,node,source",
+    "explain:JoinPeriods:input,node,source",
+    "explain:Limit:input,n,node,offset,source",
+    "explain:Project:input,node,outputs,source",
+    "explain:Scan:days,node,reads,source,table",
+    "explain:Sort:input,keys,node,source",
+    "notes:during.each"
    ]
   }
  ]
