@@ -811,6 +811,20 @@
   font-size: 11px;
 }
 
+.database-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  gap: 8px;
+}
+
+/* The source's gear, beside the button into it: as tall as that button, and quieter. */
+.database-row-actions .source-settings-button {
+  width: 40px;
+  height: auto;
+  border-radius: 7px;
+}
+
 .sources-modal-actions {
   display: flex;
   justify-content: flex-end;

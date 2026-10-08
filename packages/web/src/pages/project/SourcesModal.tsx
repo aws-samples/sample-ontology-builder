@@ -5,12 +5,13 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { WindowBoundary } from '../../components/WindowBoundary';
 import { runProgress } from '../../lib/analyses';
-import { connectionOf, sourceSummary, type Connection, type Source } from '../../lib/sources';
+import { connectionOf, sourceSummary, type Connection, type SourceView } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { DocumentsView } from '../documents/DocumentsView';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
+import { SourceSettingsButton, SourceSettingsDialog } from '../source/SourceSettingsDialog';
 import type { View } from '../source/knowledge-focus';
 import { CONNECTION_ICON } from './connection-icon';
 import { displayValue, type SourceKind, type SourceSummary } from './KnowledgePanel';
@@ -44,17 +45,24 @@ function DatabaseView({
   projectId,
   sources,
   canEdit,
+  canManage,
   onConnect,
   onOpen,
 }: {
   projectId: string;
-  sources: Source[] | undefined;
+  sources: SourceView[] | undefined;
   canEdit: boolean;
+  canManage: boolean;
   onConnect: () => void;
   onOpen: (sourceId: string) => void;
 }) {
   const { t } = useTranslation(['sources', 'common']);
+  // One settings dialog for the list, of the card whose gear opened it. It stays mounted
+  // closed, so closing it gives the focus back to that gear.
+  const [settingsId, setSettingsId] = useState<string>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   if (!sources) return <p className="page-status">{t('common:loading')}</p>;
+  const settingsOf = sources.find((source) => source.id === settingsId);
   return (
     <>
       {sources.length === 0 ? (
@@ -74,13 +82,32 @@ function DatabaseView({
                 <small>{sourceSummary(source)}</small>
                 <SourceStatus projectId={projectId} sourceId={source.id} />
               </span>
-              <Button variant="secondary" onClick={() => onOpen(source.id)}>
-                {t('modal.openSource')}
-                <ArrowRight size={15} aria-hidden="true" />
-              </Button>
+              <div className="database-row-actions">
+                <SourceSettingsButton
+                  label={t('settings.title', { name: source.name })}
+                  onClick={() => {
+                    setSettingsId(source.id);
+                    setSettingsOpen(true);
+                  }}
+                />
+                <Button variant="secondary" onClick={() => onOpen(source.id)}>
+                  {t('modal.openSource')}
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
+      )}
+      {settingsOf && (
+        <SourceSettingsDialog
+          projectId={projectId}
+          source={settingsOf}
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          canEdit={canEdit}
+          canManage={canManage}
+        />
       )}
       {canEdit && (
         <div className="sources-modal-actions">
@@ -129,7 +156,7 @@ export function SourcesModal({
   sourceId: string | undefined;
   origin: CSSProperties;
   items: SourceSummary[];
-  sources: Source[] | undefined;
+  sources: SourceView[] | undefined;
   canEdit: boolean;
   /** The project's owners: they change a source's settings. */
   canManage?: boolean;
@@ -214,6 +241,7 @@ export function SourcesModal({
                 projectId={projectId}
                 sources={sources}
                 canEdit={canEdit}
+                canManage={canManage}
                 onConnect={onConnect}
                 onOpen={onOpenSource}
               />
