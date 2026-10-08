@@ -32,6 +32,7 @@ from knoria_core.query.plan.bound import (
     Shift,
 )
 from knoria_core.query.plan.errors import ResolveError, Unsupported
+from knoria_core.query.plan.periods import check_quote
 from knoria_core.query.plan.resolve_fields import (
     Placed,
     _compare,
@@ -122,6 +123,21 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             raise ResolveError("gap.between", measure=m.label)
 
 
+def _populations_stated(spec: QuerySpec, question: str | None) -> None:
+    """정의 표 rows_in.period: a rows_in's own days are stated as the question's period is,
+    in the question's words naming their year (an inner query's, when it is resolved)."""
+    for r in (
+        *spec.rows_in,
+        *(r for m in spec.measures for r in m.rows_in),
+        *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
+    ):
+        if r.period is not None:
+            if r.period.quote is None and question is not None:
+                # A new field, of no spec stored before quotes: its days are always said.
+                raise ResolveError("rows_in.period_unquoted", table=r.table)
+            check_quote(r.period.quote, question)
+
+
 def resolve(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -136,6 +152,7 @@ def resolve(
         # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
     _unplanned(snapshot, spec)
+    _populations_stated(spec, question)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
     _entries_placed(spec)

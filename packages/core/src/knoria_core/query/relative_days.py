@@ -23,7 +23,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import coverage
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.errors import ResolveError
-from knoria_core.query.plan.periods import check_quote, relative_days
+from knoria_core.query.plan.periods import check_quote, clock_from, relative_days
 from knoria_core.query.spec import Period, QuerySpec, RelativePeriod
 
 # Words that say a period relative to now, in the languages questions are asked in.
@@ -104,6 +104,14 @@ def clock_of(r: RelativePeriod, snapshot: KnowledgeSnapshot, spec: QuerySpec, to
 
 
 def _asked(r: RelativePeriod) -> Note:
+    said = _asked_now(r)
+    if r.from_day is None:
+        return said
+    # 정의 표 period.from_day: said from the stated day, not today.
+    return note("relative.from_day", day=str(r.from_day.start), asked=said)
+
+
+def _asked_now(r: RelativePeriod) -> Note:
     if r.relative in ("last_n_days", "last_n_months"):
         return note(f"relative.{r.relative}", n=r.n or 0)
     if r.relative == "named":
@@ -122,13 +130,15 @@ def _asked(r: RelativePeriod) -> Note:
 
 
 def resolved(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None = None
 ) -> tuple[QuerySpec, list[Note]]:
-    """The spec with its relative period as the days it is, and the note saying them."""
+    """The spec with its relative period as the days it is, and the note saying them. A
+    period said from a stated day (정의 표 period.from_day) is found from that day, the
+    question's words naming it (`question`) as a stated period's are."""
     r = spec.period_relative
     if r is None:
         return spec, []
-    start, end = relative_days(r, clock_of(r, snapshot, spec, today))
+    start, end = relative_days(r, clock_from(r, clock_of(r, snapshot, spec, today), question))
     said = [note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
     if r.relative in NAMED and (covered := coverage(start, end, data_clock(snapshot, spec, today))):
         # A period by name past the data's newest day: the part it holds (the one cover

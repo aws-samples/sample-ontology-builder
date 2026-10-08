@@ -196,9 +196,52 @@ def _elapsed(q: _Query, e: Elapsed) -> exp.Expr:
     )
 
 
+def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
+    """정의 표 rows_in.having: that the counted row's subject is one whose rows of s.other
+    come to so much: those rows grouped by who their subject is, each group's figure
+    compared, met on the tie (EXISTS over the groups; a subject of no rows has no group,
+    a figure of NULL compares true with nothing)."""
+    having = s.having
+    assert having is not None
+    inner = _Query(q.names, drop_hidden=q.drop_hidden)
+    source = _rows(inner, s.other)
+    q.reads |= inner.reads
+    keys = [who(inner, theirs) for theirs in s.theirs]
+    target: exp.Expr | None = None
+    if having.column is not None:
+        ref = inner.ref(having.column)
+        target = who(inner, having.column) if having.agg == "count_distinct" else ref
+    names = [f"k{i}" for i in range(len(keys))]
+    rows = exp.select(
+        *(aliased(k, n) for k, n in zip(keys, names, strict=True)),
+        aliased(_aggregate(having.agg, target), "v"),
+    ).from_(source)
+    for join in inner.joins:
+        rows = rows.join(join)
+    where = all_of(inner.where)
+    if where is not None:
+        rows = rows.where(where)
+    rows = rows.group_by(*(k.copy() for k in keys))
+    alias = q.names("h")
+    on: list[exp.Expr] = [
+        exp.EQ(this=col(alias, n), expression=who(q, mine))
+        for n, mine in zip(names, s.mine, strict=True)
+    ]
+    on.append(_HAVING[having.op](this=col(alias, "v"), expression=number(having.value)))
+    kept = all_of(on)
+    assert kept is not None
+    return exp.Exists(this=exp.select("1").from_(subquery(rows, alias)).where(kept))
+
+
+_HAVING = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+
+
 def _found(q: _Query, s: SemiJoin) -> exp.Expr:
     """That the counted row's subject has a row of s.other: EXISTS, correlated on the tie
-    (and on the bucket a period later, or the days of a range, after the row's date)."""
+    (and on the bucket a period later, or the days of a range, after the row's date);
+    with a figure its rows come to, a subject whose rows come to it (_come_to)."""
+    if s.having is not None:
+        return _come_to(q, s)
     inner = _Query(q.names, drop_hidden=q.drop_hidden)
     source = _rows(inner, s.other)
     q.reads |= inner.reads

@@ -113,7 +113,10 @@ resolve가 정하는 것과 그 규칙은 1단계에서 절차로 넣은 것을 
   날짜가 없는 임시 측정값에 기간을 걸면 거절하고 두 후보를 알린다.
 - 조인 경로: `join_path`의 증거 점수(가장 약한 조인의 포함도가 가장 높은 가장 짧은 사슬). 동률이면
   `ResolveError("path.ambiguous", chains)`. 테이블 이름 순서로 고르는 일은 없다.
-- rows_in·during·point의 연결 키: 세는 행 자신의 컬럼(`Tie`).
+- rows_in·during·point의 연결 키: 세는 행 자신의 컬럼(`Tie`). 한 테이블에서 대상으로 가는 조인이
+  둘 이상이면 대상 자신의 키(검증된 키에서 날짜 파티션 키를 뺀 열 하나, `rows_in.own`과 같다)로 가는
+  하나가 연결이다: 다른 조인(대상의 최고 레벨 캐릭터 같은 참조)은 대상의 속성을 가리킬 뿐 누구인지가
+  아니다. 그런 조인이 하나가 아니면 지금처럼 거절한다(`rows_in.tie`).
 - 가산성: 아래 3장의 의미 모델에서 읽는다.
 
 #### 기간: 상대 표현은 코드가 달력으로 푼다
@@ -160,6 +163,8 @@ class RelativePeriod(BaseModel):  # 모델은 날짜를 계산하지 않는다
   기간에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다"를 머리에 두고 답한다(값은 NULL 또는 행
   없음). 덮지 못한 기간의 빈 값에는 노트 `empty.after_newest`를 남긴다(I12).
 - `as_of`는 달력 하나다(사용자 결정 2026-09-27). 데이터 최신일을 시계로 쓰는 프로젝트 설정은 두지 않는다.
+- 질문이 날짜로 말한 하루로부터 센 상대 기간("그날 기준 최근 2주")은 그 날이 시계다(정의 표
+  `period.from_day`). 모델은 그 날을 질문의 말로 적을 뿐 기간의 날짜를 계산하지 않는다.
 - 여러 테이블을 읽을 때 `covered_until`은 **읽는 테이블들 최신일의 최솟값**이다(drill-across,
   rows_in, 퍼널). 테이블마다 최신일이 다르면 노트 `period.clock_of(tables, newest_each)`를 남긴다.
   최신일은 1단계 `with_newest`(파티션 메타데이터, 1시간 TTL)에서 온다.
@@ -354,6 +359,9 @@ I1에서 걸리므로, 실수는 조용히 넘어가지 않고 시끄럽게 드�
 | `prune.read` | 파티션 가지치기는 읽는 범위에서 도출하고 값을 바꾸지 않는다(다른 날짜의 범위로 가지치는 것은 lag 측정 전까지 보류된 정의) | 2.3 순서 3, 3 partition_lag | D4 | M6 |
 | `settle.fixed` | (정의 밖) settle은 spec을 고정점으로 정리한다: 다시 정리해도 같다 | `query/settle.py`의 계약 | - | M5 |
 | `rows_in.range` | 대상의 기준 날짜로부터 `[start_days, end_days)`일 안에 다른 테이블(또는 같은 테이블)에 행이 있는지: 기준 날짜는 세는 행에서 N:1로 닿는 대상의 날짜 컬럼이고, 범위의 날은 그 테이블 행의 날짜 컬럼으로 잰다. 끝은 포함하지 않는다(`Window`와 같다). 기준 날짜가 NULL인 대상은 있음도 없음도 아니다(`rows_in`의 NULL 키와 같다). 범위의 끝이 데이터의 최신일 뒤면 그 대상은 덜 센 것이고 노트를 남긴다(`rows_in.range_partial`) | 2.3 규칙과 rows_in | D8 | M8 |
+| `rows_in.period` | rows_in의 다른 테이블 행은 제 기간(`rows_in.period`)이 있으면 질문 기간이 아니라 그 기간의 행이다: 그 테이블의 날(스냅샷의 기준일, 아니면 하나뿐인 날짜, `rows_in`이 질문 기간을 거는 날과 같다)이 그 기간 안인 행이고, 질문에 기간이 있든 없든 같다. 질문 기간은 세는 행(측정값)의 기간으로 남는다: 한 날의 상태로 고른 대상의 다른 기간 수치("3월 5일 기준 등급인 대상의 그 앞 2주 결제"). 그 기간은 질문의 기간처럼 질문의 말로 연도까지 적은 날이다(quote, `period.quote_*`). 대상마다의 날을 읽는 rows_in(다음 기간 `date`, 날짜 범위)과, 기간과 상관없이 모든 행을 읽는 `within="ever"`와 함께는 정의하지 않는다(`rows_in.period_with`). 그 테이블에 날이 하나로 정해지지 않으면 거절한다(`rows_in.period_no_time`). 그 테이블의 데이터가 기간을 전혀 덮지 않으면(시작이 최신일 뒤, 끝이 첫 날 앞) 그 기간의 대상을 모르는 것이지 아무도 없는 것이 아니다: 거절한다(`rows_in.period_no_data`, §2.3 빈 값과 0). 끝이 최신일 뒤면 덮은 날만 읽고 말한다(`rows_in.period_partial`). 답은 모집단의 정의를 말한다: 그 테이블의 조건(`rows_in.conditions`), 제 기간(`rows_in.own_period`) | 2.3 규칙과 rows_in | D29 | - |
+| `rows_in.having` | 대상마다(rows_in의 연결 키, `rows_in.tie`가 정하는 대상. NULL 키는 대상이 아니다) 그 테이블의 행 중 그 테이블의 규칙(I10)·rows_in의 조건·기간(제 기간, 없으면 질문 기간이나 최신 파티션, rows_in의 정의 그대로)이 남긴 행을 모은 값(sum·avg·min·max는 숫자 컬럼, count는 컬럼이 없으면 행 수·있으면 값이 있는 행 수, count_distinct는 다른 값의 수, `id.per_group`대로)이 숫자와의 비교(=, !=, >, >=, <, <=)를 만족하면 그 대상은 있음(present)이다. 남은 행이 없는 대상은 값이 없다(0이 아니다): 있음에 들지 않고 없음(present=false)에 든다. 값이 NULL이면(더할 값이 모두 빈 행) 어느 비교도 만족하지 않는다(compare와 같다). 날마다의 스냅샷 행을 여러 날 읽어(기간이 여러 날, ever, 기간 없이 모든 파티션) 대상마다 sum·count·avg로 모으면 날마다 다시 적힌 같은 상태를 날 수만큼 센다(I8): 거절한다(`rows_in.having_days`). 하루로 읽거나 min·max·count_distinct는 정의한다. 다음 기간·날짜 범위와 함께는 정의하지 않는다(`rows_in.period_with`). 질문·측정값·나누기 어디의 rows_in이든 같고, 질문의 rows_in이 여럿이면 모두 만족하는 대상이다(AND): 두 테이블의 조건으로 고른 같은 대상("그날 등급이 A이고 보유량 합이 500 이상인 대상"). 답은 그 조건을 말한다(`rows_in.having`) | 2.3 규칙과 rows_in | D29 | - |
+| `period.from_day` | 상대 기간의 시계 T는 오늘(달력, 상대 기간의 종류에 따라 데이터 시계)이다. 질문이 오늘이 아니라 날짜로 말한 하루를 기준으로 상대 기간을 말하면("2026년 3월 5일 기준 최근 2주") T는 그 날이다(`RelativePeriod.from_day`): 2.1 정의표 그대로 last_n_days(n)은 T-n ~ T-1이고 그 날은 들지 않는다. 그 날은 질문의 말로 연도까지 적은 하루다(quote, 하루가 아니면 `period.from_day_range`). 이름으로 부른 기간(named, named_range)은 시계로 풀지 않으므로 함께 쓰지 않는다(`period.from_day_named`). 답은 그 날로부터 셌다고 말한다(`relative.from_day`) | 2.1 기간 | (relative_days.resolved, test_relative_days) | - |
 | `rows_in.own` | rows_in이 세는 표 자신이고 그 대상이 그 표 자신이면(부모 없는 날마다의 스냅샷: 기준일과 대상으로 키가 검증된 표), 대상의 키는 그 표의 키에서 날짜 파티션 키를 뺀 열 하나다. 날짜(`date`·`after`, 또는 범위)가 있으면 대상이 다음 기간에도 그 표에 행이 있는지(유지·재방문)를 센다. 날짜가 없으면 세는 행마다 늘 자기 행이 있어 묻는 것이 없다: `rows_in.tie`로 거절한다(`subjects.own_key`, `own_rows_ask_nothing`) | 2.3 규칙과 rows_in | D8 | - |
 | `during` | 세는 행이 다른 테이블(기간 테이블)의 기간 행 안에 든 것만 센다: 그 행의 날짜(`during.column`, 날짜로 읽은 값)가 기간 행의 시작~끝(둘 다 포함, 날짜로 읽은 값) 안이고, 같은 대상으로 이어질 때(`Tie`, `per`로 정한 대상 또는 이어지는 대상). 기간 행은 그 테이블의 규칙(I10)과 `during.filters`, 질문의 그 테이블 조건으로 고른다. 날짜나 시작·끝이 NULL이면 어느 기간에도 들지 않는다. 답이 기간 테이블을 읽지 않으면(기준·측정값에 그 테이블이 없으면) 든 행을 한 번씩 세고(여러 기간에 들어도 한 번, 노트 `during.once`), 읽으면 행을 그 행이 든 기간마다 한 번씩 세어 기간 행의 컬럼으로 나눈다(노트 `during.each`). 질문의 기간은 세는 행의 날짜에 건다(2026-10-07, 1단계와 같은 정의) | 2.3 | D8 | - |
 | `condition.entries` | 생애주기 컬럼(그 상태에 드는 일이 사건으로 기록되는 컬럼: 측정해서 sticky 값과 transition 값을 함께 가진 컬럼, 예 CHURN 옆 RETURN. 사람이 `ColumnUpdate.lifecycle`로 정하면 그것이 앞선다. 모든 값이 sticky인 컬럼은 국가 같은 속성이라 읽기가 없다)의 날마다 이어지는 값(`value_dynamics`의 sticky, 측정됨: `knowledge/dynamics.py`)에 건 조건은 읽기를 늘 말한다(`Condition.reading`, `query/sticky.py`). `holders`는 그날 그 값인 행으로, 여느 조건과 같다. `entries`는 그 값인 행 가운데 같은 대상(세는 테이블의 날짜 파티션 밖 키)의 전날 행이 그 값이 아닌 것이다. 전날 행은 테이블의 규칙으로 걸러 읽고, 그날 행이 없던 대상은 새로 든 것이다. 전날은 질문의 날들을 하루씩 앞당긴 파티션만 읽는다(기간이 없으면 최신일의 전날). sticky 값에 읽기가 없으면 `condition.sticky_reading`, 그 밖의 값에 읽기가 있으면 `condition.reading_unneeded`, 세는 행이 아닌 곳의 entries는 `condition.entries_where`로 거절한다. 1단계는 entries를 읽지 않는다(plan_only `entered`). 답은 어느 읽기로 셌는지 노트로 말한다 (`condition.entries`, `condition.holders`) | 2.3 규칙과 rows_in | D21 | – |

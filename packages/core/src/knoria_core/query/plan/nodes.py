@@ -25,9 +25,11 @@ from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.plan.bound import (
     BoundColumn,
     BoundGap,
+    BoundHaving,
     BoundInside,
     BoundJoin,
     BoundLater,
+    BoundPeriod,
     BoundPredicate,
     BoundRule,
     BoundSpan,
@@ -289,10 +291,16 @@ class SemiJoin(Part):
     span: BoundSpan | None = None
     # 정의 표 during (once): the row's date inside the other row's period, beside the tie.
     inside: BoundInside | None = None
+    # 정의 표 rows_in.period: the other rows' own days (their `other` plan reads them).
+    period: BoundPeriod | None = None
+    # 정의 표 rows_in.having: the subjects whose other rows come to so much.
+    having: BoundHaving | None = None
 
     def __post_init__(self) -> None:
         if not self.mine or len(self.mine) != len(self.theirs):
             _refuse(self, "a subject is tied by as many columns on each side")
+        if self.having is not None and (self.later or self.span or self.inside):
+            _refuse(self, "what a subject's rows come to is of its rows, not of each row's days")
         node: Any = self.other
         while not isinstance(node, Scan):
             if not isinstance(node, JoinN1 | Filter | Gaps):

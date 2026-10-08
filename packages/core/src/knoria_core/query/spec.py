@@ -135,12 +135,49 @@ class Gap(BaseModel):
     unit: Literal["day", "hour", "minute"] = "day"
 
 
+class RowsHaving(BaseModel):
+    """What a subject's rows in the other table come to, compared with a number (bought
+    100 or more over a period, held 500 or more on a day): whom a population keeps
+    (COMPILER-DESIGN.md §2.3 정의 표 `rows_in.having`)."""
+
+    aggregation: Literal["sum", "count", "count_distinct", "avg", "min", "max"]
+    column: str | None = Field(default=None, description="그 테이블의 컬럼. 행 수(count)면 null")
+    op: Literal["=", "!=", ">", ">=", "<", "<="]
+    value: float
+
+
+class Period(BaseModel):
+    # A period of stated days. `quote` is the part of the question that says them, a
+    # substring of it stating a year: the answer path sends a spec without one back
+    # (relative_days.days_not_stated), and the plan compiler checks it. A stored spec
+    # without one (written before 2026-10-05, or resolved from a relative period) is read
+    # as it is.
+    start: date
+    end: date = Field(description="포함")
+    column: ColumnRef | None = Field(
+        default=None,
+        description=(
+            "기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 "
+            "말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
+        ),
+    )
+    quote: str | None = Field(
+        default=None,
+        description=(
+            "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 "
+            "날짜(7월)는 period가 아니라 period_relative"
+        ),
+    )
+
+
 class RowsIn(BaseModel):
     """Whether the counted row's subject has rows in a table (another, or the same one a
     period later): one shape wherever it is used. On the question it keeps the rows
     (players with a purchase), on a dimension it breaks them into those with and those
     without, on a measure it keeps that measure's rows (of this month's players, those
-    back the next)."""
+    back the next). With a period of its own and a condition on what the subject's rows
+    there come to, it is a population picked first and measured elsewhere (정의 표
+    `rows_in.period`, `rows_in.having`)."""
 
     table: str = Field(description="행이 있는지 볼 테이블 (database.table, 세는 테이블이어도 된다)")
     filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
@@ -163,7 +200,25 @@ class RowsIn(BaseModel):
         default="question",
         description=(
             "그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: "
-            "한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다"
+            "한 번이라도 구매한). 다음 기간(date)을 볼 때나 제 기간(period)을 적을 때는 쓰지 "
+            "않는다"
+        ),
+    )
+    period: Period | None = Field(
+        default=None,
+        description=(
+            "그 테이블의 행을 질문 기간이 아닌 제 기간으로 볼 때: 질문이 연도와 함께 날짜로 말한 "
+            "기간, quote까지 (2026년 3월 5일 기준 등급 → 그 하루, 2026.03.01~03.04에 구매 → "
+            "그 기간). 질문의 period는 측정값의 기간으로 남는다"
+        ),
+    )
+    having: RowsHaving | None = Field(
+        default=None,
+        description=(
+            "대상마다 그 테이블 행(filters와 기간이 남긴 행)을 집계한 값의 조건: 그 값이 조건을 "
+            "만족하는 대상만 (기간 중 구매액 합계 >= 100, 그날 보유량 합계 >= 500). 그 "
+            "테이블에 행이 없는 대상은 들지 않는다. 세는 행 자신의 컬럼(그 행이 가진 누적액 "
+            ">= N)은 having이 아니라 filters"
         ),
     )
     # A range of days after this row's date (`of`), not a period later: the other rows'
@@ -320,30 +375,6 @@ class Dimension(BaseModel):
     )
 
 
-class Period(BaseModel):
-    # A period of stated days. `quote` is the part of the question that says them, a
-    # substring of it stating a year: the answer path sends a spec without one back
-    # (relative_days.days_not_stated), and the plan compiler checks it. A stored spec
-    # without one (written before 2026-10-05, or resolved from a relative period) is read
-    # as it is.
-    start: date
-    end: date = Field(description="포함")
-    column: ColumnRef | None = Field(
-        default=None,
-        description=(
-            "기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 "
-            "말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
-        ),
-    )
-    quote: str | None = Field(
-        default=None,
-        description=(
-            "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 "
-            "날짜(7월)는 period가 아니라 period_relative"
-        ),
-    )
-
-
 RelativeKind = Literal[
     "today",
     "yesterday",
@@ -387,6 +418,14 @@ class RelativePeriod(BaseModel):
     )
     to_day: int | None = Field(default=None, ge=1, le=31, description="named_range일 때 마지막 날")
     column: ColumnRef | None = None
+    # The day it is said from when not today (정의 표 period.from_day): a stated day.
+    from_day: Period | None = Field(
+        default=None,
+        description=(
+            "상대 기간을 오늘이 아니라 질문이 연도와 함께 말한 하루로부터 셀 때 그 하루, quote까지 "
+            "(2026년 3월 5일 기준 최근 2주 → 2026-03-05). 그 날은 기간에 들지 않는다"
+        ),
+    )
 
 
 class Option(BaseModel):

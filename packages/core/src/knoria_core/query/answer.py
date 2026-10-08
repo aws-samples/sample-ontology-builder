@@ -445,7 +445,7 @@ def _spec_path(
             failed, why = (spec, _RELATIVE_DAYS), "relative_days"
             continue
         try:
-            spec, period_said = resolved(snapshot, spec, today)
+            spec, period_said = resolved(snapshot, spec, today, question)
         except ResolveError as error:
             failed, why = (spec, str(error)), "relative_days"
             continue
