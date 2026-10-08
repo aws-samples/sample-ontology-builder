@@ -563,8 +563,9 @@ check가 하는 것(노드를 가로지른다):
    그 unit을 이유로 xfail이다. 1단계가 거절하던 spec을 plan에 다시 돌려 찾은 셋은 다음 커밋에서
    plan과 명세 해석기가 같은 코드로 거절한다: 안쪽 질의 위에서 기간을 옮긴 측정값(`period_shift`,
    plan과 해석기 모두 옮기지 않은 값으로 셌다: 틀린 숫자, `shift.over_unsupported`), 안쪽 질의의
-   행만 나열하는 spec(`measures.none`), 되묻기(clarify)를 단 답할 수 있는 spec
-   (`spec.clarify_answerable`). 1단계만 거절하던 나머지는 plan이 자기 코드로 거절하거나 정의대로
+   행만 나열하는 spec(`measures.none`). 되묻기(clarify)를 단 답할 수 있는 spec은 한때 거절했으나
+   (`spec.clarify_answerable`) 되돌렸다: 되돌려 보내면 모델이 다시 쓴 spec이 형식에 맞지 않아 맞던 답을
+   잃었다(2026-10-08, 3회 중 2회). plan은 answerable을 따르고 clarify는 읽지 않는다. 1단계만 거절하던 나머지는 plan이 자기 코드로 거절하거나 정의대로
    답한다(`test_refusals` `FORMERLY_REFUSED`).
 7. **기간 기준의 전환(사용자 가시 변화)**: 1단계는 상대 날짜를 데이터 최신일 기준으로 풀고, 2단계는
    달력(오늘) 기준으로 푼다. 같은 질문의 답이 바뀐다. M1 전환 보고에는 데이터가 7/29까지인 상태에서

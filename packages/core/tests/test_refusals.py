@@ -229,7 +229,9 @@ FORMERLY_REFUSED: dict[str, tuple[KnowledgeSnapshot, QuerySpec, str | None]] = {
         _asked(
             measures=[_amount()], clarify=Clarification(term="매출", question="어느 매출인가요?")
         ),
-        "spec.clarify_answerable",
+        # Answered: the spec says it is answerable, and its clarify is left unread. Sending it
+        # back lost right answers live (the model then wrote no valid spec, 2 runs of 3).
+        None,
     ),
     "spec.plan_only": (SHOP, PER_DAY, None),
     "subject.untied": (
@@ -412,7 +414,6 @@ def test_parts_beside_a_figure_are_sent_back_and_the_second_reading_answered():
 _ON_ORDERED = JULY.model_copy(update={"column": ColumnRef(table=ORDERS, column="ordered_on")})
 INTERPRETER_REFUSES = {
     "measures.none": FORMERLY_REFUSED["over.rows_unsupported"][1],
-    "spec.clarify_answerable": FORMERLY_REFUSED["spec.clarify_answerable"][1],
     "shift.over_unsupported": _asked(
         over=_INNER.model_copy(update={"period": _ON_ORDERED}),
         period=_ON_ORDERED,

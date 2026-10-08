@@ -135,9 +135,6 @@ def resolve(
         # Parts are a question split, never a figure's (answer._split): both at once is two
         # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
-    if spec.clarify is not None:
-        # Asked back and answered at once: two readings of one spec, one taken silently.
-        raise ResolveError("spec.clarify_answerable")
     _unplanned(snapshot, spec)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
