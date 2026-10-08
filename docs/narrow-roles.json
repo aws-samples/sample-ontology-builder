@@ -2,7 +2,7 @@
   "_": "The roles narrower than their code's classes (docs/SECURITY.md): each grants exactly `actions`. `not_made`: calls its entry points reach through a class it uses that it does not make, each decided by a person. `own`: what CDK grants the construct for itself. Checked by packages/apps/api/tests/test_narrow_roles.py (every reached call is in `actions` or `not_made`) and packages/infra/tests/stacks.test.ts (the role is granted `actions` and `own`, nothing else). s3:ListBucket is kept for a missing key: without it S3 answers 403, not 404 (NoSuchKey), and a file read that may be absent would fail.",
   "graph": {
     "role": "GraphLoaderServiceRole",
-    "entry": "knoria_api/workers/graph_loader.py",
+    "entry": "knoria_worker/graph_loader.py",
     "actions": [
       "dynamodb:GetItem",
       "dynamodb:Query",

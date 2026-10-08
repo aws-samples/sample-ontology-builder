@@ -339,7 +339,7 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
     before it is made): the compound case is split while the deployment's setting is off,
     the report says so, and the runner users' questions are answered by is as it was."""
     from core.analysis.athena import QueryResult
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)

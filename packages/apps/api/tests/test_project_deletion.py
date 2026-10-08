@@ -127,7 +127,7 @@ def test_erasing_takes_every_record_file_and_database_of_that_project_and_nothin
 
 
 def test_the_graph_loader_drops_every_graph_of_a_deleted_project(monkeypatch):
-    from knoria_api.workers import graph_loader
+    from knoria_worker import graph_loader
 
     sent: list[str] = []
     graphs = [
@@ -152,7 +152,7 @@ def test_the_graph_loader_drops_every_graph_of_a_deleted_project(monkeypatch):
 
 
 def test_a_new_version_is_loaded_whole_before_the_ones_it_replaces_are_dropped(monkeypatch):
-    from knoria_api.workers import graph_loader
+    from knoria_worker import graph_loader
 
     sent: list[str] = []
     monkeypatch.setattr(graph_loader.graph, "update", lambda endpoint, update: sent.append(update))

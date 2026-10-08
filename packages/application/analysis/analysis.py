@@ -205,7 +205,7 @@ class Pipeline:
         self.runs.put(run.model_copy(update={"stage": "profile"}))
         return {
             "tables": [
-                {**_ids(run), "database": t.database, "table": t.name} for t in catalog.tables
+                {**run_ids(run), "database": t.database, "table": t.name} for t in catalog.tables
             ]
         }
 
@@ -708,7 +708,8 @@ class Pipeline:
         return {"status": "failed"}
 
 
-def _ids(run: AnalysisRun) -> dict[str, str]:
+def run_ids(run: AnalysisRun) -> dict[str, str]:
+    """What names a run in a stage's event (its state machine's input too)."""
     return {"project_id": run.project_id, "run_id": run.id}
 
 
@@ -741,7 +742,7 @@ class InlineStarter:
         self._pipeline = pipeline
 
     def start(self, run: AnalysisRun) -> None:
-        ids = _ids(run)
+        ids = run_ids(run)
         try:
             items = self._pipeline.prepare(ids)["tables"]
             # Each table's stage caught alone, as the state machine's Map catches it.

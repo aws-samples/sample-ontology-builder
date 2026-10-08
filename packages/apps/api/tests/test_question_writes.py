@@ -74,7 +74,7 @@ def test_an_answer_that_keeps_meeting_writes_is_said_lost_not_dropped(app, monke
 
 
 def test_a_comparison_s_result_writes_its_own_field_over_the_answer_as_it_is(app, monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     runner = app.state.question_runner
     monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)

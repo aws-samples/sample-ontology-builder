@@ -132,8 +132,8 @@ export class OntopStack extends Stack {
     });
     this.translator = new PythonFunction(this, 'Translator', {
       repoRoot: props.repoRoot,
-      uvPackage: 'knoria-api',
-      handler: 'knoria_api.workers.ontop_translator.handler',
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.ontop_translator.handler',
       logGroup: translatorLogs,
       timeout: Duration.seconds(60),
       vpc: props.vpc,

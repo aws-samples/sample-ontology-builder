@@ -9,6 +9,7 @@ from adapters.execution.analysis import StepFunctionsStarter, worker_query, work
 from adapters.execution.csv_import import StepFunctionsCsvImportStarter
 from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
 from adapters.execution.project_deletion import LambdaEraseStarter
+from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.document_pipeline import document_client, read_with_bedrock
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
@@ -27,6 +28,7 @@ from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from adapters.warehouse.analysis import profile_source_table, source_query
 from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
+from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis import deadlines
 from application.analysis.analysis import InlineStarter, Pipeline, Starter
 from application.analysis.analysis_store import InMemoryAnalysisRepository
@@ -49,6 +51,7 @@ from application.projects.csv_import import (
 from application.projects.csv_warehouse import CsvWarehouse
 from application.projects.project_deletion import InlineEraseStarter, InMemoryRecords, ProjectEraser
 from application.projects.repository import InMemoryProjectRepository, ProjectRepository
+from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import InMemorySourceRepository
 from application.questions import question_runner, question_starters
 from application.questions.question_store import (
@@ -80,7 +83,7 @@ def create_app(
     settings: Settings | None = None,
     authenticator: Authenticator | None = None,
     project_repository: ProjectRepository | None = None,
-    athena_glue: sources.AthenaGlueConnector | None = None,
+    athena_glue: AthenaGlueConnector | None = None,
     profile_fn=None,
     query_factory=None,
     interpret_fn=None,
@@ -129,9 +132,9 @@ def create_app(
     # Customer accounts are reached from the worker, whose role they trust; the API's own
     # role holds no such access. Locally and in tests this process reaches them itself.
     app.state.athena_glue = athena_glue or (
-        sources.WorkerAthenaGlueConnector(settings.source_function_name)
+        WorkerAthenaGlueConnector(settings.source_function_name)
         if settings.source_function_name
-        else sources.BotoAthenaGlueConnector(
+        else BotoAthenaGlueConnector(
             settings.trusted_roles,
             lambda project_id: sources.current_account.databases(
                 project_id, app.state.projects, app.state.sources

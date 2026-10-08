@@ -1,0 +1,21 @@
+[project]
+name = "knoria-worker"
+version = "0.1.0"
+description = "Knoria's worker Lambdas: analysis, CSV import, documents, questions, evaluations, the graph loader and reader, the Ontop translator"
+requires-python = ">=3.14"
+dependencies = [
+    "boto3>=1.43.100",
+    "knoria-adapters",
+    "knoria-application",
+    "knoria-core",
+    "rdflib>=7.6.0",
+]
+
+[tool.uv.sources]
+knoria-adapters = { workspace = true }
+knoria-application = { workspace = true }
+knoria-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

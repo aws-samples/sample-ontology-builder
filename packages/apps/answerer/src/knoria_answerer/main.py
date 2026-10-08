@@ -17,6 +17,7 @@ from typing import Any
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
 from adapters.execution.analysis import worker_query, worker_scoped_query
+from adapters.execution.deployed_runner import deployed_runner
 from adapters.execution.question_starters import LambdaQuestionStarter
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoConversationRepository
@@ -25,7 +26,6 @@ from adapters.warehouse.analysis import capped_query, scoped_query
 from application.settings import get_settings
 from knoria_answerer.stream import Services, ask
 from knoria_api.auth import Authenticator, Unauthenticated, build_authenticator
-from knoria_api.deployed_runner import deployed_runner
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 

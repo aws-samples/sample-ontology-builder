@@ -214,7 +214,7 @@ class InMemoryQuestionRepository:
         return found.model_copy() if found else None
 
     def settle_overdue(self, read: Question, settled: Question) -> bool:
-        return _settled(self, read, settled)
+        return settle_if_unchanged(self, read, settled)
 
     def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         mine = [q for (p, _), q in self._questions.items() if p == project_id]
@@ -249,7 +249,9 @@ class InMemoryConversationRepository:
         return sorted(mine, key=lambda c: c.updated_at, reverse=True)
 
 
-def _settled(questions: QuestionRepository, read: Question, settled: Question) -> bool:
+def settle_if_unchanged(questions: QuestionRepository, read: Question, settled: Question) -> bool:
+    """`settled` written over the question as it was read, unless it has changed since (a
+    repository's settle_overdue, in memory and in DynamoDB)."""
     try:
         questions.put(settled.at_rev(read.rev))
     except QuestionChanged:

@@ -13,8 +13,8 @@ import logging
 
 from mangum import Mangum
 
+from adapters.execution import logs
 from application.settings import get_settings
-from knoria_api import logs
 from knoria_api.app import create_app
 
 logs.configure()

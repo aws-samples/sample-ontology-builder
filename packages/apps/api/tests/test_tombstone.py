@@ -203,7 +203,7 @@ def test_a_dry_run_erases_nothing_written_late(aws):
 
 
 def test_a_job_of_a_deleted_project_stops_before_it_does_anything(monkeypatch):
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     ran = []
     monkeypatch.setitem(analysis_worker.ACTIONS, "profile", lambda: ran.append)
@@ -217,7 +217,7 @@ def test_a_job_of_a_deleted_project_stops_before_it_does_anything(monkeypatch):
 
 
 def test_the_graph_loader_counts_a_projects_graphs_and_writes_nothing(monkeypatch):
-    from knoria_api.workers import graph_loader
+    from knoria_worker import graph_loader
 
     asked: list[str] = []
     monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "https://neptune")
@@ -263,7 +263,7 @@ def test_a_question_whose_project_was_deleted_while_it_was_answered_is_not_writt
 
 def test_a_project_is_open_to_jobs_until_its_owner_deletes_it(aws, monkeypatch):
     from application.settings import get_settings
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     world = World()
     world.projects.create(

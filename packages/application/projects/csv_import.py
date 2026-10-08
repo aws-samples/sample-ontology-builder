@@ -88,7 +88,7 @@ class CsvImportPipeline:
         self.warehouse.ensure_database(source.config.glue_database, source.project_id)
         return {
             "tables": [
-                {**_ids(source), "table_name": t.table_name}
+                {**source_ids(source), "table_name": t.table_name}
                 for t in source.config.tables
                 if t.status == "importing"
             ]
@@ -247,7 +247,8 @@ class _Deferred:
         pass
 
 
-def _ids(source: Source) -> dict[str, str]:
+def source_ids(source: Source) -> dict[str, str]:
+    """What names a CSV source in an import stage's event (its state machine's input too)."""
     return {"project_id": source.project_id, "source_id": source.id}
 
 
@@ -263,7 +264,7 @@ class InlineCsvImportStarter:
         self._analysis = analysis
 
     def start(self, source: Source) -> None:
-        ids = _ids(source)
+        ids = source_ids(source)
         try:
             items = self._pipeline.prepare(ids)["tables"]
             results = [self._pipeline.import_table(item) for item in items]

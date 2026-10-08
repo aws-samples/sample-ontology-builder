@@ -15,6 +15,7 @@ ROOT = Path(__file__).parents[4]
 # Each folder of sources: an app's src/, or a package that is its folder (core).
 SOURCES = [
     ROOT / "packages/apps/api/src",
+    ROOT / "packages/apps/worker/src",
     ROOT / "packages/core",
     ROOT / "packages/application",
     ROOT / "packages/adapters",
@@ -28,7 +29,7 @@ ROLES = {"worker", "api", "steward", "answerer", "customer", "operator", "none"}
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
     "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),
-    "worker": ("knoria_api/workers/analysis_worker.py",),
+    "worker": ("knoria_worker/analysis_worker.py",),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
     "answerer": ("knoria_answerer/main.py",),
 }

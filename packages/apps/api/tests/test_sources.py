@@ -171,17 +171,17 @@ def test_the_external_id_is_the_projects_and_editors_see_it(app, client, project
 
 
 def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):
-    from adapters.execution import lambdas
+    from adapters.execution import lambdas, source_catalog
     from knoria_api import sources
 
     calls = []
 
     def call(name, payload, **_):
         calls.append(payload)
-        return sources.connect(connector, payload)
+        return source_catalog.connect(connector, payload)
 
     monkeypatch.setattr(lambdas, "call", call)
-    remote = sources.WorkerAthenaGlueConnector("worker")
+    remote = source_catalog.WorkerAthenaGlueConnector("worker")
     access = sources.AthenaGlueAccess(role_arn=CONFIG["role_arn"], region="ap-northeast-2")
     assert remote.list_databases(access, "p1") == ["game_dw", "game_meta"]
     config = sources.AthenaGlueConfig(**CONFIG)

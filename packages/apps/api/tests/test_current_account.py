@@ -8,13 +8,14 @@ import pytest
 from moto import mock_aws
 from pydantic import ValidationError
 
+from adapters.execution.source_catalog import connect
 from adapters.warehouse import source_access as warehouse_access
+from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.projects import current_account, source_access
 from application.projects.access import Role
 from application.projects.source_store import Source, WarehouseCopyConfig
 from application.settings import Settings
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
-from knoria_api.sources import BotoAthenaGlueConnector, connect
 
 REGION = "ap-northeast-2"
 
@@ -150,7 +151,8 @@ def test_all_catalog_types_capture_without_assume_role(monkeypatch, catalog, tab
     session.client.return_value.get_caller_identity.return_value = {"Account": "123456789012"}
     session.client.return_value.get_paginator.return_value.paginate.return_value = []
     monkeypatch.setattr(
-        "knoria_api.sources.boto3.Session", lambda **kwargs: sessions.append(kwargs) or session
+        "adapters.warehouse.source_catalog.boto3.Session",
+        lambda **kwargs: sessions.append(kwargs) or session,
     )
     access = AthenaGlueAccess(**granted.model_dump())
     assert connector.list_databases(access, "p1") == ["dw"]
@@ -202,7 +204,7 @@ def test_actual_glue_capture_uses_local_session(monkeypatch):
             ),
         )
         monkeypatch.setattr(
-            "knoria_api.sources.athena_glue.assume", Mock(side_effect=AssertionError)
+            "adapters.warehouse.source_catalog.athena_glue.assume", Mock(side_effect=AssertionError)
         )
         assert connector.capture(granted, "p1").tables[0].qualified_name == "dw.sales"
 

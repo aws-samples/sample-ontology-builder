@@ -275,7 +275,7 @@ def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_
 def test_the_scope_probe_reads_inside_and_is_refused_outside_saying_what_aws_took(monkeypatch):
     from application.settings import get_settings
     from core.analysis.athena import QueryFailed, QueryResult
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     get_settings.cache_clear()
@@ -335,7 +335,7 @@ def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reade
     from application.projects.source_store import WarehouseCopyConfig
     from application.settings import get_settings
     from core.analysis.athena import QueryFailed, QueryResult
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     reader = "arn:aws:iam::123456789012:role/CopyScopedReader"
@@ -401,7 +401,7 @@ def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypa
     named = [
         where
         for f, where in sources()
-        if "scope_probe" in f.read_text() and where != "knoria_api/workers/analysis_worker.py"
+        if "scope_probe" in f.read_text() and where != "knoria_worker/analysis_worker.py"
     ]
     assert named == []
     # The API's one worker event for a source: a query, whatever it is asked.

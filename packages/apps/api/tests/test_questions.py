@@ -1877,7 +1877,7 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
     from core.analysis.athena import QueryResult
     from core.query.path import PathAnswer
     from core.query.spec import ROWS_SHOWN
-    from knoria_api.workers import analysis_worker
+    from knoria_worker import analysis_worker
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}

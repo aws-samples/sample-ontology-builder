@@ -8,7 +8,7 @@ from fastapi.routing import APIRoute
 
 from application.knowledge import knowledge_store
 from application.questions import comparison, evaluation, probe, replay
-from knoria_api.workers import analysis_worker
+from knoria_worker import analysis_worker
 
 OPERATOR_ACTIONS = {"promote_version", "discard_version", "replay", "evaluate", "probe"}
 FORBIDDEN = {

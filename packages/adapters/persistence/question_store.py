@@ -18,8 +18,8 @@ from application.questions.question_store import (
     ConversationMissing,
     Question,
     QuestionChanged,
-    _settled,
     log,
+    settle_if_unchanged,
     stored_json,
 )
 from core.knowledge.model import STORED
@@ -110,7 +110,7 @@ class DynamoQuestionRepository:
     def settle_overdue(self, read: Question, settled: Question) -> bool:
         """`settled` (read past its deadline, failed) kept only while the question is the
         write `read` was (its rev): a result that came late is not taken back."""
-        return _settled(self, read, settled)
+        return settle_if_unchanged(self, read, settled)
 
     def _put_alone(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
         try:

@@ -5,7 +5,7 @@ import uuid
 
 import boto3
 
-from application.projects.csv_import import _ids
+from application.projects.csv_import import source_ids
 from application.projects.source_store import (
     Source,
 )
@@ -25,5 +25,5 @@ class StepFunctionsCsvImportStarter:
         self._sfn.start_execution(
             stateMachineArn=self._arn,
             name=f"{source.id}-{uuid.uuid4().hex[:8]}",
-            input=json.dumps(_ids(source)),
+            input=json.dumps(source_ids(source)),
         )

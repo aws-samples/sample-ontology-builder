@@ -14,10 +14,13 @@ from typing import Any
 
 import boto3
 
+from adapters.execution import logs
+from adapters.execution.deployed_runner import deployed_runner
 from adapters.execution.document_pipeline import lambda_graph_loader, lambda_ocr
 from adapters.execution.ontop_engine import ontop_engine
 from adapters.execution.project_deletion import graph_counter, graph_dropper
 from adapters.execution.question_starters import LambdaQuestionStarter, graph_loader
+from adapters.execution.source_catalog import connect
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.document_pipeline import document_client, read_with_bedrock
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
@@ -38,6 +41,7 @@ from adapters.warehouse.analysis import (
 )
 from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
 from adapters.warehouse.project_deletion import athena_executions, glue_dropper, glue_existence
+from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis.analysis import Pipeline
 from application.documents.document_pipeline import DocumentPipeline
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
@@ -77,9 +81,6 @@ from core.query.spec import ROWS_SHOWN
 from core.sources import athena_glue
 from core.sources.athena_glue import AthenaGlueConfig
 from core.stopping import Cancelled
-from knoria_api import logs
-from knoria_api.deployed_runner import deployed_runner
-from knoria_api.sources import BotoAthenaGlueConnector, connect
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
