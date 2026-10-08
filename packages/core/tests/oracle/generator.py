@@ -27,6 +27,7 @@ from knoria_core.knowledge.model import (
     PartitionLag,
     RowIdentity,
     TableKnowledge,
+    ValueDynamics,
 )
 from knoria_core.query.spec import (
     Between,
@@ -1792,6 +1793,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
         return own_retention_example(c, kind == "dated")
     if field == "sense.period":
         return sense_example(c, kind, shape)
+    if field == "sense.day":
+        return day_sense_example(c, kind, shape)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -2334,5 +2337,104 @@ def sense_example(c: Chooser, kind: str | None = None, shape: str | None = None)
         filters=filters,
         period=period,
         time_sense=sense,
+    )
+    return Example(w, spec, feats)
+
+
+# The kinds of a day's state asked of what happened (정의 표 sense.event_day): an event
+# table's own figure, and a daily snapshot's entries, where the question's grain is a
+# day (one day, or a time bucket of a day); and either over several days with no day
+# grain (refused).
+DAY_SENSE_KINDS = ("event_day", "entries_day", "event_days")
+
+
+def _entered_members(w: World) -> World:
+    """The members' snapshot whose `active` is a lifecycle: 1 a state held day after day
+    once entered, 0 a day's transition (so a condition on 1 is read as its entries)."""
+    members = w.snapshot.table(MEMBERS)
+    held = {
+        "1": ValueDynamics(kind="sticky", held_share=0.99, pairs=7),
+        "0": ValueDynamics(kind="transition", held_share=0.0, pairs=7),
+    }
+    columns = [
+        c.model_copy(update={"value_dynamics": held}) if c.name == "active" else c
+        for c in members.columns
+    ]
+    lifecycle = members.model_copy(update={"columns": columns})
+    tables = [lifecycle if t.id == MEMBERS else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    return w
+
+
+def day_sense_example(c: Chooser, kind: str | None = None, shape: str | None = None) -> Example:
+    """A day's state (time_sense day_state) asked of what happened (정의 표
+    sense.event_day): an event table's own figure or a daily snapshot's entries, answered
+    as that day's events where the question's grain is a day (a period of one day, or a
+    time bucket of a day on its date or another figure table's time), refused over
+    several days with no day grain. `shape`: the plan's shape aimed at (one day: single;
+    a day bucket: derived; another figure table's days: across)."""
+    kind = kind or c.pick(DAY_SENSE_KINDS)
+    w = _entered_members(world(c))
+    feats = set(w.features) | {"shape.sense", f"sense.{kind}"}
+    across = shape == "across"
+    entries = kind == "entries_day" or (kind == "event_days" and not across and c.chance(0.3))
+    dimensions: list[Dimension] = []
+    filters: list[Condition] = []
+    extra: list[Measure] = []
+    if entries:
+        table, time = MEMBERS, "base_dt"
+        agg = c.pick(["count", "count_distinct"])
+        measure = Measure(
+            table=MEMBERS,
+            aggregation=agg,
+            column="member_id" if agg == "count_distinct" else None,
+            label="든 수",
+        )
+        filters.append(
+            Condition(table=MEMBERS, column="active", op="=", value="1", reading="entries")
+        )
+        periods = MEMBER_PERIODS
+    else:
+        table = c.pick([PAY, LOGINS])
+        time = _time_column(w, table)
+        if table == PAY:
+            agg = c.pick(["sum", "count", "count_distinct", "max"])
+            column = {"sum": "amt", "max": "amt", "count_distinct": "player_id"}.get(agg)
+        else:
+            agg = c.pick(["count", "count_distinct"])
+            column = "player_id" if agg == "count_distinct" else None
+        measure = Measure(table=table, aggregation=agg, column=column, label="n")
+        if c.chance(0.4):
+            on, name, of = c.pick(_conditions_for(w, table))
+            filters.append(_cond(c, on, name, of))
+        periods = PERIODS
+    several = [p for p in periods if p[0] < p[1]]
+    one = [p for p in periods if p[0] == p[1]] or [(DAYS[0], DAYS[0])]
+    if kind == "event_days":
+        start, end = c.pick(several)
+        grain = c.pick([None, "week", "month"])
+        if grain:
+            dimensions.append(Dimension(table=table, column=time, label="기간", time_grain=grain))
+    elif not entries and (across or (shape is None and c.chance(0.2))):
+        # Met along another figure table's time, day by day (the time axis).
+        start, end = c.pick(several)
+        other = LOGINS if table == PAY else PAY
+        dimensions.append(
+            Dimension(table=other, column=_time_column(w, other), label="일", time_grain="day")
+        )
+        extra.append(Measure(table=other, aggregation="count", label="곁"))
+        filters = []  # a condition both tables reach is not this draw's
+    elif shape == "derived" or (shape is None and c.chance(0.5)):
+        start, end = c.pick(several)
+        dimensions.append(Dimension(table=table, column=time, label="일", time_grain="day"))
+    else:
+        start, end = c.pick(one)
+    spec = QuerySpec(
+        answerable=True,
+        measures=[measure, *extra],
+        dimensions=dimensions,
+        filters=filters,
+        period=Period(start=start, end=end),
+        time_sense="day_state",
     )
     return Example(w, spec, feats)
