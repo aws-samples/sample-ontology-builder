@@ -1,11 +1,26 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
+
+// Each project made here is deleted after its test: later specs read an empty list.
+const made: { id: string; name: string }[] = [];
+
+test.afterEach(async ({ request }) => {
+  for (const project of made.splice(0)) await deleted(request, project);
+});
+
+async function deleted(request: APIRequestContext, project: { id: string; name: string }) {
+  const gone = await request.delete(`/api/projects/${project.id}`, {
+    data: { confirm: project.name },
+  });
+  expect(gone.ok()).toBe(true);
+}
 
 test('every Athena connection offers current or external AWS accounts', async ({
   page,
   request,
 }) => {
-  const made = await request.post('/api/projects', { data: { name: 'e2e current account' } });
-  const { id } = await made.json();
+  const created = await request.post('/api/projects', { data: { name: 'e2e current account' } });
+  const { id } = await created.json();
+  made.push({ id, name: 'e2e current account' });
   await page.route(`**/api/projects/${id}/sources/athena-glue/databases`, async (route) => {
     expect(route.request().postDataJSON()).toMatchObject({ account_mode: 'current', role_arn: '' });
     await route.fulfill({
@@ -48,8 +63,9 @@ test('a large database list stays bounded and keeps selections while searching',
   page,
   request,
 }, testInfo) => {
-  const made = await request.post('/api/projects', { data: { name: 'e2e many databases' } });
-  const { id } = await made.json();
+  const created = await request.post('/api/projects', { data: { name: 'e2e many databases' } });
+  const { id } = await created.json();
+  made.push({ id, name: 'e2e many databases' });
   const databases = Array.from(
     { length: 1000 },
     (_, i) => `analytics_${String(i).padStart(4, '0')}`,
