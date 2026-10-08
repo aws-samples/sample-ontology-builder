@@ -2308,17 +2308,19 @@ button.sources-panel-preview:hover .mini-graph circle {
   color: var(--link);
 }
 
-/* The list: a glass panel under the control, at its right edge. */
+/* The list: a glass panel under the control, at its right edge. A new conversation, the
+   find box and the count stay at its top; the conversations scroll beneath them, inside
+   the panel's padding, so the bar never meets its rounded edge. */
 .conversation-panel {
   position: absolute;
   z-index: 40;
   top: calc(100% + 10px);
   right: 0;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
   width: 340px;
   max-height: min(60dvh, 520px);
-  overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--glass-border);
   border-radius: 14px;
@@ -2327,7 +2329,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   box-shadow:
     0 24px 60px rgb(var(--shadow-rgb) / 45%),
     inset 0 1px 0 rgb(var(--shine-rgb) / 12%);
-  scrollbar-width: thin;
   backdrop-filter: blur(24px);
   transform-origin: top right;
   animation: conversation-panel-in var(--dur-quick) var(--ease-out) both;
@@ -2346,9 +2347,12 @@ button.sources-panel-preview:hover .mini-graph circle {
   text-align: left;
 }
 
-.conversation-panel button:hover,
+.conversation-panel button:hover {
+  background: rgb(var(--shine-rgb) / 7%);
+}
+
 .conversation-panel button:focus-visible {
-  outline: none;
+  outline-offset: -2px;
   background: rgb(var(--shine-rgb) / 7%);
 }
 
@@ -2406,21 +2410,27 @@ button.sources-panel-preview:hover .mini-graph circle {
 
 .conversation-panel ul {
   display: grid;
+  flex: 0 1 auto;
   gap: 2px;
+  min-height: 0;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
 }
 
+/* A conversation is one row: its title, cut short with an ellipsis, and how long ago. */
 .conversation-panel li button {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
   align-items: center;
-  gap: 2px 8px;
-  padding: 8px 10px;
+  gap: 12px;
+  height: 34px;
+  padding: 0 10px;
 }
 
 .conversation-panel li button span {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--ink);
   font-size: 12.5px;
@@ -2429,19 +2439,18 @@ button.sources-panel-preview:hover .mini-graph circle {
 }
 
 .conversation-panel li button time {
-  grid-column: 1;
+  flex: none;
   color: var(--muted);
   font-size: 11px;
 }
 
-.conversation-panel li button svg {
-  grid-row: 1 / span 2;
-  grid-column: 2;
-  color: var(--brand);
-}
-
 .conversation-panel li button[aria-current='true'] {
   background: var(--brand-soft);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.conversation-panel li button[aria-current='true'] span {
+  font-weight: 600;
 }
 
 /* A phone: the control is its two marks, and the list spans the bar. */

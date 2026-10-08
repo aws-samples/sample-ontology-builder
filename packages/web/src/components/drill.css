@@ -98,7 +98,6 @@
   min-height: 0;
   padding: 6px 22px 22px;
   overflow: auto;
-  scrollbar-width: thin;
 }
 
 /* A row inside a popover that drills into what it names. */

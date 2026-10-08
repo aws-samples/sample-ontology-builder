@@ -1,4 +1,4 @@
-import { Check, ChevronDown, MessagesSquare, Search, SquarePen } from 'lucide-react';
+import { ChevronDown, MessagesSquare, Search, SquarePen } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HeaderPortal } from '../../app/HeaderSlot';
@@ -207,7 +207,6 @@ export function ConversationMenu({
                         >
                           <span>{conversation.title}</span>
                           <LastSpoken iso={conversation.updated_at} />
-                          {conversation.id === current && <Check size={14} aria-hidden="true" />}
                         </button>
                       </li>
                     ))}
