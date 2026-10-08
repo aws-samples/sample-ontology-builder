@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -7,6 +7,45 @@ import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
 import { CONNECTION_ICON } from './connection-icon';
 import { keys } from '../../lib/query-keys';
+import { DatabasePicker } from './DatabasePicker';
+
+// Commercial Athena regions from the installed AWS SDK; Seoul is the default.
+const REGIONS = [
+  'ap-northeast-2',
+  'af-south-1',
+  'ap-east-1',
+  'ap-east-2',
+  'ap-northeast-1',
+  'ap-northeast-3',
+  'ap-south-1',
+  'ap-south-2',
+  'ap-southeast-1',
+  'ap-southeast-2',
+  'ap-southeast-3',
+  'ap-southeast-4',
+  'ap-southeast-5',
+  'ap-southeast-6',
+  'ap-southeast-7',
+  'ca-central-1',
+  'ca-west-1',
+  'eu-central-1',
+  'eu-central-2',
+  'eu-north-1',
+  'eu-south-1',
+  'eu-south-2',
+  'eu-west-1',
+  'eu-west-2',
+  'eu-west-3',
+  'il-central-1',
+  'me-central-1',
+  'me-south-1',
+  'mx-central-1',
+  'sa-east-1',
+  'us-east-1',
+  'us-east-2',
+  'us-west-1',
+  'us-west-2',
+] as const;
 
 const EMPTY_ACCESS: AthenaGlueAccess = {
   role_arn: '',
@@ -16,8 +55,8 @@ const EMPTY_ACCESS: AthenaGlueAccess = {
 };
 
 /**
- * Every way but CSV is one path (the customer's role, Athena); only the catalog differs:
- * the account's Glue catalog, an S3 table bucket's, or one the customer made in Athena
+ * Every way but CSV uses Athena, with current-account credentials or an external role:
+ * the account's Glue catalog, an S3 table bucket's, or a catalog made in Athena
  * (a JDBC data source, a connector).
  */
 type Catalog = 'glue' | 's3tables' | 'jdbc' | 'connector';
@@ -28,7 +67,7 @@ const METHODS = (['glue', 's3tables', 'jdbc', 'connector', 'csv'] as const).map(
 }));
 
 /**
- * First how to connect; then, for a catalog, two steps: prove access (role → databases),
+ * First how to connect and which account; then prove access and list granted databases,
  * then choose what to capture. Nothing is saved until the capture succeeds.
  */
 export function ConnectDatabaseDialog({
@@ -50,6 +89,7 @@ export function ConnectDatabaseDialog({
   const queryClient = useQueryClient();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [name, setName] = useState('');
+  const [account, setAccount] = useState<'current' | 'external' | null>(null);
   const [access, setAccess] = useState(EMPTY_ACCESS);
   const [selected, setSelected] = useState<string[]>([]);
   const [workgroup, setWorkgroup] = useState('primary');
@@ -60,12 +100,23 @@ export function ConnectDatabaseDialog({
   const trust = useQuery({
     queryKey: keys.sourceTrust(projectId),
     queryFn: () => sourcesApi.trust(projectId),
-    enabled: open,
+    enabled: open && account === 'external',
     staleTime: Infinity,
   });
   const test = useMutation({
     mutationFn: () => sourcesApi.listDatabases(projectId, access),
-    onSuccess: ({ databases }) => setSelected(databases.length === 1 ? databases : []),
+    onSuccess: ({ databases, workgroup, output_location }) => {
+      const available = new Set(databases);
+      setSelected((previous) =>
+        previous.length > 0
+          ? previous.filter((name) => available.has(name))
+          : databases.length === 1
+            ? databases
+            : [],
+      );
+      if (workgroup) setWorkgroup(workgroup);
+      if (output_location) setOutput(output_location);
+    },
   });
   const create = useMutation({
     mutationFn: () =>
@@ -85,6 +136,7 @@ export function ConnectDatabaseDialog({
 
   function reset() {
     setName('');
+    setAccount(null);
     setAccess(EMPTY_ACCESS);
     setSelected([]);
     setWorkgroup('primary');
@@ -126,16 +178,13 @@ export function ConnectDatabaseDialog({
     create.mutate();
   }
 
+  const current = account === 'current';
   const databases = test.data?.databases;
   const tables = catalog === 's3tables';
   const named = catalog === 'jdbc' || catalog === 'connector';
   const Intro = CONNECTION_ICON[catalog ?? 'glue'];
   // Namespaces are the databases of a table bucket.
   const unit = tables ? t('connect.namespace') : t('connect.database');
-  const toggle = (database: string) =>
-    setSelected((current) =>
-      current.includes(database) ? current.filter((d) => d !== database) : [...current, database],
-    );
 
   return (
     <Dialog open={open} title={t('connect.title')} onClose={close} wide>
@@ -159,154 +208,198 @@ export function ConnectDatabaseDialog({
         </div>
       ) : (
         <div className="connect-db">
-          <button type="button" className="connect-back" onClick={() => setCatalog(null)}>
+          <button
+            type="button"
+            className="connect-back"
+            disabled={test.isPending || create.isPending}
+            onClick={() => {
+              if (account === null) setCatalog(null);
+              reset();
+            }}
+          >
             <ArrowLeft size={14} aria-hidden="true" />
             {t('connect.back')}
           </button>
-          <p className="connect-intro">
-            <Intro size={16} aria-hidden="true" />
-            {t(`connect.intro.${catalog}`)} {t('connect.introCommon')}
-          </p>
-
-          <form className="connect-step" onSubmit={submitTest}>
-            <h3>{t('connect.stepAccess')}</h3>
-            <label className="field">
-              {t('connect.roleArn')}
-              <input
-                required
-                placeholder="arn:aws:iam::123456789012:role/DataAccess"
-                value={access.role_arn}
-                onChange={(event) => editAccess({ role_arn: event.target.value })}
-              />
-            </label>
-            <label className="field">
-              {t('connect.region')}
-              <input
-                required
-                value={access.region}
-                onChange={(event) => editAccess({ region: event.target.value })}
-              />
-            </label>
-            {named && (
-              <label className="field">
-                {t('connect.catalog')}
-                <input
-                  required
-                  placeholder={t('connect.catalogPlaceholder')}
-                  value={access.catalog}
-                  onChange={(event) => editAccess({ catalog: event.target.value })}
-                />
-              </label>
-            )}
-            {tables && (
-              <label className="field">
-                {t('connect.tableBucket')}
-                <input
-                  required
-                  placeholder={t('connect.tableBucketPlaceholder')}
-                  value={access.table_bucket}
-                  onChange={(event) => editAccess({ table_bucket: event.target.value })}
-                />
-              </label>
-            )}
-            <div className="field">
-              {t('connect.externalId')}
-              <code className="connect-external-id">{trust.data?.external_id ?? '…'}</code>
-              <span className="field-hint">{t('connect.externalIdHint')}</span>
-            </div>
-            {test.isError && (
-              <p className="form-error" role="alert">
-                {test.error.message}
+          {account === null ? (
+            <>
+              <p className="connect-intro">{t('connect.chooseAccount')}</p>
+              <div className="connect-methods">
+                {(['current', 'external'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="connect-method"
+                    onClick={() => {
+                      setAccount(mode);
+                      setAccess({
+                        ...EMPTY_ACCESS,
+                        ...(mode === 'current' ? { account_mode: mode } : {}),
+                      });
+                    }}
+                  >
+                    <strong>{t(`connect.account.${mode}.title`)}</strong>
+                    <span>{t(`connect.account.${mode}.caption`)}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="connect-intro">
+                <Intro size={16} aria-hidden="true" />
+                {t(`connect.intro.${catalog}`)}{' '}
+                {t(current ? 'connect.introCurrent' : 'connect.introCommon')}
               </p>
-            )}
-            <div className="connect-actions">
-              <Button
-                type="submit"
-                variant={databases ? 'secondary' : 'primary'}
-                disabled={
-                  !access.role_arn.trim() ||
-                  (tables && !access.table_bucket.trim()) ||
-                  (named && !access.catalog.trim()) ||
-                  test.isPending
-                }
-              >
-                {test.isPending
-                  ? t('connect.testing')
-                  : databases
-                    ? t('connect.retest')
-                    : t('connect.test')}
-              </Button>
-            </div>
-          </form>
 
-          {databases && (
-            <form className="connect-step" onSubmit={submitCreate}>
-              <h3>{t('connect.stepImport', { unit })}</h3>
-              {databases.length === 0 ? (
-                <p className="field-hint">{t('connect.nothingVisible', { unit })}</p>
-              ) : (
-                <fieldset className="connect-databases">
-                  <legend className="visually-hidden">{unit}</legend>
-                  {databases.map((database) => (
-                    <label key={database}>
+              <form className="connect-step" onSubmit={submitTest}>
+                <h3>{t('connect.stepAccess')}</h3>
+                {!current && (
+                  <label className="field">
+                    {t('connect.roleArn')}
+                    <input
+                      required
+                      placeholder="arn:aws:iam::123456789012:role/DataAccess"
+                      value={access.role_arn}
+                      onChange={(event) => editAccess({ role_arn: event.target.value })}
+                    />
+                  </label>
+                )}
+                <label className="field">
+                  {t('connect.region')}
+                  <span className="connect-region-select">
+                    <select
+                      required
+                      value={access.region}
+                      onChange={(event) => editAccess({ region: event.target.value })}
+                    >
+                      {REGIONS.map((region) => (
+                        <option key={region} value={region}>
+                          {t(`connect.regions.${region}`)} ({region})
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </span>
+                </label>
+                {named && (
+                  <label className="field">
+                    {t('connect.catalog')}
+                    <input
+                      required
+                      placeholder={t('connect.catalogPlaceholder')}
+                      value={access.catalog}
+                      onChange={(event) => editAccess({ catalog: event.target.value })}
+                    />
+                  </label>
+                )}
+                {tables && (
+                  <label className="field">
+                    {t('connect.tableBucket')}
+                    <input
+                      required
+                      placeholder={t('connect.tableBucketPlaceholder')}
+                      value={access.table_bucket}
+                      onChange={(event) => editAccess({ table_bucket: event.target.value })}
+                    />
+                  </label>
+                )}
+                {!current && (
+                  <div className="field">
+                    {t('connect.externalId')}
+                    <code className="connect-external-id">{trust.data?.external_id ?? '…'}</code>
+                    <span className="field-hint">{t('connect.externalIdHint')}</span>
+                  </div>
+                )}
+                {test.isError && (
+                  <p className="form-error" role="alert">
+                    {test.error.message}
+                  </p>
+                )}
+                <div className="connect-actions">
+                  <Button
+                    type="submit"
+                    variant={databases ? 'secondary' : 'primary'}
+                    disabled={
+                      (!current && !access.role_arn.trim()) ||
+                      (tables && !access.table_bucket.trim()) ||
+                      (named && !access.catalog.trim()) ||
+                      test.isPending
+                    }
+                  >
+                    {test.isPending
+                      ? t('connect.testing')
+                      : databases
+                        ? t('connect.retest')
+                        : t('connect.test')}
+                  </Button>
+                </div>
+              </form>
+
+              {databases && (
+                <form className="connect-step" onSubmit={submitCreate}>
+                  <h3>{t('connect.stepImport', { unit })}</h3>
+                  {databases.length === 0 ? (
+                    <p className="field-hint">{t('connect.nothingVisible', { unit })}</p>
+                  ) : (
+                    <DatabasePicker
+                      databases={databases}
+                      selected={selected}
+                      onChange={setSelected}
+                      unit={unit}
+                    />
+                  )}
+                  <label className="field">
+                    {t('csv.sourceName')}
+                    <input
+                      required
+                      maxLength={80}
+                      placeholder={t('connect.sourceNamePlaceholder')}
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                  </label>
+                  <div className="connect-row">
+                    <label className="field">
+                      Athena workgroup
                       <input
-                        type="checkbox"
-                        checked={selected.includes(database)}
-                        onChange={() => toggle(database)}
+                        required
+                        readOnly={current}
+                        value={workgroup}
+                        onChange={(e) => setWorkgroup(e.target.value)}
                       />
-                      {database}
                     </label>
-                  ))}
-                </fieldset>
+                    <label className="field">
+                      {t('connect.output')}
+                      <input
+                        required
+                        placeholder="s3://bucket/athena-results/"
+                        readOnly={current}
+                        value={output}
+                        onChange={(event) => setOutput(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                  {create.isError && (
+                    <p className="form-error" role="alert">
+                      {create.error.message}
+                    </p>
+                  )}
+                  <div className="connect-actions">
+                    <Button variant="ghost" onClick={close}>
+                      {t('csv.cancel')}
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={
+                        selected.length === 0 || !name.trim() || !output.trim() || create.isPending
+                      }
+                    >
+                      {create.isPending ? t('connect.capturing') : t('connect.create')}
+                    </Button>
+                  </div>
+                </form>
               )}
-              <label className="field">
-                {t('csv.sourceName')}
-                <input
-                  required
-                  maxLength={80}
-                  placeholder={t('connect.sourceNamePlaceholder')}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </label>
-              <div className="connect-row">
-                <label className="field">
-                  Athena workgroup
-                  <input
-                    required
-                    value={workgroup}
-                    onChange={(e) => setWorkgroup(e.target.value)}
-                  />
-                </label>
-                <label className="field">
-                  {t('connect.output')}
-                  <input
-                    required
-                    placeholder="s3://bucket/athena-results/"
-                    value={output}
-                    onChange={(event) => setOutput(event.target.value)}
-                  />
-                </label>
-              </div>
-              {create.isError && (
-                <p className="form-error" role="alert">
-                  {create.error.message}
-                </p>
-              )}
-              <div className="connect-actions">
-                <Button variant="ghost" onClick={close}>
-                  {t('csv.cancel')}
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={
-                    selected.length === 0 || !name.trim() || !output.trim() || create.isPending
-                  }
-                >
-                  {create.isPending ? t('connect.capturing') : t('connect.create')}
-                </Button>
-              </div>
-            </form>
+            </>
           )}
         </div>
       )}

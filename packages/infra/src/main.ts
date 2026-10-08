@@ -53,6 +53,8 @@ new AppStack(app, 'Knoria-App', {
   // Customer roles connected before the External ID check, each for its one project
   // (local.env: role-arn=project-id, comma-separated).
   trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
+  currentAccountConnections: process.env.KNORIA_CURRENT_ACCOUNT_CONNECTIONS,
+  currentAccountScopedReaderRoleArn: process.env.KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN,
   llmModelId: 'global.anthropic.claude-sonnet-5',
   // The models a person may pick for a data question beside it: Claude alone (customer data
   // goes to no other family); each granted to the worker and the answerer. As

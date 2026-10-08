@@ -1425,7 +1425,16 @@ export interface components {
          * @description What is needed to reach the customer's catalog.
          */
         AthenaGlueAccess: {
-            /** Role Arn */
+            /**
+             * Account Mode
+             * @default external
+             * @enum {string}
+             */
+            account_mode: "external" | "current";
+            /**
+             * Role Arn
+             * @default
+             */
             role_arn: string;
             /** Region */
             region: string;
@@ -1442,7 +1451,16 @@ export interface components {
         };
         /** AthenaGlueConfig */
         AthenaGlueConfig: {
-            /** Role Arn */
+            /**
+             * Account Mode
+             * @default external
+             * @enum {string}
+             */
+            account_mode: "external" | "current";
+            /**
+             * Role Arn
+             * @default
+             */
             role_arn: string;
             /** Region */
             region: string;
@@ -2393,6 +2411,10 @@ export interface components {
         DatabaseList: {
             /** Databases */
             databases: string[];
+            /** Workgroup */
+            workgroup?: string | null;
+            /** Output Location */
+            output_location?: string | null;
         };
         /**
          * DatePoint

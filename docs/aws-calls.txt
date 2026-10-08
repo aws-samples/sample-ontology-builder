@@ -26,7 +26,7 @@ athena GetQueryExecution | athena:GetQueryExecution | worker api customer
 athena GetQueryResults | athena:GetQueryResults | worker api customer
 athena ListDatabases | athena:ListDatabases | customer
 athena ListQueryExecutions | athena:ListQueryExecutions | worker
-athena ListTableMetadata | athena:ListTableMetadata | customer
+athena ListTableMetadata | athena:ListTableMetadata | customer worker
 athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartition glue:GetPartitions glue:CreateTable glue:BatchCreatePartition s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
@@ -64,7 +64,7 @@ s3 PutObject | s3:PutObject | worker api steward answerer
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
-sts GetCallerIdentity | - | operator
+sts GetCallerIdentity | - | operator worker
 s3 AbortMultipartUpload | s3:AbortMultipartUpload | worker
 s3 CompleteMultipartUpload | s3:PutObject | worker
 s3 CreateMultipartUpload | s3:PutObject | worker

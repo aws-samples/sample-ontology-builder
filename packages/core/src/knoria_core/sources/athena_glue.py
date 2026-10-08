@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from knoria_core.sources.catalog import Catalog, Column, Table
 
@@ -27,7 +27,7 @@ from knoria_core.sources.catalog import Catalog, Column, Table
 RUNS_AS = {
     "assume": ("worker",),
     "capture_catalog": ("api", "customer", "worker"),
-    "capture_catalog_metadata": ("customer",),
+    "capture_catalog_metadata": ("customer", "worker"),
     "list_catalog_databases": ("customer",),
     "list_databases": ("customer",),
     "require_bound": ("worker",),
@@ -53,7 +53,8 @@ class SourceUnreachable(Exception):
 class AthenaGlueAccess(BaseModel):
     """What is needed to reach the customer's catalog."""
 
-    role_arn: str
+    account_mode: Literal["external", "current"] = "external"
+    role_arn: str = Field(default="", validate_default=True)
     region: str
     # An S3 table bucket in the role's account; empty: the account's Glue Data Catalog.
     table_bucket: str = ""
@@ -63,9 +64,11 @@ class AthenaGlueAccess(BaseModel):
 
     @field_validator("role_arn")
     @classmethod
-    def _role_arn(cls, value: str) -> str:
+    def _role_arn(cls, value: str, info: ValidationInfo) -> str:
         value = value.strip()
-        if not ROLE_ARN.match(value):
+        if not value and info.data.get("account_mode", "external") == "external":
+            raise ValueError("다른 AWS 계정 연결에는 IAM 역할 ARN이 필요합니다.")
+        if value and not ROLE_ARN.match(value):
             raise ValueError("IAM 역할 ARN 형식이 아닙니다 (arn:aws:iam::<계정>:role/<이름>).")
         return value
 
@@ -99,6 +102,8 @@ class AthenaGlueAccess(BaseModel):
 
     @model_validator(mode="after")
     def _one_catalog(self) -> AthenaGlueAccess:
+        if self.account_mode == "current" and self.role_arn:
+            raise ValueError("현재 계정 연결에는 IAM 역할 ARN을 지정하지 않습니다.")
         if self.table_bucket and self.catalog:
             raise ValueError("S3 테이블 버킷과 Athena 카탈로그는 함께 지정할 수 없습니다.")
         return self
@@ -108,6 +113,8 @@ class AthenaGlueAccess(BaseModel):
         """The Glue catalog to read; None: the account's own."""
         if not self.table_bucket:
             return None
+        if self.account_mode == "current":
+            raise ValueError("현재 계정의 S3 Tables 카탈로그에는 실행 계정 ID가 필요합니다.")
         account = self.role_arn.split(":")[4]
         return f"{account}:s3tablescatalog/{self.table_bucket}"
 

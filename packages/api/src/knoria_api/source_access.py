@@ -9,6 +9,7 @@ does not care which.
 
 import boto3
 
+from knoria_api import current_account
 from knoria_api.csv_warehouse import project_output
 from knoria_api.settings import Settings, get_settings
 from knoria_api.source_store import CsvConfig, Source, WarehouseCopyConfig
@@ -20,6 +21,7 @@ from knoria_core.sources import athena_glue
 RUNS_AS = {
     "_as_csv_reader": ("worker",),
     "_as_copy_reader": ("worker",),
+    "_as_current_reader": ("worker",),
 }
 
 
@@ -35,6 +37,10 @@ def session_for(source: Source, policy: str | None = None) -> boto3.Session:
         if policy is None:
             return boto3.Session()
         return _as_copy_reader(source.project_id, policy)
+    if source.config.account_mode == "current":
+        if policy is None:
+            return boto3.Session(region_name=source.config.region)
+        return _as_current_reader(source, policy)
     return athena_glue.assume(source.config, source.project_id, policy)
 
 
@@ -47,6 +53,28 @@ def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
         Policy=policy,
     )
     return _held(assumed["Credentials"])
+
+
+def _as_current_reader(source: Source, policy: str) -> boto3.Session:
+    from knoria_core.sources.athena_glue import AthenaGlueConfig, SourceUnreachable
+
+    assert isinstance(source.config, AthenaGlueConfig)
+    role = current_account.reader_role(source.config, source.project_id, get_settings())
+    if not role:
+        raise SourceUnreachable("현재 계정의 제한된 조회 권한이 설정되지 않았습니다.")
+    assumed = boto3.client("sts", region_name=source.config.region).assume_role(
+        RoleArn=role,
+        RoleSessionName=(athena_glue.SESSION_PREFIX + source.project_id)[:64],
+        DurationSeconds=900,
+        Policy=policy,
+    )
+    credentials = assumed["Credentials"]
+    return boto3.Session(
+        aws_access_key_id=credentials["AccessKeyId"],
+        aws_secret_access_key=credentials["SecretAccessKey"],
+        aws_session_token=credentials["SessionToken"],
+        region_name=source.config.region,
+    )
 
 
 def _as_copy_reader(project_id: str, policy: str) -> boto3.Session:

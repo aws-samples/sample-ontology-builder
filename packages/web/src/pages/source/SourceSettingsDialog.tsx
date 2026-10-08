@@ -59,7 +59,7 @@ function ConnectionInfo({
   const trust = useQuery({
     queryKey: keys.sourceTrust(projectId),
     queryFn: () => sourcesApi.trust(projectId),
-    enabled: athena && canEdit,
+    enabled: athena && source.config.account_mode !== 'current' && canEdit,
     staleTime: Infinity,
   });
   const method = {
@@ -70,6 +70,11 @@ function ConnectionInfo({
   if (source.kind === 'athena_glue') {
     const config = source.config;
     const rows: Row[] = [method];
+    if (config.account_mode === 'current') {
+      rows.push({ label: t('settings.account'), value: t('connect.account.current.title') });
+      if (config.region)
+        rows.push({ label: t('connect.region'), value: config.region, code: true });
+    }
     if (config.role_arn) {
       rows.push(
         { label: t('settings.account'), value: accountOf(config.role_arn), code: true },
@@ -94,7 +99,7 @@ function ConnectionInfo({
         </span>
       ),
     });
-    if (config.role_arn) {
+    if (config.output_location) {
       rows.push(
         { label: t('settings.workgroup'), value: config.workgroup, code: true },
         { label: t('connect.output'), value: config.output_location, code: true },
@@ -103,7 +108,9 @@ function ConnectionInfo({
     return (
       <>
         <Rows rows={rows} />
-        {config.role_arn ? (
+        {config.account_mode === 'current' && config.region ? (
+          <p className="field-hint">{t('connect.introCurrent')}</p>
+        ) : config.role_arn ? (
           <p className="field-hint">{t('connect.externalIdHint')}</p>
         ) : (
           <p className="field-hint">{t('settings.editorsOnly')}</p>

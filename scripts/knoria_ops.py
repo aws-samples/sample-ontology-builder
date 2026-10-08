@@ -65,6 +65,7 @@ on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROF
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -1116,7 +1117,7 @@ def main() -> None:
         live = {k: v for k, v in env.items() if k.startswith("KNORIA_")}
         live.update(KNORIA_AUTH_MODE="dev", KNORIA_DEV_SUB=sub)
         for key, value in sorted(live.items()):
-            print(f"export {key}={value}")
+            print(f"export {key}={shlex.quote(value)}")
         return
 
     if args.command == "evaluate":

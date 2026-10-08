@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from knoria_api.question_models import claude_only
 from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
+from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 # The models a person may pick for a question beside the default (llm_model_id): the
 # deployment lists them (KNORIA_QUESTION_MODELS, from packages/infra main.ts), each granted
@@ -93,6 +94,11 @@ class Settings(BaseSettings):
     copies_bucket: str = ""
     copy_workgroup: str = "knoria-copy"
     copy_scoped_reader_role_arn: str = ""
+    # Operator grants for existing catalogs in the deployment account, by project.
+    # Each entry fixes its region, catalog, databases, workgroup and result location.
+    # Owned warehouse copies are granted automatically, without configuration.
+    current_account_connections: dict[str, list[AthenaGlueConfig]] = {}
+    current_account_scoped_reader_role_arn: str = ""
     # A scoped member's queries held by the engine too (scope_policy); off: the firewall's
     # alone (to turn it off should the engine be found not to hold a scope).
     scope_engine: bool = True
