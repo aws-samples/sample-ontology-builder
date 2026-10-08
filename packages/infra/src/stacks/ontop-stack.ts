@@ -89,7 +89,7 @@ export class OntopStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     task.addContainer('Ontop', {
-      image: ContainerImage.fromAsset(path.join(props.repoRoot, 'packages/ontop'), {
+      image: ContainerImage.fromAsset(path.join(props.repoRoot, 'packages/apps/ontop'), {
         platform: Platform.LINUX_ARM64,
         // The router's tests are not in the image: a change to them builds no new one.
         exclude: ['tests'],

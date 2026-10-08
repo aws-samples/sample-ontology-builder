@@ -11,7 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
 # What runs when the analyzer analyzes, answers or edits: every file of these sources.
-RUNTIME = [ROOT / "packages" / p / "src" for p in ("core", "api", "steward", "mcp", "ocr")]
+RUNTIME = [
+    ROOT / "packages" / "core" / "src",
+    *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp", "ocr")),
+]
 SCORER = ROOT / "scripts" / "knowledge_vs_reference.py"
 # docs/local and docs/local/reference, however a path is put together.
 LOCAL = re.compile(r"docs\W{1,8}local", re.IGNORECASE)

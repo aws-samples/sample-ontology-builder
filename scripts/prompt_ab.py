@@ -7,7 +7,7 @@ still be read worse (a direct-path catalog telling a partition's measured distan
 the model read an event table on its newest partition alone in 7-8 of 12 answers, 0
 before). Here each answer path whose request differs between the base (the merge-base of
 `main` by default) and the working tree is asked on a synthetic warehouse (the fixture
-under packages/api/tests/fixtures/prompt_ab) or, for a local run, on a knowledge snapshot
+under packages/apps/api/tests/fixtures/prompt_ab) or, for a local run, on a knowledge snapshot
 and eval questions given. The base's knoria_core is its own files, taken from git into a
 temporary folder and imported in a subprocess; the candidate is this tree's. What is
 counted per answer:
@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = "packages/core/src"
-FIXTURES = ROOT / "packages" / "api" / "tests" / "fixtures" / "prompt_ab"
+FIXTURES = ROOT / "packages" / "apps" / "api" / "tests" / "fixtures" / "prompt_ab"
 FIXTURE_SNAPSHOT = FIXTURES / "snapshot.json"
 FIXTURE_CASES = FIXTURES / "cases.json"
 

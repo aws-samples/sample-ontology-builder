@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from knoria_core.analysis.size import Unsized, _files, _kind
 from knoria_core.sources.catalog import Table
 
-# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
 RUNS_AS = {
     "_encryption": ("customer",),
     "_region": ("customer",),

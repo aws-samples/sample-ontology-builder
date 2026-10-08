@@ -35,6 +35,8 @@ from typing import Any
 from prompt_ab import CORE, reports, staged_changes
 
 ROOT = Path(__file__).resolve().parents[1]
+# The run and deploy entry points (web, api, answerer, steward, mcp, ocr, ontop).
+APPS = "packages/apps"
 # The binary files a commit may hold: each one path (no folder, no pattern) and why it
 # is binary (a web icon, a font); none so far.
 BINARY_ALLOWED: dict[str, str] = {}
@@ -320,8 +322,9 @@ def tree_problems(root: Path = ROOT, allowed: Mapping[str, str] = BINARY_ALLOWED
 
 
 def module_of(path: str) -> str | None:
-    """packages/core/src/knoria_core/analysis/link.py -> knoria_core.analysis.link"""
-    found = re.match(r"packages/[^/]+/src/(.+)\.py$", path)
+    """packages/core/src/knoria_core/analysis/link.py -> knoria_core.analysis.link, and an
+    app's (packages/apps/api/src/knoria_api/app.py -> knoria_api.app)"""
+    found = re.match(r"packages/(?:apps/)?[^/]+/src/(.+)\.py$", path)
     if not found:
         return None
     return found.group(1).replace("/", ".").removesuffix(".__init__")
@@ -345,7 +348,11 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
             for package, _, name in (m.rpartition(".") for m in modules)
             if package
         ]
-        for test in sorted(root.glob("packages/*/tests/**/test_*.py")):
+        tests = [
+            *root.glob("packages/*/tests/**/test_*.py"),
+            *root.glob(f"{APPS}/*/tests/**/test_*.py"),
+        ]
+        for test in sorted(tests):
             text = test.read_text(encoding="utf-8")
             if wanted.search(text) or any(p.search(text) for p in by_name):
                 chosen.add(str(test.relative_to(root)))
@@ -354,7 +361,7 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
 
 # What the web app's API types are made from: the API's models and the core's they serve.
 _API_TYPES_FROM = re.compile(
-    r"^(packages/(api|core)/src/|scripts/api_types\.py$|packages/web/src/lib/api/)"
+    r"^(packages/(apps/api|core)/src/|scripts/api_types\.py$|packages/apps/web/src/lib/api/)"
 )
 
 
@@ -370,7 +377,8 @@ def selection_due(paths: list[str]) -> bool:
 
 
 # The web's sources CI formats with prettier (`mise run lint`: prettier --check src).
-WEB_SRC = "packages/web/src/"
+WEB = f"{APPS}/web"
+WEB_SRC = f"{WEB}/src/"
 FORMATTED = frozenset({".ts", ".tsx", ".js", ".jsx", ".css", ".json", ".md", ".html"})
 
 
@@ -379,19 +387,19 @@ def prettier_problems(
 ) -> list[str]:
     """The staged web sources prettier would write otherwise, a merge's too (what it
     stages is staged): CI's lint refuses them, so the commit does. None staged: no run."""
-    web = [p.removeprefix("packages/web/") for p in paths if p.startswith(WEB_SRC)]
+    web = [p.removeprefix(f"{WEB}/") for p in paths if p.startswith(WEB_SRC)]
     web = [p for p in web if Path(p).suffix in FORMATTED]
     if not web:
         return []
     out = run(
-        ["pnpm", "--dir", "packages/web", "exec", "prettier", "--list-different", *web],
+        ["pnpm", "--dir", WEB, "exec", "prettier", "--list-different", *web],
         cwd=root,
         capture_output=True,
         text=True,
     )
     if out.returncode == 0:
         return []
-    listed = [f"packages/web/{line.strip()}" for line in out.stdout.splitlines() if line.strip()]
+    listed = [f"{WEB}/{line.strip()}" for line in out.stdout.splitlines() if line.strip()]
     if listed:
         return listed
     # Prettier itself did not run (no node_modules here): refused, saying how to fix it.
@@ -490,7 +498,7 @@ def main(argv: list[str]) -> int:
         return 1
     if unformatted := prettier_problems(staged_files()):
         print(f"precommit: prettier would write {', '.join(unformatted)}")
-        print("precommit: run `pnpm --dir packages/web exec prettier --write` on them")
+        print(f"precommit: run `pnpm --dir {WEB} exec prettier --write` on them")
         return 1
     paths = staged()
     if not paths:

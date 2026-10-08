@@ -12,6 +12,12 @@ const RUNTIME = Runtime.PYTHON_3_14;
 // from a stale wheel were stored under the hash of newer sources.
 const BUNDLING = 'uv-no-cache-2';
 
+/** Where a uv workspace package lives: knoria-core in packages/core, an app's in packages/apps. */
+function packageDir(pkg: string): string {
+  const name = pkg.replace('knoria-', '');
+  return name === 'core' ? 'core' : `apps/${name}`;
+}
+
 /** Files that determine the bundle: the lockfile and the Python sources. */
 function sourceHash(repoRoot: string, packages: string[]): string {
   const hash = createHash('sha256').update(BUNDLING);
@@ -81,7 +87,7 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     '--no-deps',
     '--no-cache',
     'packages/core',
-    `packages/${pkg.replace('knoria-', '')}`,
+    `packages/${packageDir(pkg)}`,
   ]);
 }
 
@@ -94,16 +100,16 @@ export interface PythonFunctionProps extends Omit<FunctionProps, 'code' | 'runti
 export class PythonFunction extends Function {
   constructor(scope: Construct, id: string, props: PythonFunctionProps) {
     const { repoRoot, uvPackage, ...rest } = props;
-    const packageDir = uvPackage.replace('knoria-', '');
+    const dir = packageDir(uvPackage);
     super(scope, id, {
       runtime: RUNTIME,
       architecture: Architecture.ARM_64,
       memorySize: 1024,
       timeout: Duration.seconds(29),
       ...rest,
-      code: Code.fromAsset(path.join(repoRoot, 'packages', packageDir, 'src'), {
+      code: Code.fromAsset(path.join(repoRoot, 'packages', dir, 'src'), {
         assetHashType: AssetHashType.CUSTOM,
-        assetHash: sourceHash(repoRoot, ['core', packageDir]),
+        assetHash: sourceHash(repoRoot, ['core', dir]),
         bundling: {
           image: RUNTIME.bundlingImage,
           local: {

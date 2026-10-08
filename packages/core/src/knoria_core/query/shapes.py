@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
 
-# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "merge_shapes": ("api",),

@@ -157,7 +157,7 @@ export interface AppStackProps extends StackProps {
   /** The web ACL (in us-east-1) in front of the distribution. */
   webAclArn: string;
 
-  /** Built web app (packages/web/dist). */
+  /** Built web app (packages/apps/web/dist). */
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
   localOrigins: string[];
@@ -878,7 +878,7 @@ export class AppStack extends Stack {
     });
     const ocr = new DockerImageFunction(this, 'DocumentOcr', {
       tracing: Tracing.ACTIVE,
-      code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/ocr'), {
+      code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/apps/ocr'), {
         platform: Platform.LINUX_ARM64,
       }),
       architecture: Architecture.ARM_64,
@@ -1216,7 +1216,7 @@ export class AppStack extends Stack {
       runtimeName: 'knoria_steward',
       description: 'Knoria knowledge steward',
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
-        file: 'packages/steward/Dockerfile',
+        file: 'packages/apps/steward/Dockerfile',
         platform: Platform.LINUX_ARM64,
         exclude: stewardContext(props.repoRoot),
       }),
@@ -1271,7 +1271,7 @@ export class AppStack extends Stack {
       runtimeName: 'knoria_answerer',
       description: 'Knoria data questions, answered and streamed',
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
-        file: 'packages/answerer/Dockerfile',
+        file: 'packages/apps/answerer/Dockerfile',
         platform: Platform.LINUX_ARM64,
         exclude: answererContext(props.repoRoot),
       }),
@@ -1446,11 +1446,12 @@ function grantObjects(bucket: IBucket, role: IRole) {
 }
 
 // A runtime image's build context: exactly what its Dockerfile copies (the steward's,
-// packages/steward/Dockerfile; the answerer's, packages/answerer/Dockerfile), by
-// construction. Every other entry of the repository root and of packages/ is named as an
-// exclusion, read from the tree at synth time, with no negated pattern: an excluded folder
-// is then not walked (a `**` with re-inclusions walked cdk.out and docs/local, minutes). A
-// denylist written by hand drifted: a web-only change rebuilt the image via pnpm-lock.yaml.
+// packages/apps/steward/Dockerfile; the answerer's, packages/apps/answerer/Dockerfile), by
+// construction. Every other entry of the repository root, of packages/ and of packages/apps/
+// is named as an exclusion, read from the tree at synth time, with no negated pattern: an
+// excluded folder is then not walked (a `**` with re-inclusions walked cdk.out and
+// docs/local, minutes). A denylist written by hand drifted: a web-only change rebuilt the
+// image via pnpm-lock.yaml.
 const IMAGE_COPIES = ['pyproject.toml', 'uv.lock', 'packages'];
 const IMAGE_NEVER = [
   // Tests and their fixtures are not shipped: a test-only change does not rebuild it.
@@ -1463,27 +1464,37 @@ const IMAGE_NEVER = [
   '**/.*',
 ];
 
+/** `packages`: the folders copied, under packages/ (`core`, `apps/api`). */
 function imageContext(root: string, packages: string[]): string[] {
   const outside = readdirSync(root).filter((name) => !IMAGE_COPIES.includes(name));
-  const others = existsSync(path.join(root, 'packages'))
-    ? readdirSync(path.join(root, 'packages')).filter((name) => !packages.includes(name))
-    : [];
-  return [...outside, ...others.map((name) => `packages/${name}`), ...IMAGE_NEVER];
+  const copied = packages.map((name) => `packages/${name}`);
+  // An entry copied is kept; one holding a copied folder (packages/apps) is walked; any
+  // other is excluded whole.
+  const others = (folder: string): string[] =>
+    existsSync(path.join(root, folder))
+      ? readdirSync(path.join(root, folder)).flatMap((name) => {
+          const entry = `${folder}/${name}`;
+          if (copied.includes(entry)) return [];
+          if (copied.some((kept) => kept.startsWith(`${entry}/`))) return others(entry);
+          return [entry];
+        })
+      : [];
+  return [...outside, ...others('packages'), ...IMAGE_NEVER];
 }
 
 export function stewardContext(root: string): string[] {
-  return imageContext(root, ['core', 'api', 'steward']);
+  return imageContext(root, ['core', 'apps/api', 'apps/steward']);
 }
 
 export function answererContext(root: string): string[] {
-  return imageContext(root, ['core', 'api', 'answerer']);
+  return imageContext(root, ['core', 'apps/api', 'apps/answerer']);
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
 export function ocrReader(repoRoot: string): string {
   const digest = createHash('sha256');
   for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {
-    const file = path.join(repoRoot, 'packages/ocr', name);
+    const file = path.join(repoRoot, 'packages/apps/ocr', name);
     if (existsSync(file)) digest.update(`${name}\n`).update(readFileSync(file));
   }
   return `ocr-${digest.digest('hex').slice(0, 12)}`;

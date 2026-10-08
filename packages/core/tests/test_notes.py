@@ -6,7 +6,7 @@ import pytest
 
 from knoria_core.query.notes import KO, Note, note
 
-WEB_KO = Path(__file__).parents[2] / "web/src/i18n/locales/ko/notes.ts"
+WEB_KO = Path(__file__).parents[2] / "apps/web/src/i18n/locales/ko/notes.ts"
 
 
 def _web_messages(text: str) -> dict[str, str]:

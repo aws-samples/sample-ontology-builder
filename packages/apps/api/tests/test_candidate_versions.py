@@ -1,0 +1,734 @@
+"""Candidate knowledge versions: published beside the active one, evaluated and probed
+on their own, then promoted (rolled back by promoting the one replaced) or discarded."""
+
+import json
+
+import pytest
+
+from knoria_api.analysis import start_run
+from knoria_api.knowledge_store import (
+    DecisionRefused,
+    discard_version,
+    find_version,
+    load_snapshot,
+    promote_version,
+)
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+RELABEL = {"kind": "table.update", "table": "game_dw.sales_txn", "label": "공통 매출"}
+REFUNDS = "game_dw.refund_txn.refund_txn_rows"
+
+
+@pytest.fixture
+def project_id(client, as_user):
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    client.post(
+        f"/projects/{project}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    return project
+
+
+def _source(app, project_id):
+    [source] = app.state.sources.list(project_id)
+    return source
+
+
+def candidate(app, client, project_id, as_user, connector):
+    """A table more in the source, analysed as a candidate: the run."""
+    connector.tables = ["sales_txn", "user_mst", "refund_txn"]
+    source = _source(app, project_id)
+    client.post(f"/projects/{project_id}/sources/{source.id}/capture", headers=as_user("alice"))
+    return start_run(
+        app.state.analyses,
+        app.state.analysis_starter,
+        _source(app, project_id),
+        app.state.analysis_budget_bytes,
+        candidate=True,
+    )
+
+
+def versions(app, project_id):
+    return {v.version: v for v in app.state.knowledge.list(project_id)}
+
+
+def test_a_candidate_analysis_publishes_beside_the_active_version_and_questions_keep_it(
+    app, client, project_id, as_user, connector, model
+):
+    run = candidate(app, client, project_id, as_user, connector)
+
+    assert run.candidate and run.knowledge_version == 2
+    found = versions(app, project_id)
+    assert (found[2].status, found[2].base_version) == ("candidate", 1)
+    assert app.state.knowledge.active(project_id).version == 1
+    tables = {t.name for t in load_snapshot(app.state.artifacts, found[2]).tables}
+    assert "refund_txn" in tables
+    # The screen and every question read the active version still.
+    body = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    assert body["version"]["version"] == 1
+    assert "refund_txn" not in {t["name"] for t in body["snapshot"]["tables"]}
+    model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}
+    asked = client.post(
+        f"/projects/{project_id}/questions",
+        json={"question": "환불 건수"},
+        headers=as_user("alice"),
+    ).json()
+    question = client.get(
+        f"/projects/{project_id}/questions/{asked['id']}", headers=as_user("alice")
+    ).json()
+    assert question["status"] != "answered"
+    listed = client.get(
+        f"/projects/{project_id}/knowledge/versions", headers=as_user("alice")
+    ).json()["versions"]
+    assert [(v["version"], v["status"]) for v in listed] == [(2, "candidate"), (1, "published")]
+    # A candidate is not restored by an editor: an operator promotes it.
+    restored = client.post(
+        f"/projects/{project_id}/knowledge/versions/2/restore", headers=as_user("alice")
+    )
+    assert restored.status_code == 409
+
+
+def test_an_edit_applied_while_a_candidate_waits_is_not_lost_at_promotion(
+    app, client, project_id, as_user, connector
+):
+    run = candidate(app, client, project_id, as_user, connector)
+    # An editor's edit on the active version while v2 waits: v3, made from v1.
+    applied = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert applied.status_code == 201
+    active = app.state.knowledge.active(project_id)
+    assert (active.version, active.base_version) == (3, 1)
+    changes = client.get(
+        f"/projects/{project_id}/knowledge/versions/3/changes", headers=as_user("alice")
+    ).json()
+    assert changes["previous"] == 1  # what it was made from, not the candidate numbered before
+
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    with pytest.raises(DecisionRefused, match="republish"):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="평가 통과")
+    assert knowledge.active(project_id).version == 3
+
+    # The candidate's analysis published again over the active version: the edit replays.
+    published = app.state.analysis_starter._pipeline.publish(
+        {"project_id": project_id, "run_id": run.id}
+    )
+    assert published["version"] == 4
+    found = versions(app, project_id)
+    assert (found[4].status, found[4].base_version) == ("candidate", 3)
+    assert found[2].status == "discarded" and found[2].decisions[-1].by == "analysis"
+    promoted = promote_version(artifacts, knowledge, project_id, 4, by="ops", reason="평가 통과")
+    assert (promoted.status, promoted.decisions[-1].replaced) == ("published", 3)
+    snapshot = load_snapshot(artifacts, knowledge.active(project_id))
+    assert "refund_txn" in {t.name for t in snapshot.tables}
+    assert snapshot.table("game_dw.sales_txn").label == "공통 매출"
+
+
+def test_a_promotion_is_recorded_and_rolled_back_by_promoting_the_version_it_replaced(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    report = f"projects/{project_id}/evaluations/20260928T000000.json"
+    artifacts.put_json(report, json.dumps({"project_id": project_id, "knowledge_version": 2}))
+    other = f"projects/{project_id}/evaluations/20260927T000000.json"
+    artifacts.put_json(other, json.dumps({"project_id": project_id, "knowledge_version": 1}))
+    with pytest.raises(DecisionRefused):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason=" ")
+    with pytest.raises(DecisionRefused, match="평가가 아닙니다"):
+        promote_version(
+            artifacts, knowledge, project_id, 2, by="ops", reason="EX 81%", evaluations=[other]
+        )
+
+    promoted = promote_version(
+        artifacts, knowledge, project_id, 2, by="ops", reason="EX 81%", evaluations=[report]
+    )
+    [decision] = promoted.decisions
+    assert (decision.action, decision.by, decision.reason) == ("promote", "ops", "EX 81%")
+    assert (decision.evaluations, decision.replaced, decision.forced) == ([report], 1, False)
+    assert knowledge.active(project_id).version == 2
+    assert find_version(knowledge, project_id, 1).status == "published"  # the rollback point
+    with pytest.raises(DecisionRefused, match="이미"):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="again")
+
+    # Rolled back, and forward again: the same action each way.
+    back = promote_version(artifacts, knowledge, project_id, 1, by="ops", reason="회귀 발견")
+    assert (knowledge.active(project_id).version, back.decisions[-1].replaced) == (1, 2)
+    promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="고침 확인")
+    assert knowledge.active(project_id).version == 2
+    assert [d.reason for d in find_version(knowledge, project_id, 2).decisions] == [
+        "EX 81%",
+        "고침 확인",
+    ]
+
+
+def test_a_promotion_past_versions_published_since_drops_them_only_when_forced(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    forced = promote_version(
+        artifacts, knowledge, project_id, 2, by="ops", reason="편집 버림", force=True
+    )
+    assert forced.decisions[-1].forced and forced.decisions[-1].replaced == 3
+    assert knowledge.active(project_id).version == 2
+
+
+def test_a_discarded_candidate_keeps_its_files_and_is_never_made_active(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    with pytest.raises(DecisionRefused, match="후보가 아닙니다"):
+        discard_version(knowledge, project_id, 1, by="ops", reason="x")
+    discarded = discard_version(knowledge, project_id, 2, by="ops", reason="조인 회귀")
+    assert discarded.status == "discarded" and discarded.decisions[-1].action == "discard"
+    assert load_snapshot(artifacts, discarded).version == 2
+    with pytest.raises(DecisionRefused, match="폐기"):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="x")
+    assert knowledge.active(project_id).version == 1
+    # The next version takes the number after it.
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert knowledge.active(project_id).version == 3
+
+
+@pytest.fixture
+def worker(app, settings, monkeypatch):
+    from knoria_api.workers import analysis_worker
+
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
+    monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
+    return lambda event: analysis_worker.handler(event, None)
+
+
+def test_a_candidate_is_evaluated_and_probed_read_only_by_the_worker(
+    app, client, project_id, as_user, connector, model, worker, settings
+):
+    candidate(app, client, project_id, as_user, connector)
+    model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}
+    artifacts, knowledge = app.state.artifacts, app.state.knowledge
+    newest = f"projects/{project_id}/knowledge/newest.json"
+    app.state.question_runner.with_newest(
+        project_id, app.state.question_runner.snapshot(project_id)
+    )
+    kept = artifacts.get_json(newest)
+    before = [v.model_dump() for v in knowledge.list(project_id)]
+    case = {
+        "id": "refunds",
+        "question": "환불 건수",
+        "gold_sql": "SELECT count(*) FROM game_dw.refund_txn",
+    }
+
+    settings.commit = "c" * 40  # deploy-app's KNORIA_COMMIT
+    report = worker({"action": "evaluate", "project_id": project_id, "cases": [case], "version": 2})
+    assert report["knowledge_version"] == 2
+    assert report["commit"] == "c" * 40  # the build it ran on
+    [scored] = report["cases"]
+    assert (scored["status"], scored["match"]) == ("answered", True)
+    # The active version cannot answer it: the refunds table is the candidate's.
+    active = worker({"action": "evaluate", "project_id": project_id, "cases": [case]})
+    assert active["knowledge_version"] == 1 and active["cases"][0]["status"] == "gold_failed"
+
+    probed = worker(
+        {
+            "action": "probe",
+            "project_id": project_id,
+            "version": 2,
+            "questions": {"total": "환불 건수"},
+        }
+    )
+    assert probed["knowledge_version"] == 2
+    assert {s["shape"]: s["outcome"] for s in probed["shapes"]}["total"] == "held"
+
+    # Nothing of it is a question in anyone's history, and the knowledge is as it was.
+    assert app.state.questions.list(project_id, 50) == []
+    assert [v.model_dump() for v in knowledge.list(project_id)] == before
+    assert knowledge.active(project_id).version == 1
+    assert artifacts.get_json(newest) == kept
+    stored = json.loads(artifacts.get_json(report["key"]))
+    assert stored["knowledge_version"] == 2
+
+
+def test_the_worker_promotes_and_discards_and_says_why_it_refuses(
+    app, client, project_id, as_user, connector, worker
+):
+    candidate(app, client, project_id, as_user, connector)
+    refused = worker({"action": "promote_version", "project_id": project_id, "version": 9})
+    assert "refused" in refused
+    promoted = worker(
+        {
+            "action": "promote_version",
+            "project_id": project_id,
+            "version": 2,
+            "by": "yun",
+            "reason": "EX 81%",
+        }
+    )
+    assert (promoted["version"], promoted["replaced"], promoted["by"]) == (2, 1, "yun")
+    assert app.state.knowledge.active(project_id).version == 2
+    refused = worker(
+        {"action": "discard_version", "project_id": project_id, "version": 2, "reason": "x"}
+    )
+    assert "후보가 아닙니다" in refused["refused"]
+
+
+def test_the_graph_is_not_loaded_for_a_candidate(
+    app, client, project_id, as_user, connector, settings
+):
+    from knoria_api.workers import graph_loader
+
+    candidate(app, client, project_id, as_user, connector)
+    loaded: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("KNORIA_GRAPH_ENDPOINT", "https://graph.test")
+        patch.setattr(graph_loader, "get_settings", lambda: settings)
+        patch.setattr(graph_loader, "DynamoKnowledgeRepository", lambda _: app.state.knowledge)
+        patch.setattr(graph_loader, "S3ArtifactStore", lambda _: app.state.artifacts)
+        patch.setattr(graph_loader, "load", lambda *a: loaded.append(a[1]) or 0)
+        patch.setattr(graph_loader, "drop_others", lambda *a: [])
+        skipped = graph_loader.handler({"project_id": project_id, "version": 2}, None)
+        assert skipped == {"loaded": False, "skipped": "candidate"} and loaded == []
+        assert graph_loader.handler({"project_id": project_id, "version": 1}, None)["loaded"]
+        # A number released after its activation lost: nothing to load, said so.
+        missing = graph_loader.handler({"project_id": project_id, "version": 99}, None)
+        assert missing == {"loaded": False, "skipped": "missing"}
+    assert len(loaded) == 2  # the active version's ontology and mapping
+
+
+def test_a_version_diff_reads_what_the_newest_analysis_of_each_source_measured():
+    from knoria_api.analysis_store import measured_relationships, relationships_path
+    from knoria_api.artifacts import InMemoryArtifactStore
+
+    store = InMemoryArtifactStore()
+
+    def linked(source, run, status):
+        pair = {"child_table": "db.a", "parent_table": "db.b", "status": status}
+        store.put_json(relationships_path("p", source, run), json.dumps({"relationships": [pair]}))
+
+    linked("s1", "run1", "join")
+    linked("s1", "run3", "failed")
+    linked("s2", "run2", "shared_domain")
+    found = measured_relationships(store, "p", {"s1", "s2"}, ["run1", "run2", "run3"])
+    assert [r["status"] for r in found] == ["failed", "shared_domain"]
+
+
+def _report(project_id, version, cases, paths):
+    from datetime import UTC, datetime
+
+    from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
+    from knoria_core.query.path import Fallthrough
+
+    def case(id, spec_match, direct_match, ontop_match=None, passed=False):
+        return CaseResult(
+            id=id,
+            question=id,
+            tags=[],
+            gold_by="customer",
+            status="not_answerable" if passed else "answered",
+            match=spec_match,
+            fallthrough=[Fallthrough(engine="queryspec", kind="shape", reason="x")]
+            if passed
+            else [],
+            direct=EngineResult(status="answered", match=direct_match, answer_rows=1),
+            ontop=None
+            if ontop_match is None
+            else EngineResult(status="answered", match=ontop_match, answer_rows=1),
+            cascade_engine="ontop" if ontop_match is not None and passed else "queryspec",
+            cascade_match=bool(ontop_match) if passed and ontop_match is not None else spec_match,
+        )
+
+    return EvaluationReport(
+        project_id=project_id,
+        knowledge_version=version,
+        started_at=datetime(2026, 9, 28, tzinfo=UTC),
+        cases=[case(*c) for c in cases],
+        paths=paths,
+    )
+
+
+def test_a_candidate_is_compared_with_the_active_version_with_ontop_left_out_of_both():
+    from knoria_api.comparison import compare_reports, render
+
+    # The active version's report ran Ontop: case "b" was answered by it in the cascade.
+    active = _report(
+        "p",
+        1,
+        [("a", True, True, True), ("b", False, False, True, True), ("gone", True, True)],
+        ["queryspec", "ontop", "direct"],
+    )
+    candidate = _report(
+        "p", 2, [("a", True, True), ("b", False, True, None, True)], ["queryspec", "direct"]
+    )
+    compared = compare_reports(active, candidate, active_key="ka", candidate_key="jc")
+
+    assert compared.condition["paths"] == ["queryspec", "direct"]
+    assert compared.condition["ontop"] == "excluded" and compared.condition["cases"] == 2
+    assert compared.condition["only_active"] == ["gone"]
+    # Without Ontop, the active cascade for "b" goes to the SQL the model wrote: unmatched.
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (1, 2)
+    assert (compared.active.direct.matched, compared.candidate.direct.matched) == (1, 2)
+    assert {(f.id, f.path, f.candidate) for f in compared.flipped} == {
+        ("b", "direct", True),
+        ("b", "cascade", True),
+    }
+    text = "\n".join(render(compared))
+    assert "Ontop excluded" in text and "cascade    EX   1/2 ->   2/2  (+1)" in text
+
+
+def _typed(id, spec, ontop=None, passed=False):
+    """A case read by type too: `spec` and `ontop` are (match, match_v2)."""
+    from knoria_api.evaluation import CaseResult, EngineResult
+    from knoria_core.query.path import Fallthrough
+
+    return CaseResult(
+        id=id,
+        question=id,
+        tags=[],
+        gold_by="customer",
+        status="not_answerable" if passed else "answered",
+        match=spec[0],
+        match_v2=spec[1],
+        fallthrough=[Fallthrough(engine="queryspec", kind="shape", reason="x")] if passed else [],
+        ontop=None
+        if ontop is None
+        else EngineResult(status="answered", match=ontop[0], match_v2=ontop[1], answer_rows=1),
+    )
+
+
+def _typed_report(version, cases):
+    from datetime import UTC, datetime
+
+    from knoria_api.evaluation import EvaluationReport
+
+    return EvaluationReport(
+        project_id="p",
+        knowledge_version=version,
+        started_at=datetime(2026, 9, 28, tzinfo=UTC),
+        cases=cases,
+        paths=["queryspec", "ontop"],
+    )
+
+
+def test_a_comparison_judges_by_the_comparison_by_type_where_the_reports_were_read_so():
+    from knoria_api.comparison import compare_reports, render
+
+    # "a": v1 matched it in both, v2 only in the candidate. "b": the QuerySpec passed it
+    # on and Ontop answered; v1 matched it, v2 did not, in the active version's report.
+    active = _typed_report(
+        1,
+        [
+            _typed("a", (True, False), (False, False)),
+            _typed("b", (False, False), (True, False), passed=True),
+        ],
+    )
+    candidate = _typed_report(
+        2,
+        [
+            _typed("a", (True, True), (False, False)),
+            _typed("b", (False, False), (True, True), passed=True),
+        ],
+    )
+    compared = compare_reports(active, candidate)
+
+    assert compared.condition["verdict"] == "v2"
+    assert (compared.active.queryspec.matched, compared.candidate.queryspec.matched) == (0, 1)
+    assert (compared.active.ontop.matched, compared.candidate.ontop.matched) == (0, 1)
+    # The cascade judges Ontop's answer by type too: matched by v1, not by v2.
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (0, 2)
+    assert {(f.id, f.path, f.candidate) for f in compared.flipped} == {
+        ("a", "queryspec", True),
+        ("a", "cascade", True),
+        ("b", "ontop", True),
+        ("b", "cascade", True),
+    }
+    assert "verdict v2" in render(compared)[0]
+
+
+def test_a_comparison_of_reports_kept_before_the_comparison_by_type_is_by_v1_and_says_so():
+    from knoria_api.comparison import compare_reports, render
+
+    paths = ["queryspec", "ontop", "direct"]
+    active = _report("p", 1, [("a", True, True, True), ("b", False, False, True, True)], paths)
+    candidate = _report("p", 2, [("a", False, True, True), ("b", False, False, True, True)], paths)
+    compared = compare_reports(active, candidate)
+
+    assert compared.condition["verdict"] == "v1"
+    assert (compared.active.queryspec.matched, compared.candidate.queryspec.matched) == (1, 0)
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (2, 1)
+    assert "verdict v1" in render(compared)[0]
+
+
+def test_a_comparison_of_one_report_read_by_type_and_one_not_says_it_is_mixed():
+    from knoria_api.comparison import compare_reports, render
+
+    paths = ["queryspec", "ontop", "direct"]
+    active = _report("p", 1, [("a", True, True, True)], paths)
+    candidate = _typed_report(2, [_typed("a", (True, False), (True, True))])
+    candidate.paths = ["queryspec", "ontop"]
+    compared = compare_reports(active, candidate)
+
+    assert compared.condition["paths"] == ["queryspec", "ontop"]
+    assert compared.condition["verdict"] == "mixed"
+    assert (compared.active.queryspec.matched, compared.candidate.queryspec.matched) == (1, 0)
+    assert "judged by v1" in "\n".join(render(compared))
+
+
+def test_the_cascade_judges_by_v1_unless_asked_to_judge_by_type():
+    from knoria_api.evaluation import cascade, verdict
+
+    passed = _typed("b", (False, False), (True, False), passed=True)
+    engines = {"ontop": passed.ontop}
+    assert cascade(passed.status, passed.match, passed.fallthrough, engines) == (
+        "ontop",
+        True,
+        True,
+    )
+    assert cascade(passed.status, verdict(passed), passed.fallthrough, engines, judged=verdict) == (
+        "ontop",
+        False,
+        True,
+    )
+
+
+def test_an_evaluation_reports_its_cascade_by_type_from_what_its_cases_kept():
+    report = _typed_report(
+        1,
+        [
+            _typed("a", (True, True)),
+            _typed("b", (False, False), (True, False), passed=True),
+            _typed("c", (False, False), (True, True), passed=True),
+            _typed("d", (True, None)),  # not read by type
+        ],
+    )
+    assert report.cascade_v2 == {"a": True, "b": False, "c": True, "d": None}
+    assert report.cascade_matched_v2 == 2
+
+
+def test_a_promotion_keeps_the_comparison_it_was_decided_on_with_its_condition(
+    app, client, project_id, as_user, connector, worker
+):
+    candidate(app, client, project_id, as_user, connector)
+    artifacts = app.state.artifacts
+    keys = {}
+    for version, paths in ((1, ["queryspec", "ontop", "direct"]), (2, ["queryspec", "direct"])):
+        keys[version] = f"projects/{project_id}/evaluations/x-v{version:04d}.json"
+        report = _report(project_id, version, [("a", version == 2, True)], paths)
+        artifacts.put_json(keys[version], report.model_dump_json())
+    wrong = worker(
+        {
+            "action": "promote_version",
+            "project_id": project_id,
+            "version": 2,
+            "reason": "비교",
+            "compare": [keys[2], keys[2]],
+        }
+    )
+    assert "비교한 평가는 v2과 v2" in wrong["refused"]
+    promoted = worker(
+        {
+            "action": "promote_version",
+            "project_id": project_id,
+            "version": 2,
+            "reason": "QuerySpec EX +1",
+            "compare": [keys[1], keys[2]],
+        }
+    )
+    assert promoted["evaluations"] == [keys[2]]
+    assert promoted["comparison"]["condition"]["ontop"] == "excluded"
+    [decision] = find_version(app.state.knowledge, project_id, 2).decisions
+    assert decision.comparison["active"]["queryspec"]["matched"] == 0
+    assert decision.comparison["candidate"]["queryspec"]["matched"] == 1
+
+
+def test_a_promotion_on_runs_of_different_days_is_refused_unless_said_and_said_kept(
+    app, client, project_id, as_user, connector, worker
+):
+    """As compare-versions: runs asked on different days ("어제" reads otherwise on each)
+    are not compared unless the operator says so (other_days), and the decision keeps
+    that it was said."""
+    from datetime import date
+
+    candidate(app, client, project_id, as_user, connector)
+    artifacts = app.state.artifacts
+    keys = {}
+    for version, day in ((1, date(2026, 10, 4)), (2, date(2026, 10, 5))):
+        keys[version] = f"projects/{project_id}/evaluations/d-v{version:04d}.json"
+        report = _report(project_id, version, [("a", version == 2, True)], ["queryspec"])
+        artifacts.put_json(
+            keys[version], report.model_copy(update={"today": day}).model_dump_json()
+        )
+    asked = {
+        "action": "promote_version",
+        "project_id": project_id,
+        "version": 2,
+        "reason": "v2",
+        "compare": [keys[1], keys[2]],
+    }
+    refused = worker(dict(asked))
+    assert "물은 날이 다릅니다" in refused["refused"]
+    assert find_version(app.state.knowledge, project_id, 2).decisions == []
+    promoted = worker({**asked, "other_days": True})
+    assert promoted["comparison"]["condition"]["other_days"] is True
+    [decision] = find_version(app.state.knowledge, project_id, 2).decisions
+    assert decision.comparison["condition"]["other_days"] is True
+
+
+def test_the_versions_list_reads_a_version_never_decided_on_and_one_decided():
+    import sys
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from knoria_api.knowledge_store import KnowledgeVersion, VersionDecision
+
+    sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
+    try:
+        from knoria_ops import version_line
+    finally:
+        sys.path.pop(0)
+    at = datetime(2026, 9, 28, 1, 2, tzinfo=UTC)
+    version = KnowledgeVersion(
+        project_id="p",
+        version=3,
+        created_at=at,
+        origin="run-1",
+        applied="automatic",
+        snapshot_key="s",
+        ontology_key="o",
+        mapping_key="m",
+        tables=2,
+        joins=1,
+        metrics=4,
+        valid_metrics=3,
+    )
+    assert version_line(version, "active").endswith("tables 2 joins 1 metrics 3/4")
+    decided = version.model_copy(
+        update={"decisions": [VersionDecision(action="promote", by="op", at=at, reason="ok")]}
+    )
+    assert version_line(decided, "active").endswith("  promote by op 2026-09-28 01:02: ok")
+
+
+def test_a_commit_runs_the_tests_of_the_modules_it_changes(tmp_path):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[4] / "scripts"))
+    try:
+        from precommit import tests_for
+    finally:
+        sys.path.pop(0)
+    tests = tmp_path / "packages/core/tests"
+    tests.mkdir(parents=True)
+    (tests / "test_link.py").write_text("from knoria_core.analysis.link import discover\n")
+    (tests / "test_other.py").write_text("import knoria_core.analysis.linkage\n")
+    (tests / "test_plain.py").write_text("x = 1\n")
+    assert tests_for(["packages/core/src/knoria_core/analysis/link.py"], tmp_path) == [
+        "packages/core/tests/test_link.py"
+    ]
+    assert tests_for(["packages/core/tests/test_plain.py", "scripts/x.py"], tmp_path) == [
+        "packages/core/tests/test_plain.py"
+    ]
+    # A module imported by name from its package is imported too (intent.py's prompt pin
+    # in a test reading `from knoria_core.query import intent, sparql` went unrun).
+    (tests / "test_by_name.py").write_text("from knoria_core.analysis import link, other\n")
+    wrapped = "from knoria_core.analysis import (\n    other,\n    link,\n)\n"
+    (tests / "test_wrapped.py").write_text(wrapped)
+    (tests / "test_near.py").write_text("from knoria_core.analysis import linkage\n")
+    assert tests_for(["packages/core/src/knoria_core/analysis/link.py"], tmp_path) == [
+        "packages/core/tests/test_by_name.py",
+        "packages/core/tests/test_link.py",
+        "packages/core/tests/test_wrapped.py",
+    ]
+
+
+def test_a_candidate_is_compared_with_ontop_in_both_when_both_ran_it():
+    """Ontop serves the version asked for: a candidate's evaluation runs it, and its
+    cascade (QuerySpec, then Ontop, then the SQL the model writes) is compared whole."""
+    from knoria_api.comparison import compare_reports, render
+
+    paths = ["queryspec", "ontop", "direct"]
+    active = _report("p", 1, [("a", True, True, True), ("b", False, False, False, True)], paths)
+    candidate = _report("p", 2, [("a", True, True, True), ("b", False, False, True, True)], paths)
+    compared = compare_reports(active, candidate, active_key="ka", candidate_key="jc")
+
+    assert compared.condition["paths"] == paths
+    assert compared.condition["ontop"] == "included"
+    assert compared.condition["cascade"] == "queryspec then ontop then direct"
+    assert (compared.active.ontop.matched, compared.candidate.ontop.matched) == (1, 2)
+    # "b" passed on by the QuerySpec: Ontop answers it first, before the model's SQL.
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (1, 2)
+    assert {(f.id, f.path, f.candidate) for f in compared.flipped} == {
+        ("b", "ontop", True),
+        ("b", "cascade", True),
+    }
+    text = "\n".join(render(compared))
+    assert "Ontop included" in text and "ontop      EX   1/2 ->   2/2  (+1)" in text
+
+
+def test_two_runs_asked_on_different_days_are_compared_only_when_the_operator_says_so():
+    from datetime import date
+
+    from knoria_api.comparison import compare_reports
+
+    cases = [_typed("a", (True, True), (False, False))]
+    active = _typed_report(1, cases).model_copy(update={"today": date(2026, 10, 2)})
+    candidate = _typed_report(2, cases).model_copy(update={"today": date(2026, 10, 3)})
+    with pytest.raises(ValueError, match="물은 날이 다릅니다"):
+        compare_reports(active, candidate)
+    assert compare_reports(active, candidate, other_days=True).candidate.version == 2
+    # Reports kept before the day was said compare as before.
+    assert compare_reports(_typed_report(1, cases), _typed_report(2, cases)).active.version == 1
+
+
+def test_a_discard_for_wrong_measurements_is_recorded_so_its_samples_leave_the_pool(
+    app, client, project_id, as_user, connector, worker
+):
+    """A candidate discarded because its sizes or bounds were wrong says so on its
+    decision: the scan floor's samples measured under it are dropped (scan_floor.py)."""
+    candidate(app, client, project_id, as_user, connector)
+    discarded = worker(
+        {
+            "action": "discard_version", "project_id": project_id, "version": 2,
+            "reason": "bounds 10x under the scans", "measurement_defect": True,
+        }
+    )  # fmt: skip
+    assert discarded["measurement_defect"] is True
+    [decision] = find_version(app.state.knowledge, project_id, 2).decisions
+    assert decision.measurement_defect
+
+
+def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_so():
+    """2026-10-05: r72's report named no build, so a form its Ontop wrote could not be
+    told the build's or the sampling's. A report says its build; two of different builds
+    compare only when said, and the comparison keeps both."""
+    from knoria_api.comparison import compare_reports, render
+
+    cases = [_typed("a", (True, True), (False, False))]
+    active = _typed_report(1, cases).model_copy(update={"commit": "a" * 40})
+    candidate = _typed_report(2, cases).model_copy(update={"commit": "b" * 40})
+    with pytest.raises(ValueError, match="빌드가 다릅니다"):
+        compare_reports(active, candidate)
+    said = compare_reports(active, candidate, other_builds=True)
+    assert said.condition["builds"] == ["a" * 40, "b" * 40] and said.condition["other_builds"]
+    assert "--other-builds" in "\n".join(render(said))
+    # One build, or a report kept before the build was said: compared as before.
+    same = compare_reports(active, candidate.model_copy(update={"commit": "a" * 40}))
+    assert same.condition["other_builds"] is False
+    old = compare_reports(active, _typed_report(2, cases))
+    assert old.condition["builds"] == ["a" * 40, ""]

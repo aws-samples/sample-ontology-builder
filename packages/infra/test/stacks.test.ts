@@ -157,7 +157,7 @@ describe('app', () => {
   test('jobs live no longer than the deadlines the API reads assume, and a question is never retried', () => {
     // knoria_api/deadlines.py reads a job past these as stopped for certain.
     const source = readFileSync(
-      path.join(repoRoot, 'packages/api/src/knoria_api/deadlines.py'),
+      path.join(repoRoot, 'packages/apps/api/src/knoria_api/deadlines.py'),
       'utf8',
     );
     const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
@@ -637,7 +637,7 @@ describe('app', () => {
 
   test('a publish that stopped for its time is run again, its rounds bounded, then failed said why', () => {
     const source = readFileSync(
-      path.join(repoRoot, 'packages/api/src/knoria_api/deadlines.py'),
+      path.join(repoRoot, 'packages/apps/api/src/knoria_api/deadlines.py'),
       'utf8',
     );
     const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
@@ -1106,7 +1106,7 @@ describe('the worker and the API are granted every AWS call their code makes', (
 });
 
 // The roles narrower than their code's classes: granted docs/narrow-roles.json's actions
-// and CDK's own for the construct, and nothing else (packages/api/tests/test_narrow_roles.py
+// and CDK's own for the construct, and nothing else (packages/apps/api/tests/test_narrow_roles.py
 // keeps the file up with the code).
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
 test.each(['graph', 'steward', 'answerer'])(
@@ -1214,13 +1214,13 @@ describe('the steward image context', () => {
       'scripts/s.py': 's',
       'packages/core/src/c.py': 'c',
       'packages/core/__pycache__/c.pyc': 'x',
-      'packages/api/src/a.py': 'a',
-      'packages/api/tests/test_a.py': 't',
-      'packages/api/tests/fixtures/f.json': '{}',
+      'packages/apps/api/src/a.py': 'a',
+      'packages/apps/api/tests/test_a.py': 't',
+      'packages/apps/api/tests/fixtures/f.json': '{}',
       'packages/core/tests/test_c.py': 't',
-      'packages/steward/Dockerfile': 'FROM scratch',
-      'packages/steward/src/s.py': 's',
-      'packages/web/src/w.ts': 'w',
+      'packages/apps/steward/Dockerfile': 'FROM scratch',
+      'packages/apps/steward/src/s.py': 's',
+      'packages/apps/web/src/w.ts': 'w',
       'packages/infra/src/i.ts': 'i',
     };
     for (const [name, text] of Object.entries(files)) {
@@ -1239,9 +1239,9 @@ describe('the steward image context', () => {
       'pyproject.toml',
       'uv.lock',
       'packages/core/src/c.py',
-      'packages/api/src/a.py',
-      'packages/steward/Dockerfile',
-      'packages/steward/src/s.py',
+      'packages/apps/api/src/a.py',
+      'packages/apps/steward/Dockerfile',
+      'packages/apps/steward/src/s.py',
     ]) {
       expect(existsSync(path.join(staged, kept))).toBe(true);
     }
@@ -1251,13 +1251,13 @@ describe('the steward image context', () => {
       '.gitlab-ci.yml',
       'docs',
       'scripts',
-      'packages/web',
+      'packages/apps/web',
       'packages/infra',
     ]) {
       expect(existsSync(path.join(staged, left))).toBe(false);
     }
     expect(existsSync(path.join(staged, 'packages/core/__pycache__'))).toBe(false);
-    expect(existsSync(path.join(staged, 'packages/api/tests'))).toBe(false);
+    expect(existsSync(path.join(staged, 'packages/apps/api/tests'))).toBe(false);
     expect(existsSync(path.join(staged, 'packages/core/tests'))).toBe(false);
   });
 
@@ -1265,13 +1265,13 @@ describe('the steward image context', () => {
     const root = tree();
     const before = print(root);
     for (const name of [
-      'packages/web/src/w.ts',
+      'packages/apps/web/src/w.ts',
       'docs/a.md',
       'pnpm-lock.yaml',
       '.git/HEAD',
       'packages/core/__pycache__/c.pyc',
-      'packages/api/tests/test_a.py',
-      'packages/api/tests/fixtures/f.json',
+      'packages/apps/api/tests/test_a.py',
+      'packages/apps/api/tests/fixtures/f.json',
     ]) {
       writeFileSync(path.join(root, name), 'changed');
     }
@@ -1290,13 +1290,13 @@ describe('the answerer image context', () => {
       'pnpm-lock.yaml': 'l',
       'docs/a.md': 'd',
       'packages/core/src/c.py': 'c',
-      'packages/api/src/a.py': 'a',
-      'packages/api/tests/test_a.py': 't',
-      'packages/answerer/Dockerfile': 'FROM scratch',
-      'packages/answerer/src/m.py': 'm',
-      'packages/answerer/tests/test_m.py': 't',
-      'packages/steward/src/s.py': 's',
-      'packages/web/src/w.ts': 'w',
+      'packages/apps/api/src/a.py': 'a',
+      'packages/apps/api/tests/test_a.py': 't',
+      'packages/apps/answerer/Dockerfile': 'FROM scratch',
+      'packages/apps/answerer/src/m.py': 'm',
+      'packages/apps/answerer/tests/test_m.py': 't',
+      'packages/apps/steward/src/s.py': 's',
+      'packages/apps/web/src/w.ts': 'w',
     };
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -1313,29 +1313,38 @@ describe('the answerer image context', () => {
       'pyproject.toml',
       'uv.lock',
       'packages/core/src/c.py',
-      'packages/api/src/a.py',
-      'packages/answerer/Dockerfile',
-      'packages/answerer/src/m.py',
+      'packages/apps/api/src/a.py',
+      'packages/apps/answerer/Dockerfile',
+      'packages/apps/answerer/src/m.py',
     ]) {
       expect(existsSync(path.join(staged, kept))).toBe(true);
     }
     for (const left of [
       'pnpm-lock.yaml',
       'docs',
-      'packages/steward',
-      'packages/web',
-      'packages/api/tests',
-      'packages/answerer/tests',
+      'packages/apps/steward',
+      'packages/apps/web',
+      'packages/apps/api/tests',
+      'packages/apps/answerer/tests',
     ]) {
       expect(existsSync(path.join(staged, left))).toBe(false);
     }
     // What the Dockerfile copies is what the context holds.
-    const dockerfile = readFileSync(path.join(repoRoot, 'packages/answerer/Dockerfile'), 'utf-8');
+    const dockerfile = readFileSync(
+      path.join(repoRoot, 'packages/apps/answerer/Dockerfile'),
+      'utf-8',
+    );
     const copied = [...dockerfile.matchAll(/^COPY (?!--)(.+) \S+$/gm)].flatMap((m) =>
       m[1].split(' '),
     );
     expect(copied.sort()).toEqual(
-      ['pyproject.toml', 'uv.lock', 'packages/core', 'packages/api', 'packages/answerer'].sort(),
+      [
+        'pyproject.toml',
+        'uv.lock',
+        'packages/core',
+        'packages/apps/api',
+        'packages/apps/answerer',
+      ].sort(),
     );
   });
 
@@ -1343,10 +1352,10 @@ describe('the answerer image context', () => {
     const root = tree();
     const print = () => FileSystem.fingerprint(root, { exclude: answererContext(root) });
     const before = print();
-    writeFileSync(path.join(root, 'packages/steward/src/s.py'), 'changed');
-    writeFileSync(path.join(root, 'packages/answerer/tests/test_m.py'), 'changed');
+    writeFileSync(path.join(root, 'packages/apps/steward/src/s.py'), 'changed');
+    writeFileSync(path.join(root, 'packages/apps/answerer/tests/test_m.py'), 'changed');
     expect(print()).toBe(before);
-    writeFileSync(path.join(root, 'packages/answerer/src/m.py'), 'changed');
+    writeFileSync(path.join(root, 'packages/apps/answerer/src/m.py'), 'changed');
     expect(print()).not.toBe(before);
   });
 });

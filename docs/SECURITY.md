@@ -22,7 +22,7 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
 ## 사람: 로그인과 역할
 
 - **로그인:** Cognito 사용자 풀이다. 가입은 관리자만 받는다(`selfSignUpEnabled: false`). 사용자 이름이나 이메일로 로그인한다. 사용자 풀에는 삭제 보호가 켜져 있다(`packages/infra/src/stacks/app-stack.ts`).
-- **토큰:** API는 Cognito 토큰을 검증한다. `KNORIA_AUTH_MODE=dev`는 명시할 때만 켜지고, Cognito 설정이 빠진 배포는 시작하지 않는다(`packages/api/src/knoria_api/settings.py`).
+- **토큰:** API는 Cognito 토큰을 검증한다. `KNORIA_AUTH_MODE=dev`는 명시할 때만 켜지고, Cognito 설정이 빠진 배포는 시작하지 않는다(`packages/apps/api/src/knoria_api/settings.py`).
 - **MFA:** 끔(사용자 결정). 켜면 로그인 흐름이 바뀐다.
 - **프로젝트 역할:** owner, editor, viewer. 라우트마다 필요한 역할을 요구한다(`access.py`의 `require`). 스코프가 걸린 멤버는 프로젝트 전체를 보는 화면(문서, 변경 묶음)을 읽지 못한다(`require_whole_data`).
 
@@ -66,8 +66,8 @@ owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨�
   - `docs/aws-calls.txt`는 호출마다 IAM 액션과 역할을 적는다.
   - steward, answerer, 그래프 로더처럼 코드의 클래스보다 좁은 역할은 `docs/narrow-roles.json`에 손으로 적은 집합을 둔다. 그 역할이 닿지만 하지 않는 호출은 `not_made`로 둔다.
 - **양쪽 검사:**
-  - `packages/api/tests/test_aws_calls.py`: 코드의 모든 호출이 목록에 있는지, 목록의 역할이 선언과 같은지, 한 역할의 코드가 다른 역할만 선언한 코드로 건너가지 않는지 본다. 늦은 import도 잡는다.
-  - `packages/api/tests/test_narrow_roles.py`: 좁은 역할이 닿는 모든 호출이 허락됐거나 `not_made`인지, `not_made`가 코드에 실제로 있는지 본다.
+  - `packages/apps/api/tests/test_aws_calls.py`: 코드의 모든 호출이 목록에 있는지, 목록의 역할이 선언과 같은지, 한 역할의 코드가 다른 역할만 선언한 코드로 건너가지 않는지 본다. 늦은 import도 잡는다.
+  - `packages/apps/api/tests/test_narrow_roles.py`: 좁은 역할이 닿는 모든 호출이 허락됐거나 `not_made`인지, `not_made`가 코드에 실제로 있는지 본다.
   - `packages/infra/test/stacks.test.ts`: 목록의 모든 호출이 합성된 정책에 허락되는지 본다. 거꾸로, 목록이 필요로 하지 않는 권한이 없는지, 좁은 역할이 적힌 집합과 정확히 같은지도 본다.
 - **우리 역할의 IAM 변경:** 넓히는 변경은 배포 전에 보안 diff를 `docs/PROGRESS.md`에 먼저 적는다.
 
