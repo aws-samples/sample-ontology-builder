@@ -95,7 +95,6 @@ USERS = TableKnowledge(
 
 
 # Tests of what phase 1 answered that the plan does not yet, each with its unit.
-UNIT_H = "unit (h): a refusal hint phase 1 gave and the plan does not yet"
 OVER_NAMES = "backlog: an outer breakdown over an inner query gets no name column (the plan's)"
 UNIT_I = "unit (i): an event table's own later rows tied by the counted identifier (D8: snapshots)"
 UNIT_J = "unit (j): rows elsewhere tied through a measured shared domain, no join (undefined yet)"
@@ -3155,7 +3154,6 @@ def test_a_retention_on_a_table_joined_to_no_other_ties_its_rows_by_the_counted_
     assert '"guid" AS k' in compiled.sql
 
 
-@pytest.mark.xfail(strict=True, reason=UNIT_H)
 def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
     refunds = TableKnowledge(
         id="dw.refunds",

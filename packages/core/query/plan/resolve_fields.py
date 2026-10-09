@@ -102,6 +102,7 @@ from core.query.subjects import (
     own_key,
     own_rows_ask_nothing,
     tie,
+    untied_hint,
 )
 from core.query.windows import degenerate, said
 
@@ -925,10 +926,15 @@ def _subject_of(
                 "rows_in.tie", table=other, subject=", ".join(error.entities)
             ) from error
         raise ResolveError(
-            "rows_in.subject", table=other, candidates=", ".join(error.entities) or "-"
+            "rows_in.subject", table=other, candidates=", ".join(error.entities) or "-", hint=""
         ) from error
     if found is None:
-        raise ResolveError("rows_in.subject", table=other, candidates="-")
+        raise ResolveError(
+            "rows_in.subject",
+            table=other,
+            candidates="-",
+            hint=untied_hint(snapshot, counted, other),
+        )
     return found.entity
 
 

@@ -202,17 +202,14 @@ def test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number(
     with pytest.raises(PlanRefusal) as refused:
         compiled(now, spec)
     assert refused.value.code == "rows_in.subject"
-    # The refusal says why the pair is no tie (unit h: phase 1 named it, the plan does not
-    # yet): test_an_unconfirmed_pair_is_named_as_why_no_tie_is_made.
+    # The refusal says why the pair is no tie, by its code:
+    # test_an_unconfirmed_pair_is_named_as_why_no_tie_is_made.
     UNCONFIRMED.append((now, spec))
 
 
 UNCONFIRMED: list = []
 
 
-@pytest.mark.xfail(
-    strict=True, reason="unit (h): the plan's refusal does not name an unconfirmed pair's reason"
-)
 def test_an_unconfirmed_pair_is_named_as_why_no_tie_is_made():
     if not UNCONFIRMED:
         test_a_count_over_a_tie_of_two_row_numberings_is_refused_not_a_wrong_number()

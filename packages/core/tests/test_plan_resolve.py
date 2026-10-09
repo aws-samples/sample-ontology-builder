@@ -509,7 +509,7 @@ def test_rows_elsewhere_of_two_subjects_equally_near_name_both_and_one_named_is_
         rows_in=[RowsIn(table="t.logins", within="ever")],
     )
     said = refused("rows_in.subject", rows, known)
-    assert said.params == {"table": "t.logins", "candidates": "t.games, t.players"}
+    assert said.params == {"table": "t.logins", "candidates": "t.games, t.players", "hint": ""}
     named = rows.model_copy(
         update={
             "measures": [

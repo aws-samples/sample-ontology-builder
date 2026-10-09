@@ -65,6 +65,39 @@ def same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> se
     return found
 
 
+def untied_hint(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> str:
+    """What a refusal of no tie between the counted rows and another table's says more
+    ("" when nothing): the pairs of shared values the analysis left unconfirmed between
+    the two, by their code (why they tie nothing until the steward confirms one), and the
+    tables of the same source the other table is tied to (by a join, or by values
+    measured to be the same subject's), for the question to be read again from one."""
+    held = sorted(
+        {
+            p.reason
+            for p in snapshot.unconfirmed_pairs
+            if {p.table, p.other_table} == {base_id, other_id}
+        }
+    )
+    said = (
+        " 두 테이블의 같은 값은 각자의 행 번호일 수 있어 같은 대상으로 보지 않았습니다"
+        f" ({', '.join(held)}). 같은 대상이면 지식에서 확인해 주세요."
+        if held
+        else ""
+    )
+    other = snapshot.table(other_id)
+    ties = []
+    for table in snapshot.tables:
+        if table.id == other_id or table.source_id != other.source_id:
+            continue
+        same = sorted(mine for mine, _ in same_subject(snapshot, table.id, other_id))
+        joined = any(
+            {j.child_table, j.parent_table} == {table.id, other_id} for j in snapshot.joins
+        )
+        if same or joined:
+            ties.append(f"{table.id}({', '.join(same) or '조인'})")
+    return said + (f" 이을 수 있는 테이블: {', '.join(ties[:6])}." if ties else "")
+
+
 class Tie(NamedTuple):
     """How rows of another table belong to the counted rows' subject: the other table's
     column equals `table`.`column` of the counted rows, their own column wherever they
