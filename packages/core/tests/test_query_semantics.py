@@ -530,6 +530,24 @@ def test_a_name_through_a_composite_key_never_splits_one_code_into_groups():
         }
     )
     assert set(run(shop, both, rows)) == {("PC", None, "b", 2.0), ("PC", "PC 마켓", "a", 1.0)}
+    # Over an inner query of both, an outer breakdown by the code alone carries no name of
+    # the pair's (it would split PC in two again).
+    from core.query.spec import InnerQuery
+
+    inner = InnerQuery(measures=by_market.measures, dimensions=both.dimensions)
+    over = QuerySpec(
+        answerable=True,
+        over=inner,
+        measures=[Measure(aggregation="sum", table="over", column="m0", label="합")],
+        dimensions=[Dimension(table="over", column="d0", label="마켓")],
+    )
+    assert run(shop, over, rows) == [("PC", 3.0)]
+    # A name of the code alone is carried: beside each outer group, the inner rows' name.
+    alone = snapshot(
+        [sales, codes.model_copy(update={"key_columns": ["cd"]})],
+        [join("m.sales", "m.codes", ("market_cd", "cd"))],
+    )
+    assert run(alone, over, rows) == [("PC", "PC 마켓", 3.0)]
 
 
 # Days of July's first week: revenue 1, 100, 2, 200.

@@ -26,6 +26,7 @@ from core.knowledge.model import (
 from core.query.over_columns import as_inner_columns
 from core.query.plan.bound import (
     Additivity,
+    BoundDimension,
     BoundMeasure,
     BoundSpec,
     BoundStep,
@@ -413,6 +414,10 @@ def _over(
     # Every outer column is an inner position on "over" by now: misnamed_over_columns
     # refused any other name before planning, and as_inner_columns put them there.
     columns = [_inner_column(snapshot, inner_spec, n) for n in names]
+    # The name beside an inner breakdown's code, which the inner result holds (d{i}_name),
+    # for an outer breakdown by that code to show it too.
+    named = {f"d{d.index}" for d in inner.dimensions if _named_alone(d)}
+    columns += [ColumnKnowledge(name=f"{n}_name", type="string", role="dimension") for n in named]
     asked = spec
     if spec.top_share is not None:
         # 정의 표 over.top_share: the inner rows read for each percent, and in whose share.
@@ -436,7 +441,30 @@ def _over(
         outer = bound_share(spec, outer)
     kept = {d.column.name for d in outer.dimensions}
     measures = tuple(_one_row_each(m, names, len(over.dimensions), kept) for m in outer.measures)
-    return replace(outer, inner=inner, measures=measures, set_fields=set_fields(spec))
+    dimensions = tuple(
+        replace(d, name=bound_column(rows, f"{d.column.name}_name"))
+        if d.column.name in named and d.grain is None and not d.bins
+        else d
+        for d in outer.dimensions
+    )
+    return replace(
+        outer, inner=inner, measures=measures, dimensions=dimensions, set_fields=set_fields(spec)
+    )
+
+
+def _named_alone(d: BoundDimension) -> bool:
+    """Whether an inner breakdown's name is its code's alone: through a join by the code
+    only, or the row's own name of a key of the code only. A name through a composite
+    key (a server within a game) is shown inside only grouped by every part of it; outside,
+    beside the code alone, it would split one code into as many groups as it has names."""
+    if d.name is None or d.grain is not None or d.bins:
+        return False
+    extra = d.name.via[len(d.column.via) :]
+    if extra:
+        return len(extra[-1].pairs) == 1
+    table = d.name.table.knowledge
+    keys = [k for k in table.key_columns if k not in table.temporal_partition_keys]
+    return keys in ([], [d.column.name])
 
 
 def _one_row_each(m: BoundMeasure, names: list[str], keys: int, kept: set[str]) -> BoundMeasure:

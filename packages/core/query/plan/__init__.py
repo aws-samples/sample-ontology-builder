@@ -21,7 +21,7 @@ from core.query.key_days import CODE as KEY_CONDITION
 from core.query.key_days import KeyConditionRefused, as_period
 from core.query.notes import Note, compared_unknown, note
 from core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
-from core.query.plan.bound import BoundMeasure, BoundPredicate, BoundSpec
+from core.query.plan.bound import BoundDimension, BoundMeasure, BoundPredicate, BoundSpec
 from core.query.plan.check import (
     check_i11,
     check_i12,
@@ -227,7 +227,7 @@ def compile_plan(
         base_table=_base_table(snapshot, bound),
         labels=tuple(o.label for o in shown.outputs),
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
-        name_columns={f"d{i}": d.name.name for i, d in dims.items() if d.name},
+        name_columns={f"d{i}": _name_column(bound, d) for i, d in dims.items() if d.name},
         kind_columns={
             f"d{i}": r.instead
             for i, d in dims.items()
@@ -318,6 +318,18 @@ def _taken(
 
 def _filters(plan: Part) -> list[Filter]:
     return [n for n in walk(plan) if isinstance(n, Filter)]
+
+
+def _name_column(bound: BoundSpec, d: BoundDimension) -> str:
+    """The knowledge's name column shown beside a breakdown's code; of an outer breakdown
+    by an inner query's code (the inner result's d{i}_name), the inner breakdown's."""
+    assert d.name is not None
+    if bound.inner is not None and d.name.table.id == "over":
+        inner = bound.inner
+        return _name_column(
+            inner, next(x for x in inner.dimensions if f"d{x.index}_name" == d.name.name)
+        )
+    return d.name.name
 
 
 def _base_table(snapshot: KnowledgeSnapshot, bound: BoundSpec) -> str:
