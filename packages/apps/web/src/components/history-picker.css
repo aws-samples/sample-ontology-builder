@@ -1,0 +1,265 @@
+/* The conversations: one glass control, the open conversation's name and a new one. It
+   stands at the language menu's height, radius and type. */
+.history-picker {
+  position: relative;
+  margin-right: 4px;
+}
+
+.history-switch {
+  display: inline-flex;
+  align-items: stretch;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background:
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent 70%),
+    rgb(var(--surface-rgb) / 34%);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 7%);
+  transition: border-color var(--dur-quick) var(--ease-out);
+}
+
+.history-switch:hover,
+.history-switch:has([aria-expanded='true']) {
+  border-color: rgb(var(--teal-rgb) / 45%);
+}
+
+.history-switch button:focus-visible {
+  outline-offset: -2px;
+}
+
+.history-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 8px 0 10px;
+  border-radius: 8px 0 0 8px;
+  color: var(--ink);
+  font-size: 12px;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.history-trigger:hover,
+.history-trigger[aria-expanded='true'] {
+  background: rgb(var(--shine-rgb) / 5%);
+}
+
+.history-trigger > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.history-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-trigger > .history-chevron {
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.history-trigger[aria-expanded='true'] > .history-chevron {
+  transform: rotate(180deg);
+}
+
+.history-new {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  border-left: 1px solid var(--line);
+  border-radius: 0 8px 8px 0;
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--brand);
+  transition:
+    background var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out);
+}
+
+.history-new:hover {
+  background: rgb(var(--teal-rgb) / 22%);
+  color: var(--link);
+}
+
+/* The list: a glass panel under the control, at its right edge. A new conversation, the
+   find box and the count stay at its top; the conversations scroll beneath them, inside
+   the panel's padding, so the bar never meets its rounded edge. */
+.history-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 10px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 340px;
+  max-height: min(60dvh, 520px);
+  padding: 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent), rgb(var(--surface-rgb) / 94%);
+  box-shadow:
+    0 24px 60px rgb(var(--shadow-rgb) / 45%),
+    inset 0 1px 0 rgb(var(--shine-rgb) / 12%);
+  backdrop-filter: blur(24px);
+  transform-origin: top right;
+  animation: history-panel-in var(--dur-quick) var(--ease-out) both;
+}
+
+@keyframes history-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.history-panel button {
+  width: 100%;
+  border-radius: 9px;
+  text-align: left;
+}
+
+.history-panel button:hover {
+  background: rgb(var(--shine-rgb) / 7%);
+}
+
+.history-panel button:focus-visible {
+  outline-offset: -2px;
+  background: rgb(var(--shine-rgb) / 7%);
+}
+
+.history-panel-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  color: var(--brand);
+  font-size: 12.5px;
+}
+
+.history-find {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  margin: 0 2px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgb(var(--shine-rgb) / 3%);
+  color: var(--muted);
+  transition: border-color var(--dur-quick) var(--ease-out);
+}
+
+.history-find:focus-within {
+  border-color: var(--brand);
+}
+
+.history-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.history-count {
+  margin: 4px 10px 0;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.2px;
+}
+
+.history-panel-note {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.history-panel ul {
+  display: grid;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  /* Up and down only: a row's title ends in an ellipsis, never a sideways scroll. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.history-panel li {
+  min-width: 0;
+}
+
+/* A conversation is one row: its title, cut short with an ellipsis, and how long ago. */
+.history-panel li button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 34px;
+  padding: 0 10px;
+}
+
+.history-panel li button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-panel li button time {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.history-panel li button[aria-current='true'] {
+  background: var(--brand-soft);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.history-panel li button[aria-current='true'] span {
+  font-weight: 600;
+}
+
+/* The global header keeps its compact controls on phones. */
+@media (max-width: 680px) {
+  .header-slot .history-picker {
+    margin-right: 0;
+  }
+  .header-slot .history-title,
+  .header-slot .history-trigger > .history-chevron {
+    display: none;
+  }
+  .header-slot .history-trigger {
+    padding: 0 8px;
+  }
+}
+
+.history-switch:not(:has(.history-new)) .history-trigger {
+  border-radius: 8px;
+}
+.history-trigger:disabled,
+.history-new:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.history-panel {
+  box-sizing: border-box;
+}
+.history-panel li button small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}

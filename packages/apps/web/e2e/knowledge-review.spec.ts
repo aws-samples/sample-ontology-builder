@@ -168,7 +168,21 @@ test('a reference question can be saved, selected and evaluated with a visible o
   await expect(page.getByRole('button', { name: '지식 평가', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '지식 그래프 보기', exact: true }).click();
   const knowledge = page.getByRole('dialog', { name: '지식 그래프', exact: true });
-  await knowledge.getByRole('button', { name: '지식 평가', exact: true }).click();
+  const actions = knowledge.locator('.knowledge-actions');
+  await expect(
+    actions.getByRole('button', { name: '이 버전에서 바뀐 것', exact: true }),
+  ).toBeVisible();
+  await expect(actions.getByRole('button', { name: '지식 평가', exact: true })).toBeVisible();
+  await expect(knowledge.locator('.knowledge-summary .knowledge-evaluation-open')).toHaveCount(0);
+  await knowledge.getByRole('button', { name: /^버전 고르기/ }).click();
+  const versions = knowledge.getByRole('region', { name: '버전 고르기', exact: true });
+  await expect(versions).toBeInViewport({ ratio: 1 });
+  await expect(versions).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: info.outputPath('knowledge-version-combo.png') });
+  await page.keyboard.press('Escape');
+  await expect(knowledge).toBeVisible();
+  await expect(knowledge.getByRole('region', { name: '버전 고르기', exact: true })).toHaveCount(0);
+  await actions.getByRole('button', { name: '지식 평가', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '지식 평가' });
   await expect(dialog.getByRole('searchbox')).toHaveCount(0);
   await expect(dialog.getByText('첫 기준 질문을 남겨 보세요')).toBeVisible();
