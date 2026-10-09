@@ -71,12 +71,6 @@ follow_imports = "silent"
 exclude = ["^scripts/tests/"]
 
 [[tool.mypy.overrides]]
-# Strict but for its app-state reads (4, Any), until the change being made to it lands:
-# then they are typed where read, as the other routers' are.
-module = ["knoria_api.questions"]
-warn_return_any = false
-
-[[tool.mypy.overrides]]
 # No stubs installed for the AWS SDK.
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
 ignore_missing_imports = true
