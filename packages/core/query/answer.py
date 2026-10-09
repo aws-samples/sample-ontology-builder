@@ -21,7 +21,7 @@ from core.query.alike_tables import chosen_notes, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.definition_notes import definition_notes
-from core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
+from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.intent import IntentError
 from core.query.notes import Note, note, plain, texts
@@ -445,9 +445,9 @@ def _spec_path(
             if attempt:
                 if doubted:
                     return doubted
-                said = note("period.unstated")
-                return result.model_copy(update={"message": said.text}), _fell(
-                    "period.unstated", said.text
+                unstated = note("period.unstated")
+                return result.model_copy(update={"message": unstated.text}), _fell(
+                    "period.unstated", unstated.text
                 )
             failed, why = (spec, _RELATIVE_DAYS), "relative_days"
             continue
@@ -473,43 +473,9 @@ def _spec_path(
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
             (time.monotonic() - started) * 1000
         )
-        if not spec.answerable and spec.chat.strip() and not spec.clarify:
-            # Not a question about the data (a greeting): replied to, no path after tries.
-            return result.model_copy(update={"status": "chat", "message": plain(spec.chat)}), None
-        if not spec.answerable and len(spec.parts) >= 2:
-            return _split(result, spec.parts, split, part), None
-        if not spec.answerable and spec.clarify:
-            asked = result.model_copy(
-                update={
-                    "status": "needs_clarification",
-                    "clarification": grounded_options(spec.clarify, snapshot),
-                    "message": plain(spec.clarify.question),
-                }
-            )
-            return asked, None
-        if not spec.answerable:
-            kind = "shape" if spec.unsupported else "not_answerable"
-            # Said to the person in their words; a reason all of the spec's own words is
-            # never an empty refusal: the refusal's kind is said then.
-            said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
-            refused = result.model_copy(update={"status": "not_answerable", "message": said})
-            return refused, _fell(kind, said, shape=spec.unsupported)
-        # A table one of a family (one per game) the question did not pick: the member it
-        # names, else the family's default, else asked back; never one picked silently.
-        spec, asking = family_choice(snapshot, spec, question, chosen)
-        if asking is None:
-            # Of the code sets one name calls, the one the question named (code_set_choice).
-            spec, asking = code_set_choice(snapshot, spec, question)
-        result.spec = spec
-        if asking is not None:
-            asked = grounded_options(asking, snapshot)
-            return result.model_copy(
-                update={
-                    "status": "needs_clarification",
-                    "clarification": asked,
-                    "message": asked.question,
-                }
-            ), None
+        spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
+        if ended is not None:
+            return ended
         made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
         if made.crash and result.plan_crash is None:
             result.plan_crash = made.crash  # one record per question, its first crash
@@ -520,23 +486,7 @@ def _spec_path(
             if made.ended:
                 break  # the plan's own mistake: no retry reads it again; a later path tries
             continue
-        # The SQL shown is what the person asked for: a rule they may not see is applied,
-        # and neither its column nor its table is shown to them.
-        shown = compiled.checked_sql or compiled.sql
-        result.sql = shown
-        result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
-            dialect="trino", pretty=True
-        )
-        result.reason_shown = shown_reason(spec.reason, spec, snapshot)
-        # The cover of a period by name is the compiler's where it says one (its newest
-        # day is of the tables it reads), else the one resolved said (relative_days).
-        covers = {n.code for n in compiled.notes} & _COVERS
-        result.notes = [
-            *([Note.model_validate(result.reason_shown)] if result.reason_shown else []),
-            *(n for n in period_said if not (covers and n.code in _COVERS)),
-            *reading.notes,
-            *compiled.notes,
-        ]
+        shown = _shown(result, spec, compiled, snapshot, period_said, reading)
         on_step("query")
         sized = estimate(snapshot, compiled.sql)
         if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
@@ -577,31 +527,8 @@ def _spec_path(
         if attempt and failed:
             result.notes.append(note(f"answer.retried_{why}"))
             _log_retried(question, why, failed[1])
-        if authored.linked:
-            result.notes.append(note("answer.catalog_linked"))
-        if authored.trimmed:
-            # Written over a cut catalog (trim.py): a reader knows not all of it was shown.
-            result.notes.append(note("answer.catalog_trimmed"))
-        result.notes += said
-        if len(rows.rows) > spec.limit:
-            # Read one row beyond those shown: cut only when there were more. A series
-            # keeps its newest rows, the one beyond them read first.
-            kept = rows.rows[-spec.limit :] if compiled.newest_kept else rows.rows[: spec.limit]
-            rows = replace(rows, rows=kept)
-            cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
-            result.notes.append(note(cut, limit=spec.limit))
-        columns, column_types, rendered = _render(spec, compiled, rows, snapshot)
-        found = result.model_copy(
-            update={
-                "status": "answered",
-                "columns": columns,
-                "column_types": column_types,
-                "rows": rendered,
-                "scanned_bytes": rows.scanned_bytes,
-                "estimate": read_estimate(snapshot, compiled.sql, sized),
-                "read": answer_read(snapshot, shown, [*result.notes, *compiled.basis]),
-            }
-        )
+        found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
+        rendered = found.rows
         if rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
         constant = constant_figure(rows.rows, spec)
@@ -620,22 +547,7 @@ def _spec_path(
             return found, None
         # Compiled and run is not yet answered: read what the SQL computes against the question.
         on_step("review")
-        started = time.monotonic()
-        verdict, used = review(
-            question,
-            read_of(spec, snapshot, found.read),
-            result.sql,
-            texts(result.notes),
-            columns,
-            rendered,
-            client=client,
-            model_id=model_id,
-        )
-        result.elapsed_ms["review"] = result.elapsed_ms.get("review", 0) + int(
-            (time.monotonic() - started) * 1000
-        )
-        result.tokens = _added(result.tokens, used)
-        found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
+        found, verdict = _reviewed(result, found, question, spec, snapshot, client, model_id)
         if verdict.answers:
             return found, None
         doubt = _doubted("queryspec", verdict, result.sql)
@@ -647,6 +559,175 @@ def _spec_path(
         failed, why = (spec, _DOUBTED.format(problem=verdict.problem)), "doubted"
     if doubted:
         return doubted
+    return _not_answered(result, failed, why, last_refusal, last_said)
+
+
+def _what_it_asks(
+    result: Answer,
+    spec: QuerySpec,
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    chosen: Sequence[str],
+    split: bool,
+    part: bool,
+) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
+    """What a spec read and settled asks for before any SQL: a reply (a greeting), its
+    parts, a question back, a refusal, the answer then (no path after tries but a refusal
+    of its kind); or the spec to compile, with the family member and the code set the
+    question picked (kept in `result` too)."""
+    if not spec.answerable and spec.chat.strip() and not spec.clarify:
+        # Not a question about the data (a greeting): replied to, no path after tries.
+        return spec, (
+            result.model_copy(update={"status": "chat", "message": plain(spec.chat)}),
+            None,
+        )
+    if not spec.answerable and len(spec.parts) >= 2:
+        return spec, (_split(result, spec.parts, split, part), None)
+    if not spec.answerable and spec.clarify:
+        asked = result.model_copy(
+            update={
+                "status": "needs_clarification",
+                "clarification": grounded_options(spec.clarify, snapshot),
+                "message": plain(spec.clarify.question),
+            }
+        )
+        return spec, (asked, None)
+    if not spec.answerable:
+        kind = "shape" if spec.unsupported else "not_answerable"
+        # Said to the person in their words; a reason all of the spec's own words is
+        # never an empty refusal: the refusal's kind is said then.
+        said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
+        refused = result.model_copy(update={"status": "not_answerable", "message": said})
+        return spec, (refused, _fell(kind, said, shape=spec.unsupported))
+    # A table one of a family (one per game) the question did not pick: the member it
+    # names, else the family's default, else asked back; never one picked silently.
+    spec, asking = family_choice(snapshot, spec, question, chosen)
+    if asking is None:
+        # Of the code sets one name calls, the one the question named (code_set_choice).
+        spec, asking = code_set_choice(snapshot, spec, question)
+    result.spec = spec
+    if asking is not None:
+        options = grounded_options(asking, snapshot)
+        return spec, (
+            result.model_copy(
+                update={
+                    "status": "needs_clarification",
+                    "clarification": options,
+                    "message": options.question,
+                }
+            ),
+            None,
+        )
+    return spec, None
+
+
+def _shown(
+    result: Answer,
+    spec: QuerySpec,
+    compiled: _Ready,
+    snapshot: KnowledgeSnapshot,
+    period_said: list[Note],
+    reading: SenseReading,
+) -> str:
+    """The SQL shown, kept in `result` with how the spec read the question and the notes
+    so far; the SQL shown is what the person asked for: a rule they may not see is
+    applied, and neither its column nor its table is shown to them."""
+    shown = compiled.checked_sql or compiled.sql
+    result.sql = shown
+    result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(dialect="trino", pretty=True)
+    result.reason_shown = shown_reason(spec.reason, spec, snapshot)
+    # The cover of a period by name is the compiler's where it says one (its newest
+    # day is of the tables it reads), else the one resolved said (relative_days).
+    covers = {n.code for n in compiled.notes} & _COVERS
+    result.notes = [
+        *([Note.model_validate(result.reason_shown)] if result.reason_shown else []),
+        *(n for n in period_said if not (covers and n.code in _COVERS)),
+        *reading.notes,
+        *compiled.notes,
+    ]
+    return shown
+
+
+def _found(
+    result: Answer,
+    spec: QuerySpec,
+    compiled: _Ready,
+    rows: QueryResult,
+    said: list[Note],
+    snapshot: KnowledgeSnapshot,
+    shown: str,
+    sized: Estimate,
+    authored: Authored,
+) -> tuple[Answer, QueryResult]:
+    """The rows run as the answer: its notes (`said`: the compiled rows'), the rows past
+    the spec's limit cut, rendered with their columns; and the rows as cut."""
+    if authored.linked:
+        result.notes.append(note("answer.catalog_linked"))
+    if authored.trimmed:
+        # Written over a cut catalog (trim.py): a reader knows not all of it was shown.
+        result.notes.append(note("answer.catalog_trimmed"))
+    result.notes += said
+    if len(rows.rows) > spec.limit:
+        # Read one row beyond those shown: cut only when there were more. A series
+        # keeps its newest rows, the one beyond them read first.
+        kept = rows.rows[-spec.limit :] if compiled.newest_kept else rows.rows[: spec.limit]
+        rows = replace(rows, rows=kept)
+        cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
+        result.notes.append(note(cut, limit=spec.limit))
+    columns, column_types, rendered = _render(spec, compiled, rows, snapshot)
+    found = result.model_copy(
+        update={
+            "status": "answered",
+            "columns": columns,
+            "column_types": column_types,
+            "rows": rendered,
+            "scanned_bytes": rows.scanned_bytes,
+            "estimate": read_estimate(snapshot, compiled.sql, sized),
+            "read": answer_read(snapshot, shown, [*result.notes, *compiled.basis]),
+        }
+    )
+    return found, rows
+
+
+def _reviewed(
+    result: Answer,
+    found: Answer,
+    question: str,
+    spec: QuerySpec,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+) -> tuple[Answer, Review]:
+    """What the SQL computes read against the question (review): the answer with the
+    review's time and tokens added, and its verdict."""
+    started = time.monotonic()
+    verdict, used = review(
+        question,
+        read_of(spec, snapshot, found.read),
+        result.sql,
+        texts(result.notes),
+        found.columns,
+        found.rows,
+        client=client,
+        model_id=model_id,
+    )
+    result.elapsed_ms["review"] = result.elapsed_ms.get("review", 0) + int(
+        (time.monotonic() - started) * 1000
+    )
+    result.tokens = _added(result.tokens, used)
+    found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
+    return found, verdict
+
+
+def _not_answered(
+    result: Answer,
+    failed: tuple[QuerySpec | None, str] | None,
+    why: str,
+    last_refusal: Refusal | None,
+    last_said: str,
+) -> tuple[Answer, Fallthrough]:
+    """No reading answered: the last one's reason, and the compiler's refusal when that
+    is why (its code, and the shape an unplanned field is), for a later path to try."""
     message = failed[1] if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
     refusal = last_refusal if why == "compile" else None
@@ -1159,16 +1240,7 @@ def _cascade(
             break
         if on_path:
             on_path(path.engine)
-        started = time.monotonic()
-        refused = ""
-        try:
-            got = path.run(question, seen, first._periods)
-        except (ContextTooLarge, ModelBusy) as error:
-            got, refused = PathAnswer(status="failed", message=str(error)), error.code
-        except Exception as error:  # a later path failing is reported, not raised
-            log.exception("answer failed")
-            got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
-        elapsed[path.engine] = int((time.monotonic() - started) * 1000)
+        got, refused, elapsed[path.engine] = _ran(path, question, seen, first._periods)
         # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
         cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
         got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
@@ -1185,23 +1257,8 @@ def _cascade(
             doubt = None
             if check:
                 step("review")
-                verdict, used = review(
-                    question,
-                    {
-                        "path": path.engine,
-                        **({"sparql": got.source} if got.source else {}),
-                        **({"rules_applied": r} if (r := rules_applied(got.read)) else {}),
-                    },
-                    got.sql,
-                    [*got.notes, *texts(cut)],
-                    got.columns,
-                    got.rows,
-                    client=client,
-                    model_id=model_id,
-                )
+                doubt, used = _later_doubt(question, path, got, cut, client, model_id)
                 tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
-                if not verdict.answers:
-                    doubt = _doubted(path.engine, verdict, got.sql)
             if doubt is None:
                 return by(path, got, cut)
             passed.append(doubt)
@@ -1221,6 +1278,51 @@ def _cascade(
         first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
         fell,
     )
+
+
+def _ran(
+    path: Path, question: str, seen: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
+) -> tuple[PathAnswer, str, int]:
+    """A later path run over `seen`: its answer, a failure its own (a refusal's code for
+    the knowledge past its budget or the model busy, else ""), and its milliseconds. A
+    later path failing is reported as its answer, not raised."""
+    started = time.monotonic()
+    refused = ""
+    try:
+        got = path.run(question, seen, periods)
+    except (ContextTooLarge, ModelBusy) as error:
+        got, refused = PathAnswer(status="failed", message=str(error)), error.code
+    except Exception as error:  # a later path failing is reported, not raised
+        log.exception("answer failed")
+        got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+    return got, refused, int((time.monotonic() - started) * 1000)
+
+
+def _later_doubt(
+    question: str,
+    path: Path,
+    got: PathAnswer,
+    cut: list[Note],
+    client: Any,
+    model_id: str,
+) -> tuple[Fallthrough | None, dict[str, int]]:
+    """A later path's answer read against the question (review): its doubt, None when it
+    answers, and the review's tokens."""
+    verdict, used = review(
+        question,
+        {
+            "path": path.engine,
+            **({"sparql": got.source} if got.source else {}),
+            **({"rules_applied": r} if (r := rules_applied(got.read)) else {}),
+        },
+        got.sql,
+        [*got.notes, *texts(cut)],
+        got.columns,
+        got.rows,
+        client=client,
+        model_id=model_id,
+    )
+    return (None if verdict.answers else _doubted(path.engine, verdict, got.sql)), used
 
 
 def _crash(spec_hash: str, spec: QuerySpec, error: Exception) -> PlanCrash:
