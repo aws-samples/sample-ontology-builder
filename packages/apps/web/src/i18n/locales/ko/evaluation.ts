@@ -146,6 +146,8 @@ export default {
     configured: '기준 {{count}}개로 확인합니다.',
     missing: '{{name}}의 기준을 입력해 주세요.',
     requiredHint: '필수 기준을 하나 이상 선택해 주세요.',
+    correctnessHint:
+      '답변 상태나 응답 시간만으로 정답을 확인할 수 없습니다. 기대하는 내용이나 결과를 필수 기준으로 추가해 주세요.',
     optional: '참고 지표',
     emptyTitle: '첫 기준 질문을 남겨 보세요',
     emptyHint: '중요한 질문과 기대하는 결과를 저장하고, 지식이 달라진 뒤에도 답을 확인하세요.',

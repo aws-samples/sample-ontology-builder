@@ -101,8 +101,22 @@ def test_judge_error_is_missing_evidence_and_the_score_has_its_own_threshold():
     )
 
 
-def test_no_case_passes_with_observations_alone():
-    assert overall([CheckResult(kind="latency", required=False, verdict="passed")]) == "unverified"
+@pytest.mark.parametrize("required", [False, True])
+@pytest.mark.parametrize("kind", ["status", "latency", "scan_bytes", "not_contains"])
+def test_no_case_passes_with_observations_alone(kind, required):
+    assert overall([CheckResult(kind=kind, required=required, verdict="passed")]) == "unverified"
+
+
+def test_an_optional_correctness_check_cannot_make_status_only_requirements_pass():
+    assert (
+        overall(
+            [
+                CheckResult(kind="status", required=True, verdict="passed"),
+                CheckResult(kind="number", required=False, verdict="failed"),
+            ]
+        )
+        == "unverified"
+    )
 
 
 @pytest.mark.parametrize("kind", ["contains", "not_contains", "rubric", "semantic", "sql_result"])
@@ -123,7 +137,12 @@ def test_a_refusal_cannot_pass_on_latency_scan_or_absent_words():
     status = check_answer(
         EvaluationCheck(kind="status", value="not_answerable"), "", refused, 50, None
     )
-    assert overall([status, results[0]], refused.status) == "passed"
+    assert overall([status, results[0]], refused.status) == "unverified"
+    refused.message = "업무 정의가 없습니다."
+    reason = check_answer(
+        EvaluationCheck(kind="contains", value="업무 정의가 없습니다."), "", refused, 50, None
+    )
+    assert overall([status, reason, results[0]], refused.status) == "passed"
 
 
 def test_excluded_text_is_checked_beyond_the_twentieth_preview_row():

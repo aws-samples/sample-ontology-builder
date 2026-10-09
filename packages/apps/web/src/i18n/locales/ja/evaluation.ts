@@ -147,6 +147,8 @@ export default {
     configured: '{{count}}件の基準で確認します。',
     missing: '{{name}}の基準を入力してください。',
     requiredHint: '必須の基準を一つ以上選んでください。',
+    correctnessHint:
+      '回答の状態や応答時間だけでは正しさを確認できません。期待する内容や結果を必須の基準として追加してください。',
     optional: '参考指標',
     emptyTitle: '最初の基準質問を残しましょう',
     emptyHint: '大切な質問と期待する結果を保存し、知識が変わった後も回答を確認できます。',

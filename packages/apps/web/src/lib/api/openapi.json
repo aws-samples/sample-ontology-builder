@@ -4058,7 +4058,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ImportView"
+         "$ref": "#/components/schemas/DraftEditView"
         }
        }
       }
@@ -9263,6 +9263,23 @@
      "reference"
     ],
     "title": "DraftEdit"
+   },
+   "DraftEditView": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "draft": {
+      "$ref": "#/components/schemas/DraftView"
+     }
+    },
+    "type": "object",
+    "required": [
+     "revision",
+     "draft"
+    ],
+    "title": "DraftEditView"
    },
    "DraftReference": {
     "properties": {

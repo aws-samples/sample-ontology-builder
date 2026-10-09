@@ -147,7 +147,7 @@ test('a reference question can be saved, selected and evaluated with a visible o
               elapsed_ms: 800,
               billed_bytes: 0,
               message: '결제 사용자의 기준을 알려 주세요.',
-              checks: [{ kind: 'status', required: true, verdict: 'failed', reason: '' }],
+              checks: [{ kind: 'number', required: true, verdict: 'failed', reason: '' }],
             },
             after: {
               status: 'answered',
@@ -157,7 +157,7 @@ test('a reference question can be saved, selected and evaluated with a visible o
               total_rows: 1,
               elapsed_ms: 1500,
               billed_bytes: 0,
-              checks: [{ kind: 'status', required: true, verdict: 'passed', reason: '' }],
+              checks: [{ kind: 'number', required: true, verdict: 'passed', reason: '125' }],
             },
           },
         ],
@@ -198,7 +198,7 @@ test('a reference question can be saved, selected and evaluated with a visible o
     .map((v) => v.id);
   expect(formViolations).toEqual([]);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await dialog.getByRole('button', { name: /^답변 방식/ }).click();
+  await expect(dialog.getByLabel('기대하는 값', { exact: true })).toHaveValue('125');
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
   await expect(dialog.getByText('결제한 사용자는 몇 명인가요?', { exact: true })).toBeVisible();
   const searchLayout = await dialog.locator('.evaluation-search').evaluate((el) => {

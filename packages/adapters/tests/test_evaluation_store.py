@@ -7,9 +7,11 @@ from moto import mock_aws
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.evaluation_models import (
+    EvaluationAnswer,
     EvaluationCheck,
     EvaluationRun,
     ReferenceCase,
+    ReferenceResult,
 )
 from application.knowledge.evaluation_store import EvaluationConflict
 
@@ -212,3 +214,59 @@ def test_cancellation_winning_between_a_worker_read_and_write_stays_cancelled(
         repository.cancel("p", "run1")
     repository.save_run(captured)
     assert repository.get_run("p", "run1").status == "cancelled"
+
+
+def test_saving_run_metadata_does_not_walk_or_rewrite_completed_results(repository, monkeypatch):
+    captured = run()
+    captured.cases = [case().model_copy(update={"id": f"case-{i}"}) for i in range(30)]
+    repository.create_run(captured)
+    repository.claim_run("p", captured.id)
+    captured = repository.get_run("p", captured.id)
+    reads, writes = [], []
+    if hasattr(repository, "_get"):
+        get = repository._get
+
+        def recording_get(project, kind, id):
+            reads.append(kind)
+            return get(project, kind, id)
+
+        monkeypatch.setattr(repository, "_get", recording_get)
+    save_result = repository.save_result
+
+    def recording_save(run, result):
+        writes.append(result.case_id)
+        return save_result(run, result)
+
+    monkeypatch.setattr(repository, "save_result", recording_save)
+    for c in captured.cases:
+        result = ReferenceResult(
+            case_id=c.id,
+            revision=1,
+            title=c.title,
+            before=EvaluationAnswer(status="answered", verdict="passed"),
+        )
+        repository.save_result(captured, result)
+        captured.results.append(result)
+        before_metadata = len(reads)
+        repository.save_run(captured)
+        assert reads[before_metadata:] in ([], ["EVALRUN"])
+    assert writes == [c.id for c in captured.cases]
+    assert sum(kind.startswith("EVALRESULT#") for kind in reads) <= len(captured.cases)
+    assert len(reads) <= 2 * len(captured.cases)
+    assert len(repository.get_run("p", captured.id).results) == len(captured.cases)
+
+
+def test_appending_results_is_not_a_second_result_storage_path(repository):
+    repository.create_run(run())
+    repository.claim_run("p", "run1")
+    captured = repository.get_run("p", "run1")
+    captured.results.append(
+        ReferenceResult(
+            case_id="case-1",
+            revision=1,
+            title="not saved",
+            before=EvaluationAnswer(status="answered"),
+        )
+    )
+    repository.save_run(captured)
+    assert repository.get_run("p", "run1").results == []

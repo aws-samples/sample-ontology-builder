@@ -1,15 +1,13 @@
 """The same reference validation for manual input and reviewed import drafts."""
 
-from application.knowledge.evaluation_models import ReferenceInput
+from application.knowledge.evaluation_models import POSITIVE_CHECK_KINDS, ReferenceInput
 from core.query.evaluate import read_only_tables
 
 
 def validate_reference(body: ReferenceInput) -> ReferenceInput:
     tables = set(body.tables)
-    if not any(
-        c.required and c.kind not in {"latency", "scan_bytes", "not_contains"} for c in body.checks
-    ):
-        raise ValueError("답변 방식이나 기대 결과를 확인하는 필수 기준을 함께 등록하세요.")
+    if not any(c.required and c.kind in POSITIVE_CHECK_KINDS for c in body.checks):
+        raise ValueError("기대하는 답변 내용이나 결과를 확인하는 필수 기준을 함께 등록하세요.")
     for check in body.checks:
         if check.kind == "sql_result":
             found = read_only_tables(check.value)

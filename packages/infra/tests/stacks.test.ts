@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { App, FileSystem, Stack } from 'aws-cdk-lib';
+import { Function as Lambda } from 'aws-cdk-lib/aws-lambda';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -25,7 +26,16 @@ const env = { account: '123456789012', region: 'ap-northeast-2' };
 let data: Template;
 let graph: Template;
 let app: Template;
+let configuredApp: Template;
 let edge: Template;
+
+function lambdaNamed(name: string, template = app) {
+  const matches = Object.entries(template.findResources('AWS::Lambda::Function')).filter(([id]) =>
+    id.startsWith(name),
+  );
+  expect(matches).toHaveLength(1);
+  return matches[0];
+}
 
 beforeAll(() => {
   const web = mkdtempSync(path.join(tmpdir(), 'knoria-web-'));
@@ -38,7 +48,7 @@ beforeAll(() => {
     env: { ...env, region: 'us-east-1' },
     crossRegionReferences: true,
   });
-  const appStack = new AppStack(cdk, 'App', {
+  const props = {
     env,
     crossRegionReferences: true,
     repoRoot,
@@ -60,12 +70,21 @@ beforeAll(() => {
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
     webAclArn: edgeStack.webAclArn,
+  };
+  const appStack = new AppStack(cdk, 'App', props);
+  const configured = new AppStack(cdk, 'Configured', {
+    ...props,
+    commit: 'evaluation-smoke-commit',
+    specEngine: 'plan',
+    splitQuestions: true,
+    ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
   data = Template.fromStack(dataStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
+  configuredApp = Template.fromStack(configured);
   edge = Template.fromStack(edgeStack);
-  // Synthesizing four stacks takes a few seconds alone and more than vitest's 10 s hook
+  // Synthesizing the stacks takes a few seconds alone and more than vitest's 10 s hook
   // default when other suites load the machine: a gate red only under load is ignored.
 }, 60_000);
 
@@ -161,11 +180,7 @@ describe('app', () => {
       'utf8',
     );
     const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
-    const [worker] = Object.entries(
-      app.findResources('AWS::Lambda::Function', {
-        Properties: { Handler: 'knoria_worker.analysis_worker.handler' },
-      }),
-    );
+    const worker = lambdaNamed('AnalysisWorker');
     expect(worker[1].Properties.Timeout).toBe(limit('WORKER_TIMEOUT_SECONDS'));
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.lambda_handler.handler',
@@ -184,11 +199,7 @@ describe('app', () => {
   });
 
   test('projects left deleting are erased again by the worker every half hour', () => {
-    const [worker] = Object.keys(
-      app.findResources('AWS::Lambda::Function', {
-        Properties: { Handler: 'knoria_worker.analysis_worker.handler' },
-      }),
-    );
+    const [worker] = lambdaNamed('AnalysisWorker');
     app.hasResourceProperties('AWS::Events::Rule', {
       ScheduleExpression: 'rate(30 minutes)',
       Targets: Match.arrayWith([
@@ -197,6 +208,64 @@ describe('app', () => {
           Input: JSON.stringify({ action: 'redrive_erasures' }),
         }),
       ]),
+    });
+  });
+
+  test.each([false, true])(
+    'API and evaluation worker use the same fingerprint settings (configured: %s)',
+    (configured) => {
+      const template = configured ? configuredApp : app;
+      const [, api] = lambdaNamed('ApiFunction', template);
+      const [, evaluation] = lambdaNamed('EvaluationWorker', template);
+      const source = readFileSync(
+        path.join(repoRoot, 'packages/adapters/execution/evaluations.py'),
+        'utf8',
+      );
+      const settings = new Set([
+        ...[...source.matchAll(/settings\.(\w+)/g)].map((match) => match[1]),
+        'spec_engine',
+        'split_questions',
+        'llm_model_id',
+        'question_models',
+      ]);
+      expect(settings.size).toBeGreaterThanOrEqual(9);
+      for (const setting of settings) {
+        const name = `KNORIA_${setting.toUpperCase()}`;
+        expect(evaluation.Properties.Environment.Variables[name], name).toEqual(
+          api.Properties.Environment.Variables[name],
+        );
+      }
+      if (configured) {
+        expect(evaluation.Properties.Environment.Variables).toMatchObject({
+          KNORIA_COMMIT: 'evaluation-smoke-commit',
+          KNORIA_SPEC_ENGINE: 'plan',
+          KNORIA_SPLIT_QUESTIONS: '1',
+          KNORIA_ONTOP_FUNCTION_NAME: expect.anything(),
+        });
+        expect(
+          JSON.stringify(evaluation.Properties.Environment.Variables.KNORIA_ONTOP_FUNCTION_NAME),
+        ).toContain('smoke-translator');
+      }
+    },
+  );
+
+  test('registered evaluations have a bounded dedicated worker and no asynchronous retries', () => {
+    const [id, evaluation] = lambdaNamed('EvaluationWorker');
+    const [workerId] = lambdaNamed('AnalysisWorker');
+    expect(evaluation.Properties).toMatchObject({
+      Handler: 'knoria_worker.evaluation_worker.handler',
+      ReservedConcurrentExecutions: 2,
+      Timeout: 900,
+      MemorySize: 2048,
+    });
+    expect(id).not.toBe(workerId);
+    app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      FunctionName: { Ref: id },
+      MaximumRetryAttempts: 0,
+    });
+    const [, api] = lambdaNamed('ApiFunction');
+    expect(api.Properties.Environment.Variables.KNORIA_EVALUATION_FUNCTION_NAME).toEqual({
+      Ref: id,
     });
   });
 
@@ -447,9 +516,7 @@ describe('app', () => {
     for (const [name, value] of Object.entries(steward.Properties.EnvironmentVariables)) {
       expect(variables[name]).toEqual(value);
     }
-    const worker = Object.entries(app.findResources('AWS::Lambda::Function')).find(
-      ([, f]) => f.Properties.Handler === 'knoria_worker.analysis_worker.handler',
-    )!;
+    const worker = lambdaNamed('AnalysisWorker');
     expect(variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: worker[0] });
     expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toEqual(expect.anything());
     // It never reaches a customer account itself: no source worker, no trusted roles.
@@ -513,25 +580,30 @@ describe('app', () => {
     expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
-  test('only the worker runs as the role customers trust; CDK never creates that role', () => {
-    const roleOf = (handler: string) => {
-      const [fn] = Object.values(
-        app.findResources('AWS::Lambda::Function', { Properties: { Handler: handler } }),
-      );
-      return JSON.stringify(fn.Properties.Role);
-    };
-    expect(roleOf('knoria_worker.analysis_worker.handler')).toContain('role/text2sql-api-role');
-    // The internet-facing API and the graph loader run as roles of their own.
-    for (const handler of [
-      'knoria_api.lambda_handler.handler',
-      'knoria_worker.graph_loader.handler',
-    ]) {
-      expect(roleOf(handler)).not.toContain('text2sql-api-role');
-    }
+  test('only the analysis and evaluation workers share the customer-trusted role', () => {
+    const trusted = Object.entries(app.findResources('AWS::Lambda::Function'))
+      .filter(([, fn]) => JSON.stringify(fn.Properties.Role).includes('role/text2sql-api-role'))
+      .map(([id]) => id)
+      .sort();
+    expect(trusted).toEqual(
+      [lambdaNamed('AnalysisWorker')[0], lambdaNamed('EvaluationWorker')[0]].sort(),
+    );
     const roles = Object.values(app.findResources('AWS::IAM::Role'));
     expect(roles.some((r) => r.Properties.RoleName === 'text2sql-api-role')).toBe(false);
   });
 
+  test('registration can read only its file prefixes without listing either bucket', () => {
+    const statements = statementsOf('EvaluatorExecutionRole');
+    const actions = statements.flatMap((s) => [s.Action].flat());
+    expect(actions.filter((a) => a.startsWith('s3:List'))).toEqual([]);
+    expect(actions.filter((a) => /^(lambda|athena|glue|sts):/.test(a))).toEqual([]);
+    const reads = statements
+      .filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:GetObject')))
+      .flatMap((s) => [s.Resource].flat());
+    expect(reads).toHaveLength(3);
+    for (const resource of reads)
+      expect(JSON.stringify(resource)).toContain('/projects/*/evaluation-imports/*');
+  });
   test('a trusted role reaches the worker with the one project it serves', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       Environment: {
@@ -789,10 +861,8 @@ describe('app', () => {
         }),
       },
     });
-    const worker = Object.values(app.findResources('AWS::Lambda::Function')).find(
-      (f) => f.Properties.Handler === 'knoria_worker.analysis_worker.handler',
-    );
-    expect(Object.keys(worker!.Properties.Environment.Variables)).not.toContain(
+    const [, worker] = lambdaNamed('AnalysisWorker');
+    expect(Object.keys(worker.Properties.Environment.Variables)).not.toContain(
       'KNORIA_ORIGIN_SECRET',
     );
   });

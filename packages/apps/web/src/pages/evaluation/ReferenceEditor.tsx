@@ -12,7 +12,13 @@ import {
   type ReferenceInput,
 } from '../../lib/evaluations';
 import { ReferenceCheckEditor } from './ReferenceCheckEditor';
-import { CHECK_KINDS, checkReady, newCheck, referenceForSave } from './reference-form';
+import {
+  CHECK_KINDS,
+  checkReady,
+  hasRequiredExpectation,
+  newCheck,
+  referenceForSave,
+} from './reference-form';
 import './evaluation.css';
 
 export { newCheck } from './reference-form';
@@ -114,6 +120,11 @@ export function ReferenceEditor({
     }
     if (!draft.checks.some((c) => c.required)) {
       setError(t('editor.requiredHint'));
+      return;
+    }
+    if (!onDraftSave && !hasRequiredExpectation(draft.checks)) {
+      setError(t('editor.correctnessHint'));
+      setAdding(true);
       return;
     }
     save.mutate();

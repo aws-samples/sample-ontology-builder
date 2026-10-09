@@ -6,7 +6,12 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlglot import parse_one
 
-from application.knowledge.evaluation_models import EvaluationCheck, ReferenceInput, check_day
+from application.knowledge.evaluation_models import (
+    POSITIVE_CHECK_KINDS,
+    EvaluationCheck,
+    ReferenceInput,
+    check_day,
+)
 from application.knowledge.evaluation_validation import validate_reference
 from core.sqltree import DIALECT
 
@@ -68,8 +73,7 @@ class ImportDraft(BaseModel):
         if self.reference.observed_outcome == "not_applicable" and not self.reviewed:
             issues.append("과거 N/A 항목을 이번 평가에 포함할지 확인해 주세요.")
         if self.reference.observed_outcome == "incorrect" and not any(
-            c.required and c.kind not in {"status", "latency", "scan_bytes", "not_contains"}
-            for c in self.reference.checks
+            c.required and c.kind in POSITIVE_CHECK_KINDS for c in self.reference.checks
         ):
             issues.append("과거 오답을 구분할 수 있도록 기대 내용이나 결과 기준을 추가하세요.")
         try:

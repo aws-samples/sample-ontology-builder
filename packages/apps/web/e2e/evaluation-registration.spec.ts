@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
-import type { RegistrationSession } from '../src/lib/evaluation-imports';
+import type { RegistrationDraft, RegistrationSession } from '../src/lib/evaluation-imports';
+import { newCheck } from '../src/pages/evaluation/reference-form';
 import type { ReferenceCase } from '../src/lib/evaluations';
 
 const NAME = 'e2e evaluation registration';
@@ -238,4 +239,126 @@ test('drop a sheet, inspect provenance, refine in chat and register only current
   expect(requests[0]).toMatchObject({ drafts: { good: 2 }, reviewed: true });
   await dialog.getByRole('button', { name: '기준 질문', exact: true }).click();
   await expect(dialog.getByText('매출 확인', { exact: true })).toBeVisible();
+});
+
+test('save an incomplete draft twice on page two, then select its current revision', async ({
+  page,
+}, info) => {
+  const root = `/api/projects/${project}/evaluations/imports`;
+  const drafts: RegistrationDraft[] = Array.from({ length: 26 }, (_, i) => ({
+    id: `d${i}`,
+    revision: 1,
+    reference: {
+      title: `기준 ${i + 1}`,
+      question: `결제 ${i + 1}의 수는?`,
+      suite: 'default',
+      checks: [newCheck('status')],
+      knowledge_refs: [],
+      tables: [],
+      replies: [],
+      origin_question: '',
+      reference_source: 'model_proposal',
+      purpose: 'regression',
+      category: '',
+      subcategory: '',
+      difficulty: 'unspecified',
+      observed_outcome: 'unknown',
+      observed_sql: '',
+      origin_document: '',
+      source_location: '',
+      notes: '',
+      archived: false,
+    },
+    source_file: '',
+    source_location: '',
+    source_quote: '',
+    questions: [],
+    reviewed: false,
+    sql_confirmed: false,
+    registered_case_id: '',
+    issues: ['기대 결과를 확인해 주세요.'],
+    ready: false,
+  }));
+  let revision = 1;
+  const savedVersions: number[] = [];
+  const registered: Record<string, number>[] = [];
+  const session = (offset = 0): RegistrationSession => ({
+    id: 'paged-import',
+    revision,
+    status: 'idle',
+    created_at: '2026-10-09T08:00:00Z',
+    files: [],
+    drafts: drafts.slice(offset, offset + 25),
+    messages: [],
+    total: drafts.length,
+    ready: drafts.filter((d) => d.ready).length,
+    registered: drafts.filter((d) => d.registered_case_id).length,
+    error: '',
+    next: offset === 0 ? 25 : null,
+    selectable: Object.fromEntries(drafts.filter((d) => d.ready).map((d) => [d.id, d.revision])),
+    task_id: '',
+    warnings: [],
+  });
+  await page.route(`**/projects/${project}/evaluations/imports**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === root)
+      return route.fulfill({
+        json: { sessions: [{ ...session(), files: ['reference.csv'] }] },
+      });
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      const draft = drafts[25];
+      expect(url.pathname).toBe(`${root}/paged-import/drafts/d25`);
+      expect(body.revision).toBe(revision);
+      expect(body.draft_revision).toBe(draft.revision);
+      savedVersions.push(body.draft_revision);
+      draft.reference = body.reference;
+      draft.revision++;
+      revision++;
+      draft.ready = body.reference.checks.some((c: { kind: string }) => c.kind === 'number');
+      draft.issues = draft.ready ? [] : ['기대 결과를 확인해 주세요.'];
+      return route.fulfill({ json: { revision, draft } });
+    }
+    if (url.pathname.endsWith('/register')) {
+      const body = route.request().postDataJSON();
+      expect(body.revision).toBe(revision);
+      expect(body.drafts).toEqual({ d25: 3 });
+      registered.push(body.drafts);
+      drafts[25].registered_case_id = 'registered-26';
+      drafts[25].ready = false;
+      revision++;
+      return route.fulfill({ json: session() });
+    }
+    return route.fulfill({ json: session(Number(url.searchParams.get('offset') || 0)) });
+  });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto(`/projects/${project}`);
+  await page.getByRole('button', { name: '지식 그래프 보기', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: '지식 그래프', exact: true })
+    .getByRole('button', { name: '지식 평가' })
+    .click();
+  const dialog = page.getByRole('dialog', { name: '지식 평가', exact: true });
+  await dialog.getByRole('button', { name: '파일·대화로 등록', exact: true }).click();
+  await dialog.getByLabel('이전 등록 작업').selectOption('paged-import');
+  await expect(dialog.locator('.registration-draft-list li')).toHaveCount(25);
+  await dialog
+    .getByRole('navigation', { name: '등록 초안 페이지' })
+    .getByRole('button', { name: '다음' })
+    .click();
+  await expect(dialog.locator('.registration-draft-list li')).toHaveCount(1);
+  await dialog.locator('.registration-draft-list').getByRole('button').click();
+  await dialog.getByRole('button', { name: '기준 다듬기' }).click();
+  await dialog.getByRole('button', { name: '검토 내용 저장' }).click();
+  await expect.poll(() => savedVersions).toEqual([1]);
+  await expect(dialog.getByRole('button', { name: '검토 내용 저장' })).toBeEnabled();
+  await dialog.getByRole('button', { name: /^숫자 결과/ }).click();
+  await dialog.getByLabel('기대하는 값', { exact: true }).fill('12');
+  await dialog.getByRole('button', { name: '검토 내용 저장' }).click();
+  await expect.poll(() => savedVersions).toEqual([1, 2]);
+  await expect(dialog.getByText('기대하는 값 12', { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('registration-resaved.png') });
+  await dialog.getByRole('button', { name: '선택하고 목록으로' }).click();
+  await dialog.getByRole('button', { name: '선택한 1개 등록' }).click();
+  await expect.poll(() => registered).toEqual([{ d25: 3 }]);
 });

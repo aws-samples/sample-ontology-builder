@@ -1,7 +1,10 @@
 # Every AWS operation the code makes, the IAM actions it needs, and who makes it.
-# roles: worker (text2sql-api-role, the analysis worker), api (the API function's role),
+# roles: worker (text2sql-api-role, shared by the analysis worker and evaluation-only
+#   worker; evaluation_worker.handler accepts only evaluate_registered with stored IDs),
+#   api (the API function's role),
 #   steward (the knowledge steward's AgentCore role), answerer (the answerer's AgentCore
 #   role: data questions answered and streamed, their queries run in the worker),
+#   evaluator (the registration AgentCore role: private reference files and drafts only),
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).

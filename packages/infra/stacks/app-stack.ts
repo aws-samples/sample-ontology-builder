@@ -241,8 +241,8 @@ export class AppStack extends Stack {
       code: FunctionCode.fromInline(runtimeRewrite('evaluator')),
     });
 
-    // The worker's role: the one customer accounts trust. Only the worker runs as it; the
-    // internet-facing API asks the worker for what reaches a customer account.
+    // The role trusted by customer accounts is shared by the analysis worker and the
+    // evaluation-only worker. The internet-facing API invokes those bounded entrypoints.
     const workerRole = Role.fromRoleName(this, 'DbAccessRole', props.dbAccessRoleName, {
       mutable: true,
     });
@@ -313,7 +313,7 @@ export class AppStack extends Stack {
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-worker',
-      handler: 'knoria_worker.analysis_worker.handler',
+      handler: 'knoria_worker.evaluation_worker.handler',
       role: workerRole,
       logGroup: evaluationLogs,
       timeout: Duration.minutes(15),
@@ -1324,12 +1324,6 @@ export class AppStack extends Stack {
           props.artifacts.arnForObjects('projects/*/evaluation-imports/*'),
           props.documents.arnForObjects('projects/*/evaluation-imports/*'),
         ],
-      }),
-    );
-    evaluator.role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['s3:ListBucket'],
-        resources: [props.artifacts.bucketArn, props.documents.bucketArn],
       }),
     );
     evaluator.role.addToPrincipalPolicy(

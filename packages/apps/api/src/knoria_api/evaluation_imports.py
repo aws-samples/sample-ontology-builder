@@ -284,6 +284,11 @@ class DraftEdit(Versioned):
     sql_confirmed: bool = False
 
 
+class DraftEditView(BaseModel):
+    revision: int
+    draft: DraftView
+
+
 @router.put("/{id}/drafts/{draft_id}")
 def edit(
     project_id: str,
@@ -292,14 +297,22 @@ def edit(
     body: DraftEdit,
     principal: CurrentPrincipal,
     services: Service,
-) -> ImportView:
+) -> DraftEditView:
     session = mine(services, project_id, id, principal.sub)
     try:
         services.idle(session, body.revision)
-        services.edit(session, draft_id, body.draft_revision, body.reference, body.sql_confirmed)
+        draft = services.edit(
+            session, draft_id, body.draft_revision, body.reference, body.sql_confirmed
+        )
     except (ValueError, EvaluationConflict) as error:
         raise write_error(error) from error
-    return view(session)
+    issues = draft.problems()
+    return DraftEditView(
+        revision=session.revision,
+        draft=DraftView(
+            **draft.model_dump(), issues=issues, ready=not issues and not draft.registered_case_id
+        ),
+    )
 
 
 class Register(Versioned):

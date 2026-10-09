@@ -257,7 +257,7 @@ function NumberValue({
     }
     setRange(next);
   };
-  // Legacy lower bounds remain visible and editable rather than being silently removed.
+  // Show a configured lower bound when the criterion has one.
   const hasLowerPerformanceBound = performance && check.minimum != null;
   return (
     <div className="reference-value">

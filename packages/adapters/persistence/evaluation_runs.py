@@ -143,9 +143,8 @@ class EvaluationRunStorage:
             raise EvaluationConflict("이 프로젝트에서 이미 평가가 실행 중입니다.") from error
 
     def _read_run(self, project_id: str, run_id: str, item: dict[str, Any]) -> EvaluationRun:
-        path = item.get("inputs") or f"projects/{project_id}/evaluations/registered/{run_id}.json"
-        inputs = json.loads(self._artifacts.get_json(path))
-        inputs.update(json.loads(item.get("metadata", "{}")))
+        inputs = json.loads(self._artifacts.get_json(item["inputs"]))
+        inputs.update(json.loads(item["metadata"]))
         for name in (
             "status",
             "error",
@@ -162,13 +161,12 @@ class EvaluationRunStorage:
                 inputs[name] = item[name]
         run = EvaluationRun.model_validate(inputs, context=STORED)
         results = self._list(project_id, f"EVALRESULT#{run_id}")
-        if results:
-            run.results = [
-                ReferenceResult.model_validate_json(self._artifacts.get_json(r["body"]))
-                for r in results
-            ]
-            order = {c.id: i for i, c in enumerate(run.cases)}
-            run.results.sort(key=lambda r: order.get(r.case_id, len(order)))
+        run.results = [
+            ReferenceResult.model_validate_json(self._artifacts.get_json(r["body"]))
+            for r in results
+        ]
+        order = {c.id: i for i, c in enumerate(run.cases)}
+        run.results.sort(key=lambda r: order.get(r.case_id, len(order)))
         return run
 
     def get_run(self, project_id: str, run_id: str) -> EvaluationRun | None:
@@ -176,8 +174,6 @@ class EvaluationRunStorage:
         if not item:
             return None
         run = self._read_run(project_id, run_id, item)
-        if not run.lease_until and run.status in ACTIVE:
-            run.lease_until = (run.started_at or run.created_at) + timedelta(seconds=LEASE_SECONDS)
         old_revision = run.revision
         if expire(run):
             try:
@@ -187,9 +183,7 @@ class EvaluationRunStorage:
                         "SET #s=:s, metadata=:m, summary=:v, revision=:r, lease_token=:empty,"
                         " reserved_bytes=:zero, unknown_bytes=:unknown"
                     ),
-                    ConditionExpression=(
-                        "#s=:old AND (revision=:oldr OR attribute_not_exists(revision))"
-                    ),
+                    ConditionExpression="#s=:old AND revision=:oldr",
                     ExpressionAttributeNames={"#s": "status"},
                     ExpressionAttributeValues={
                         ":s": run.status,
@@ -275,10 +269,6 @@ class EvaluationRunStorage:
         run.cancel_requested |= bool(item.get("cancel_requested"))
         if run.cancel_requested:
             run.status = "cancelled"
-        # Keep this method compatible with callers that append a complete case first.
-        for result in run.results:
-            if not self._get(run.project_id, f"EVALRESULT#{run.id}", result.case_id):
-                self.save_result(run, result)
         guard = self._owned(run)
         guard["ConditionExpression"] += (
             " AND (attribute_not_exists(cancel_requested) OR cancel_requested=:seen_cancel)"

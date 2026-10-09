@@ -4,7 +4,12 @@ import json
 from collections.abc import Callable, Iterator
 from decimal import Decimal, InvalidOperation
 
-from application.knowledge.evaluation_models import CheckResult, EvaluationCheck, Verdict
+from application.knowledge.evaluation_models import (
+    POSITIVE_CHECK_KINDS,
+    CheckResult,
+    EvaluationCheck,
+    Verdict,
+)
 from application.questions.result_judging import result_judge
 from core.analysis.athena import QueryResult
 from core.query.answer import Answer
@@ -38,14 +43,13 @@ def text_of(answer: Answer) -> str:
 
 def overall(results: list[CheckResult], status: str = "answered") -> Verdict:
     required = [c for c in results if c.required]
-    observations = {"latency", "scan_bytes", "not_contains"}
     if status != "answered" and not any(
         c.kind == "status" and c.verdict == "passed" for c in required
     ):
         return "failed" if status not in {"failed", "cancelled"} else "unverified"
     if any(c.verdict == "failed" for c in required):
         return "failed"
-    if not any(c.kind not in observations for c in required) or any(
+    if not any(c.kind in POSITIVE_CHECK_KINDS for c in required) or any(
         c.verdict == "unverified" for c in required
     ):
         return "unverified"

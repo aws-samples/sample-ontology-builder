@@ -492,16 +492,18 @@ export default function EvaluationRegistration({ projectId }: { projectId: strin
           )}
         </div>
       </div>
-      <footer className="registration-footer">
-        <span>{t('registration.selected', { count: validSelected.size })}</span>
-        <p>{t('registration.notPublished')}</p>
-        <Button
-          disabled={busy || editingDraft || validSelected.size === 0 || !session}
-          onClick={() => register.mutate()}
-        >
-          {t('registration.register', { count: validSelected.size })}
-        </Button>
-      </footer>
+      {!editingDraft && (
+        <footer className="registration-footer">
+          <span>{t('registration.selected', { count: validSelected.size })}</span>
+          <p>{t('registration.notPublished')}</p>
+          <Button
+            disabled={busy || validSelected.size === 0 || !session}
+            onClick={() => register.mutate()}
+          >
+            {t('registration.register', { count: validSelected.size })}
+          </Button>
+        </footer>
+      )}
     </section>
   );
 }
