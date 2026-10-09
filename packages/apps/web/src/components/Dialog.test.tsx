@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { vi } from 'vitest';
@@ -38,4 +38,41 @@ test('opening gives the focus to the first thing in the dialog, not to its close
   );
   expect(screen.getByRole('textbox', { name: '이름' })).toHaveFocus();
   HTMLDialogElement.prototype.showModal = showModal;
+});
+
+test('a close event that arrives after the dialog was opened again leaves it open', async () => {
+  // The platform fires `close` a task after the closing, in Chromium at times a frame
+  // later: a dialog closed and opened again at once (the gear, then Enter) meets the old
+  // closing's event open.
+  const close = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+  };
+  function Reopened() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          열기
+        </button>
+        <Dialog open={open} title="설정" onClose={() => setOpen(false)}>
+          <p>안</p>
+        </Dialog>
+      </>
+    );
+  }
+  try {
+    const { container } = render(<Reopened />);
+    const dialog = container.querySelector('dialog')!;
+    await userEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
+    expect(dialog.open).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: '열기' }));
+    expect(dialog.open).toBe(true);
+    act(() => {
+      dialog.dispatchEvent(new Event('close'));
+    });
+    expect(dialog.open).toBe(true);
+  } finally {
+    HTMLDialogElement.prototype.close = close;
+  }
 });
