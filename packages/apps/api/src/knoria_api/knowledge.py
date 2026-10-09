@@ -36,7 +36,8 @@ class VersionList(BaseModel):
 
 
 def _knowledge(request: Request) -> KnowledgeRepository:
-    return request.app.state.knowledge
+    kept: KnowledgeRepository = request.app.state.knowledge
+    return kept
 
 
 Knowledge = Annotated[KnowledgeRepository, Depends(_knowledge)]
@@ -137,7 +138,8 @@ class VersionChanges(BaseModel):
 
 
 def _changes(request: Request) -> ChangeRepository:
-    return request.app.state.knowledge_changes
+    kept: ChangeRepository = request.app.state.knowledge_changes
+    return kept
 
 
 Changes = Annotated[ChangeRepository, Depends(_changes)]

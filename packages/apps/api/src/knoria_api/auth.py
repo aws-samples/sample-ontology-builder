@@ -73,10 +73,9 @@ def build_authenticator(settings: Settings) -> Authenticator:
 
 
 def current_principal(request: Request) -> Principal:
+    authenticator: Authenticator = request.app.state.authenticator
     try:
-        return request.app.state.authenticator.authenticate(
-            request.headers.get("authorization", "")
-        )
+        return authenticator.authenticate(request.headers.get("authorization", ""))
     except Unauthenticated as error:
         raise HTTPException(401, "로그인이 필요합니다.") from error
 

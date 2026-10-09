@@ -100,19 +100,23 @@ class SourceList(BaseModel):
 
 
 def _sources(request: Request) -> SourceRepository:
-    return request.app.state.sources
+    kept: SourceRepository = request.app.state.sources
+    return kept
 
 
 def _artifacts(request: Request) -> ArtifactStore:
-    return request.app.state.artifacts
+    kept: ArtifactStore = request.app.state.artifacts
+    return kept
 
 
 def _connector(request: Request) -> AthenaGlueConnector:
-    return request.app.state.athena_glue
+    kept: AthenaGlueConnector = request.app.state.athena_glue
+    return kept
 
 
 def _default_budget(request: Request) -> int:
-    return request.app.state.analysis_budget_bytes
+    kept: int = request.app.state.analysis_budget_bytes
+    return kept
 
 
 Sources = Annotated[SourceRepository, Depends(_sources)]

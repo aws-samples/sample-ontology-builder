@@ -1,7 +1,9 @@
 import logging
 import time
+from collections.abc import Awaitable, Callable
+from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from adapters.execution import question_starters as lambda_starters
@@ -35,7 +37,14 @@ from adapters.warehouse.analysis import profile_source_table, source_query
 from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
 from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis import deadlines
-from application.analysis.analysis import InlineStarter, Pipeline, Starter
+from application.analysis.analysis import (
+    InlineStarter,
+    InterpretFn,
+    Pipeline,
+    ProfileFn,
+    QueryFactory,
+    Starter,
+)
 from application.analysis.analysis_store import InMemoryAnalysisRepository
 from application.analysis.deadlines import Overdue
 from application.artifacts import InMemoryArtifactStore
@@ -51,6 +60,7 @@ from application.knowledge.knowledge_store import (
     NewerKnowledge,
     VersionConflict,
 )
+from application.projects import current_account
 from application.projects.csv_import import (
     CsvImportPipeline,
     InlineCsvImportStarter,
@@ -95,11 +105,11 @@ def create_app(
     authenticator: Authenticator | None = None,
     project_repository: ProjectRepository | None = None,
     athena_glue: AthenaGlueConnector | None = None,
-    profile_fn=None,
-    query_factory=None,
-    interpret_fn=None,
+    profile_fn: ProfileFn | None = None,
+    query_factory: QueryFactory | None = None,
+    interpret_fn: InterpretFn | None = None,
     csv_warehouse: CsvWarehouse | None = None,
-    model_client=None,
+    model_client: Callable[[], Any] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
@@ -157,7 +167,7 @@ def create_app(
         if settings.source_function_name
         else BotoAthenaGlueConnector(
             settings.trusted_roles,
-            lambda project_id: sources.current_account.databases(
+            lambda project_id: current_account.databases(
                 project_id, app.state.projects, app.state.sources
             ),
             settings,
@@ -305,7 +315,9 @@ def create_app(
     )
 
     @app.middleware("http")
-    async def _logged(request: Request, call_next):
+    async def _logged(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         """One line per request: the route (its template, not the ids in it), how it went."""
         started = time.monotonic()
         response = await call_next(request)

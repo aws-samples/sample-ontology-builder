@@ -40,6 +40,8 @@ norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "doc
 # link.py, the link_*.py modules it is split into, and scripts/ too: a name rebound to
 # another type fails here, not when it runs.
 # The answerer, and what it shares with the worker and the steward, as written strictly.
+# The API's routers and the persistence adapters too: what each reads of the app's state
+# or of an AWS response (untyped) is given its type where it is read.
 python_version = "3.14"
 strict = true
 files = [
@@ -55,7 +57,8 @@ files = [
     "packages/apps/answerer/src/knoria_answerer",
     "packages/application/questions/question_intake.py",
     "packages/adapters/execution/deployed_runner.py",
-    "packages/apps/api/src/knoria_api/streaming.py",
+    "packages/apps/api/src/knoria_api",
+    "packages/adapters/persistence",
     "scripts",
 ]
 # packages: core, the folder that is the package (no src/). scripts/ is no package: its
@@ -66,6 +69,12 @@ explicit_package_bases = true
 follow_imports = "silent"
 # scripts/tests are tests of the scripts, typed as the packages' tests are (not strictly).
 exclude = ["^scripts/tests/"]
+
+[[tool.mypy.overrides]]
+# Strict but for its app-state reads (4, Any), until the change being made to it lands:
+# then they are typed where read, as the other routers' are.
+module = ["knoria_api.questions"]
+warn_return_any = false
 
 [[tool.mypy.overrides]]
 # No stubs installed for the AWS SDK.

@@ -182,7 +182,7 @@ class DynamoQuestionRepository:
         never a question that is there and listed nowhere. A conversation it leaves lets
         it go in the same write. What the item was before, for the body it pointed at."""
         key = {"PK": item["PK"], "SK": item["SK"]}
-        old = self._table.get_item(
+        old: dict[str, Any] = self._table.get_item(
             Key=key, ProjectionExpression="body_key, conversation_id", ConsistentRead=True
         ).get("Item", {})
 

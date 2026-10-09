@@ -23,9 +23,10 @@ class DynamoKnowledgeRepository:
         self._table = boto3.resource("dynamodb").Table(table_name)
 
     def _get(self, project_id: str, sk: str) -> dict[str, Any] | None:
-        return self._table.get_item(
+        item: dict[str, Any] | None = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": sk}, ConsistentRead=True
         ).get("Item")
+        return item
 
     def active(self, project_id: str) -> KnowledgeVersion | None:
         pointer = self._get(project_id, "KNOWLEDGE#active")

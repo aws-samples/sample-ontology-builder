@@ -19,15 +19,18 @@ class AnalysisList(BaseModel):
 
 
 def _runs(request: Request) -> AnalysisRepository:
-    return request.app.state.analyses
+    kept: AnalysisRepository = request.app.state.analyses
+    return kept
 
 
 def _starter(request: Request) -> Starter:
-    return request.app.state.analysis_starter
+    kept: Starter = request.app.state.analysis_starter
+    return kept
 
 
 def _default_budget(request: Request) -> int:
-    return request.app.state.analysis_budget_bytes
+    kept: int = request.app.state.analysis_budget_bytes
+    return kept
 
 
 Runs = Annotated[AnalysisRepository, Depends(_runs)]

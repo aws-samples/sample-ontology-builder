@@ -9,6 +9,7 @@ numbers, and a confirmed question that would change is called out before it does
 """
 
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Annotated
 
@@ -82,15 +83,18 @@ class Impact(BaseModel):
 
 
 def _changes(request: Request) -> ChangeRepository:
-    return request.app.state.knowledge_changes
+    kept: ChangeRepository = request.app.state.knowledge_changes
+    return kept
 
 
 def _questions(request: Request) -> QuestionRepository:
-    return request.app.state.questions
+    kept: QuestionRepository = request.app.state.questions
+    return kept
 
 
 def _runner(request: Request) -> QuestionRunner:
-    return request.app.state.question_runner
+    kept: QuestionRunner = request.app.state.question_runner
+    return kept
 
 
 Changes = Annotated[ChangeRepository, Depends(_changes)]
@@ -103,7 +107,7 @@ def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
     found: dict[str, Asked] = {}
     for q in questions.list(project_id, QUESTIONS):
         spec = q.answer.spec if q.answer else None
-        if spec is None or q.answer.status != "answered":
+        if spec is None or q.answer is None or q.answer.status != "answered":
             continue
         key = " ".join(q.question.split())
         if key in found:
@@ -114,7 +118,7 @@ def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
     return list(found.values())
 
 
-def _compare(run, reading: Reread) -> Compared:
+def _compare(run: Callable[..., QueryResult], reading: Reread) -> Compared:
     try:
         before = run(reading.table, reading.before_sql)
         after = run(reading.table, reading.after_sql)

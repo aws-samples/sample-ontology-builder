@@ -80,7 +80,8 @@ class MemberList(BaseModel):
 
 
 def repository(request: Request) -> ProjectRepository:
-    return request.app.state.projects
+    kept: ProjectRepository = request.app.state.projects
+    return kept
 
 
 Repository = Annotated[ProjectRepository, Depends(repository)]
@@ -203,7 +204,7 @@ def _checked_scope(request: Request, project_id: str, body: ScopeInput) -> DataS
         found = (
             next((c for c in table.columns if c.name.lower() == column), None) if table else None
         )
-        if found is None:
+        if table is None or found is None:
             unknown.append(name)
             continue
         if found.partition_key or found.name in table.temporal_partition_keys:

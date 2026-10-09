@@ -47,11 +47,13 @@ class ChatReview(ApplyReading):
 
 
 def _chats(request: Request) -> ChatRepository:
-    return request.app.state.knowledge_chats
+    kept: ChatRepository = request.app.state.knowledge_chats
+    return kept
 
 
 def _changes(request: Request) -> ChangeRepository:
-    return request.app.state.knowledge_changes
+    kept: ChangeRepository = request.app.state.knowledge_changes
+    return kept
 
 
 Chats = Annotated[ChatRepository, Depends(_chats)]
@@ -82,9 +84,9 @@ def get_chat(
 
 
 def _proposal(chat: KnowledgeChat, index: int) -> tuple[ChatMessage, ChatProposal]:
-    if not 0 <= index < len(chat.messages) or chat.messages[index].proposal is None:
+    message = chat.messages[index] if 0 <= index < len(chat.messages) else None
+    if message is None or message.proposal is None:
         raise HTTPException(404, "제안을 찾을 수 없습니다.")
-    message = chat.messages[index]
     return message, message.proposal
 
 
