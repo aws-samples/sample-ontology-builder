@@ -47,6 +47,7 @@ from core.query.plan.resolve_fields import (
     _period,
     _time_columns,
     _top_per_group,
+    incomplete,
     set_fields,
     time_of,
 )
@@ -508,7 +509,7 @@ def _placed(
         metric = _metric(snapshot, m.metric) if m.metric else None
         table = metric.table if metric else m.table
         if not table:
-            raise ResolveError("measure.incomplete", measure=m.label, hint="")
+            raise incomplete(snapshot, spec, m)
         key = (
             *_part_of(snapshot, spec, table, metric.time_column if metric else None, axis),
             m.period_shift,

@@ -71,9 +71,6 @@ def test_the_right_form_compiles_and_the_plan_refuses_the_wrong_one_alike():
     assert refused.value.code == "spec.over_dimension"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="unit (h): a refusal hint phase 1 gave and the plan does not yet"
-)
 def test_an_inner_measure_of_no_table_is_told_which_table_holds_its_column():
     untabled = InnerQuery(
         measures=[Measure(aggregation="sum", column="amt", label="결제액")],
