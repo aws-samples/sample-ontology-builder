@@ -5691,6 +5691,14 @@
       "type": "array",
       "title": "Frequent",
       "default": []
+     },
+     "rare": {
+      "items": {
+       "$ref": "#/components/schemas/ValueCount"
+      },
+      "type": "array",
+      "title": "Rare",
+      "default": []
      }
     },
     "type": "object",

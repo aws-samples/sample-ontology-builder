@@ -2029,6 +2029,11 @@ export interface components {
              * @default []
              */
             frequent: components["schemas"]["ValueCount"][];
+            /**
+             * Rare
+             * @default []
+             */
+            rare: components["schemas"]["ValueCount"][];
         };
         /** ColumnRef */
         ColumnRef: {
