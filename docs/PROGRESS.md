@@ -1080,3 +1080,29 @@ Unit A 후속(검토 요청 3건):
 | stdio와 원격 Streamable HTTP가 같은 13개 도구를 제공한다. 지식 버전·지표의 전체 정의·개념·관계·문서 검색·원문 근거를 읽고, 질문을 한 번 접수한 뒤 ID로 조회·되묻기·중지한다. 후보 지식, 미검증 지표, 문서의 주장, 잘린 결과와 검색하지 못한 구간을 구분한다 | MCP·권한 경계 검사 66개, 인프라 78개, 필수 lint·mypy·API 스키마 검사 통과. 표준 MCP SDK의 실제 stdio 프로세스와 HTTP 연결, PKCE·서명된 JWT 교환, 사용자 간 격리와 권한 축소를 검증했다. 저장 형식은 현재 main에서 20/20 읽힌다 | 코드·CDK 커밋 되돌림. 기존 저장 형식을 바꾸거나 데이터를 옮기지 않는다 |
 | 원격은 기존 사용자 풀의 전용 OAuth client와 resource scope를 쓰고, 정확한 MCP audience를 검사한다. 검증된 사용자를 요청 단위로 내부 API에 전달하며 bearer token을 다른 HTTP 서비스로 넘기지 않는다. 지식 승인·임의 SQL·파일 업로드·멤버 변경은 도구로 제공하지 않는다 | `docs/MCP.md`와 실행 가능한 `packages/apps/mcp/examples/connect.py`. 기존 Cognito의 공개 metadata도 읽었다. S256은 지원하지만 metadata에 PKCE 필드가 없어 이를 요구하는 클라이언트의 자동 발견에는 제약이 있다. 자동 client 등록·서비스 계정 인증·임베딩 의미 검색은 제공하지 않는다 | 원격 전용 client·scope·경로는 이 변경에서 추가되며 기존 웹 로그인은 그대로다 |
 | **보안 diff (합성 비교):** work-d가 포함된 main `30ac7706`과 같은 설정에서 합성한 결과, 기존 리소스 삭제·Cognito 사용자 풀/웹 client 변경·IAM 역할 변경은 없다. API 역할에 새 MCP 로그 그룹의 `logs:CreateLogStream`, `logs:PutLogEvents`만 추가한다. 새 MCP Lambda를 API Gateway의 MCP/metadata 3개 라우트가 호출하는 permission, 전용 OAuth resource/client/branding, 동시성 5·28초 Lambda, 로그·오류/throttle 알람, CloudFront metadata 경로가 추가된다. 고객 역할 신뢰·데이터 접근 권한은 넓히지 않는다 | `docs/local/review/mcp-infra-diff.json`. Lambda arm64 번들 110.3 MiB에 MCP·API·공유 패키지가 포함되고 현재 소스와 일치함을 확인했다. **이번 작업에서 배포하지 않았다.** 배포 시 실제 운영 설정의 diff를 다시 확인하고, 등록된 callback 로그인과 프로젝트·문서 조회로 CloudFront/Cognito 연결을 확인한다 | CDK 커밋 되돌림. 외부 클라이언트는 MCP endpoint를 다시 연결해야 한다 |
+
+## 2026-10-10
+
+### plan의 xfail(strict) 18개를 정리했다 (외부 리뷰)
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 거절 힌트(h) 5: 기간을 옮긴 측정값은 시간 기준을 먼저 거절한다(`shift.time_dimension`, 재시도가 기간을 더해 와 다시 거절되던 것), 잇는 대상이 없는 rows_in·point 거절에 미확인 쌍의 코드(`link.dense_keys`)와 이을 수 있는 테이블을 붙인다(`subjects.untied_hint`), 테이블 없는 측정값에 그 컬럼이 있는 기준 테이블을 알린다, 모든 파티션을 읽는 rows_in 테이블도 `period.lag_unmeasured`를 말한다 | 1단계가 하던 말(지운 커밋 604656cd^에서 확인). 승인 골든 3건만 바뀜(읽고 다시 기록) | 커밋 되돌림 |
+| 말 2: 없는 테이블의 기간 날짜는 `table.unknown`으로, 시간 축의 기간 전체가 최신일 뒤면 `period.no_data` 한 번만(합계는 빈칸이 0이 아니라는 말을 남긴다) | 라이브 골든 f762ce60. 라이브 말뭉치 r6(r5는 그대로) | 커밋 되돌림 |
+| 규칙 한 번 검사(l) 5: 한 실체의 짝(키 대 키, 유저와 사업자 기록)을 같은 EXISTS 안에 LEFT JOIN으로 읽고, 짝을 지나는 사슬은 그 짝 아래에서 검사한다(`ParentRule.partner`) | 같은 행을 뺀다. EXISTS 4→2, 2→1, 5→3. 라이브 80문항에서 두 번 검사 2건 → 0 | 커밋 되돌림 |
+| 이벤트 테이블의 이후 행(i) 3: 자기 키가 없는 부모 없는 표의 유지율은 질문이 세는 식별 컬럼 하나로 잇는다(정의 표 `rows_in.own` 확장, 해석기·오라클 칸 `rows_in.own/counted`) | 이 거절을 지키던 테스트 둘은 답을 지키고, 행 수를 세면 거절한다 | 커밋 되돌림 |
+| 안쪽 코드의 이름(1): 안쪽 질의 위 바깥 기준이 안쪽 코드면 그 이름 컬럼을 같이 보인다. 복합 키를 거친 이름은 바깥에서 코드를 쪼개므로 싣지 않는다 | 해석기 세계에는 이름이 없다(셈이 아닌 표시) | 커밋 되돌림 |
+| 남음(j) 2: 조인 없이 측정된 공통 값(SharedAxis)으로 잇기. 새 능력이라 정의 표 행부터 필요하다(xfail 이유에 무엇이 빠졌는지 적었다) | — | — |
+
+### 밤마다 도는 CI
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| main의 예약 파이프라인에서만 `oracle-10k`와 `mutation`(모듈 묶음 7개 병렬)이 돈다. 게이트 job은 예약 파이프라인에서 돌지 않고, `ci_status.py`는 예약 파이프라인을 판정으로 읽지 않는다. 기준선은 쓰지 않는다. 예약 자체는 사용자가 만든다(RUNBOOK "밤마다 도는 CI") | `test_ci_gate.py`. 시간 추정은 render·resolve·resolve_fields 실측(6,608개, 0.90개/초)과 그것으로 맞춘 나머지 | 커밋 되돌림 |
+
+게이트(로컬, 작업 끝 `1e97e26b`): 루트 pytest 4,541 통과·50 건너뜀·2 xfail. 오라클 2천: `a8e0b0ce`·`ec8d289d`·`2d8ab983`에서 각 136 통과. mutation(새 `packages/mutants/`): render 99.15%·resolve 77.36%·resolve_fields 86.90%(`a8e0b0ce`), __init__ 96.63%·bound 100%·lower_rows 89.47%·resolve 77.57%·resolve_fields 87.07%·resolve_tables 87.80%(`2d8ab983`), 모두 기준선 이상. prompt-ab: 바뀐 요청 없음(`--detect-only`). plan 커밋 아홉은 `docs/local/ops/pending-10k.txt`에 적었다.
+
+### 남은 일 (2026-10-10 기준)
+- plan xfail(strict) 2: 측정된 공통 값으로 잇기(j). 정의 표 행부터(어느 축이 대상인지, NULL·다대다), 해석기와 오라클 세계, 축의 컬럼 쌍으로 잇는 SemiJoin.
+- 사용자 몫: GitLab 예약 파이프라인 만들기(RUNBOOK "예약 만들기"), 첫 밤 뒤 러너의 `nproc`와 job 시간으로 묶음과 시간 상한을 다시 맞추기.
+- 10k: 위 아홉 커밋(사용자 부재 때).
