@@ -60,6 +60,7 @@ from application.questions.question_store import (
     InMemoryQuestionRepository,
 )
 from application.questions.verified_store import InMemoryVerifiedRepository
+from application.refusals import Refused
 from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
 from knoria_api import (
@@ -301,6 +302,11 @@ def create_app(
     def _newer(_request: Request, error: NewerKnowledge) -> JSONResponse:
         # Rolled back to: the knowledge stays as the newer release wrote it.
         return JSONResponse({"detail": str(error)}, status_code=409)
+
+    @app.exception_handler(Refused)
+    def _refused(_request: Request, error: Refused) -> JSONResponse:
+        # A flow's refusal (application.refusals), answered as an HTTPException is.
+        return JSONResponse({"detail": error.detail}, status_code=error.status_code)
 
     # Browsers report CSP violations without signing in; each address is rate limited.
     app.state.csp_reports = csp_reports.TokenBucket()

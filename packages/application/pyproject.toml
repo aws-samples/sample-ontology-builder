@@ -5,7 +5,6 @@ description = "Knoria's shared flows (questions, knowledge, analysis, documents,
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.43.100",
-    "fastapi>=0.141.1",
     "knoria-core",
     "pydantic-settings>=2.15.0",
     "sqlglot>=30.19.0",

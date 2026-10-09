@@ -35,6 +35,7 @@ from application.projects.repository import ProjectRepository
 from application.questions import cost_metrics
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_store import Question, QuestionRepository
+from application.refusals import Refused
 from core.bedrock import tokens_of
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.steward import Check, MeasureInput
@@ -187,7 +188,7 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
     except ValidationError as error:
         yield {"type": "error", "message": str(error)[:500]}
         return
-    except HTTPException as error:
+    except (HTTPException, Refused) as error:
         yield {"type": "error", "message": error.detail, "status": error.status_code}
         return
 

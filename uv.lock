@@ -895,7 +895,6 @@ version = "0.1.0"
 source = { editable = "packages/application" }
 dependencies = [
     { name = "boto3" },
-    { name = "fastapi" },
     { name = "knoria-core" },
     { name = "pydantic-settings" },
     { name = "sqlglot" },
@@ -904,7 +903,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.43.100" },
-    { name = "fastapi", specifier = ">=0.141.1" },
     { name = "knoria-core", editable = "packages/core" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "sqlglot", specifier = ">=30.19.0" },

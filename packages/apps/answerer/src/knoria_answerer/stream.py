@@ -46,6 +46,7 @@ from application.questions.question_store import (
     Question,
     QuestionRepository,
 )
+from application.refusals import Refused
 from knoria_api.streaming import HEARTBEAT, beating
 
 log = logging.getLogger(__name__)
@@ -204,7 +205,7 @@ async def ask(
     except ValidationError as error:
         yield {"type": "error", "code": INVALID, "message": str(error)[:500], "status": 422}
         return
-    except HTTPException as error:
+    except (HTTPException, Refused) as error:
         yield {
             "type": "error",
             "code": REFUSED,
@@ -271,7 +272,7 @@ async def _cancel(
     except ValidationError as error:
         yield {"type": "error", "code": INVALID, "message": str(error)[:500], "status": 422}
         return
-    except HTTPException as error:
+    except (HTTPException, Refused) as error:
         yield {
             "type": "error",
             "code": REFUSED,
