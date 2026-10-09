@@ -1,5 +1,6 @@
 """Registration drafts are revisioned separately from knowledge and evaluation runs."""
 
+import builtins
 import threading
 from typing import Protocol
 
@@ -10,7 +11,7 @@ from application.knowledge.evaluation_store import EvaluationConflict
 class ImportRepository(Protocol):
     def get(self, project_id: str, id: str) -> ImportSession | None: ...
     def save(self, session: ImportSession, expected: int) -> None: ...
-    def list(self, project_id: str, user: str) -> list[ImportSession]: ...
+    def list(self, project_id: str, user: str) -> builtins.list[ImportSession]: ...
 
 
 class InMemoryImportRepository:
@@ -31,7 +32,7 @@ class InMemoryImportRepository:
             session.revision = expected + 1
             self._items[(session.project_id, session.id)] = session.model_copy(deep=True)
 
-    def list(self, project_id: str, user: str) -> list[ImportSession]:
+    def list(self, project_id: str, user: str) -> builtins.list[ImportSession]:
         with self._lock:
             found = [
                 s.model_copy(deep=True)

@@ -1,5 +1,6 @@
 """Immutable registration bodies and a conditional pointer; no operational knowledge writes."""
 
+import builtins
 from typing import Any
 from uuid import uuid4
 
@@ -64,7 +65,7 @@ class DynamoImportRepository:
             ) from error
         session.revision = saved.revision
 
-    def list(self, project_id: str, user: str) -> list[ImportSession]:
+    def list(self, project_id: str, user: str) -> builtins.list[ImportSession]:
         params: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("EVALIMPORT#"),
