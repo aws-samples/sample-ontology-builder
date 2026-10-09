@@ -1,0 +1,96 @@
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+
+from mcp.server.auth.provider import AccessToken
+
+
+def event(user="alice", secret="s" * 48, id=1):
+    return {
+        "version": "2.0",
+        "routeKey": "ANY /api/mcp",
+        "rawPath": "/api/mcp",
+        "rawQueryString": "",
+        "headers": {
+            "host": "knoria.example",
+            "content-type": "application/json",
+            "accept": "application/json, text/event-stream",
+            "authorization": f"Bearer {user}",
+            "x-knoria-origin": secret,
+            "mcp-protocol-version": "2025-11-25",
+        },
+        "requestContext": {
+            "http": {
+                "method": "POST",
+                "path": "/api/mcp",
+                "protocol": "HTTP/1.1",
+                "sourceIp": "127.0.0.1",
+            },
+            "stage": "$default",
+        },
+        "isBase64Encoded": False,
+        "body": json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {"name": "list_projects", "arguments": {}},
+            }
+        ),
+    }
+
+
+def test_warm_lambda_invocations_have_fresh_session_managers_and_independent_users(
+    api_app, auth_config, monkeypatch
+):
+    from knoria_mcp import lambda_handler
+
+    class Tokens:
+        async def verify_token(self, user):
+            return AccessToken(
+                token=user,
+                client_id=auth_config.client_id,
+                subject=user,
+                resource=auth_config.resource_url,
+                scopes=[auth_config.scope],
+                expires_at=int(time.time()) + 300,
+                claims={"iss": auth_config.issuer},
+            )
+
+    monkeypatch.setattr(
+        lambda_handler,
+        "get_settings",
+        lambda: SimpleNamespace(origin_check="enforce", origin_secret="s" * 48),
+    )
+    monkeypatch.setattr(lambda_handler, "services", lambda: api_app)
+    monkeypatch.setattr(lambda_handler, "verifier", lambda: Tokens())
+    monkeypatch.setattr(lambda_handler.AuthConfig, "from_env", classmethod(lambda cls: auth_config))
+    asyncio.set_event_loop(None)
+    try:
+        for index, (user, expected) in enumerate(
+            [("alice", "alpha"), ("bob", "beta"), ("alice", "alpha")]
+        ):
+            response = lambda_handler.handler(event(user=user, id=index + 1), None)
+            assert response["statusCode"] == 200, response
+            result = json.loads(response["body"])["result"]
+            assert [p["id"] for p in result["structuredContent"]["projects"]] == [expected]
+    finally:
+        asyncio.get_event_loop().close()
+        asyncio.set_event_loop(None)
+
+
+def test_origin_verification_happens_before_any_backend_is_built(monkeypatch):
+    from knoria_mcp import lambda_handler
+
+    monkeypatch.setattr(
+        lambda_handler,
+        "get_settings",
+        lambda: SimpleNamespace(origin_check="enforce", origin_secret="s" * 48),
+    )
+
+    def forbidden():
+        raise AssertionError("No backend access before origin verification")
+
+    monkeypatch.setattr(lambda_handler, "services", forbidden)
+    assert lambda_handler.handler(event(secret="wrong"), None)["statusCode"] == 403

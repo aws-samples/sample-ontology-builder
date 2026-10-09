@@ -309,13 +309,15 @@ describe('app', () => {
     }
   });
 
-  test('the sign-in itself (pool, client, domain) is as it was: only its look may change', async () => {
-    // Every Cognito resource but the branding, as synthesized. A change here is a change to
-    // the users' sign-in (a pool replaced loses every user; the deploy gate refuses that).
+  test('the existing web sign-in keeps its pool, client and domain', async () => {
+    // The MCP resource and client are additional identities, checked separately below.
+    // The existing pool, web client and domain must keep their logical IDs and settings.
     const identity = Object.fromEntries(
       Object.entries(app.toJSON().Resources as Record<string, { Type: string }>).filter(
-        ([, r]) =>
-          r.Type.startsWith('AWS::Cognito::') && r.Type !== 'AWS::Cognito::ManagedLoginBranding',
+        ([id, r]) =>
+          r.Type.startsWith('AWS::Cognito::') &&
+          r.Type !== 'AWS::Cognito::ManagedLoginBranding' &&
+          !id.startsWith('Mcp'),
       ),
     );
     expect(
@@ -330,6 +332,52 @@ describe('app', () => {
     await expect(JSON.stringify(identity, null, 2) + '\n').toMatchFileSnapshot(
       './__snapshots__/cognito-identity.snap',
     );
+  });
+
+  test('MCP shares the API permissions and worker, with a separate OAuth client and endpoint', () => {
+    const [apiId, api] = lambdaNamed('ApiFunction');
+    const [mcpId, mcp] = lambdaNamed('McpFunction');
+    const variables = mcp.Properties.Environment.Variables;
+    expect(mcp.Properties.Role).toEqual(api.Properties.Role);
+    expect(mcp.Properties.Handler).toBe('knoria_mcp.lambda_handler.handler');
+    expect(mcp.Properties.Timeout).toBe(28);
+    expect(mcp.Properties.ReservedConcurrentExecutions).toBe(5);
+    for (const name of [
+      'KNORIA_AUTH_MODE',
+      'KNORIA_TABLE_NAME',
+      'KNORIA_ARTIFACT_BUCKET',
+      'KNORIA_DOCUMENT_BUCKET',
+      'KNORIA_QUESTION_FUNCTION_NAME',
+      'KNORIA_SOURCE_FUNCTION_NAME',
+      'KNORIA_GRAPH_READER_FUNCTION_NAME',
+      'KNORIA_STOP_QUESTIONS',
+      'KNORIA_SPLIT_QUESTIONS',
+      'KNORIA_ORIGIN_SECRET',
+      'KNORIA_ORIGIN_CHECK',
+    ]) {
+      expect(variables[name], name).toEqual(api.Properties.Environment.Variables[name]);
+    }
+    const clients = app.findResources('AWS::Cognito::UserPoolClient');
+    expect(Object.keys(clients)).toHaveLength(2);
+    const mcpClientId = Object.keys(clients).find((id) => id.startsWith('McpClient'))!;
+    expect(variables.KNORIA_MCP_CLIENT_ID).toEqual({ Ref: mcpClientId });
+    expect(variables.KNORIA_MCP_CLIENT_ID).not.toEqual(
+      api.Properties.Environment.Variables.KNORIA_COGNITO_CLIENT_ID,
+    );
+    const client = clients[mcpClientId].Properties;
+    expect(client.AllowedOAuthFlows).toEqual(['code']);
+    expect(client.GenerateSecret).toBe(false);
+    expect(client.CallbackURLs).toEqual(['http://localhost:8765/callback']);
+    const integrations = Object.values(app.findResources('AWS::ApiGatewayV2::Integration'));
+    expect(
+      integrations.some((i) => JSON.stringify(i.Properties.IntegrationUri).includes(mcpId)),
+    ).toBe(true);
+    expect(
+      integrations.some((i) => JSON.stringify(i.Properties.IntegrationUri).includes(apiId)),
+    ).toBe(true);
+    for (const name of ['McpUrl', 'McpClientId', 'McpIssuer', 'McpScope']) {
+      expect(app.toJSON().Outputs[name]).toBeDefined();
+    }
   });
 
   test('users are created by administrators and sign in with a username or email', () => {
@@ -459,6 +507,13 @@ describe('app', () => {
         ViewerProtocolPolicy: 'https-only',
         CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
         FunctionAssociations: [expect.objectContaining({ EventType: 'viewer-request' })],
+      }),
+      expect.objectContaining({
+        PathPattern: '/.well-known/oauth-protected-resource/*',
+        AllowedMethods: ['GET', 'HEAD', 'OPTIONS'],
+        ViewerProtocolPolicy: 'https-only',
+        CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
+        TargetOriginId: config.CacheBehaviors[0].TargetOriginId,
       }),
     ]);
   });
@@ -925,9 +980,9 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of five functions, three kinds of run, the API's 5xx, and the
+    // Errors and throttles of six functions, three kinds of run, the API's 5xx, and the
     // answers' failed share, latency and model cost.
-    expect(alarms).toHaveLength(5 * 2 + 3 + 1 + 3);
+    expect(alarms).toHaveLength(6 * 2 + 3 + 1 + 3);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );

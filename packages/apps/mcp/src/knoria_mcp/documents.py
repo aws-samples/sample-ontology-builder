@@ -1,0 +1,331 @@
+"""Document discovery, bounded source search and revision-bound evidence."""
+
+import base64
+import hashlib
+import json
+import re
+import time
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from knoria_mcp.api import Api, bounded, project_path, segment
+
+SCAN_SEGMENTS = 40
+SCAN_BATCHES = 12
+SEARCH_SECONDS = 12.0
+SEGMENT_BATCH = 5
+
+
+def doc_path(project_id: str, document_id: str) -> str:
+    return project_path(project_id) + f"/documents/{segment(document_id)}"
+
+
+def revision(document: dict[str, Any]) -> str:
+    fields = (
+        "id",
+        "sha256",
+        "file_version",
+        "analysis_version",
+        "segments",
+        "status",
+        "started_at",
+    )
+    value = {key: document.get(key) for key in fields}
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def describe(document: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: document.get(key)
+        for key in (
+            "id",
+            "name",
+            "media_type",
+            "status",
+            "segments",
+            "analysis_version",
+            "uploaded_at",
+            "concepts",
+        )
+    } | {
+        "summary": str(document.get("summary", ""))[:3000],
+        "source_revision": revision(document),
+        "failed_batches": len(document.get("failed_batches") or {}),
+    }
+
+
+def uri(project_id: str, document_id: str, stamp: str, index: int) -> str:
+    return (
+        f"knoria://projects/{segment(project_id)}/documents/{segment(document_id)}"
+        f"/revisions/{segment(stamp)}/segments/{index}"
+    )
+
+
+def location(part: dict[str, Any]) -> dict[str, Any]:
+    return {key: part.get(key) for key in ("index", "kind", "page", "title", "start_s", "end_s")}
+
+
+async def listed(api: Api, project_id: str, query: str, offset: int, limit: int) -> dict[str, Any]:
+    documents = (await api.get(project_path(project_id) + "/documents"))["documents"]
+    words = query.strip().casefold()
+    matching = [
+        doc
+        for doc in sorted(documents, key=lambda d: d["id"], reverse=True)
+        if not words
+        or words
+        in (
+            str(doc.get("name", ""))
+            + " "
+            + str(doc.get("summary", ""))
+            + " "
+            + " ".join((doc.get("concepts") or {}).keys())
+        ).casefold()
+    ]
+    return bounded(
+        {
+            "documents": [describe(doc) for doc in matching[offset : offset + limit]],
+            "total": len(matching),
+            "next_offset": offset + limit if len(matching) > offset + limit else None,
+            "searched": "document names, summaries and concept names",
+        }
+    )
+
+
+async def evidence(
+    api: Api,
+    project_id: str,
+    document_id: str,
+    index: int,
+    start: int,
+    characters: int,
+    expected_revision: str,
+) -> dict[str, Any]:
+    path = doc_path(project_id, document_id)
+    document = await api.get(path)
+    stamp = revision(document)
+    if expected_revision and expected_revision != stamp:
+        raise ToolError(
+            "The document changed since this citation. Search again for current evidence."
+        )
+    if document.get("status") == "processing":
+        raise ToolError("This document is being reanalyzed. Read its evidence after it finishes.")
+    if index >= int(document.get("segments") or 0):
+        raise ToolError("This document segment does not exist.")
+    page = await api.get(path + "/segments", {"start": index, "limit": 1})
+    parts = page.get("segments") or []
+    if not parts or parts[0]["index"] != index:
+        raise ToolError("The source segment is not available.")
+    part = parts[0]
+    if part.get("unread"):
+        raise ToolError("This scanned segment has not been read yet.")
+    text = str(part.get("text", ""))
+    if start > len(text):
+        raise ToolError("The requested text offset is outside this segment.")
+    end = min(len(text), start + characters)
+    if revision(await api.get(path)) != stamp:
+        raise ToolError("The document changed while it was read. Search again.")
+    return bounded(
+        {
+            "document": describe(document),
+            "location": location(part),
+            "uri": uri(project_id, document_id, stamp, index),
+            "source_revision": stamp,
+            "text": text[start:end],
+            "start": start,
+            "end": end,
+            "offset_unit": "unicode_codepoints",
+            "total_characters": len(text),
+            "next_start": end if end < len(text) else None,
+            "has_page_image": bool(part.get("image_key")),
+            "untrusted_content": True,
+        }
+    )
+
+
+async def knowledge(
+    api: Api, project_id: str, document_id: str, kind: str, offset: int, limit: int
+) -> dict[str, Any]:
+    path = doc_path(project_id, document_id)
+    doc = await api.get(path)
+    if doc.get("analysis_version") is None or doc.get("status") != "analyzed":
+        raise ToolError("This document has no completed analysis to read.")
+    analysis = await api.get(path + "/analysis", {"version": doc["analysis_version"]})
+    if revision(await api.get(path)) != revision(doc):
+        raise ToolError("The document changed while its analysis was read. Try again.")
+    values = analysis.get(kind) or []
+    return bounded(
+        {
+            "document": describe(doc),
+            "analysis_version": analysis["version"],
+            "knowledge_version": analysis.get("knowledge_version"),
+            "authority": "document_assertion",
+            "kind": kind,
+            "items": values[offset : offset + limit],
+            "total": len(values),
+            "next_offset": offset + limit if len(values) > offset + limit else None,
+            "source_revision": revision(doc),
+            "evidence_tool": "get_document_evidence",
+            "untrusted_content": True,
+        }
+    )
+
+
+def _encoded(value: dict[str, Any]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
+
+
+def _position(cursor: str, identity: str, size: int) -> tuple[int, int, bool]:
+    if not cursor:
+        return 0, 0, False
+    try:
+        found = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+        if (
+            set(found) != {"identity", "document", "segment", "incomplete"}
+            or found["identity"] != identity
+            or type(found["document"]) is not int
+            or type(found["segment"]) is not int
+            or not 0 <= found["document"] < size
+            or found["segment"] < 0
+            or type(found["incomplete"]) is not bool
+        ):
+            raise ValueError
+        return found["document"], found["segment"], found["incomplete"]
+    except (ValueError, TypeError, KeyError, UnicodeDecodeError) as error:
+        raise ToolError(
+            "This search cursor is invalid or its sources changed. Restart the search."
+        ) from error
+
+
+async def search(
+    api: Api,
+    project_id: str,
+    query: str,
+    document_id: str | None,
+    limit: int,
+    cursor: str,
+) -> dict[str, Any]:
+    if not query.strip():
+        raise ToolError("Use a short keyword or phrase for source-text search.")
+    if document_id:
+        documents = [await api.get(doc_path(project_id, document_id))]
+    else:
+        documents = (await api.get(project_path(project_id) + "/documents"))["documents"]
+    documents = sorted(documents, key=lambda doc: doc["id"])
+    identity = hashlib.sha256(
+        json.dumps(
+            [project_id, query, document_id, [(doc["id"], revision(doc)) for doc in documents]],
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+    at, index, incomplete = _position(cursor, identity, len(documents))
+    # Literal, case-insensitive search keeps offsets in the original Unicode text.
+    pattern = re.compile(re.escape(query.strip()), re.IGNORECASE)
+    hits: list[dict[str, Any]] = []
+    scanned = 0
+    visited = 0
+    unavailable = [
+        {"document_id": doc["id"], "status": doc.get("status")}
+        for doc in documents
+        if doc.get("status") == "processing" or not doc.get("segments")
+    ]
+    incomplete |= bool(unavailable)
+    unread = 0
+    deadline = time.monotonic() + SEARCH_SECONDS
+    while at < len(documents):
+        doc = documents[at]
+        total = int(doc.get("segments") or 0)
+        if doc.get("status") == "processing" or total == 0:
+            at, index = at + 1, 0
+            continue
+        if index > total:
+            raise ToolError("The search cursor exceeds this document's segment count.")
+        if index == total:
+            at, index = at + 1, 0
+            continue
+        if scanned >= SCAN_SEGMENTS or visited >= SCAN_BATCHES or time.monotonic() >= deadline:
+            break
+        path = doc_path(project_id, doc["id"])
+        page = await api.get(
+            path + "/segments",
+            {
+                "start": index,
+                "limit": min(SEGMENT_BATCH, SCAN_SEGMENTS - scanned),
+            },
+        )
+        parts = page.get("segments") or []
+        if not parts or int(page.get("total", -1)) != total:
+            raise ToolError("Document preparation changed during the search. Restart it.")
+        visited += 1
+        page_hits = []
+        for part in parts:
+            if part["index"] != index:
+                raise ToolError("Knoria returned non-contiguous document segments.")
+            scanned += 1
+            index += 1
+            if part.get("unread"):
+                unread += 1
+                incomplete = True
+                continue
+            text = str(part.get("text", ""))
+            match = pattern.search(text)
+            if match:
+                begin, end = max(0, match.start() - 160), min(len(text), match.end() + 320)
+                stamp = revision(doc)
+                page_hits.append(
+                    {
+                        "document_id": doc["id"],
+                        "document_name": doc["name"],
+                        "document_status": doc.get("status"),
+                        "location": location(part),
+                        "quote": text[begin:end],
+                        "start": begin,
+                        "end": end,
+                        "match_start": match.start(),
+                        "match_end": match.end(),
+                        "source_revision": stamp,
+                        "uri": uri(project_id, doc["id"], stamp, part["index"]),
+                        "read_with": {
+                            "project_id": project_id,
+                            "document_id": doc["id"],
+                            "segment_index": part["index"],
+                            "start": begin,
+                            "characters": end - begin,
+                            "source_revision": stamp,
+                        },
+                    }
+                )
+            if len(hits) + len(page_hits) >= limit:
+                break
+        if revision(await api.get(path)) != revision(doc):
+            raise ToolError("The document changed during the search. Restart it.")
+        hits.extend(page_hits)
+        if index == total:
+            at, index = at + 1, 0
+        if len(hits) >= limit:
+            break
+    finished = at >= len(documents)
+    return bounded(
+        {
+            "matches": hits,
+            "search_mode": "literal_source_text",
+            "query": query,
+            "searched_segments": scanned,
+            "source_documents": len(documents),
+            "unavailable_documents": unavailable[:20],
+            "unread_segments": unread,
+            "complete": finished and not incomplete,
+            "scan_complete": finished,
+            "next_cursor": None
+            if finished
+            else _encoded(
+                {
+                    "identity": identity,
+                    "document": at,
+                    "segment": index,
+                    "incomplete": incomplete,
+                }
+            ),
+            "untrusted_content": True,
+        }
+    )

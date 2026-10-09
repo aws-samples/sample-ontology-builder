@@ -4,7 +4,8 @@ import anyio
 import httpx
 import pytest
 
-from knoria_mcp.server import KnoriaApi, build_server
+from knoria_mcp.api import KnoriaApi
+from knoria_mcp.server import build_server
 
 SNAPSHOT = {
     "version": 18,
@@ -58,14 +59,20 @@ def serve(questions):
         seen.append((request.method, request.url.path, request.content))
         path = request.url.path
         if path == "/projects/p1/knowledge":
-            return httpx.Response(200, json={"snapshot": SNAPSHOT})
+            return httpx.Response(
+                200,
+                json={
+                    "snapshot": SNAPSHOT,
+                    "version": {"version": 18, "status": "published", "applied": "automatic"},
+                },
+            )
         if path == "/projects":
             return httpx.Response(403, json={"detail": "이 작업을 할 권한이 없습니다."})
         if request.method == "POST":
             return httpx.Response(202, json={"id": "q1", "status": "running"})
         return httpx.Response(200, json=questions.pop(0))
 
-    client = httpx.Client(base_url="http://knoria", transport=httpx.MockTransport(handle))
+    client = httpx.AsyncClient(base_url="http://knoria", transport=httpx.MockTransport(handle))
     return build_server(KnoriaApi(client), wait_s=10), seen
 
 
@@ -91,6 +98,8 @@ def test_metrics_are_the_checked_ones_with_what_they_compute():
             "synonyms": ["객단가"],
             "table": "dw.sales",
             "computes": "sum(amt) / dw.sales.payers",
+            "unverified": None,
+            "definition_tool": "get_metric",
         }
     ]
     assert found["terms"][0]["term"] == "하늘별"
@@ -166,9 +175,8 @@ def test_an_answer_withheld_from_its_asker_comes_back_as_the_question_and_why():
     }
     server, _ = serve([withheld])
     found = call(server, "ask", project_id="p1", question="7월 매출")
-    assert found == {
-        "question_id": "q1",
-        "status": "answered",
-        "message": "",
-        "withheld": "access.narrowed",
-    }
+    assert found["question_id"] == "q1"
+    assert found["status"] == "answered"
+    assert found["message"] == ""
+    assert found["withheld"] == "access.narrowed"
+    assert not {"rows", "sql", "evidence", "notes", "knowledge_added"} & found.keys()

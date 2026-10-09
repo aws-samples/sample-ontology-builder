@@ -22,6 +22,7 @@ SOURCES = [
     ROOT / "packages/apps/steward/src",
     ROOT / "packages/apps/answerer/src",
     ROOT / "packages/apps/evaluator/src",
+    ROOT / "packages/apps/mcp/src",
 ]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
 # operator: code in the packages an operator's script runs with their own profile
@@ -29,7 +30,11 @@ SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"
 ROLES = {"worker", "api", "steward", "answerer", "evaluator", "customer", "operator", "none"}
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
-    "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),
+    "api": (
+        "knoria_api/app.py",
+        "knoria_api/lambda_handler.py",
+        "knoria_mcp/lambda_handler.py",
+    ),
     "worker": ("knoria_worker/analysis_worker.py", "knoria_worker/evaluation_worker.py"),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
     "answerer": ("knoria_answerer/main.py",),

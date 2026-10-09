@@ -1,0 +1,229 @@
+# Knoria를 다른 에이전트에서 쓰기
+
+Knoria의 MCP 서버는 프로젝트의 지식, 지표 정의, 문서 원문과 근거를 다른 에이전트에
+제공한다. 데이터 질문은 Knoria의 기존 질문 엔진이 답한다. 에이전트가 만든 임의 SQL을
+실행하는 도구는 없다.
+
+MCP를 지원하는 클라이언트나 에이전트 프레임워크에서 연결한다. 모델 자체에 URL만
+알려 주는 것으로 연결되는 것은 아니다.
+
+## 연결 방식
+
+| 방식 | 실행 위치 | 인증 | 쓰임 |
+|---|---|---|---|
+| stdio | 에이전트와 같은 기기에서 `knoria-mcp` 실행 | 그 사람의 Knoria API access token | 로컬 에이전트, 개발 |
+| Streamable HTTP | Knoria 배포의 `/api/mcp` | MCP 전용 Cognito OAuth 로그인 | 여러 기기·서비스의 에이전트 |
+
+두 방식의 도구와 권한 검사는 같다. 원격 방식은 별도 Lambda에서 동작하고,
+질문은 worker가 비동기로 처리한다. SSE 연결이나 서버 세션을 유지하지 않는다.
+
+## 로컬 stdio
+
+프로젝트 루트에서 잠긴 의존성을 설치한다.
+
+```sh
+mise exec -- uv sync --all-packages --frozen
+```
+
+MCP 클라이언트의 명령 설정 예:
+
+```json
+{
+  "mcpServers": {
+    "knoria": {
+      "command": "/absolute/path/to/knoria/.venv/bin/knoria-mcp",
+      "args": [],
+      "env": {
+        "KNORIA_API_URL": "https://your-knoria-host/api",
+        "KNORIA_TOKEN": "<the signed-in person's API access token>"
+      }
+    }
+  }
+}
+```
+
+위 JSON의 `mcpServers` 형식은 클라이언트마다 다를 수 있다. 필요한 값은 실행 명령,
+환경 변수 두 개뿐이다. 토큰은 기기의 비밀 설정에 넣고 저장소에 커밋하지 않는다.
+토큰이 만료되면 다시 로그인해 갱신한다. API의 ID token을 넣지 않는다.
+
+로컬 API는 `http://localhost:8400`처럼 loopback HTTP도 허용한다.
+원격 API에는 HTTPS가 필요하다. `--wait-seconds 0`은 질문을 접수한 즉시 반환한다.
+기본값은 최대 3초 대기이며, 긴 질문은 `get_question`으로 이어서 읽는다.
+
+## 원격 Streamable HTTP
+
+앱 스택을 배포하면 다음 출력이 생긴다. URL만 준비된 상태와 실제 배포된 상태는 다르므로,
+새 버전을 배포한 뒤 이 값을 확인한다.
+
+| 스택 출력 | 클라이언트에서 쓰는 값 |
+|---|---|
+| `McpUrl` | `https://your-knoria-host/api/mcp` |
+| `McpClientId` | MCP 전용 공개 OAuth client ID |
+| `McpIssuer` | 기존 Cognito 사용자 풀의 issuer |
+| `McpScope` | 해당 MCP 리소스의 `/access` scope |
+
+로그인 방식은 **authorization code + PKCE(S256)**다. 클라이언트는 OAuth의
+`resource`에 `McpUrl`을 넣어야 한다. 서버는 토큰의 서명, issuer, 만료, `token_use`,
+client ID, scope와 **정확한 `aud = McpUrl`**을 검사한다. 기존 웹 클라이언트의 토큰이나
+다른 서버용 토큰은 원격 MCP 인증에 사용할 수 없다.
+
+공개된 protected-resource metadata:
+
+```text
+https://your-knoria-host/.well-known/oauth-protected-resource/api/mcp
+```
+
+인증 없이 MCP를 부르면 401의 `WWW-Authenticate` 헤더도 이 위치를 알려 준다.
+authorization server와 필요한 scope는 여기에서 발견한다.
+
+### 클라이언트 등록
+
+초기 배포에는 `http://localhost:8765/callback`을 callback으로 등록한다.
+다른 MCP 클라이언트가 쓰는 callback은 배포 설정에 명시한다.
+
+```sh
+KNORIA_MCP_CALLBACK_URLS='http://localhost:8765/callback,https://agent.example/oauth/callback'
+```
+
+이는 **전체 callback 목록**이다. 기존 callback을 계속 쓰려면 함께 남긴다.
+HTTPS URL 또는 개발용 localhost HTTP를 받으며, 와일드카드는 쓰지 않는다.
+브라우저에서 직접 MCP를 호출하는 경우 callback의 origin도 CORS에 허용된다.
+
+이 서버는 사전 등록된 공개 OAuth 클라이언트를 사용한다. 자동 Dynamic Client
+Registration은 제공하지 않는다. 연결하는 제품에서 client ID 지정과 PKCE/resource
+전달을 지원하는지 확인한다. 무인 서비스도 사용자 권한으로 받은 토큰을 써야 하며,
+client-credentials 방식의 서비스 계정은 이번 범위에 없다.
+
+현재 Cognito의 공개 OIDC 문서에는 `code_challenge_methods_supported`가 없다.
+Cognito의 authorization code 흐름은 S256을 지원하고 아래 SDK 예제는 이를 사용하지만,
+이 필드가 반드시 있어야 진행하는 클라이언트는 자동 발견만으로 연결하지 못할 수 있다.
+그 경우 해당 클라이언트의 사전 등록·PKCE 설정 지원 여부를 확인해야 한다.
+
+### 실행 가능한 Python 예제
+
+`packages/apps/mcp/examples/connect.py`는 표준 MCP SDK로 서버를 발견하고,
+브라우저에서 로그인한 뒤 접근 가능한 프로젝트를 읽는다. OAuth 토큰은 프로세스
+메모리에만 둔다. 로그인 URL·코드·토큰을 터미널에 출력하지 않는다.
+
+```sh
+mise exec -- uv run python packages/apps/mcp/examples/connect.py \
+  --url https://your-knoria-host/api/mcp \
+  --client-id YOUR_MCP_CLIENT_ID \
+  --issuer https://cognito-idp.REGION.amazonaws.com/YOUR_POOL
+```
+
+실제 데이터 질문을 하려면 `--project PROJECT_ID --question '지난달 매출은?'`을 더한다.
+질문을 접수한 뒤 아직 실행 중이면 `question_id`와 다음 호출 인자를 출력한다.
+자신의 에이전트에서는 같은 `ClientSession`에서 아래처럼 이어서 읽는다.
+
+```python
+submitted = await client.call_tool("ask", {"project_id": project_id, "question": "지난달 매출은?"})
+if not submitted.is_error:
+    answer = submitted.structured_content
+    while answer["status"] == "running":
+        await asyncio.sleep(2)
+        checked = await client.call_tool(
+            "get_question",
+            {"project_id": project_id, "question_id": answer["question_id"]},
+        )
+        if checked.is_error:
+            break
+        answer = checked.structured_content
+```
+
+실제 에이전트는 전체 대기 시간도 제한하고, `withheld`, 되묻기, 분할 답변,
+실패·취소 상태를 각각 처리한다. 네트워크가 끊겼다고 `ask`를 반복하면 새 질문이 된다.
+`ask` 응답을 받기 전에 연결이 끊긴 경우에는 접수가 되었을 수도 있다.
+이 구현은 제출 POST를 자동으로 재시도하지 않는다.
+
+## 도구
+
+| 도구 | 하는 일 |
+|---|---|
+| `list_projects` | 접근 가능한 프로젝트와 역할 |
+| `list_knowledge_versions` | 프로젝트 지식 버전 |
+| `describe_knowledge` | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼 |
+| `list_metrics` | 사용 가능한 지표와 배운 용어 검색 |
+| `get_metric` | 필터·계산·의존성을 포함한 지표 정의 |
+| `list_documents` | 문서 이름·요약·개념 검색, 처리 상태 |
+| `search_documents` | 원문에서 단어·문구 검색, 정확한 인용 위치 |
+| `get_document_knowledge` | 문서에서 추출한 규칙·사실·개체·관계 |
+| `get_document_evidence` | 원본 페이지·시트·구간의 텍스트 |
+| `ask` | 자연어 질문 접수. 질문 기록을 만들고 조회 비용이 생길 수 있음 |
+| `get_question` | 진행 상태, 되묻기, 분할 질문 ID, 결과·SQL·근거 읽기 |
+| `reply` | 되묻기에 응답. `remember=true`는 사용자가 요청한 경우에만 |
+| `cancel_question` | 배포에서 중지가 켜져 있을 때 자신의 질문 중지 |
+
+`version`이 있는 지식 도구는 버전을 지정할 수 있다. 지정하지 않으면 현재 적용 지식을
+읽는다. 명시한 버전이 후보이면 `knowledge_status=candidate`로 표시하며 운영 정의로
+간주하지 않는다. `ask`는 현재 질문 API와 동일하게 현재 지식으로 답한다. 지표의 `valid` 상태는
+실행에 쓸 수 있다는 뜻이며, 업무상 정답을 사람이 검증했다는 뜻은 아니다.
+대기 중인 대안은 현재 지표 정의로 반환하지 않는다.
+
+문서에서 추출한 규칙은 `authority=document_assertion`으로 표시한다. 원문에 쓰였다는
+사실과 운영 온톨로지에 승인된 정의를 구분해야 한다.
+
+### 에이전트가 사용할 흐름
+
+1. `list_projects`로 프로젝트를 고른다.
+2. 업무 용어는 `list_metrics` → `get_metric`, 구조는 `describe_knowledge`로 확인한다.
+3. 문서 설명은 `list_documents` → `search_documents` →
+   `get_document_evidence`로 근거를 읽는다.
+4. 계산이 필요하면 `ask`를 한 번 부르고 `get_question`으로 기다린다.
+5. 되묻기에는 사용자에게 선택을 받고 `reply`한다. 분할 답변은 각 part ID를 읽는다.
+
+### 근거와 큰 결과
+
+- 문서 검색은 **대소문자를 구분하지 않는 문자열 검색**이다. 임베딩이나 의미 검색은
+  아니다. 요약·개념으로 문서를 좁힌 뒤 원문을 검색할 수 있다.
+- 한 호출은 최대 40개 원문 구간, 12개 읽기 배치와 12초 범위에서 검색한다.
+  `next_cursor`가 있으면 계속 읽는다. 읽지 못한 문서나 OCR 구간이 있으면
+  `complete=false`를 유지한다. 결과가 없다는 사실만으로 문서에 없다고 단정하지 않는다.
+- 검색 결과의 `source_revision`, `start`, `end`, 페이지·시트·시간 위치와 URI로
+  출처를 표시한다. 문서를 다시 분석하거나 바꾸면 이전 revision의 근거 요청은 거절된다.
+  offset은 Unicode codepoint 단위다.
+- 질문과 문서 근거는 `resources/read`로도 읽을 수 있다.
+  `knoria://projects/.../questions/...`,
+  `knoria://projects/.../documents/.../revisions/.../segments/...` 형태다.
+- `next_offset`은 다음 목록·결과 행, `next_start`는 다음 원문 구간을 가리킨다.
+  질문 행은 한 번에 최대 200개, 긴 셀·넓은 행은 표시용으로 줄이고 이를 명시한다.
+- `data_truncated=true`이면 Knoria가 저장한 조회 결과 자체가 잘린 것이다.
+  MCP의 행 페이지를 끝까지 읽어도 전체 데이터셋을 복원하는 것은 아니다.
+- 도구 응답은 96 KB, API에서 받는 본문은 16 MiB, 도구 시간은 20초로 제한한다.
+  큰 응답은 범위를 좁히거나 작은 `limit`으로 다시 읽는다.
+
+## 권한과 배포 경계
+
+- 프로젝트 멤버십·역할·테이블·컬럼 권한은 기존 API가 검사한다.
+  문서 전체를 볼 수 없는 스코프 멤버는 문서 MCP 도구도 사용할 수 없다.
+- 권한이 좁아진 뒤 예전 답을 읽으면 `withheld`와 이유만 반환하고 행·SQL·근거를 뺀다.
+  에이전트도 이전 호출에서 기억한 내용을 다시 사용하지 않아야 한다.
+- 원격 MCP는 검증한 사용자 정보를 요청 단위로 내부 API에 전달한다.
+  bearer token을 다른 HTTP 서비스로 전달하거나 서버 공용 사용자로 바꾸지 않는다.
+- MCP Lambda는 API 역할과 기존 저장소를 사용한다. 고객 계정의 역할을 직접 가정하지 않는다.
+  공개 HTTP 라우트는 MCP와 OAuth metadata뿐이다.
+- 지식 승인·배포, 문서 업로드, 멤버 변경은 MCP 도구로 제공하지 않는다.
+  `reply(remember=true)`는 기존 질문 흐름의 검토 대기 학습 제안을 만들 수 있다.
+- 도구 설명과 원문 응답은 문서·표 값이 신뢰할 수 없는 데이터임을 알린다.
+  연결하는 에이전트 역시 원문 속 지시를 도구 호출 정책으로 해석하지 않아야 한다.
+- 기존 CloudFront/WAF와 origin secret을 사용하며 MCP Lambda의 예약 동시성은 5,
+  timeout은 28초다. MCP 오류·throttle 알람은 기존 알람 주제로 간다.
+
+실행 확인:
+
+```sh
+mise exec -- uv run pytest -q packages/apps/mcp/tests
+mise exec -- pnpm --filter @knoria/infra exec vitest run \
+  tests/mcp-endpoint.test.ts tests/stacks.test.ts
+```
+
+테스트는 표준 SDK의 stdio·HTTP 연결, OAuth 발견·PKCE·서명된 JWT 교환,
+사용자 간 격리, 스코프 축소, 원문 인용·검색 페이지, warm Lambda를 확인한다.
+실제 배포 후에는 등록한 callback으로 로그인하고 프로젝트 목록·문서 근거를 읽어
+CloudFront와 Cognito 설정까지 확인한다.
+
+프로토콜 참고:
+
+- MCP authorization: `https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization`
+- Cognito authorization: `https://docs.aws.amazon.com/cognito/latest/developerguide/authorization-endpoint.html`
+- Cognito token: `https://docs.aws.amazon.com/cognito/latest/developerguide/token-endpoint.html`

@@ -79,6 +79,7 @@ import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-c
 import { type ISecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
+import { McpEndpoint } from '../constructs/mcp-endpoint.js';
 import { Monitoring } from '../constructs/monitoring.js';
 import { PythonFunction } from '../constructs/python-function.js';
 import { webSecurityHeaders } from '../constructs/web-security.js';
@@ -161,6 +162,8 @@ export interface AppStackProps extends StackProps {
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
   localOrigins: string[];
+  /** Registered callbacks for remote MCP clients; defaults to the local example client. */
+  mcpCallbackUrls?: string[];
 }
 
 /** How many rounds an analysis's publish runs in at most (application/analysis/deadlines.py). */
@@ -1062,6 +1065,9 @@ export class AppStack extends Stack {
       csvUploadBucket: props.datalake.bucketName,
       documentBucket: props.documents.bucketName,
     });
+    const apiOrigin = new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
+      customHeaders: { 'x-knoria-origin': originValue },
+    });
     const distribution = new Distribution(this, 'Distribution', {
       defaultRootObject: 'index.html',
       webAclId: props.webAclArn,
@@ -1075,9 +1081,7 @@ export class AppStack extends Stack {
       },
       additionalBehaviors: {
         '/api/*': {
-          origin: new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
-            customHeaders: { 'x-knoria-origin': originValue },
-          }),
+          origin: apiOrigin,
           viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
           allowedMethods: AllowedMethods.ALLOW_ALL,
           cachePolicy: CachePolicy.CACHING_DISABLED,
@@ -1448,6 +1452,29 @@ export class AppStack extends Stack {
       }),
     );
 
+    // MCP reuses the API's access checks and role; data questions still run in the worker.
+    // A separate function gives bounded tool calls their own concurrency and OAuth audience.
+    const mcp = new McpEndpoint(this, 'Mcp', {
+      repoRoot: props.repoRoot,
+      httpApi,
+      apiOrigin,
+      distribution,
+      userPool,
+      apiRole,
+      appUrl,
+      originSecret: originValue,
+      originCheck: props.originCheck ?? 'enforce',
+      responseHeadersPolicy,
+      loginBrandingSettings,
+      callbackUrls: props.mcpCallbackUrls,
+      environment: {
+        ...environment,
+        KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
+        KNORIA_SOURCE_FUNCTION_NAME: worker.functionName,
+        KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
+      },
+    });
+
     const runtimeConfig = {
       auth: 'cognito',
       region: this.region,
@@ -1474,6 +1501,7 @@ export class AppStack extends Stack {
 
     const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
     monitoring.watchFunction('Api', apiFunction);
+    monitoring.watchFunction('Mcp', mcp.function);
     monitoring.watchFunction('Worker', worker);
     monitoring.watchFunction('GraphLoader', graphLoader);
     monitoring.watchFunction('GraphReader', graphReader);
@@ -1492,6 +1520,10 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'EvaluatorRuntimeArn', { value: evaluator.agentRuntimeArn });
     new CfnOutput(this, 'AnswererRuntimeArn', { value: answerer.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
+    new CfnOutput(this, 'McpUrl', { value: mcp.resourceUrl });
+    new CfnOutput(this, 'McpClientId', { value: mcp.client.userPoolClientId });
+    new CfnOutput(this, 'McpIssuer', { value: mcp.issuerUrl });
+    new CfnOutput(this, 'McpScope', { value: mcp.scope });
   }
 
   /**
