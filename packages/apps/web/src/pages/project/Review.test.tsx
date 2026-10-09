@@ -73,7 +73,7 @@ function serve(sent: { url: string; body: unknown }[]) {
       if (init?.method === 'POST')
         sent.push({ url, body: init.body && JSON.parse(String(init.body)) });
       const side = sideKnowledge(url);
-      if (side) return side;
+      if (side) return Response.json({ ...(await side.json()), base_version: snapshot.version });
       if (url.includes('/knowledge/changes?status=pending')) {
         return Response.json({
           changes: [
@@ -95,32 +95,29 @@ function serve(sent: { url: string; body: unknown }[]) {
 const inClient = (ui: React.ReactNode) =>
   render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 
-test('the change sets waiting are reviewed together: each says what it changes, by family, and the chosen go in as one version', async () => {
+test('only explicitly selected changes apply, bound to the reviewed version and contents', async () => {
   const sent: { url: string; body: unknown }[] = [];
   serve(sent);
   inClient(<PendingReview projectId="p1" snapshot={snapshot} canApply open onClose={() => {}} />);
   const dialog = await screen.findByRole('dialog', { name: '검토 대기 제안' });
-  const sets = await within(dialog).findAllByRole('listitem', { name: undefined });
-  expect(within(dialog).getByText('Leave test orders out')).toBeInTheDocument();
-  // Each change says its family in words, not by its hue alone.
-  expect(within(dialog).getByText(/용어:/)).toBeInTheDocument();
-  // Both say the same thing about one column: each is marked as overlapping.
+  const first = await within(dialog).findByRole('checkbox', { name: /Leave test orders out/ });
+  expect(first).not.toBeChecked();
+  const second = within(dialog).getByRole('checkbox', { name: /VIP includes silver/ });
+  expect(second).not.toBeChecked();
   expect(within(dialog).getAllByText('다른 제안과 겹침')).toHaveLength(2);
-  expect(sets.length).toBeGreaterThan(2);
-
-  const side = within(dialog).getByRole('complementary', { name: '지식에 닿는 곳' });
+  await userEvent.click(second);
+  const side = await within(dialog).findByRole('region', { name: '지식에 닿는 곳' });
   expect(within(side).getByText(/v12 → v13/)).toBeInTheDocument();
-  await userEvent.click(within(dialog).getByRole('checkbox', { name: /Leave test orders out/ }));
   const apply = await within(side).findByRole('button', { name: '선택한 1건 적용 (v13)' });
   await vi.waitUntil(() => !apply.hasAttribute('disabled'));
   await userEvent.click(apply);
   expect(sent.find((s) => s.url.endsWith('/changes/apply'))).toEqual({
     url: '/api/projects/p1/knowledge/changes/apply',
-    body: { ids: ['cs2'] },
+    body: { ids: ['cs2'], base_version: snapshot.version, impact_token: 'impact-7-a' },
   });
 });
 
-test('what the analysis proposes fills its map as it is answered, and a row goes to its table’s card', async () => {
+test('a review shows one decision in full and keeps selected changes in a draft', async () => {
   serve([]);
   inClient(
     <ProposalReview
@@ -133,22 +130,15 @@ test('what the analysis proposes fills its map as it is answered, and a row goes
     />,
   );
   const dialog = await screen.findByRole('dialog', { name: '분석이 제안한 변경' });
-  const map = within(dialog).getByRole('complementary', { name: '제안이 놓인 곳' });
-  expect(within(map).getByText('답한 것 0 / 2')).toBeInTheDocument();
-  const units = () =>
-    [...map.querySelectorAll('.proposal-map-units i')].map((i) => i.getAttribute('data-answer'));
-  expect(units()).toEqual([null, null]);
-
-  await userEvent.click(within(dialog).getAllByRole('button', { name: '적용' })[0]);
-  await userEvent.click(within(dialog).getAllByRole('button', { name: '거절' })[1]);
-  expect(within(map).getByText('답한 것 2 / 2')).toBeInTheDocument();
-  expect(units()).toEqual(['accept', 'reject']);
-  // The answers are a draft, applied from the bar beside the map.
-  expect(within(map).getByRole('status')).toHaveTextContent('변경 2개');
-
-  const row = within(map).getByRole('button', { name: 'Customers: 제안 1건, 카드로 가기' });
-  await userEvent.click(row);
-  expect(document.activeElement).toHaveAttribute('data-table', 'shop.customers');
+  const detail = within(dialog).getByRole('region', { name: '선택한 결정' });
+  expect(detail.querySelectorAll('li.proposal')).toHaveLength(1);
+  await userEvent.click(within(detail).getByRole('button', { name: '적용' }));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'region 검토' }));
+  await userEvent.click(within(detail).getByRole('button', { name: '거절' }));
+  expect(within(dialog).getByRole('status')).toHaveTextContent('2건 선택');
+  expect(detail.querySelectorAll('li.proposal')).toHaveLength(1);
+  await userEvent.click(within(dialog).getByRole('button', { name: /^검토하고 / }));
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
 });
 
 test('two definitions of one figure, measured apart, are decided in one card: either side', async () => {
@@ -206,6 +196,7 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
     />,
   );
   const dialog = await screen.findByRole('dialog', { name: '분석이 제안한 변경' });
+  await userEvent.click(within(dialog).getByRole('button', { name: '활동 플레이어 수 (AU) 검토' }));
   // The kind line names no table: one side's table would mislead on a pair of two.
   const card = dialog.querySelector("li.proposal[data-kind='definition_pair']") as HTMLElement;
   expect(within(card).getByText('같은 수치의 두 정의')).toHaveClass('proposal-kind');

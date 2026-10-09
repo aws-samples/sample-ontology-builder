@@ -116,6 +116,39 @@ def upload(app, client, project_id, as_user, name="memo.md"):
     return document["id"]
 
 
+def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
+    app, client, project_id, as_user
+):
+    taught = {
+        "kind": "term.add",
+        "term": {
+            "term": "NPU",
+            "meaning": "이달 처음 결제한 유저",
+            "source": "business",
+            "added_by": "alice",
+            "added_at": "2026-10-01T00:00:00Z",
+        },
+    }
+    response = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [taught], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 201
+    document_id = upload(app, client, project_id, as_user)
+    response = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    )
+    assert response.status_code == 200
+    waiting = app.state.knowledge_changes.pending(project_id)
+    proposed = next(s for s in waiting if s.origin == f"document:{document_id}")
+    update = next(c for c in proposed.changes if c.kind == "term.update")
+    assert update.term == "NPU" and update.meaning == EXTRACTION["statements"][0]["text"]
+    assert proposed.evidence == [f"document:{document_id}#segment-1"]
+    snapshot = app.state.question_runner.snapshot(project_id)
+    assert next(t for t in snapshot.terms if t.term == "NPU").meaning == "이달 처음 결제한 유저"
+
+
 def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, project_id, as_user):
     document_id = upload(app, client, project_id, as_user)
     done = client.post(

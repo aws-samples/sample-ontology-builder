@@ -294,6 +294,7 @@ export type ChangeSet = {
   decided_by: string | null;
   /** `conversation:{id}` for a word taught in a conversation; empty for an edit. */
   origin?: string;
+  evidence?: string[];
 };
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
@@ -345,6 +346,10 @@ export type Impact = {
   safe: boolean;
   /** Names this reading of the impact: sent back with an apply, refused if it is stale. */
   impact_token: string;
+  confirmed_read?: number;
+  results_compared?: number;
+  results_unchecked?: number;
+  conflicts?: { target: string; fields: string[] }[];
 };
 
 export type VersionChanges = {
@@ -541,10 +546,14 @@ export const knowledgeApi = {
       method: 'POST',
     }),
   /** Several pending change sets as one new version. */
-  applyTogether: (projectId: string, ids: string[]) =>
+  applyTogether: (
+    projectId: string,
+    ids: string[],
+    review?: Pick<Impact, 'base_version' | 'impact_token'>,
+  ) =>
     request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes/apply`, {
       method: 'POST',
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify({ ids, ...review }),
     }),
   discardChange: (projectId: string, id: string) =>
     request<ChangeSet>(

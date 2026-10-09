@@ -15,6 +15,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from application.knowledge.change_review import ReviewConflict, conflicting_writes
 from application.knowledge.change_store import ChangeRepository
 from application.knowledge.knowledge_store import load_snapshot
 from application.projects.access import require_whole_data
@@ -74,6 +75,10 @@ class Impact(BaseModel):
     # Sent back with the changes when applying them: refused if the knowledge or the
     # changes are no longer the ones this impact was read for.
     impact_token: str
+    confirmed_read: int = 0
+    results_compared: int = 0
+    results_unchecked: int = 0
+    conflicts: list[ReviewConflict] = []
 
 
 def _changes(request: Request) -> ChangeRepository:
@@ -102,9 +107,10 @@ def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
             continue
         key = " ".join(q.question.split())
         if key in found:
-            found[key].confirmed = found[key].confirmed or bool(q.remembered)
+            found[key].confirmed = found[key].confirmed or bool(q.verified_id)
             continue
-        found[key] = Asked(q.id, q.question, spec, confirmed=bool(q.remembered))
+        # Remembering an assumption teaches a word; only verifying confirms the answer.
+        found[key] = Asked(q.id, q.question, spec, confirmed=bool(q.verified_id))
     return list(found.values())
 
 
@@ -140,7 +146,12 @@ def impact(
     if version is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     before = load_snapshot(artifacts, version)
-    together = [c for i in body.applies for c in pending_set(changes, project_id, i).changes]
+    waiting = sorted(
+        (pending_set(changes, project_id, i) for i in dict.fromkeys(body.applies)),
+        key=lambda c: c.created_at,
+    )
+    together = [c for s in waiting for c in s.changes]
+    conflicts = conflicting_writes(before, [*together, *body.changes])
     try:
         after = apply_changes(before, [*together, *body.changes])
     except EditError as error:
@@ -166,13 +177,18 @@ def impact(
             )
         pool.shutdown(wait=False, cancel_futures=True)
 
-    safe = not any(
-        r.confirmed
-        and (
-            r.how == "breaks"
-            or (r.how == "changes" and (r.compared is None or r.compared.same is not True))
+    confirmed = sum(q.confirmed for q in asked)
+    safe = (
+        not conflicts
+        and confirmed > 0
+        and not any(
+            r.confirmed
+            and (
+                r.how == "breaks"
+                or (r.how == "changes" and (r.compared is None or r.compared.same is not True))
+            )
+            for r in differing
         )
-        for r in differing
     )
     return Impact(
         base_version=before.version,
@@ -182,5 +198,16 @@ def impact(
         counts=counts,
         differing=differing[:40],
         safe=safe,
-        impact_token=impact_token(project_id, before.version, body.changes, body.applies),
+        impact_token=impact_token(
+            project_id, before.version, [*together, *body.changes], body.applies
+        ),
+        confirmed_read=confirmed,
+        conflicts=conflicts,
+        results_compared=sum(
+            r.compared is not None and r.compared.same is not None for r in differing
+        ),
+        results_unchecked=sum(
+            r.how == "changes" and (r.compared is None or r.compared.same is None)
+            for r in differing
+        ),
     )

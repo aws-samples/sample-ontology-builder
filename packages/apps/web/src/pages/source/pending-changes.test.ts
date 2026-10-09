@@ -12,6 +12,6 @@ test('a change set says where it came from', () => {
 
 test('everything waiting is chosen but what was left out, new arrivals too', () => {
   const left = toggled(new Set(), 'b');
-  expect(chosenOf([set('a'), set('b'), set('c')], left)).toEqual(['a', 'c']);
-  expect(chosenOf([set('a'), set('b'), set('c')], toggled(left, 'b'))).toEqual(['a', 'b', 'c']);
+  expect(chosenOf([set('a'), set('b'), set('c')], left)).toEqual(['b']);
+  expect(chosenOf([set('a'), set('b'), set('c')], toggled(left, 'b'))).toEqual([]);
 });

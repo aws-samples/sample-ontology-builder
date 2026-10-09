@@ -2741,6 +2741,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/ChatReview"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Review"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -2800,6 +2817,353 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/Impact"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/cases": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "List Cases",
+    "operationId": "list_cases_projects__project_id__evaluations_cases_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Cases"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Create Case",
+    "operationId": "create_case_projects__project_id__evaluations_cases_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReferenceInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReferenceCase"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/cases/{case_id}": {
+   "put": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Update Case",
+    "operationId": "update_case_projects__project_id__evaluations_cases__case_id__put",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateCase"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReferenceCase"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/cases/{case_id}/revisions": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Case History",
+    "operationId": "case_history_projects__project_id__evaluations_cases__case_id__revisions_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Cases"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/runs": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "List Runs",
+    "operationId": "list_runs_projects__project_id__evaluations_runs_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Runs"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Start Run",
+    "operationId": "start_run_projects__project_id__evaluations_runs_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartEvaluation"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvaluationSummary"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/runs/{run_id}": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Get Run",
+    "operationId": "get_run_projects__project_id__evaluations_runs__run_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Run Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvaluationRun"
         }
        }
       }
@@ -3935,6 +4299,28 @@
       "maxItems": 100,
       "minItems": 1,
       "title": "Ids"
+     },
+     "base_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Impact Token"
      }
     },
     "type": "object",
@@ -4207,6 +4593,22 @@
      "catalog_key"
     ],
     "title": "CaptureSummary"
+   },
+   "Cases": {
+    "properties": {
+     "cases": {
+      "items": {
+       "$ref": "#/components/schemas/ReferenceCase"
+      },
+      "type": "array",
+      "title": "Cases"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cases"
+    ],
+    "title": "Cases"
    },
    "Catalog": {
     "properties": {
@@ -4625,6 +5027,14 @@
       "type": "string",
       "title": "Origin",
       "default": ""
+     },
+     "evidence": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Evidence",
+      "default": []
      }
     },
     "type": "object",
@@ -4957,6 +5367,34 @@
     "title": "ChatProposal",
     "description": "What the steward proposed: new changes, waiting change sets to apply with them, and\nwaiting change sets they take the place of."
    },
+   "ChatReview": {
+    "properties": {
+     "base_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Impact Token"
+     }
+    },
+    "type": "object",
+    "title": "ChatReview"
+   },
    "Check": {
     "properties": {
      "label": {
@@ -5006,6 +5444,62 @@
     ],
     "title": "Check",
     "description": "A measurement the steward made, for the person to see."
+   },
+   "CheckResult": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "status",
+       "contains",
+       "not_contains",
+       "number",
+       "row_count",
+       "sql_result",
+       "latency",
+       "scan_bytes",
+       "rubric",
+       "semantic"
+      ],
+      "title": "Kind"
+     },
+     "required": {
+      "type": "boolean",
+      "title": "Required"
+     },
+     "verdict": {
+      "type": "string",
+      "enum": [
+       "passed",
+       "failed",
+       "unverified"
+      ],
+      "title": "Verdict"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     },
+     "score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "required",
+     "verdict"
+    ],
+    "title": "CheckResult"
    },
    "Choice": {
     "properties": {
@@ -7633,6 +8127,548 @@
     "title": "EntityLink",
     "description": "Which instance of the ontology this is, and why that one."
    },
+   "EvaluationAnswer": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "engine": {
+      "type": "string",
+      "title": "Engine",
+      "default": ""
+     },
+     "message": {
+      "type": "string",
+      "title": "Message",
+      "default": ""
+     },
+     "sql": {
+      "type": "string",
+      "title": "Sql",
+      "default": ""
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Columns",
+      "default": []
+     },
+     "rows": {
+      "items": {
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Rows",
+      "default": []
+     },
+     "total_rows": {
+      "type": "integer",
+      "title": "Total Rows",
+      "default": 0
+     },
+     "elapsed_ms": {
+      "type": "integer",
+      "title": "Elapsed Ms",
+      "default": 0
+     },
+     "billed_bytes": {
+      "type": "integer",
+      "title": "Billed Bytes",
+      "default": 0
+     },
+     "reference_bytes": {
+      "type": "integer",
+      "title": "Reference Bytes",
+      "default": 0
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/CheckResult"
+      },
+      "type": "array",
+      "title": "Checks",
+      "default": []
+     },
+     "verdict": {
+      "type": "string",
+      "enum": [
+       "passed",
+       "failed",
+       "unverified"
+      ],
+      "title": "Verdict",
+      "default": "unverified"
+     },
+     "turns": {
+      "type": "integer",
+      "title": "Turns",
+      "default": 1
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "title": "EvaluationAnswer"
+   },
+   "EvaluationCheck": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "status",
+       "contains",
+       "not_contains",
+       "number",
+       "row_count",
+       "sql_result",
+       "latency",
+       "scan_bytes",
+       "rubric",
+       "semantic"
+      ],
+      "title": "Kind"
+     },
+     "value": {
+      "type": "string",
+      "maxLength": 16000,
+      "title": "Value",
+      "default": ""
+     },
+     "column": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "Column",
+      "default": ""
+     },
+     "minimum": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Minimum"
+     },
+     "maximum": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Maximum"
+     },
+     "tolerance": {
+      "type": "number",
+      "minimum": 0.0,
+      "title": "Tolerance",
+      "default": 0
+     },
+     "threshold": {
+      "type": "number",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Threshold",
+      "default": 0.8
+     },
+     "required": {
+      "type": "boolean",
+      "title": "Required",
+      "default": true
+     },
+     "ordered": {
+      "type": "boolean",
+      "title": "Ordered",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "EvaluationCheck"
+   },
+   "EvaluationRun": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "running",
+       "completed",
+       "failed"
+      ],
+      "title": "Status",
+      "default": "queued"
+     },
+     "requested_by": {
+      "type": "string",
+      "title": "Requested By"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id"
+     },
+     "candidate_model_id": {
+      "type": "string",
+      "title": "Candidate Model Id"
+     },
+     "judge_model_id": {
+      "type": "string",
+      "title": "Judge Model Id",
+      "default": ""
+     },
+     "compare": {
+      "type": "boolean",
+      "title": "Compare",
+      "default": false
+     },
+     "changes": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TableUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ColumnUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionSet"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionReject"
+        },
+        {
+         "$ref": "#/components/schemas/MetricUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/MetricAdd"
+        },
+        {
+         "$ref": "#/components/schemas/MetricRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalAccept"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalReject"
+        },
+        {
+         "$ref": "#/components/schemas/TermAdd"
+        },
+        {
+         "$ref": "#/components/schemas/TermUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/TermRemove"
+        },
+        {
+         "$ref": "#/components/schemas/JoinRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptAdd"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptMerge"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptBind"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUnbind"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "kind",
+        "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
+         "column.update": "#/components/schemas/ColumnUpdate",
+         "concept.add": "#/components/schemas/ConceptAdd",
+         "concept.bind": "#/components/schemas/ConceptBind",
+         "concept.merge": "#/components/schemas/ConceptMerge",
+         "concept.remove": "#/components/schemas/ConceptRemove",
+         "concept.unbind": "#/components/schemas/ConceptUnbind",
+         "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
+         "exclusion.reject": "#/components/schemas/ExclusionReject",
+         "exclusion.set": "#/components/schemas/ExclusionSet",
+         "join.remove": "#/components/schemas/JoinRemove",
+         "metric.add": "#/components/schemas/MetricAdd",
+         "metric.remove": "#/components/schemas/MetricRemove",
+         "metric.update": "#/components/schemas/MetricUpdate",
+         "proposal.accept": "#/components/schemas/ProposalAccept",
+         "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation_type.add": "#/components/schemas/RelationTypeAdd",
+         "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
+         "table.update": "#/components/schemas/TableUpdate",
+         "term.add": "#/components/schemas/TermAdd",
+         "term.remove": "#/components/schemas/TermRemove",
+         "term.update": "#/components/schemas/TermUpdate"
+        }
+       }
+      },
+      "type": "array",
+      "title": "Changes",
+      "default": []
+     },
+     "applies": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Applies",
+      "default": []
+     },
+     "impact_token": {
+      "type": "string",
+      "title": "Impact Token",
+      "default": ""
+     },
+     "cases": {
+      "items": {
+       "$ref": "#/components/schemas/ReferenceCase"
+      },
+      "type": "array",
+      "title": "Cases"
+     },
+     "today": {
+      "type": "string",
+      "format": "date",
+      "title": "Today"
+     },
+     "commit": {
+      "type": "string",
+      "title": "Commit",
+      "default": ""
+     },
+     "data_mode": {
+      "type": "string",
+      "const": "live",
+      "title": "Data Mode",
+      "default": "live"
+     },
+     "results": {
+      "items": {
+       "$ref": "#/components/schemas/ReferenceResult"
+      },
+      "type": "array",
+      "title": "Results",
+      "default": []
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "requested_by",
+     "created_at",
+     "base_version",
+     "model_id",
+     "candidate_model_id",
+     "cases",
+     "today"
+    ],
+    "title": "EvaluationRun"
+   },
+   "EvaluationSummary": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "running",
+       "completed",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id"
+     },
+     "candidate_model_id": {
+      "type": "string",
+      "title": "Candidate Model Id"
+     },
+     "compare": {
+      "type": "boolean",
+      "title": "Compare"
+     },
+     "cases": {
+      "type": "integer",
+      "title": "Cases"
+     },
+     "completed": {
+      "type": "integer",
+      "title": "Completed"
+     },
+     "passed": {
+      "type": "integer",
+      "title": "Passed"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "unverified": {
+      "type": "integer",
+      "title": "Unverified"
+     },
+     "improved": {
+      "type": "integer",
+      "title": "Improved"
+     },
+     "regressed": {
+      "type": "integer",
+      "title": "Regressed"
+     },
+     "billed_bytes": {
+      "type": "integer",
+      "title": "Billed Bytes"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "status",
+     "created_at",
+     "base_version",
+     "model_id",
+     "candidate_model_id",
+     "compare",
+     "cases",
+     "completed",
+     "passed",
+     "failed",
+     "unverified",
+     "improved",
+     "regressed",
+     "billed_bytes"
+    ],
+    "title": "EvaluationSummary"
+   },
    "Evidence": {
     "properties": {
      "segment": {
@@ -8185,6 +9221,29 @@
      "impact_token": {
       "type": "string",
       "title": "Impact Token"
+     },
+     "confirmed_read": {
+      "type": "integer",
+      "title": "Confirmed Read",
+      "default": 0
+     },
+     "results_compared": {
+      "type": "integer",
+      "title": "Results Compared",
+      "default": 0
+     },
+     "results_unchecked": {
+      "type": "integer",
+      "title": "Results Unchecked",
+      "default": 0
+     },
+     "conflicts": {
+      "items": {
+       "$ref": "#/components/schemas/ReviewConflict"
+      },
+      "type": "array",
+      "title": "Conflicts",
+      "default": []
      }
     },
     "type": "object",
@@ -11422,6 +12481,313 @@
     "title": "Recent",
     "description": "What the knowledge gained lately: since the version active `days` ago."
    },
+   "ReferenceCase": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "question": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Question"
+     },
+     "suite": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Suite",
+      "default": "기준 질문"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/EvaluationCheck"
+      },
+      "type": "array",
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Checks"
+     },
+     "knowledge_refs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Knowledge Refs",
+      "default": []
+     },
+     "tables": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Tables",
+      "default": []
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "replies": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "title": "Replies",
+      "default": []
+     },
+     "origin_question": {
+      "type": "string",
+      "title": "Origin Question",
+      "default": ""
+     },
+     "reference_source": {
+      "type": "string",
+      "enum": [
+       "business",
+       "existing_answer",
+       "model_proposal"
+      ],
+      "title": "Reference Source",
+      "default": "business"
+     },
+     "purpose": {
+      "type": "string",
+      "enum": [
+       "regression",
+       "generalization"
+      ],
+      "title": "Purpose",
+      "default": "regression"
+     },
+     "notes": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Notes",
+      "default": ""
+     },
+     "archived": {
+      "type": "boolean",
+      "title": "Archived",
+      "default": false
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 1
+     },
+     "created_by": {
+      "type": "string",
+      "title": "Created By"
+     },
+     "updated_by": {
+      "type": "string",
+      "title": "Updated By",
+      "default": ""
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "title",
+     "question",
+     "checks",
+     "id",
+     "project_id",
+     "created_by",
+     "updated_at"
+    ],
+    "title": "ReferenceCase"
+   },
+   "ReferenceInput": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "question": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Question"
+     },
+     "suite": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Suite",
+      "default": "기준 질문"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/EvaluationCheck"
+      },
+      "type": "array",
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Checks"
+     },
+     "knowledge_refs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Knowledge Refs",
+      "default": []
+     },
+     "tables": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Tables",
+      "default": []
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "replies": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "title": "Replies",
+      "default": []
+     },
+     "origin_question": {
+      "type": "string",
+      "title": "Origin Question",
+      "default": ""
+     },
+     "reference_source": {
+      "type": "string",
+      "enum": [
+       "business",
+       "existing_answer",
+       "model_proposal"
+      ],
+      "title": "Reference Source",
+      "default": "business"
+     },
+     "purpose": {
+      "type": "string",
+      "enum": [
+       "regression",
+       "generalization"
+      ],
+      "title": "Purpose",
+      "default": "regression"
+     },
+     "notes": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Notes",
+      "default": ""
+     },
+     "archived": {
+      "type": "boolean",
+      "title": "Archived",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "title",
+     "question",
+     "checks"
+    ],
+    "title": "ReferenceInput"
+   },
+   "ReferenceResult": {
+    "properties": {
+     "case_id": {
+      "type": "string",
+      "title": "Case Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "before": {
+      "$ref": "#/components/schemas/EvaluationAnswer"
+     },
+     "after": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EvaluationAnswer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "change": {
+      "type": "string",
+      "enum": [
+       "improved",
+       "regressed",
+       "unchanged",
+       "unverified"
+      ],
+      "title": "Change",
+      "default": "unverified"
+     }
+    },
+    "type": "object",
+    "required": [
+     "case_id",
+     "revision",
+     "title",
+     "before"
+    ],
+    "title": "ReferenceResult"
+   },
    "Refusal": {
     "properties": {
      "code": {
@@ -11765,6 +13131,27 @@
     ],
     "title": "RereadResult"
    },
+   "ReviewConflict": {
+    "properties": {
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "fields": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Fields"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target",
+     "fields"
+    ],
+    "title": "ReviewConflict"
+   },
    "Role": {
     "type": "string",
     "enum": [
@@ -12104,6 +13491,22 @@
     ],
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next). With a period of its own and a condition on what the subject's rows\nthere come to, it is a population picked first and measured elsewhere (정의 표\n`rows_in.period`, `rows_in.having`)."
+   },
+   "Runs": {
+    "properties": {
+     "runs": {
+      "items": {
+       "$ref": "#/components/schemas/EvaluationSummary"
+      },
+      "type": "array",
+      "title": "Runs"
+     }
+    },
+    "type": "object",
+    "required": [
+     "runs"
+    ],
+    "title": "Runs"
    },
    "ScanFloorProposal": {
     "properties": {
@@ -12788,6 +14191,213 @@
     "type": "object",
     "title": "SourceSettingsInput",
     "description": "A source's settings to change; a field left out stays as it is."
+   },
+   "StartEvaluation": {
+    "properties": {
+     "case_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Case Ids"
+     },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id",
+      "default": ""
+     },
+     "candidate_model_id": {
+      "type": "string",
+      "title": "Candidate Model Id",
+      "default": ""
+     },
+     "compare": {
+      "type": "boolean",
+      "title": "Compare",
+      "default": false
+     },
+     "changes": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TableUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ColumnUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionSet"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionReject"
+        },
+        {
+         "$ref": "#/components/schemas/MetricUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/MetricAdd"
+        },
+        {
+         "$ref": "#/components/schemas/MetricRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalAccept"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalReject"
+        },
+        {
+         "$ref": "#/components/schemas/TermAdd"
+        },
+        {
+         "$ref": "#/components/schemas/TermUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/TermRemove"
+        },
+        {
+         "$ref": "#/components/schemas/JoinRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptAdd"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptMerge"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptBind"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUnbind"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "kind",
+        "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
+         "column.update": "#/components/schemas/ColumnUpdate",
+         "concept.add": "#/components/schemas/ConceptAdd",
+         "concept.bind": "#/components/schemas/ConceptBind",
+         "concept.merge": "#/components/schemas/ConceptMerge",
+         "concept.remove": "#/components/schemas/ConceptRemove",
+         "concept.unbind": "#/components/schemas/ConceptUnbind",
+         "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
+         "exclusion.reject": "#/components/schemas/ExclusionReject",
+         "exclusion.set": "#/components/schemas/ExclusionSet",
+         "join.remove": "#/components/schemas/JoinRemove",
+         "metric.add": "#/components/schemas/MetricAdd",
+         "metric.remove": "#/components/schemas/MetricRemove",
+         "metric.update": "#/components/schemas/MetricUpdate",
+         "proposal.accept": "#/components/schemas/ProposalAccept",
+         "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation_type.add": "#/components/schemas/RelationTypeAdd",
+         "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
+         "table.update": "#/components/schemas/TableUpdate",
+         "term.add": "#/components/schemas/TermAdd",
+         "term.remove": "#/components/schemas/TermRemove",
+         "term.update": "#/components/schemas/TermUpdate"
+        }
+       }
+      },
+      "type": "array",
+      "maxItems": 100,
+      "title": "Changes",
+      "default": []
+     },
+     "applies": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 100,
+      "title": "Applies",
+      "default": []
+     },
+     "base_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Impact Token"
+     },
+     "today": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Today"
+     },
+     "case_revisions": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Case Revisions",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "case_ids"
+    ],
+    "title": "StartEvaluation"
    },
    "Step": {
     "properties": {
@@ -13780,6 +15390,126 @@
     ],
     "title": "UnconfirmedPair",
     "description": "Two columns holding the same values that nothing else ties (link.UNCONFIRMED):\ntwo tables numbering their own rows, or a detail table and its entity; the values\ncannot say which. Neither a join nor an axis until the steward confirms it."
+   },
+   "UpdateCase": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "question": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Question"
+     },
+     "suite": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Suite",
+      "default": "기준 질문"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/EvaluationCheck"
+      },
+      "type": "array",
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Checks"
+     },
+     "knowledge_refs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Knowledge Refs",
+      "default": []
+     },
+     "tables": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Tables",
+      "default": []
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "replies": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "title": "Replies",
+      "default": []
+     },
+     "origin_question": {
+      "type": "string",
+      "title": "Origin Question",
+      "default": ""
+     },
+     "reference_source": {
+      "type": "string",
+      "enum": [
+       "business",
+       "existing_answer",
+       "model_proposal"
+      ],
+      "title": "Reference Source",
+      "default": "business"
+     },
+     "purpose": {
+      "type": "string",
+      "enum": [
+       "regression",
+       "generalization"
+      ],
+      "title": "Purpose",
+      "default": "regression"
+     },
+     "notes": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Notes",
+      "default": ""
+     },
+     "archived": {
+      "type": "boolean",
+      "title": "Archived",
+      "default": false
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "title",
+     "question",
+     "checks",
+     "revision"
+    ],
+    "title": "UpdateCase"
    },
    "UploadRequest": {
     "properties": {

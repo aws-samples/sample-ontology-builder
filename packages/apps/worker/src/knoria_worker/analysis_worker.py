@@ -178,6 +178,52 @@ def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
     return runner.at(int(version))
 
 
+def _evaluate_registered(event: dict[str, Any]) -> dict[str, Any]:
+    """A project editor's stored run, reauthorized before customer data is read."""
+    from adapters.execution.evaluations import evaluation_starter
+    from adapters.models.evaluation import grader
+    from adapters.persistence.evaluation_store import DynamoEvaluationRepository
+    from application.knowledge.evaluation_runner import execute
+    from application.projects.access import Role, require_whole_data
+
+    settings = get_settings()
+    runner = _questions()
+    store = DynamoEvaluationRepository(settings.table_name, runner.artifacts)
+    project_id, run_id = event["project_id"], event["run_id"]
+    run = store.get_run(project_id, run_id)
+    if run is None:
+        raise LookupError("평가 실행을 찾을 수 없습니다.")
+    if run.status != "queued":
+        return {"run_id": run_id}
+    if run.commit and getattr(settings, "commit", "") and run.commit != settings.commit:
+        message = "평가 도중 실행 코드가 변경되었습니다. 같은 조건으로 다시 평가하세요."
+        store.fail_queued(project_id, run_id, message)
+        return {"failed": message}
+    if run.judge_model_id and run.judge_model_id not in runner.choices:
+        message = "평가 모델 설정이 변경되었습니다. 현재 설정을 확인한 뒤 다시 평가하세요."
+        store.fail_queued(project_id, run_id, message)
+        return {"failed": message}
+    try:
+        require_whole_data(
+            DynamoProjectRepository(settings.table_name), project_id, run.requested_by, Role.EDITOR
+        )
+    except Exception:
+        message = "평가를 요청한 사용자의 프로젝트 권한을 확인하지 못했습니다."
+        store.fail_queued(project_id, run_id, message)
+        return {"failed": message}
+    execute(
+        store,
+        runner,
+        project_id,
+        run_id,
+        grader(runner.model_client, run.judge_model_id or run.model_id),
+        evaluation_starter(settings.question_function_name)
+        if settings.question_function_name
+        else None,
+    )
+    return {"run_id": run_id}
+
+
 def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3.
 
@@ -865,6 +911,7 @@ ACTIONS = {
     "redrive_erasures": lambda: _redrive_erasures,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
+    "evaluate_registered": lambda: _evaluate_registered,
     "probe": lambda: _probe,
     "replay": lambda: _replay,
     "promote_version": lambda: _promote_version,

@@ -106,6 +106,7 @@ export function KnowledgePanel({
   onOpenPending,
   onOpenProposals,
   onOpenOverlaps,
+  onOpenEvaluations,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -128,6 +129,7 @@ export function KnowledgePanel({
   onOpenProposals: () => void;
   /** Opens the waiting sets that speak of the same thing, side by side. */
   onOpenOverlaps: () => void;
+  onOpenEvaluations?: () => void;
 }) {
   const { t } = useTranslation('project');
   const [unfolded, setUnfolded] = useState(false);
@@ -221,6 +223,11 @@ export function KnowledgePanel({
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       <div id={bodyId} className="deck-body">
+        {onOpenEvaluations && (
+          <button type="button" className="knowledge-version-changes" onClick={onOpenEvaluations}>
+            {i18n.t('evaluation:title')}
+          </button>
+        )}
         {/* The knowledge opens as the graph itself: nothing to choose on the way there. */}
         <button
           type="button"

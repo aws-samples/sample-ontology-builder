@@ -40,6 +40,7 @@ import './trend.css';
 import './answer-chat.css';
 import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
+import { SaveReference } from '../evaluation/SaveReference';
 
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
@@ -742,7 +743,7 @@ export function AnswerCard({
               verified={Boolean(question.verified_id)}
               onVerify={onVerify}
             />
-            {(onOpenDesk || onDiscuss) && (
+            {(onOpenDesk || onDiscuss || onVerify) && (
               <div className="answer-actions">
                 {onOpenDesk && (
                   <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
@@ -751,6 +752,9 @@ export function AnswerCard({
                   </button>
                 )}
                 {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+                {onVerify && snapshot && (
+                  <SaveReference projectId={snapshot.project_id} question={question} />
+                )}
               </div>
             )}
           </>

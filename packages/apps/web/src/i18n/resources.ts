@@ -5,6 +5,8 @@ import koKnowledge from './locales/ko/knowledge';
 import koNotes from './locales/ko/notes';
 import koProject from './locales/ko/project';
 import koProjects from './locales/ko/projects';
+import koReview from './locales/ko/review';
+import koEvaluation from './locales/ko/evaluation';
 import koSources from './locales/ko/sources';
 
 export const ko = {
@@ -16,6 +18,8 @@ export const ko = {
   concepts: koConcepts,
   documents: koDocuments,
   notes: koNotes,
+  review: koReview,
+  evaluation: koEvaluation,
 };
 
 /** Korean, always here (it is also what every other language's keys are typed by); the

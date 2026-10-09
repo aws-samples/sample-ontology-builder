@@ -1,0 +1,134 @@
+"""Checks on the full answer, before results are reduced to a preview."""
+
+import json
+from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
+
+from application.knowledge.evaluation_models import CheckResult, EvaluationCheck, Verdict
+from core.analysis.athena import QueryResult
+from core.query.answer import Answer
+from core.query.evaluate import compare_results, read_only_tables
+
+Judge = Callable[[EvaluationCheck, str, Answer], tuple[float, str]]
+
+
+def text_of(answer: Answer) -> str:
+    return "\n".join(
+        p
+        for p in [
+            answer.message,
+            answer.reason_shown,
+            answer.clarification.question if answer.clarification else "",
+            json.dumps(
+                {
+                    "columns": answer.columns,
+                    "rows": answer.rows[:20],
+                    "total_rows": len(answer.rows),
+                    "preview_only": len(answer.rows) > 20,
+                },
+                ensure_ascii=False,
+            )
+            if answer.rows
+            else "",
+        ]
+        if p
+    )
+
+
+def overall(results: list[CheckResult]) -> Verdict:
+    required = [c for c in results if c.required]
+    if any(c.verdict == "failed" for c in required):
+        return "failed"
+    if not required or any(c.verdict == "unverified" for c in required):
+        return "unverified"
+    return "passed"
+
+
+def check_answer(
+    check: EvaluationCheck,
+    question: str,
+    answer: Answer,
+    elapsed_ms: int,
+    reference: Callable[[str], QueryResult],
+    judge: Judge | None = None,
+) -> CheckResult:
+    def result(passed: bool, reason: str = "", score: float | None = None) -> CheckResult:
+        return CheckResult(
+            kind=check.kind,
+            required=check.required,
+            verdict="passed" if passed else "failed",
+            reason=reason,
+            score=score,
+        )
+
+    try:
+        if answer.status == "failed" or (answer.status == "cancelled" and check.kind != "status"):
+            raise ValueError("실행이 끝나지 않아 기대 행동을 확인하지 못했습니다.")
+        if check.kind == "status":
+            return result(answer.status == check.value, f"{answer.status} → {check.value}")
+        if check.kind in {"contains", "not_contains"}:
+            found = check.value.casefold() in text_of(answer).casefold()
+            return result(found if check.kind == "contains" else not found)
+        if check.kind in {"rubric", "semantic"}:
+            if judge is None:
+                raise ValueError("이 실행에는 설명을 판정할 모델이 연결되지 않았습니다.")
+            score, reason = judge(check, question, answer)
+            if not 0 <= score <= 1:
+                raise ValueError("평가 모델이 유효한 점수를 반환하지 않았습니다.")
+            return result(score >= check.threshold, reason, score)
+        if check.kind == "sql_result":
+            if answer.status != "answered":
+                return result(False, f"결과를 받지 못했습니다: {answer.status}")
+            # This is intentionally never supplied to the answering model.
+            read_only_tables(check.value)
+            expected = reference(check.value)
+            if expected.truncated:
+                raise ValueError("기준 SQL 결과가 잘렸습니다. 전체 결과를 비교하지 못했습니다.")
+            actual = QueryResult(answer.columns, answer.rows, 0, types=tuple(answer.column_types))
+            comparison = compare_results(expected, actual, ordered=check.ordered)
+            return result(comparison.match, comparison.reason)
+        if check.kind in {"number", "row_count"} and answer.status != "answered":
+            return result(False, f"결과를 받지 못했습니다: {answer.status}")
+        match check.kind:
+            case "latency":
+                value = Decimal(elapsed_ms)
+            case "scan_bytes":
+                value = Decimal(answer.billed_bytes)
+            case "row_count":
+                value = Decimal(len(answer.rows))
+            case "number":
+                if len(answer.rows) != 1:
+                    raise ValueError(
+                        "수치 검사는 한 행의 결과에 적용합니다. 표는 SQL 결과 비교를 사용하세요."
+                    )
+                if check.column:
+                    index = answer.columns.index(check.column)
+                elif len(answer.columns) == 1:
+                    index = 0
+                else:
+                    raise ValueError("확인할 결과 컬럼을 지정하세요.")
+                raw = answer.rows[0][index]
+                if raw is None:
+                    return result(False, "결과가 NULL입니다.")
+                value = Decimal(str(raw))
+            case _:
+                raise ValueError("지원하지 않는 검사입니다.")
+        if not value.is_finite():
+            raise ValueError("유한한 수치가 아닙니다.")
+        tolerance = Decimal(str(check.tolerance))
+        passed = (check.minimum is None or value >= Decimal(str(check.minimum)) - tolerance) and (
+            check.maximum is None or value <= Decimal(str(check.maximum)) + tolerance
+        )
+        return result(passed, str(value))
+    except (ValueError, InvalidOperation, IndexError, KeyError) as error:
+        return CheckResult(
+            kind=check.kind, required=check.required, verdict="unverified", reason=str(error)[:500]
+        )
+    except Exception as error:
+        # Provider and query failures are missing evidence, not an incorrect business answer.
+        return CheckResult(
+            kind=check.kind,
+            required=check.required,
+            verdict="unverified",
+            reason=f"{type(error).__name__}: {error}"[:500],
+        )

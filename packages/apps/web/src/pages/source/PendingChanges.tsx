@@ -75,11 +75,12 @@ export function PendingChanges({
       </ul>
       {draft?.canApply && chosen.length > 0 && (
         <ImpactView
-          key={chosen.join(',')}
+          key={review.signature}
           projectId={projectId}
           changes={NO_CHANGES}
           applies={chosen}
           onAllowed={review.setAllowed}
+          onRead={review.setRead}
         />
       )}
       {draft?.canApply && (

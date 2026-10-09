@@ -21,9 +21,9 @@ export const cameFrom = (origin: string | undefined) =>
       ? ('pending.fromDocument' as const)
       : ('pending.proposal' as const);
 
-/** Everything waiting is chosen, new arrivals too, but for the ones left out. */
-export const chosenOf = (pending: ChangeSet[], left: ReadonlySet<string>) =>
-  pending.filter((c) => !left.has(c.id)).map((c) => c.id);
+/** Only explicitly chosen sets still waiting. New arrivals remain unselected. */
+export const chosenOf = (pending: ChangeSet[], chosen: ReadonlySet<string>) =>
+  pending.filter((c) => chosen.has(c.id)).map((c) => c.id);
 
 /** The ones left out, with one more left out or taken back in. */
 export function toggled(left: ReadonlySet<string>, id: string): Set<string> {

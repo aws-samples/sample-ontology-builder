@@ -22,6 +22,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
+from application.knowledge.change_review import conflicting_writes
 from application.knowledge.change_store import (
     ChangeBusy,
     ChangeRepository,
@@ -90,7 +91,7 @@ def impact_token(
             "project_id": project_id,
             "version": version,
             "changes": [c.model_dump(mode="json") for c in changes],
-            "applies": list(applies),
+            "applies": sorted(set(applies)),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -137,11 +138,22 @@ def apply_sets(
     sets: list[ChangeSet],
     user: str,
     verify: Verify,
+    expected_base: int | None = None,
 ) -> list[ChangeSet]:
     """Apply `sets` in order as one new version, loaded into the graph by `load_graph`;
     each is marked applied in it. What they add or redefine is verified first
     (edit_verification): refused, nothing is applied."""
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
+    if expected_base is not None and snapshot.version != expected_base:
+        raise coded(409, "knowledge.base_moved", "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
+    conflicts = conflicting_writes(snapshot, [c for s in sets for c in s.changes])
+    if conflicts:
+        raise coded(
+            409,
+            "knowledge.review_conflict",
+            "같은 지식에 서로 다른 값을 쓰는 변경이 있습니다. 하나의 기준으로 정리하세요.",
+            conflicts=[c.model_dump() for c in conflicts],
+        )
     edited = snapshot
     for change in sets:
         try:
@@ -233,6 +245,7 @@ def propose(
             [change],
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
+            expected_base=snapshot.version,
         )
     changes.put(change)
     return change
@@ -249,7 +262,13 @@ def applied_in(knowledge, project_id: str) -> dict[str, int]:
 
 
 def applied_once(
-    load_graph, knowledge, artifacts, sets: list[ChangeSet], user: str, verify: Verify
+    load_graph,
+    knowledge,
+    artifacts,
+    sets: list[ChangeSet],
+    user: str,
+    verify: Verify,
+    expected_base: int | None = None,
 ):
     """apply_sets, but a change a version already applied (a decision whose claim ran out
     while it published, then decided again) is not applied twice: it is written applied
@@ -269,7 +288,11 @@ def applied_once(
         if c.id in before
     ]
     rest = [c for c in sets if c.id not in before]
-    applied = apply_sets(load_graph, knowledge, artifacts, rest, user, verify) if rest else []
+    applied = (
+        apply_sets(load_graph, knowledge, artifacts, rest, user, verify, expected_base)
+        if rest
+        else []
+    )
     return [*done, *applied]
 
 
@@ -332,6 +355,7 @@ def apply(
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = pending_set(changes, project_id, change_id)
     with decided(changes, [pending]) as claims:
+        current = _active(knowledge, artifacts, project_id)
         [change] = applied_once(
             _graph(request),
             knowledge,
@@ -339,6 +363,7 @@ def apply(
             [pending],
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
+            expected_base=current.version,
         )
         written(changes, change, claims.pop(change.id))
     return change
@@ -346,6 +371,8 @@ def apply(
 
 class ApplyInput(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=100)
+    base_version: int | None = None
+    impact_token: str | None = None
 
 
 @router.post("/apply")
@@ -366,6 +393,23 @@ def apply_together(
         key=lambda c: c.created_at,
     )
     with decided(changes, pending) as claims:
+        # Bind the reviewed batch to both the base and the actual pending contents.
+        # Old clients may omit these fields; the review UI supplies both.
+        current = _active(knowledge, artifacts, project_id)
+        if body.base_version is not None and body.base_version != current.version:
+            raise coded(
+                409,
+                "knowledge.base_moved",
+                "검토한 뒤 지식이 바뀌었습니다. 현재 지식에서 다시 확인하세요.",
+            )
+        if body.impact_token is not None and body.impact_token != impact_token(
+            project_id, current.version, [c for s in pending for c in s.changes], body.ids
+        ):
+            raise coded(
+                409,
+                "knowledge.impact_stale",
+                "검토한 변경 내용이 달라졌습니다. 영향을 다시 확인하세요.",
+            )
         applied = applied_once(
             _graph(request),
             knowledge,
@@ -373,6 +417,7 @@ def apply_together(
             pending,
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
+            expected_base=current.version,
         )
         for change in applied:
             written(changes, change, claims.pop(change.id))

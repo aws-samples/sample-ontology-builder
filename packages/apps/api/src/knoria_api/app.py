@@ -8,6 +8,7 @@ from adapters.execution import question_starters as lambda_starters
 from adapters.execution.analysis import StepFunctionsStarter, worker_query, worker_scoped_query
 from adapters.execution.csv_import import StepFunctionsCsvImportStarter
 from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
+from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.models.analysis import interpret_with_bedrock
@@ -19,6 +20,7 @@ from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
 from adapters.persistence.csv_import import DynamoUploadRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import (
     DynamoConversationRepository,
@@ -39,6 +41,7 @@ from application.documents.document_pipeline import DocumentPipeline, InlineDocu
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.chat_store import InMemoryChatRepository
+from application.knowledge.evaluation_store import InMemoryEvaluationRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     NewerKnowledge,
@@ -68,6 +71,7 @@ from knoria_api import (
     csp_reports,
     csv_sources,
     documents,
+    evaluations,
     knowledge,
     knowledge_changes,
     knowledge_chat,
@@ -100,6 +104,16 @@ def create_app(
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
         else InMemoryArtifactStore()
+    )
+    app.state.evaluations = (
+        DynamoEvaluationRepository(settings.table_name, app.state.artifacts)
+        if settings.table_name
+        else InMemoryEvaluationRepository()
+    )
+    app.state.evaluation_start = (
+        evaluation_starter(settings.question_function_name)
+        if settings.question_function_name
+        else None
     )
     if settings.table_name:
         app.state.projects = project_repository or DynamoProjectRepository(settings.table_name)
@@ -324,6 +338,7 @@ def create_app(
     app.include_router(knowledge_changes.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)
+    app.include_router(evaluations.router)
     app.include_router(documents.router)
     app.include_router(csp_reports.router)
     return app

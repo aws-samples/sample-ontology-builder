@@ -32,6 +32,9 @@ class ChangeSet(BaseModel):
     # Where it came from when not the knowledge editor: `conversation:{id}` for a word
     # someone taught in a conversation.
     origin: str = ""
+    # Source passages behind a proposed definition (including a document contradicting
+    # a term already in use). Kept with the decision rather than losing them in a diff.
+    evidence: list[str] = []
 
 
 def new_change_set(
@@ -42,6 +45,7 @@ def new_change_set(
     author: str,
     base_version: int,
     origin: str = "",
+    evidence: list[str] | None = None,
 ) -> ChangeSet:
     """A pending change set: it changes nothing until an editor applies it."""
     now = datetime.now(UTC)
@@ -55,6 +59,7 @@ def new_change_set(
         created_at=now,
         base_version=base_version,
         origin=origin,
+        evidence=evidence or [],
     )
 
 

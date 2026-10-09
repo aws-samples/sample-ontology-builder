@@ -162,10 +162,12 @@ test('the counts open what they count: learned terms and changes to review', asy
   expect(within(inspector()).getByText('카오스 제로 나이트메어')).toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '검토할 변경 제안 1' }));
-  expect(within(inspector()).getByText('무료여부 = Y 인 행 빼기')).toBeInTheDocument();
+  await user.click(within(inspector()).getByRole('button', { name: '넓은 검토 화면에서 확인' }));
+  const review = screen.getByRole('dialog', { name: '지식 변경 검토' });
+  expect(within(review).getByText('무료여부 = Y 인 행 빼기')).toBeInTheDocument();
 
   // An item opens where it lives; going back returns to the list.
-  await user.click(within(inspector()).getByText('무료여부 = Y 인 행 빼기'));
+  await user.click(within(review).getByText('무료여부 = Y 인 행 빼기'));
   expect(within(inspector()).getByRole('tab', { name: /컬럼/ })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -191,7 +193,9 @@ test('a measured no-value marker waits for a person: confirmed or declined as a 
   };
   renderView('tables', { ...snapshot, tables: [marked, country] });
   await user.click(await screen.findByRole('button', { name: '검토할 변경 제안 1' }));
-  const item = within(inspector()).getByText('메모코드의 "_"는 값 없음').closest('li')!;
+  await user.click(within(inspector()).getByRole('button', { name: '넓은 검토 화면에서 확인' }));
+  const review = screen.getByRole('dialog', { name: '지식 변경 검토' });
+  const item = within(review).getByText('메모코드의 "_"는 값 없음').closest('li')!;
   expect(within(item as HTMLElement).getByText('표본 값의 25%')).toBeInTheDocument();
   expect(within(item as HTMLElement).getByRole('button', { name: /확인/ })).toBeInTheDocument();
   expect(within(item as HTMLElement).getByRole('button', { name: /거절/ })).toBeInTheDocument();
@@ -297,16 +301,18 @@ test('whom an exclusion is about, as the analysis proposed it, waits to be confi
   };
   renderView('tables', { ...snapshot, tables: [scoped, country] });
   await user.click(await screen.findByRole('button', { name: '검토할 변경 제안 2' }));
-  const rule = within(inspector())
+  await user.click(within(inspector()).getByRole('button', { name: '넓은 검토 화면에서 확인' }));
+  const review = screen.getByRole('dialog', { name: '지식 변경 검토' });
+  await user.click(within(review).getByRole('button', { name: '표시코드 검토' }));
+  const rule = within(review)
     .getByText('표시코드 = X: 이 행에 대한 규칙 (이 테이블의 해당 행만 뺌)')
     .closest('li') as HTMLElement;
   expect(within(rule).getByText(/근거: 행마다 바뀌는 상태/)).toBeInTheDocument();
   expect(within(rule).getByRole('button', { name: /확인/ })).toBeInTheDocument();
   expect(within(rule).getByRole('button', { name: /다르게: 대상 전체/ })).toBeInTheDocument();
   // A held-back exclusion says whom it would be about, applied with it.
-  const held = within(inspector())
-    .getByText('보류코드 = Z 인 행 빼기')
-    .closest('li') as HTMLElement;
+  await user.click(within(review).getByRole('button', { name: '보류코드 검토' }));
+  const held = within(review).getByText('보류코드 = Z 인 행 빼기').closest('li') as HTMLElement;
   expect(within(held).getByText(/분석이 본 범위: 대상 전체/)).toBeInTheDocument();
 });
 
