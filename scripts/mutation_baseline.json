@@ -37,25 +37,46 @@
       "score": 76.5
     },
     "lower": {
-      "score": 86.77
+      "equivalent": 3,
+      "killed": 152,
+      "lived": 36,
+      "score": 80.85
     },
     "lower_calendar": {
-      "score": 86.77
+      "equivalent": 37,
+      "killed": 663,
+      "lived": 111,
+      "score": 85.66
     },
     "lower_figures": {
-      "score": 86.77
+      "equivalent": 13,
+      "killed": 511,
+      "lived": 27,
+      "score": 94.98
     },
     "lower_nodes": {
-      "score": 86.77
+      "equivalent": 76,
+      "killed": 2003,
+      "lived": 297,
+      "score": 87.09
     },
     "lower_relations": {
-      "score": 86.77
+      "equivalent": 0,
+      "killed": 36,
+      "lived": 6,
+      "score": 85.71
     },
     "lower_rows": {
-      "score": 86.77
+      "equivalent": 17,
+      "killed": 553,
+      "lived": 66,
+      "score": 89.34
     },
     "lower_values": {
-      "score": 86.77
+      "equivalent": 10,
+      "killed": 273,
+      "lived": 36,
+      "score": 88.35
     },
     "nodes": {
       "equivalent": 0,
