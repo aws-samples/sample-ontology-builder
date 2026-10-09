@@ -36,6 +36,7 @@ import {
 } from './knowledge-search';
 import { keys } from '../../lib/query-keys';
 import { EvaluationDialog } from '../evaluation/EvaluationDialog';
+import { KnowledgeVersionPicker } from './KnowledgeVersionPicker';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -325,45 +326,17 @@ export function KnowledgeView({
           {model ? <MapIcon size={14} aria-hidden="true" /> : <Box size={14} aria-hidden="true" />}
           {model ? t('diorama.hide') : t('diorama.show')}
         </button>
-        {mode === 'graph' && !past && (
-          <button
-            type="button"
-            className="knowledge-version-changes knowledge-evaluation-open"
-            onClick={() => setEvaluating(true)}
-          >
-            <FlaskConical size={14} aria-hidden="true" />
-            {t('title', { ns: 'evaluation' })}
-          </button>
-        )}
-        <label className="knowledge-version">
-          <span className="visually-hidden">{t('view.versionPick')}</span>
-          <select
-            aria-label={t('view.versionPick')}
-            value={version.version}
-            onChange={(event) => {
-              const picked = Number(event.target.value);
-              setAt(picked === active.data?.version.version ? null : picked);
-              setHistory([{ focus: null, drill: null }]);
-            }}
-          >
-            {(versions.data ?? [version]).map((v) => (
-              <option key={v.version} value={v.version}>
-                {t('view.version', {
-                  version: v.version,
-                  applied: v.applied === 'automatic' ? t('view.automatic') : t('view.approved'),
-                  date: new Intl.DateTimeFormat(locale(), {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  }).format(new Date(v.created_at)),
-                })}
-                {v.version === active.data?.version.version ? ` · ${t('view.current')}` : ''}
-                {v.status === 'candidate' || v.status === 'discarded'
-                  ? ` · ${t(`view.${v.status}`)}`
-                  : ''}
-              </option>
-            ))}
-          </select>
-        </label>
+        <KnowledgeVersionPicker
+          versions={versions.data ?? [version]}
+          current={version.version}
+          active={active.data?.version.version}
+          onPick={(picked) => {
+            setAt(picked === active.data?.version.version ? null : picked);
+            setHistory([{ focus: null, drill: null }]);
+          }}
+        />
+      </div>
+      <div className="knowledge-actions">
         <button
           type="button"
           className="knowledge-version-changes"
@@ -375,6 +348,16 @@ export function KnowledgeView({
             ? t('versions.hideChanges', { ns: 'knowledge' })
             : t('versions.changes', { ns: 'knowledge' })}
         </button>
+        {mode === 'graph' && !past && (
+          <button
+            type="button"
+            className="knowledge-version-changes knowledge-evaluation-open"
+            onClick={() => setEvaluating(true)}
+          >
+            <FlaskConical size={14} aria-hidden="true" />
+            {t('title', { ns: 'evaluation' })}
+          </button>
+        )}
       </div>
       <EvaluationDialog
         projectId={projectId}

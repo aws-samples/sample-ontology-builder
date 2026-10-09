@@ -186,8 +186,15 @@ test('drop a sheet, inspect provenance, refine in chat and register only current
     .click();
   const dialog = page.getByRole('dialog', { name: '지식 평가', exact: true });
   await dialog.getByRole('button', { name: '파일·대화로 등록', exact: true }).click();
-  await expect(dialog.locator('.registration-drop')).toBeVisible();
+  await expect(dialog.locator('.registration-drop')).toHaveCount(0);
+  await expect(dialog.locator('.registration-footer')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('registration-empty.png') });
+  await dialog.getByRole('button', { name: '파일 추가', exact: true }).click();
+  const filesDialog = page.getByRole('dialog', {
+    name: '파일에서 평가 문항 가져오기',
+    exact: true,
+  });
+  await expect(filesDialog).toBeVisible();
   const data = await page.evaluateHandle(() => {
     const transfer = new DataTransfer();
     transfer.items.add(
@@ -197,7 +204,12 @@ test('drop a sheet, inspect provenance, refine in chat and register only current
     );
     return transfer;
   });
-  await dialog.locator('.registration-drop').dispatchEvent('drop', { dataTransfer: data });
+  await filesDialog.locator('.registration-drop').dispatchEvent('drop', { dataTransfer: data });
+  expect(uploads).toBe(0);
+  await expect(filesDialog.getByText('reference.csv', { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('registration-file-dialog.png') });
+  await filesDialog.getByRole('button', { name: '초안 만들기', exact: true }).click();
+  await expect(filesDialog).toHaveCount(0);
   await expect(
     dialog.getByRole('checkbox', { name: '매출은 얼마인가요? 등록 대상으로 선택' }),
   ).toBeVisible();
@@ -340,7 +352,11 @@ test('save an incomplete draft twice on page two, then select its current revisi
     .click();
   const dialog = page.getByRole('dialog', { name: '지식 평가', exact: true });
   await dialog.getByRole('button', { name: '파일·대화로 등록', exact: true }).click();
-  await dialog.getByLabel('이전 등록 작업').selectOption('paged-import');
+  await dialog.getByRole('button', { name: '등록 이력', exact: true }).click();
+  await dialog
+    .getByRole('region', { name: '등록 이력', exact: true })
+    .getByRole('button', { name: /reference.csv/ })
+    .click();
   await expect(dialog.locator('.registration-draft-list li')).toHaveCount(25);
   await dialog
     .getByRole('navigation', { name: '등록 초안 페이지' })
@@ -361,4 +377,160 @@ test('save an incomplete draft twice on page two, then select its current revisi
   await dialog.getByRole('button', { name: '선택하고 목록으로' }).click();
   await dialog.getByRole('button', { name: '선택한 1개 등록' }).click();
   await expect.poll(() => registered).toEqual([{ d25: 3 }]);
+});
+
+test('long conversations keep the composer visible and preserve the place being read', async ({
+  page,
+}, info) => {
+  const root = `/api/projects/${project}/evaluations/imports`;
+  const longReply = Array.from(
+    { length: 14 },
+    (_, i) =>
+      `**확인할 기준 ${i + 1}**\n\n질문과 기대하는 결과를 함께 정리합니다. 조회 기간, 중복 처리와 금액 단위를 확인하고 기준을 보완할 수 있습니다.`,
+  ).join('\n\n');
+  const session: RegistrationSession = {
+    id: 'long-chat',
+    revision: 1,
+    status: 'idle',
+    created_at: '2026-10-09T09:00:00Z',
+    files: [],
+    drafts: [],
+    messages: [
+      { role: 'user', text: '안녕', at: '2026-10-09T09:00:00Z' },
+      { role: 'assistant', text: longReply, at: '2026-10-09T09:00:01Z' },
+    ],
+    total: 0,
+    ready: 0,
+    registered: 0,
+    error: '',
+    next: null,
+    selectable: {},
+    task_id: '',
+    warnings: [],
+  };
+  await page.route(`**/projects/${project}/evaluations/imports**`, (route) =>
+    route.fulfill({
+      json:
+        new URL(route.request().url()).pathname === root
+          ? { sessions: [{ ...session, files: [] }] }
+          : session,
+    }),
+  );
+  let release = () => {};
+  const reply = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/evaluator/**', async (route) => {
+    const request = route.request().postDataJSON();
+    await reply;
+    session.messages.push(
+      { role: 'user', text: request.message, at: '2026-10-09T09:01:00Z' },
+      {
+        role: 'assistant',
+        text: `새로 확인할 내용을 이어서 정리합니다.\n\n${longReply}`,
+        at: '2026-10-09T09:01:01Z',
+      },
+    );
+    session.revision++;
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: [
+        { type: 'started' },
+        { type: 'text', text: session.messages.at(-1)!.text },
+        { type: 'done', session_id: session.id },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join(''),
+    });
+  });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(`/projects/${project}`);
+    await page.getByRole('button', { name: '지식 그래프 보기', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: '지식 그래프', exact: true })
+      .getByRole('button', { name: '지식 평가', exact: true })
+      .click();
+    const dialog = page.getByRole('dialog', { name: '지식 평가', exact: true });
+    await dialog.getByRole('button', { name: '파일·대화로 등록', exact: true }).click();
+    await dialog.getByRole('button', { name: '등록 이력', exact: true }).click();
+    const history = dialog.getByRole('region', { name: '등록 이력', exact: true });
+    await expect(history).toBeInViewport({ ratio: 1 });
+    await expect(history).toHaveCSS('opacity', '1');
+    await page.screenshot({ path: info.outputPath('registration-history-combo.png') });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: '등록 이력', exact: true }).click();
+    await history.getByRole('button', { name: /^대화에서 작성/ }).click();
+    const thread = dialog.getByRole('region', { name: '등록 대화 내용', exact: true });
+    const input = dialog.getByRole('textbox', { name: '평가 기준을 알려 주세요', exact: true });
+    const send = dialog.getByRole('button', { name: '도우미에게 보내기', exact: true });
+    await expect(thread.getByText('안녕', { exact: true })).toBeAttached();
+    await expect.poll(() => thread.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    for (const viewport of [
+      { width: 1440, height: 1000 },
+      { width: 1280, height: 720 },
+      { width: 980, height: 600 },
+      { width: 390, height: 844 },
+      { width: 390, height: 520 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await input.fill('확인하고 싶은 질문과 기대 결과를 이어서 적습니다.\n'.repeat(10));
+      await expect(send).toBeInViewport({ ratio: 1 });
+      await expect(dialog.locator('.registration-footer')).toHaveCount(0);
+      const layout = await dialog.locator('.registration-conversation').evaluate((pane) => {
+        const bounds = pane.getBoundingClientRect();
+        const composer = pane.querySelector('.registration-composer')!.getBoundingClientRect();
+        const button = pane.querySelector<HTMLButtonElement>('.registration-send .button')!;
+        const hit = button.getBoundingClientRect();
+        return {
+          contained: composer.top >= bounds.top && composer.bottom <= bounds.bottom,
+          clickable: button.contains(
+            document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2),
+          ),
+          noHorizontalScroll: pane.scrollWidth <= pane.clientWidth + 2,
+        };
+      });
+      expect(layout).toEqual({ contained: true, clickable: true, noHorizontalScroll: true });
+      if (viewport.width === 1280 || viewport.height === 520)
+        await page.screenshot({
+          path: info.outputPath(`registration-chat-${viewport.width}x${viewport.height}.png`),
+        });
+    }
+    await input.fill('다음 기준도 함께 정리해 줘.');
+    await send.click();
+    await expect(thread.getByText('다음 기준도 함께 정리해 줘.', { exact: true })).toBeVisible();
+    await thread.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(dialog.getByRole('button', { name: '맨 아래로', exact: true })).toBeVisible();
+    release();
+    await expect(
+      thread.getByText('새로 확인할 내용을 이어서 정리합니다.', { exact: true }),
+    ).toBeAttached();
+    await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeLessThan(5);
+    await expect(dialog.getByRole('button', { name: '파일·대화', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await dialog.getByRole('button', { name: '맨 아래로', exact: true }).click();
+    await expect
+      .poll(() => thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThan(3);
+    await dialog.getByRole('button', { name: '파일 추가', exact: true }).click();
+    const upload = page.getByRole('dialog', { name: '파일에서 평가 문항 가져오기', exact: true });
+    await expect(upload).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(upload).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(input).toBeFocused();
+    const violations = (
+      await new AxeBuilder({ page }).include('.evaluation-dialog').analyze()
+    ).violations
+      .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => v.id);
+    expect(violations).toEqual([]);
+  } finally {
+    release();
+  }
 });

@@ -787,6 +787,26 @@
   font-size: 11px;
 }
 
+.knowledge-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.knowledge-version .history-panel li button {
+  display: grid;
+  height: auto;
+  gap: 4px;
+  padding: 9px 10px;
+}
+
+.knowledge-version .history-panel li button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .knowledge-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
