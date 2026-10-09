@@ -70,9 +70,13 @@ def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
     assert 'event["model_id"]' in ops
 
 
-# What pins a question's data clock (an evaluation's as_of, a replay's kept pins) is an
-# operator's: it bounds what the cascade reads. Only these modules hold it.
+# Data clocks belong to evaluators, never normal question requests. Registered project
+# evaluations store the editor's cases first; the event carries only the run's IDs.
 CLOCKED = {f"application/questions/{name}.py" for name in ("evaluation", "replay", "probe")}
+CLOCKED |= {
+    "application/knowledge/evaluation_models.py",
+    "application/knowledge/evaluation_runner.py",
+}
 
 
 def _calls_and_fields():
@@ -85,7 +89,7 @@ def _calls_and_fields():
                 yield where, node.lineno, "field", node.target.id
 
 
-def test_no_request_path_can_pin_the_data_clock_only_the_operator_s_cases_do():
+def test_normal_questions_cannot_pin_the_clock_only_isolated_evaluators_do():
     seen = set()
     for where, line, kind, node in _calls_and_fields():
         if kind == "field":
@@ -132,3 +136,18 @@ def test_no_request_path_can_pin_the_data_clock_only_the_operator_s_cases_do():
         ):
             runs.add(where)
     assert runs == {"knoria_worker/analysis_worker.py"}, runs
+
+
+def test_registered_evaluation_events_carry_only_server_record_identifiers():
+    registered = []
+    for where, line, event in _events():
+        values = {
+            key.value: value
+            for key, value in zip(event.keys, event.values, strict=True)
+            if isinstance(key, ast.Constant)
+        }
+        action = values.get("action")
+        if isinstance(action, ast.Constant) and action.value == "evaluate_registered":
+            registered.append((where, line))
+            assert set(values) == {"action", "project_id", "run_id"}
+    assert registered

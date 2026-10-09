@@ -932,6 +932,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/evaluations/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Cases */
+        get: operations["list_cases_projects__project_id__evaluations_cases_get"];
+        put?: never;
+        /** Create Case */
+        post: operations["create_case_projects__project_id__evaluations_cases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/evaluations/cases/{case_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Case */
+        put: operations["update_case_projects__project_id__evaluations_cases__case_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/evaluations/cases/{case_id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Case History */
+        get: operations["case_history_projects__project_id__evaluations_cases__case_id__revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/evaluations/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_projects__project_id__evaluations_runs_get"];
+        put?: never;
+        /** Start Run */
+        post: operations["start_run_projects__project_id__evaluations_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/evaluations/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_projects__project_id__evaluations_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/documents": {
         parameters: {
             query?: never;
@@ -1400,6 +1487,10 @@ export interface components {
         ApplyInput: {
             /** Ids */
             ids: string[];
+            /** Base Version */
+            base_version?: number | null;
+            /** Impact Token */
+            impact_token?: string | null;
         };
         /** AssumedTerm */
         AssumedTerm: {
@@ -1540,6 +1631,11 @@ export interface components {
             /** Catalog Key */
             catalog_key: string;
         };
+        /** Cases */
+        Cases: {
+            /** Cases */
+            cases: components["schemas"]["ReferenceCase"][];
+        };
         /** Catalog */
         Catalog: {
             /**
@@ -1613,6 +1709,11 @@ export interface components {
              * @default
              */
             origin: string;
+            /**
+             * Evidence
+             * @default []
+             */
+            evidence: string[];
         };
         /**
          * ChangeSource
@@ -1704,6 +1805,13 @@ export interface components {
             /** Applied Version */
             applied_version?: number | null;
         };
+        /** ChatReview */
+        ChatReview: {
+            /** Base Version */
+            base_version?: number | null;
+            /** Impact Token */
+            impact_token?: string | null;
+        };
         /**
          * Check
          * @description A measurement the steward made, for the person to see.
@@ -1731,6 +1839,28 @@ export interface components {
              * @default
              */
             error: string;
+        };
+        /** CheckResult */
+        CheckResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "status" | "contains" | "not_contains" | "number" | "row_count" | "sql_result" | "latency" | "scan_bytes" | "rubric" | "semantic";
+            /** Required */
+            required: boolean;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "passed" | "failed" | "unverified";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Score */
+            score?: number | null;
         };
         /** Choice */
         Choice: {
@@ -2931,6 +3061,246 @@ export interface components {
              */
             candidates: string[];
         };
+        /** EvaluationAnswer */
+        EvaluationAnswer: {
+            /** Status */
+            status: string;
+            /**
+             * Engine
+             * @default
+             */
+            engine: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /**
+             * Sql
+             * @default
+             */
+            sql: string;
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+            /**
+             * Rows
+             * @default []
+             */
+            rows: (string | null)[][];
+            /**
+             * Total Rows
+             * @default 0
+             */
+            total_rows: number;
+            /**
+             * Elapsed Ms
+             * @default 0
+             */
+            elapsed_ms: number;
+            /**
+             * Billed Bytes
+             * @default 0
+             */
+            billed_bytes: number;
+            /**
+             * Reference Bytes
+             * @default 0
+             */
+            reference_bytes: number;
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["CheckResult"][];
+            /**
+             * Verdict
+             * @default unverified
+             * @enum {string}
+             */
+            verdict: "passed" | "failed" | "unverified";
+            /**
+             * Turns
+             * @default 1
+             */
+            turns: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** EvaluationCheck */
+        EvaluationCheck: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "status" | "contains" | "not_contains" | "number" | "row_count" | "sql_result" | "latency" | "scan_bytes" | "rubric" | "semantic";
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /** Minimum */
+            minimum?: number | null;
+            /** Maximum */
+            maximum?: number | null;
+            /**
+             * Tolerance
+             * @default 0
+             */
+            tolerance: number;
+            /**
+             * Threshold
+             * @default 0.8
+             */
+            threshold: number;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+            /**
+             * Ordered
+             * @default false
+             */
+            ordered: boolean;
+        };
+        /** EvaluationRun */
+        EvaluationRun: {
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Status
+             * @default queued
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed";
+            /** Requested By */
+            requested_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Base Version */
+            base_version: number;
+            /** Model Id */
+            model_id: string;
+            /** Candidate Model Id */
+            candidate_model_id: string;
+            /**
+             * Judge Model Id
+             * @default
+             */
+            judge_model_id: string;
+            /**
+             * Compare
+             * @default false
+             */
+            compare: boolean;
+            /**
+             * Changes
+             * @default []
+             */
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
+            /**
+             * Applies
+             * @default []
+             */
+            applies: string[];
+            /**
+             * Impact Token
+             * @default
+             */
+            impact_token: string;
+            /** Cases */
+            cases: components["schemas"]["ReferenceCase"][];
+            /**
+             * Today
+             * Format: date
+             */
+            today: string;
+            /**
+             * Commit
+             * @default
+             */
+            commit: string;
+            /**
+             * Data Mode
+             * @default live
+             * @constant
+             */
+            data_mode: "live";
+            /**
+             * Results
+             * @default []
+             */
+            results: components["schemas"]["ReferenceResult"][];
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** EvaluationSummary */
+        EvaluationSummary: {
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Base Version */
+            base_version: number;
+            /** Model Id */
+            model_id: string;
+            /** Candidate Model Id */
+            candidate_model_id: string;
+            /** Compare */
+            compare: boolean;
+            /** Cases */
+            cases: number;
+            /** Completed */
+            completed: number;
+            /** Passed */
+            passed: number;
+            /** Failed */
+            failed: number;
+            /** Unverified */
+            unverified: number;
+            /** Improved */
+            improved: number;
+            /** Regressed */
+            regressed: number;
+            /** Billed Bytes */
+            billed_bytes: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
         /** Evidence */
         Evidence: {
             /** Segment */
@@ -3193,6 +3563,26 @@ export interface components {
             safe: boolean;
             /** Impact Token */
             impact_token: string;
+            /**
+             * Confirmed Read
+             * @default 0
+             */
+            confirmed_read: number;
+            /**
+             * Results Compared
+             * @default 0
+             */
+            results_compared: number;
+            /**
+             * Results Unchecked
+             * @default 0
+             */
+            results_unchecked: number;
+            /**
+             * Conflicts
+             * @default []
+             */
+            conflicts: components["schemas"]["ReviewConflict"][];
         };
         /** ImpactInput */
         ImpactInput: {
@@ -4597,6 +4987,160 @@ export interface components {
             /** Reached */
             reached: components["schemas"]["Reached"][];
         };
+        /** ReferenceCase */
+        ReferenceCase: {
+            /** Title */
+            title: string;
+            /** Question */
+            question: string;
+            /**
+             * Suite
+             * @default 기준 질문
+             */
+            suite: string;
+            /** Checks */
+            checks: components["schemas"]["EvaluationCheck"][];
+            /**
+             * Knowledge Refs
+             * @default []
+             */
+            knowledge_refs: string[];
+            /**
+             * Tables
+             * @default []
+             */
+            tables: string[];
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Replies
+             * @default []
+             */
+            replies: string[];
+            /**
+             * Origin Question
+             * @default
+             */
+            origin_question: string;
+            /**
+             * Reference Source
+             * @default business
+             * @enum {string}
+             */
+            reference_source: "business" | "existing_answer" | "model_proposal";
+            /**
+             * Purpose
+             * @default regression
+             * @enum {string}
+             */
+            purpose: "regression" | "generalization";
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Archived
+             * @default false
+             */
+            archived: boolean;
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /** Created By */
+            created_by: string;
+            /**
+             * Updated By
+             * @default
+             */
+            updated_by: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ReferenceInput */
+        ReferenceInput: {
+            /** Title */
+            title: string;
+            /** Question */
+            question: string;
+            /**
+             * Suite
+             * @default 기준 질문
+             */
+            suite: string;
+            /** Checks */
+            checks: components["schemas"]["EvaluationCheck"][];
+            /**
+             * Knowledge Refs
+             * @default []
+             */
+            knowledge_refs: string[];
+            /**
+             * Tables
+             * @default []
+             */
+            tables: string[];
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Replies
+             * @default []
+             */
+            replies: string[];
+            /**
+             * Origin Question
+             * @default
+             */
+            origin_question: string;
+            /**
+             * Reference Source
+             * @default business
+             * @enum {string}
+             */
+            reference_source: "business" | "existing_answer" | "model_proposal";
+            /**
+             * Purpose
+             * @default regression
+             * @enum {string}
+             */
+            purpose: "regression" | "generalization";
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Archived
+             * @default false
+             */
+            archived: boolean;
+        };
+        /** ReferenceResult */
+        ReferenceResult: {
+            /** Case Id */
+            case_id: string;
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            before: components["schemas"]["EvaluationAnswer"];
+            after?: components["schemas"]["EvaluationAnswer"] | null;
+            /**
+             * Change
+             * @default unverified
+             * @enum {string}
+             */
+            change: "improved" | "regressed" | "unchanged" | "unverified";
+        };
         /**
          * Refusal
          * @description Why a spec was not answered: a code of query/refusals.py and its values, for the
@@ -4754,6 +5298,13 @@ export interface components {
              */
             error: string;
             compared?: components["schemas"]["Compared"] | null;
+        };
+        /** ReviewConflict */
+        ReviewConflict: {
+            /** Target */
+            target: string;
+            /** Fields */
+            fields: string[];
         };
         /**
          * Role
@@ -4932,6 +5483,11 @@ export interface components {
             period?: components["schemas"]["Period"] | null;
             /** @description 대상마다 그 테이블 행(filters와 기간이 남긴 행)을 집계한 값의 조건: 그 값이 조건을 만족하는 대상만 (기간 중 구매액 합계 >= 100, 그날 보유량 합계 >= 500). 그 테이블에 행이 없는 대상은 들지 않는다. 세는 행 자신의 컬럼(그 행이 가진 누적액 >= N)은 having이 아니라 filters */
             having?: components["schemas"]["RowsHaving"] | null;
+        };
+        /** Runs */
+        Runs: {
+            /** Runs */
+            runs: components["schemas"]["EvaluationSummary"][];
         };
         /**
          * ScanFloorProposal
@@ -5222,6 +5778,49 @@ export interface components {
         SourceSettingsInput: {
             /** Analysis Budget Bytes */
             analysis_budget_bytes?: number | null;
+        };
+        /** StartEvaluation */
+        StartEvaluation: {
+            /** Case Ids */
+            case_ids: string[];
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
+             * Candidate Model Id
+             * @default
+             */
+            candidate_model_id: string;
+            /**
+             * Compare
+             * @default false
+             */
+            compare: boolean;
+            /**
+             * Changes
+             * @default []
+             */
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"])[];
+            /**
+             * Applies
+             * @default []
+             */
+            applies: string[];
+            /** Base Version */
+            base_version?: number | null;
+            /** Impact Token */
+            impact_token?: string | null;
+            /** Today */
+            today?: string | null;
+            /**
+             * Case Revisions
+             * @default {}
+             */
+            case_revisions: {
+                [key: string]: number;
+            };
         };
         /** Step */
         Step: {
@@ -5711,6 +6310,66 @@ export interface components {
             overlap: number;
             /** Reason */
             reason: string;
+        };
+        /** UpdateCase */
+        UpdateCase: {
+            /** Title */
+            title: string;
+            /** Question */
+            question: string;
+            /**
+             * Suite
+             * @default 기준 질문
+             */
+            suite: string;
+            /** Checks */
+            checks: components["schemas"]["EvaluationCheck"][];
+            /**
+             * Knowledge Refs
+             * @default []
+             */
+            knowledge_refs: string[];
+            /**
+             * Tables
+             * @default []
+             */
+            tables: string[];
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Replies
+             * @default []
+             */
+            replies: string[];
+            /**
+             * Origin Question
+             * @default
+             */
+            origin_question: string;
+            /**
+             * Reference Source
+             * @default business
+             * @enum {string}
+             */
+            reference_source: "business" | "existing_answer" | "model_proposal";
+            /**
+             * Purpose
+             * @default regression
+             * @enum {string}
+             */
+            purpose: "regression" | "generalization";
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Archived
+             * @default false
+             */
+            archived: boolean;
+            /** Revision */
+            revision: number;
         };
         /** UploadRequest */
         UploadRequest: {
@@ -7765,7 +8424,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ChatReview"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -7809,6 +8472,238 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Impact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_cases_projects__project_id__evaluations_cases_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cases"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_case_projects__project_id__evaluations_cases_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReferenceInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferenceCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_case_projects__project_id__evaluations_cases__case_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCase"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferenceCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    case_history_projects__project_id__evaluations_cases__case_id__revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cases"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_projects__project_id__evaluations_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runs"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_run_projects__project_id__evaluations_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartEvaluation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_projects__project_id__evaluations_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRun"];
                 };
             };
             /** @description Validation Error */

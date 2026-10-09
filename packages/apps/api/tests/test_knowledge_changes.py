@@ -444,3 +444,66 @@ def test_whom_a_rule_is_about_is_set_by_an_edit_and_outlives_a_reanalysis(
     ]
     client.post(f"/projects/{project_id}/sources/{source['id']}/analyses", headers=as_user("alice"))
     assert (guid()["excludes_rows_when"], guid()["exclusion_scope"]) == ("x", "row")
+
+
+def test_a_reviewed_batch_rejects_changed_contents_even_on_the_same_version(
+    app, client, project_id, as_user
+):
+    from core.knowledge.edit import TableUpdate
+
+    proposal = post_change(client, project_id, as_user).json()
+    review = client.post(
+        f"/projects/{project_id}/knowledge/impact",
+        json={"applies": [proposal["id"]], "run": False},
+        headers=as_user("alice"),
+    ).json()
+    store = app.state.knowledge_changes
+    old = store.get(project_id, proposal["id"])
+    store.put(
+        old.model_copy(
+            update={"changes": [TableUpdate(table="game_dw.sales_txn", label="다른 정의")]}
+        )
+    )
+    refused = client.post(
+        f"/projects/{project_id}/knowledge/changes/apply",
+        json={
+            "ids": [proposal["id"]],
+            "base_version": review["base_version"],
+            "impact_token": review["impact_token"],
+        },
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409
+    assert store.get(project_id, proposal["id"]).status == "pending"
+    assert active(client, project_id, as_user)["version"]["version"] == 1
+
+
+def test_conflicting_batch_does_not_silently_keep_the_last_definition(client, project_id, as_user):
+    ids = [
+        post_change(
+            client,
+            project_id,
+            as_user,
+            changes=[
+                {
+                    "kind": "table.update",
+                    "table": "game_dw.sales_txn",
+                    "label": label,
+                }
+            ],
+        ).json()["id"]
+        for label in ("한 정의", "다른 정의")
+    ]
+    review = client.post(
+        f"/projects/{project_id}/knowledge/impact",
+        json={"applies": ids, "run": False},
+        headers=as_user("alice"),
+    ).json()
+    assert review["conflicts"][0]["fields"] == ["label"]
+    refused = client.post(
+        f"/projects/{project_id}/knowledge/changes/apply",
+        json={"ids": ids},
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409
+    assert active(client, project_id, as_user)["version"]["version"] == 1

@@ -14,8 +14,7 @@ import { LANES, laneOf } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
 import { ConceptAddButton, TermEdit } from './KnowledgeEditor';
-import { PendingChanges } from './PendingChanges';
-import { Proposals } from './ProposalList';
+import { ReviewLauncher } from './ReviewLauncher';
 
 export type Go = (focus: Focus, replace?: boolean) => void;
 
@@ -253,19 +252,7 @@ export function KnowledgeList({
       {list === 'terms' && (
         <Terms terms={scope.snapshot.terms ?? []} tables={tables} onFocus={onFocus} />
       )}
-      {list === 'proposals' && (
-        <>
-          {scope.pending.length > 0 && (
-            <PendingChanges projectId={scope.snapshot.project_id} snapshot={scope.snapshot} />
-          )}
-          <Proposals
-            projectId={scope.snapshot.project_id}
-            proposals={proposalsOf(scope.tables, scope.metrics, scope.snapshot.definition_pairs)}
-            metrics={scope.snapshot.metrics}
-            onFocus={onFocus}
-          />
-        </>
-      )}
+      {list === 'proposals' && <ReviewLauncher scope={scope} onFocus={onFocus} />}
     </div>
   );
 }

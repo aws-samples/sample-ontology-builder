@@ -46,8 +46,10 @@ export function ImpactView({
   onRead?: (impact: Impact) => void;
 }) {
   const { t } = useTranslation('knowledge');
+  const { t: tr } = useTranslation('review');
   const [run, setRun] = useState(false);
-  const [meant, setMeant] = useState(false);
+  const [consent, setConsent] = useState<string | null>(null);
+  const [shown, setShown] = useState(SHOWN_QUESTIONS);
   const impact = useQuery({
     queryKey: keys.knowledge.impact(projectId, changes, applies, run),
     queryFn: () => knowledgeApi.impact(projectId, { changes, applies, run }),
@@ -55,7 +57,11 @@ export function ImpactView({
     retry: false,
   });
   const data: Impact | undefined = impact.data;
-  const allowed = data ? data.safe || meant : false;
+  const identity = JSON.stringify([changes, applies, data?.base_version, data?.impact_token]);
+  const meant = consent === identity;
+  const baseline = data ? (data.confirmed_read ?? data.questions_read) > 0 : false;
+  const conflicts = data?.conflicts ?? [];
+  const allowed = data ? conflicts.length === 0 && ((data.safe && baseline) || meant) : false;
   useEffect(() => onAllowed?.(allowed), [allowed, onAllowed]);
   useEffect(() => {
     if (data) onRead?.(data);
@@ -78,7 +84,7 @@ export function ImpactView({
     );
   }
   const { counts } = data!;
-  const differing = data!.differing.slice(0, SHOWN_QUESTIONS);
+  const differing = data!.differing.slice(0, shown);
   const unchecked = data!.differing.some((r) => r.how === 'changes' && !r.compared);
   return (
     <div className="impact" data-safe={data!.safe}>
@@ -114,6 +120,19 @@ export function ImpactView({
           mends: counts.mends,
         })}
       </p>
+      <p className="impact-coverage">
+        {tr('coverage', {
+          plans: data!.questions_read,
+          confirmed: data!.confirmed_read ?? data!.questions_read,
+          compared:
+            data!.results_compared ??
+            data!.differing.filter((r) => r.compared?.same != null).length,
+        })}
+      </p>
+      {!baseline && <p className="impact-error">{tr('noBaseline')}</p>}
+      {(data!.results_unchecked ?? 0) > 0 && (
+        <p className="field-hint">{tr('unchecked', { count: data!.results_unchecked })}</p>
+      )}
       {differing.length > 0 && (
         <ul className="impact-differing">
           {differing.map((r) => (
@@ -131,23 +150,46 @@ export function ImpactView({
           ))}
         </ul>
       )}
+      {data!.differing.length > shown && (
+        <button
+          type="button"
+          className="impact-run"
+          onClick={() => setShown((count) => count + SHOWN_QUESTIONS)}
+        >
+          {tr('more', { count: data!.differing.length - shown })}
+        </button>
+      )}
       {unchecked && !run && (
         <button type="button" className="impact-run" onClick={() => setRun(true)}>
           {t('impact.compare')}
         </button>
       )}
-      {data!.safe ? (
+      {conflicts.length > 0 ? (
+        <div className="form-error" role="alert">
+          <p>{tr('conflicts')}</p>
+          <ul>
+            {conflicts.map((c) => (
+              <li key={c.target}>{c.target}</li>
+            ))}
+          </ul>
+        </div>
+      ) : data!.safe && baseline ? (
         <p className="impact-verdict">
           <CheckCircle2 size={14} aria-hidden="true" />
-          {t('impact.safe')}
+          {tr('measured')}
         </p>
       ) : (
         <label className="impact-verdict" data-warn>
-          <input type="checkbox" checked={meant} onChange={(e) => setMeant(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={meant}
+            onChange={(e) => setConsent(e.target.checked ? identity : null)}
+          />
           <AlertTriangle size={14} aria-hidden="true" />
-          {t('impact.unsafe')}
+          {tr('acknowledge')}
         </label>
       )}
+      <p className="field-hint">{tr('noProof')}</p>
     </div>
   );
 }

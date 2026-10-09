@@ -33,7 +33,7 @@ def project_id(client, as_user, model):
     ).json()
     # Its person confirmed this answer: the knowledge must keep giving it.
     repo = client.app.state.questions
-    repo.put(repo.get(project, asked["id"]).model_copy(update={"remembered": [0]}))
+    repo.put(repo.get(project, asked["id"]).model_copy(update={"verified_id": "verified-1"}))
     return project
 
 
@@ -63,6 +63,17 @@ def test_a_new_word_reaches_the_term_and_changes_no_answer(client, project_id, a
     assert found["counts"] == {"same": 1, "changes": 0, "breaks": 0, "mends": 0}
     assert found["safe"] is True
     assert [(r["kind"], r["how"]) for r in found["reached"]] == [("term", "added")]
+
+
+def test_remembering_an_assumption_is_not_confirmation_of_the_answer(
+    client, project_id, as_user, app
+):
+    [question] = app.state.questions.list(project_id, 10)
+    app.state.questions.put(question.model_copy(update={"verified_id": "", "remembered": [0]}))
+    found = impact_of(client, project_id, as_user, changes=[TERM]).json()
+    assert found["questions_read"] == 1
+    assert found["confirmed_read"] == 0
+    assert found["safe"] is False
 
 
 def test_waiting_changes_are_read_with_the_proposal_and_a_bad_one_is_refused(

@@ -1,7 +1,7 @@
 import i18n from '../i18n';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import { request } from './api';
-import type { Change } from './knowledge';
+import type { Change, Impact } from './knowledge';
 
 // A conversation with the knowledge steward. Mirrors application/knowledge/chat_store.py; turns are
 // answered by the steward agent (knoria_steward), streamed from `/steward/invocations`.
@@ -108,6 +108,14 @@ export const chatApi = {
   accept: (projectId: string, id: string, index: number) =>
     request<KnowledgeChat>(`${one(projectId, id)}/messages/${index}/accept`, { method: 'POST' }),
   /** An editor applies the proposal in message `index` as one new version. */
-  apply: (projectId: string, id: string, index: number) =>
-    request<KnowledgeChat>(`${one(projectId, id)}/messages/${index}/apply`, { method: 'POST' }),
+  apply: (
+    projectId: string,
+    id: string,
+    index: number,
+    review?: Pick<Impact, 'base_version' | 'impact_token'>,
+  ) =>
+    request<KnowledgeChat>(`${one(projectId, id)}/messages/${index}/apply`, {
+      method: 'POST',
+      ...(review ? { body: JSON.stringify(review) } : {}),
+    }),
 };

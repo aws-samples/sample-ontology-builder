@@ -2,7 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
 import { useState, type PointerEvent, memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { describeChange, type ChangeSet, type KnowledgeSnapshot } from '../../lib/knowledge';
+import {
+  describeChange,
+  type ChangeSet,
+  type Impact,
+  type KnowledgeSnapshot,
+} from '../../lib/knowledge';
 import {
   chatApi,
   talk,
@@ -21,6 +26,7 @@ import { usePendingChanges } from '../source/usePendingReview';
 import { useKnowledge } from '../source/KnowledgeView';
 import './steward.css';
 import { keys } from '../../lib/query-keys';
+import { EvaluationButton } from '../evaluation/EvaluationDialog';
 
 /** What the conversation opens with: what it is about, and words to start from. */
 export type StewardStart = { about?: ChatAbout; seed?: string };
@@ -125,11 +131,12 @@ function ProposalView({
   pending: ChangeSet[];
   canEdit: boolean;
   busy: boolean;
-  onApply: () => void;
+  onApply: (read: Impact) => void;
   onReview: () => void;
 }) {
   const { t } = useTranslation('project');
   const [allowed, setAllowed] = useState(false);
+  const [read, setRead] = useState<Impact | null>(null);
   return (
     <div className="steward-proposal">
       <p className="steward-proposal-head">
@@ -162,6 +169,7 @@ function ProposalView({
               changes={proposal.changes}
               applies={proposal.applies}
               onAllowed={setAllowed}
+              onRead={setRead}
             />
           )}
           <div className="steward-proposal-actions">
@@ -169,8 +177,8 @@ function ProposalView({
               <button
                 type="button"
                 className="draft-button accept"
-                disabled={busy || !allowed}
-                onClick={onApply}
+                disabled={busy || !allowed || !read}
+                onClick={() => read && onApply(read)}
               >
                 {snapshot
                   ? t('steward.applyVersion', { version: snapshot.version + 1 })
@@ -180,6 +188,15 @@ function ProposalView({
             <button type="button" className="draft-button" disabled={busy} onClick={onReview}>
               {t('steward.sendToReview')}
             </button>
+            {canEdit && (
+              <EvaluationButton
+                projectId={projectId}
+                snapshot={snapshot}
+                canEdit
+                changes={proposal.changes}
+                applies={proposal.applies}
+              />
+            )}
           </div>
         </>
       )}
@@ -370,8 +387,20 @@ export function StewardChat({
     },
   });
   const decide = useMutation({
-    mutationFn: ({ index, apply }: { index: number; apply: boolean }) =>
-      (apply ? chatApi.apply : chatApi.accept)(projectId, chatId!, index),
+    mutationFn: ({ index, apply, read }: { index: number; apply: boolean; read?: Impact }) =>
+      apply
+        ? chatApi.apply(
+            projectId,
+            chatId!,
+            index,
+            read
+              ? {
+                  base_version: read.base_version,
+                  impact_token: read.impact_token,
+                }
+              : undefined,
+          )
+        : chatApi.accept(projectId, chatId!, index),
     onSuccess: (next, { apply }) => {
       put(next);
       settled();
@@ -469,7 +498,7 @@ export function StewardChat({
                 pending={pending.data ?? []}
                 canEdit={canEdit}
                 busy={decide.isPending}
-                onApply={() => decide.mutate({ index, apply: true })}
+                onApply={(read) => decide.mutate({ index, apply: true, read })}
                 onReview={() => decide.mutate({ index, apply: false })}
               />
             )}

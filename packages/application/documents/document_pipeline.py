@@ -58,7 +58,7 @@ from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import UnsupportedDocument, prepare
 from core.documents.rdf import document_graph
 from core.documents.resolve import resolve
-from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
+from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
 from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from core.outside_errors import answered
 from core.untrusted import BLOCK
@@ -478,7 +478,7 @@ class DocumentPipeline:
             if earlier.origin == origin:
                 self.changes.put(earlier.model_copy(update={"status": "discarded"}))
         known = {c.name for c in snapshot.concepts} if snapshot else set()
-        terms = {t.term for t in snapshot.terms} if snapshot else set()
+        terms = {t.term.casefold(): t for t in snapshot.terms} if snapshot else {}
         now = datetime.now(UTC)
         changes: list[Any] = [
             ConceptAdd(name=p.name, label=p.label, description=p.description, source=origin)
@@ -494,12 +494,22 @@ class DocumentPipeline:
             for p in analysis.relation_proposals
         ]
         seen = set()
+        evidence: list[str] = []
         for statement in analysis.statements:
             word = statement.term.strip()
             # What a word means, as the document defines it.
-            if statement.kind not in {"definition", "metric"} or not word or word in terms | seen:
+            key = word.casefold()
+            if statement.kind not in {"definition", "metric"} or not word or key in seen:
                 continue
-            seen.add(word)
+            seen.add(key)
+            passage = f"{origin}#segment-{statement.evidence.segment}"
+            if key in terms:
+                previous = terms[key]
+                if " ".join(previous.meaning.split()) != " ".join(statement.text.split()):
+                    changes.append(TermUpdate(term=previous.term, meaning=statement.text))
+                    evidence.append(passage)
+                continue
+            evidence.append(passage)
             changes.append(
                 TermAdd(
                     term=TermKnowledge(
@@ -520,6 +530,7 @@ class DocumentPipeline:
             author=document.uploaded_by,
             base_version=snapshot.version if snapshot else 0,
             origin=origin,
+            evidence=evidence,
         )
         self.changes.put(change)
         return change.id

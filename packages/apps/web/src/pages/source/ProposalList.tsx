@@ -316,6 +316,7 @@ export function Proposals({
   metrics,
   onFocus,
   compact = false,
+  showIntro = true,
 }: {
   projectId: string;
   proposals: Proposal[];
@@ -324,6 +325,7 @@ export function Proposals({
   onFocus: Go;
   /** Each card a few lines, its answers beside it: for reviewing many in a row. */
   compact?: boolean;
+  showIntro?: boolean;
 }) {
   const { t } = useTranslation('knowledge');
   if (!proposals.length) {
@@ -341,7 +343,7 @@ export function Proposals({
       {[...origins].map(([key, origin]) => (
         <ProposalOrigin key={key} projectId={projectId} {...origin} />
       ))}
-      <p className="inspector-note">{t('lists.proposalsNote')}</p>
+      {showIntro && <p className="inspector-note">{t('lists.proposalsNote')}</p>}
       <ul className="item-list">
         {proposals.map((p) => (
           <Card

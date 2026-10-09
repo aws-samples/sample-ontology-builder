@@ -55,6 +55,36 @@ test('a confirmed question that would answer differently holds applying until it
   expect(allowed).toHaveBeenLastCalledWith(true);
 });
 
+test('no reference questions is unverified even when a legacy response calls it safe', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        base_version: 1,
+        reached: [],
+        reached_total: 0,
+        questions_read: 0,
+        confirmed_read: 0,
+        results_compared: 0,
+        results_unchecked: 0,
+        counts: { same: 0, changes: 0, breaks: 0, mends: 0 },
+        differing: [],
+        safe: true,
+        impact_token: 'read1',
+      }),
+    ),
+  );
+  const allowed = vi.fn();
+  render(
+    <QueryClientProvider client={client()}>
+      <ImpactView projectId="p1" changes={[]} onAllowed={allowed} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('기존 답변을 비교할 확인 기록이 없습니다.')).toBeInTheDocument();
+  expect(allowed).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByText('확인한 계산식·결과에서 차이가 없습니다.')).toBeNull();
+});
+
 test('a version tells what it changed, and an editor goes back to it after confirming', async () => {
   const posted: string[] = [];
   vi.stubGlobal(

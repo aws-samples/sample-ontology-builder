@@ -1,0 +1,383 @@
+.dialog.evaluation-dialog {
+  width: min(1200px, calc(100vw - 40px));
+  max-height: calc(100dvh - 40px);
+}
+.evaluation-workspace {
+  padding: 0 24px 24px;
+}
+.evaluation-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.evaluation-actions > button,
+.reference-row-actions > button,
+.reference-check-head > button {
+  border: 1px solid rgb(var(--glass-edge-rgb) / 18%);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.evaluation-actions > button[aria-pressed='true'] {
+  background: rgb(87 196 216 / 12%);
+  border-color: rgb(87 196 216 / 45%);
+}
+.evaluation-workspace label,
+.reference-editor label {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.evaluation-workspace input:not([type='checkbox']),
+.evaluation-workspace textarea,
+.evaluation-workspace select,
+.reference-editor input:not([type='checkbox']),
+.reference-editor textarea,
+.reference-editor select {
+  padding: 9px 11px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 18%);
+  border-radius: 8px;
+  background: rgb(var(--glass-rgb) / 30%);
+  color: var(--ink);
+  min-width: 0;
+  width: 100%;
+}
+.evaluation-workspace input[type='checkbox'],
+.reference-editor input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand);
+}
+.reference-editor {
+  display: grid;
+  gap: 14px;
+  max-width: 850px;
+  margin: 0 auto;
+}
+.reference-editor h4 {
+  margin: 10px 0 0;
+}
+.reference-check {
+  border: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+  border-radius: 10px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.reference-check legend {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 5px;
+}
+.reference-check-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.reference-check-head > label:first-child {
+  flex: 1;
+}
+.evaluation-workspace .reference-checkbox,
+.reference-editor .reference-checkbox {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.reference-ranges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.reference-extra {
+  display: grid;
+  gap: 12px;
+  padding: 15px 0;
+}
+.reference-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+.reference-list > li {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+  padding: 16px 8px;
+  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+}
+.reference-list > li > div:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.reference-list p {
+  margin: 5px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.reference-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.reference-row-actions {
+  display: flex;
+  gap: 6px;
+}
+.evaluation-draft {
+  padding: 12px 14px;
+  border-left: 2px solid var(--link);
+  background: rgb(87 196 216 / 6%);
+}
+.evaluation-launch {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+  padding-top: 20px;
+}
+.evaluation-empty {
+  text-align: center;
+  padding: 44px 20px;
+  color: var(--muted);
+}
+.evaluation-run-list {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 10px 0;
+}
+.evaluation-run-list > button {
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  min-width: 260px;
+  padding: 12px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.evaluation-run-list > button[aria-pressed='true'] {
+  border-color: var(--link);
+  background: rgb(87 196 216 / 5%);
+}
+.evaluation-run-list span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.evaluation-results > header {
+  display: flex;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.evaluation-results > header span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.evaluation-case-result {
+  margin: 20px 0;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+}
+.evaluation-case-result h4 {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.evaluation-case-result h4 small {
+  font-size: 12px;
+}
+.evaluation-comparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.evaluation-answer {
+  min-width: 0;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-radius: 10px;
+  padding: 14px;
+  font-size: 13px;
+}
+.evaluation-answer h5 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.evaluation-check-results {
+  list-style: none;
+  padding: 0;
+}
+.evaluation-check-results li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0;
+}
+.evaluation-check-results small {
+  color: var(--muted);
+}
+.evaluation-workspace [data-verdict='passed'],
+.evaluation-workspace [data-verdict='improved'] {
+  color: var(--success-ink);
+}
+.evaluation-workspace [data-verdict='failed'],
+.evaluation-workspace [data-verdict='regressed'] {
+  color: var(--danger-ink, #ee9b95);
+}
+.evaluation-workspace [data-verdict='unverified'] {
+  color: var(--warning-ink);
+}
+.evaluation-answer pre {
+  overflow: auto;
+  max-height: 260px;
+  white-space: pre-wrap;
+}
+.evaluation-table {
+  overflow: auto;
+  max-height: 300px;
+}
+.evaluation-table td,
+.evaluation-table th {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  text-align: left;
+}
+.evaluation-answer details {
+  margin: 10px 0;
+}
+@media (max-width: 700px) {
+  .evaluation-workspace {
+    padding: 0 14px 14px;
+  }
+  .evaluation-comparison {
+    grid-template-columns: 1fr;
+  }
+  .reference-check-head {
+    flex-wrap: wrap;
+  }
+  .reference-list > li {
+    flex-wrap: wrap;
+  }
+}
+
+.learning-outcome {
+  margin: 22px 0;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+  border-radius: 16px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 12% 0%, rgb(87 196 216 / 9%), transparent 75%);
+}
+.learning-outcome h3 {
+  margin: 0;
+  padding: 18px 20px 0;
+  font-size: 16px;
+}
+.learning-outcome > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.learning-outcome > div > section {
+  padding: 20px;
+}
+.learning-outcome section > strong {
+  display: block;
+  font-size: 34px;
+  font-weight: 500;
+  color: var(--success-ink);
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+.learning-outcome section[data-kind='lost'] > strong {
+  color: var(--warning-ink);
+}
+.learning-outcome section > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.learning-outcome ul {
+  padding: 0;
+  list-style: none;
+  margin: 15px 0 0;
+}
+.learning-outcome li {
+  padding: 7px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 8%);
+}
+.reference-expectations,
+.reference-history {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.reference-expectations summary,
+.reference-history summary {
+  cursor: pointer;
+  color: var(--link);
+}
+.reference-expectations pre,
+.reference-history pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow: auto;
+}
+.reference-history article {
+  padding: 12px;
+  margin-top: 10px;
+  border-left: 2px solid var(--line);
+}
+.reference-history small {
+  display: block;
+  margin-top: 5px;
+}
+.reference-history article > button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--link);
+  border-radius: 7px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.evaluation-workspace button:focus-visible,
+.evaluation-workspace input:focus-visible,
+.evaluation-workspace textarea:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+@media (max-width: 700px) {
+  .learning-outcome > div {
+    grid-template-columns: 1fr;
+  }
+}
+
+.evaluation-workspace > .field-hint {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.evaluation-result-question {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.evaluation-scalar {
+  display: grid;
+  gap: 7px;
+  padding: 14px 0 20px;
+}
+.evaluation-scalar strong {
+  font-size: clamp(24px, 2.5vw, 34px);
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.evaluation-scalar span {
+  color: var(--muted);
+  font-size: 12px;
+}
