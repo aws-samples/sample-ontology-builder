@@ -1926,8 +1926,13 @@ def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
     again = asked({"answerable": "maybe"})
     assert again[-2]["content"][0]["toolUse"]["input"] == {"answerable": "maybe"}
     assert "QuerySpec 형식이 아니었습니다" in told({"messages": again})
-    # The call's bare template, no spec in it: asked again afresh, never echoed back.
-    assert len(asked({"$PARAMETER_NAME": "answerable"})) == 1
+    # The call's bare template, no spec in it: sent back alike, never asked afresh (the
+    # same request, which came back a template again).
+    template = {"$PARAMETER_NAME": "answerable", "$PARAMETER_NAME2": False}
+    again = asked(template)
+    assert again[-2]["content"][0]["toolUse"]["input"] == template
+    assert again[-1]["content"][0]["toolResult"]["status"] == "error"
+    assert "QuerySpec 형식이 아니었습니다" in told({"messages": again})
 
 
 def test_an_answer_sent_back_that_is_no_call_input_is_its_text_turn():
