@@ -51,11 +51,6 @@ ACCOUNTS = table(
 )
 
 
-# Phase 1 checked an ancestor's rule once, along the shortest chain to it; the plan checks
-# it along every chain the counted rows reach it by (a cost, not a number: the answers hold).
-UNIT_L = "unit (l, perf): an ancestor's rule checked once along its shortest chain"
-
-
 def purchases(*, marks_refunds: bool, key: str = "player_id"):
     return table(
         "g.purchases",
@@ -680,7 +675,7 @@ ENTITY_ROWS = {
     "counted, kept, checks",
     [
         # Its own rule, the user and business as one entity, the group: two checks.
-        pytest.param("g.characters", 1, 2, marks=pytest.mark.xfail(strict=True, reason=UNIT_L)),
+        ("g.characters", 1, 2),
         # The business record is the user's own entity; the group is one check more.
         ("g.users", 1, 2),
     ],
@@ -835,11 +830,11 @@ TOPPED_ROWS = {
         # A user whose top character is marked is no marked user: the pointer carries no rule.
         ("g.users", 2, 1),
         ("g.business", 2, 1),
-        pytest.param("g.user_goods", 2, 1, marks=pytest.mark.xfail(strict=True, reason=UNIT_L)),
+        ("g.user_goods", 2, 1),
         # Goods of the marked character are its rows: left out, through the character
         # (its user by the goods' guid, and by the character's: two references more).
-        pytest.param("g.goods", 2, 3, marks=pytest.mark.xfail(strict=True, reason=UNIT_L)),
-        pytest.param("g.characters", 2, 1, marks=pytest.mark.xfail(strict=True, reason=UNIT_L)),
+        ("g.goods", 2, 3),
+        ("g.characters", 2, 1),
     ],
 )
 def test_a_character_s_rule_reaches_its_own_rows_and_not_the_user_it_is_the_top_of(

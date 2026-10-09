@@ -155,13 +155,32 @@ def _excluded(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expr:
     q.reads.add(rule.join.parent.id)
     parent = rule.join.parent
     on = _join_on(q, rule.join, alias, inner)  # first: the days its own parents are read on
-    flagged = any_of([_excluded(q, r, inner) for r in rule.rules])
-    rows = (
-        exp.select("1")
-        .from_(table_ref(parent.database, parent.name, inner))
-        .where(all_of([*on, exp.paren(flagged)]))
-    )
-    return exp.Exists(this=rows)
+    rows = exp.select("1").from_(table_ref(parent.database, parent.name, inner))
+    rows, flags = _beside(q, rows, rule.rules, inner)
+    return exp.Exists(this=rows.where(all_of([*on, exp.paren(any_of(flags))])))
+
+
+def _beside(
+    q: _Query, rows: exp.Select, rules: tuple[OwnRule | ParentRule, ...], alias: str
+) -> tuple[exp.Select, list[exp.Expr]]:
+    """The rows a check reads with the entity's partners joined beside the row `alias`
+    names (LEFT: a row with no partner row is checked on its own), and what leaves the
+    row out: its rules, and each partner's on the partner's row, in one check."""
+    flags: list[exp.Expr] = []
+    for r in rules:
+        if not (isinstance(r, ParentRule) and r.partner):
+            flags.append(_excluded(q, r, alias))
+            continue
+        inner = q.names("x")
+        q.reads.add(r.join.parent.id)
+        parent = r.join.parent
+        on = _join_on(q, r.join, alias, inner)
+        rows = rows.join(
+            table_ref(parent.database, parent.name, inner), on=all_of(on), join_type="LEFT"
+        )
+        rows, more = _beside(q, rows, r.rules, inner)
+        flags += more
+    return rows, flags
 
 
 def condition(q: _Query, p: BoundPredicate) -> exp.Expr:

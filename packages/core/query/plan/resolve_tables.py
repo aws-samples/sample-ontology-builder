@@ -9,7 +9,7 @@ coded ResolveError, never a guess.
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from core.knowledge.days import earliest_day, newest_day
@@ -367,7 +367,9 @@ def _inherited_rules(
 ) -> tuple[ParentRule, ...]:
     """Each ancestor entity's rule (Inherited), its chain's joins nested, and the rules
     whose chains begin alike checked under the same parent rows: each parent is read once
-    (a subject's own rule and its owner's, one read of the subject)."""
+    (a subject's own rule and its owner's, one read of the subject). A chain that goes on
+    through a partner of the entity (a group the user of a business record is in) is
+    checked under that partner's read, not under a second read of it."""
     roots: dict[tuple[str, bool], _Reached] = {}
     for one in inherited:
         level, reached = roots, None
@@ -379,14 +381,28 @@ def _inherited_rules(
         assert reached is not None
         reached.rules += [r for r in _entity(snapshot, one, one.parent) if r not in reached.rules]
 
-    def rule(reached: _Reached) -> ParentRule:
+    def rule(reached: _Reached, partner: bool = False) -> ParentRule:
+        further = dict(reached.further)
+        rules = tuple(
+            _with(p, rule(further.pop((p.join.id, p.hidden))))
+            if isinstance(p, ParentRule) and p.partner and (p.join.id, p.hidden) in further
+            else p
+            for p in reached.rules
+        )
         return ParentRule(
             _bound_join(snapshot, reached.join, parent=reached.parent),
-            (*reached.rules, *(rule(r) for r in reached.further.values())),
+            (*rules, *(rule(r) for r in further.values())),
             hidden=reached.hidden,
+            partner=partner,
         )
 
     return tuple(rule(r) for r in roots.values())
+
+
+def _with(partner: ParentRule, chain: ParentRule) -> ParentRule:
+    """A partner's check with what a chain through the same join checks on its rows."""
+    more = tuple(r for r in chain.rules if r not in partner.rules)
+    return replace(partner, rules=(*partner.rules, *more))
 
 
 def _entity(
@@ -406,6 +422,7 @@ def _entity(
             _bound_join(snapshot, j, parent=inherited.table(j.parent_table)),
             _entity(snapshot, inherited, inherited.table(j.parent_table)),
             hidden=hidden,
+            partner=True,
         )
         for j in inherited.partners
         if j.child_table == table.id
