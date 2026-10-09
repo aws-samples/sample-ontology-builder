@@ -123,20 +123,24 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # no calendar crossed with them (§2.3; oracle 5319, 2026-10-05).
     ("single", "dimension.grain_own"): (TIMES, ("outer",)),
     # What happened over a period asked of a daily snapshot's own figure (정의 표
-    # sense.snapshot_period): split by its day, distinct values of any day, along another
-    # of its dates on one day (snap.as_of), or its days added up (refused by both). Split
-    # by a time bucket, it is planned on a calendar (derived); met along another figure
-    # table's days, across.
-    ("single", "sense.period"): (("distinct", "first", "summed"), ("outer",)),
+    # sense.snapshot_period): split by its day, distinct values of any day, or along
+    # another of its dates on one day (snap.as_of). Split by a time bucket, it is planned
+    # on a calendar (derived); met along another figure table's days, across. Its days
+    # added up (`summed`) both refuse: held by test_plan_differential's draws of that
+    # kind, not a cell here (aimed at to GIVE_UP whatever N, its 60 draws at 2000 were
+    # the guided budget 84 other cells fell under the floor for, with sense.day's below).
+    ("single", "sense.period"): (("distinct", "first"), ("outer",)),
     ("derived", "sense.period"): (("day", "distinct", "first"), ("outer",)),
     ("across", "sense.period"): (("day",), ("outer",)),
     # A day's state asked of what happened (정의 표 sense.event_day): an event table's
     # figure of one day (single), a snapshot's entries of one day (planned as rows_in:
     # the day before), either split by a day bucket (derived) or met along another
-    # figure table's days (across); over several days with no day grain, refused by both.
-    # Reached by the draws aimed at them (no strategy of its own in DRAWS: at 2000 draws
-    # one more in turn left 49 other cells under the floor).
-    ("single", "sense.day"): (("event_day", "event_days"), ("outer",)),
+    # figure table's days (across). Reached by the draws aimed at them (no strategy of
+    # its own in DRAWS: at 2000 draws one more in turn left 49 other cells under the
+    # floor). Over several days with no day grain (`event_days`) both refuse: held by
+    # test_plan_differential's draws of that kind, not a cell here (as sense.period's
+    # `summed`: 60 guided draws at 2000 that could plan nothing).
+    ("single", "sense.day"): (("event_day",), ("outer",)),
     ("rows_in", "sense.day"): (("entries_day",), ("outer",)),
     ("derived", "sense.day"): (("event_day", "entries_day"), ("outer",)),
     ("across", "sense.day"): (("event_day",), ("outer",)),
@@ -168,7 +172,19 @@ def _universe() -> frozenset[Cell]:
             cells |= {(shape, name, t, p) for t in types for p in where}
     for (shape, name), (types, where) in CROSSED.items():
         cells |= {(shape, name, t, p) for t in types for p in where}
-    return frozenset(cells)
+    return frozenset(cells - REFUSED_BY_DEFINITION)
+
+
+# Cells a spec reaches that both refuse by definition, whatever is drawn: not cells here.
+# Planned 0 times, each was the guided draws' target until aimed at GIVE_UP times, at any
+# N, and its shape and type's two more aimed with it were refused with it (at 2000: the
+# shift shape's other cells fell under the floor). Each refusal is held by
+# test_plan_differential's draws of that kind.
+REFUSED_BY_DEFINITION: frozenset[Cell] = frozenset(
+    # 정의 표 shift.period: a figure moved in time is not split by a time bucket (D26,
+    # shift.time_dimension).
+    {("shift", "dimension.grain", t, "outer") for t in TIMES}
+)
 
 
 UNIVERSE = _universe()
