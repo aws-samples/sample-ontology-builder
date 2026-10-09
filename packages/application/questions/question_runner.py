@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
-from application.analysis.deadlines import PARTS_AT_ONCE, START_FAILED
+from application.analysis.deadlines import PARTS_AT_ONCE, QUESTION_DEADLINE, START_FAILED
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
@@ -26,9 +26,13 @@ from application.questions.pins import Pins, pinned
 from application.questions.question_models import Picked, picked
 from application.questions.question_store import (
     KnowledgeAdded,
+    LeaseLost,
     Question,
     QuestionChanged,
     QuestionRepository,
+    RunLease,
+    claim,
+    holds,
     new_id,
     update,
 )
@@ -61,6 +65,15 @@ FINISH_TRIES = 6
 # A later path starts only this long after the question began to be answered: one more
 # model call's every try (adapters.models.bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
 LATER_PATHS_BY = 480
+
+# A run's lease on the question it answers (question_store.claim) holds as long as the
+# question may run (deadlines.QUESTION_DEADLINE, from the same moment, its claim): no
+# run outlives it, and a question still running past it reads failed where Overdue
+# reads it; read without, it is claimed again.
+RUN_HOLDS = QUESTION_DEADLINE
+
+# What a delivery of a question another run holds says: nothing run, nothing started.
+HELD = "held"
 
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
@@ -143,12 +156,16 @@ class QuestionRunner(TermLearning, NewestData):
         chosen = self.pick(model_id).model_id
         return self if chosen == self.model_id else replace(self, model_id=chosen)
 
-    def stop_of(self, project_id: str, question_id: str) -> Stop:
-        """The question's stop: whether its asker stopped it, read from its record."""
+    def stop_of(self, project_id: str, question_id: str, lease: RunLease | None = None) -> Stop:
+        """The question's stop: whether its asker stopped it, read from its record; with
+        the `lease` of the run asking, whether another run holds it now (its lease was
+        taken again): a run that no longer holds its question stops too."""
 
         def requested() -> bool:
             found = self.questions.get(project_id, question_id)
-            return found is not None and found.cancel_requested
+            if found is None:
+                return False
+            return found.cancel_requested or (lease is not None and not holds(found, lease))
 
         return Stop(project_id, question_id, requested)
 
@@ -158,30 +175,36 @@ class QuestionRunner(TermLearning, NewestData):
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
+        held = False
         try:
-            return self._run(question, watch)
+            ran = self._run(question, watch)
+            held = ran["status"] == HELD
+            return ran
         finally:
             # A part, however its run ended, starts the one PARTS_AT_ONCE after it: the
-            # line goes on (not in a deleted project).
-            if question.parent_id and self.project_open(question.project_id):
+            # line goes on (not in a deleted project). A delivery of a part another run
+            # holds starts none: that run, ended, does.
+            if question.parent_id and not held and self.project_open(question.project_id):
                 self._next_part(question)
 
     def _run(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
         if question.status != "running":
-            # Delivered again (an async invoke is at least once), or read past its deadline
-            # after waiting in Lambda's queue: answered once, or not at all.
+            # Delivered again after it ended, or read past its deadline after waiting in
+            # Lambda's queue: answered once, or not at all.
             return {"status": question.status}
-        # Its deadline counts from now (deadlines.py): read within it, it is not past.
-        begun = datetime.now(UTC)
-        started = update(
-            self.questions,
-            question.project_id,
-            question.id,
-            lambda q: q.model_copy(update={"started_at": begun}) if q.status == "running" else None,
-        )
-        if started is None:
+        # Claimed for this run alone (question_store.claim), whichever path delivers it:
+        # the API's inline start, the worker's async invoke (at least once), the
+        # answerer's stream, a part's start. Its deadline counts from the claim
+        # (deadlines.py): read within it, it is not past.
+        claimed = claim(self.questions, question.project_id, question.id, RUN_HOLDS)
+        if claimed is None:
+            found = self.questions.get(question.project_id, question.id)
+            if found is not None and found.status == "running":
+                # Delivered again while another run answers it: no model call, no query.
+                log.info("question.held question=%s", question.id)
+                return {"status": HELD}
             return {"status": "skipped"}  # no longer running: another write settled it
-        question = started
+        question = claimed
         try:
             finished = self._answer(question, watch)
         except Exception as error:
@@ -200,7 +223,7 @@ class QuestionRunner(TermLearning, NewestData):
             return {"status": "skipped"}
         if (
             finished["status"] == "split"
-            and self.stop_of(question.project_id, question.id).requested()
+            and self.stop_of(question.project_id, question.id, question.lease).requested()
         ):
             # Stopped after its last path, before its parts are written: none is asked. (A
             # stop that comes later still is kept by _finish.)
@@ -328,23 +351,37 @@ class QuestionRunner(TermLearning, NewestData):
                 self.questions,
                 question.project_id,
                 question.id,
-                lambda q: q.model_copy(
-                    update=_stopped(q, finished)
-                    if q.cancel_requested and finished["status"] != "cancelled"
-                    else finished
-                ),
+                lambda q: self._kept(q, question.lease, finished),
                 tries=FINISH_TRIES,
             )
+        except LeaseLost:
+            # Another run claimed it again (this one ran past its lease): its answer is
+            # that run's to write.
+            log.error("question.lease_lost question=%s", question.id)
+            raise
         except QuestionChanged:
             log.error("question.finish_lost question=%s", question.id)
             raise
+
+    @staticmethod
+    def _kept(current: Question, lease: RunLease | None, finished: dict[str, Any]) -> Question:
+        """The answer's fields over the question as it is now, while this run holds it;
+        the lease let go with them (the question no longer runs)."""
+        if lease is not None and not holds(current, lease):
+            raise LeaseLost(current.project_id, current.id)
+        wrote = (
+            _stopped(current, finished)
+            if current.cancel_requested and finished["status"] != "cancelled"
+            else finished
+        )
+        return current.model_copy(update=wrote | {"lease": None})
 
     def _answer(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
         """The fields the answer sets, computed for `question`, with the model it names
         (one of the choices; else the default). Stopped by its asker, it is cancelled:
         what its queries were billed so far is kept on its answer."""
         runner = self.with_model(question.model_id) if question.model_id else self
-        stop = self.stop_of(question.project_id, question.id)
+        stop = self.stop_of(question.project_id, question.id, question.lease)
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
@@ -396,13 +433,17 @@ class QuestionRunner(TermLearning, NewestData):
                     watch({**live, "tried": list(live["tried"])})
                 except Exception:
                     log.exception("question.watch_failed")
-            # The path and step alone, read again once: a step seen late is no loss.
+            # The path and step alone, read again once: a step seen late is no loss. Only
+            # while this run holds the question: one claimed again is the other run's.
+            lease = question.lease
             try:
                 update(
                     self.questions,
                     question.project_id,
                     question.id,
-                    lambda q: q.model_copy(update=live),
+                    lambda q: (
+                        q.model_copy(update=live) if lease is None or holds(q, lease) else None
+                    ),
                     tries=2,
                 )
             except QuestionChanged:

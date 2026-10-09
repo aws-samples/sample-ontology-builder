@@ -15430,6 +15430,26 @@
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next). With a period of its own and a condition on what the subject's rows\nthere come to, it is a population picked first and measured elsewhere (정의 표\n`rows_in.period`, `rows_in.having`)."
    },
+   "RunLease": {
+    "properties": {
+     "token": {
+      "type": "string",
+      "title": "Token"
+     },
+     "until": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Until"
+     }
+    },
+    "type": "object",
+    "required": [
+     "token",
+     "until"
+    ],
+    "title": "RunLease",
+    "description": "The one run answering a question now: claimed by it (claim), named by a token of\nits own that each of its writes names (holds), and held until `until`, past which\nthe run has stopped for certain and another delivery may claim it again."
+   },
    "Runs": {
     "properties": {
      "runs": {
