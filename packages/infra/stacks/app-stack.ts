@@ -1482,6 +1482,7 @@ export class AppStack extends Stack {
     monitoring.watchMachine('CsvImport', csvImport);
     monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
     monitoring.watchApi(httpApi);
+    monitoring.watchAnswers();
 
     new CfnOutput(this, 'AppUrl', { value: appUrl });
     new CfnOutput(this, 'AlarmTopicArn', { value: monitoring.topic.topicArn });

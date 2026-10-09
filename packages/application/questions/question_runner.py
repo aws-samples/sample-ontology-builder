@@ -16,7 +16,7 @@ from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
 from application.projects.source_store import SourceRepository
-from application.questions import cost_metrics
+from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import within_scope
 from application.questions.conversation_state import chosen_of, history_of
 from application.questions.evidence import Evidence
@@ -206,25 +206,41 @@ class QuestionRunner(TermLearning, NewestData):
                 return {"status": HELD}
             return {"status": "skipped"}  # no longer running: another write settled it
         question = claimed
+        # The run's start, as the claim wrote it: what answer_metrics times it from.
+        begun = claimed.started_at or datetime.now(UTC)
+        crashed = False
         try:
             finished = self._answer(question, watch)
         except Exception as error:
             log.exception("run failed")
+            crashed = True
             # Recorded, not raised: a retried question would run its query twice.
             finished = {"status": "failed", "error": str(error)[:1000]}
         # What the answer's step owns, and nothing else: what the person did meanwhile
         # (remembered, confirmed, compared) is theirs, read again as it is.
         finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
         said = finished.get("answer")
+        # The model it was answered with: the answer's, or (none kept) the one it picked.
+        model_id = (
+            said.model_id
+            if isinstance(said, Answer) and said.model_id
+            else self.pick(question.model_id).model_id
+        )
         if isinstance(said, Answer):
             # Spent whether or not it is kept: said once, by the path that answered, and
             # the model it was answered with.
-            model_id = said.model_id or self.pick(question.model_id).model_id
             engine = said.engine if said.status == "answered" else ""
             cost_metrics.spent(said.tokens, model_id, engine)
+
+        def ended(status: str) -> dict[str, Any]:
+            """The run's end, said once (answer_metrics): as it is kept, from its start."""
+            ms = int((finished["finished_at"] - begun).total_seconds() * 1000)
+            answer_metrics.finished(status, crashed=crashed, ms=ms, model_id=model_id)
+            return {"status": status}
+
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
-            return {"status": "skipped"}
+            return ended("skipped")
         if (
             finished["status"] == "split"
             and self.stop_of(question.project_id, question.id, question.lease).requested()
@@ -239,10 +255,11 @@ class QuestionRunner(TermLearning, NewestData):
             kept = self._finish(question, finished)
         except QuestionChanged:
             self._drop_parts(parts, "question.finish_lost")
-            return {"status": "lost"}  # said by _finish: question.finish_lost
+            return ended("lost")  # said by _finish: question.finish_lost
         except Exception as error:
             # An answer that cannot be kept leaves the question failed, not running.
             log.exception("answer not stored")
+            crashed = True
             finished = {
                 "status": "failed",
                 "error": f"답을 저장하지 못했습니다: {error}"[:1000],
@@ -263,7 +280,7 @@ class QuestionRunner(TermLearning, NewestData):
         # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
         for part in parts[:PARTS_AT_ONCE]:
             self._start_part(part)
-        return {"status": finished["status"]}
+        return ended(finished["status"])
 
     def _parts(self, question: Question, answer: Answer) -> list[Question]:
         """The questions a split question asks, written before it (each held by the
