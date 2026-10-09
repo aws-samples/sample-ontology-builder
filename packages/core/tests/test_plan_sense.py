@@ -599,3 +599,30 @@ def test_what_happened_asked_as_of_a_day_with_no_day_grain_is_still_refused(on, 
     reading = by_sense(_lifecycle_world(), spec)
     assert reading.code == "sense.event_period"
     assert figure.label in reading.refused
+
+
+def test_a_sense_read_of_figures_of_two_tables_is_consumed_in_each_part():
+    """Figures of two event tables, met by user (drill-across): the sense read for both is
+    consumed in the parts they are planned in, each its own (I1); the plan of no sense
+    is the same SQL."""
+    from test_plan_resolve import SHOP
+
+    from core.query.spec import Dimension, Period
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.orders.ordered", label="주문액"),
+            Measure(table="dw.logs", aggregation="count", label="접속"),
+        ],
+        dimensions=[Dimension(table="dw.users", column="user_id", label="유저")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+        time_sense="period",
+    )
+    reading = by_sense(SHOP, spec)
+    assert not reading.refused and reading.read == (0, 1)
+    planned = compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+    assert planned.bound is not None and len(planned.bound.parts) == 2
+    assert all("time_sense" in m.read_with for p in planned.bound.parts for m in p.measures)
+    unstated = spec.model_copy(update={"time_sense": "unstated"})
+    assert planned.sql == compile_plan(SHOP, unstated, today_is=TODAY).sql
