@@ -143,6 +143,45 @@ def test_the_marker_holding_a_group_with_the_other_id_filled_is_who_its_rows_are
     assert held == {}
 
 
+def test_an_identity_is_read_by_the_grouping_whose_groups_hold_the_markers_rows():
+    """2026-10-09, a warehouse copy's sales: the account id held its marker on the rows of
+    two games (every one of 15,075), and one market of 1,138 of them, nearly all one of
+    those games. Read by the market, a character id filled there was taken for who all
+    the account's empty rows are; by the game, it is not filled on the second game."""
+
+    def two(rows):
+        columns = ["grouping", "grp", "rows", "m:account_ref", "f:account_ref:alt_ref"]
+        return QueryResult(columns, [[g, v, *map(str, n)] for g, v, *n in rows], 0)
+
+    by_market = [
+        ("market", "M1", 1_140, 1_138, 1_138),
+        ("market", "M2", 8_000, 6_000, 5_000),
+        ("market", "M3", 20_000, 7_937, 900),
+    ]
+    by_game = [
+        ("segment", "A", 13_000, 0, 0),
+        ("segment", "B", 5_307, 5_307, 5_300),
+        ("segment", "C", 9_768, 9_768, 0),
+        ("segment", None, 1_065, 0, 0),
+    ]
+    groups, found = read_row_identities(two([*by_market, *by_game]))
+    assert groups == {"account_ref": {"market": ["M1"], "segment": ["B", "C"]}}
+    assert found == []  # by the game, the other id is empty on C; by the market, M1 is few
+    _, found = read_row_identities(two([*by_market, *by_game[:2], by_game[3]]))
+    assert [(i.instead, i.groups) for i in found] == [("alt_ref", {"segment": ["B"]})]
+
+
+def test_a_column_holding_its_marker_on_every_row_is_no_ones_instead_of_another():
+    """2026-10-09, a game's user master: its highest-level character column held the
+    marker on all 188,786 rows, its representative character column a value on all; a
+    grouping by an amount (0 on 188,684 rows) held the marker, and the representative
+    character was read as who each highest-level character is: another character."""
+    rows = [("paid", "0.0", 188_684, 188_684, 188_684), ("paid", "12.5", 102, 102, 102)]
+    groups, found = read_row_identities(answer([(g, v, *n) for g, v, *n in rows]))
+    assert groups == {"account_ref": {"paid": ["0.0", "12.5"]}}
+    assert found == []
+
+
 def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
     known = knowing()
 
