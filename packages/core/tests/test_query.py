@@ -95,7 +95,6 @@ USERS = TableKnowledge(
 
 
 # Tests of what phase 1 answered that the plan does not yet, each with its unit.
-OVER_NAMES = "backlog: an outer breakdown over an inner query gets no name column (the plan's)"
 UNIT_J = "unit (j): rows elsewhere tied through a measured shared domain, no join (undefined yet)"
 
 
@@ -2166,7 +2165,6 @@ def _median_over_users() -> QuerySpec:
     )
 
 
-@pytest.mark.xfail(strict=True, reason=OVER_NAMES)
 def test_an_outer_breakdown_by_an_inner_code_shows_the_code_s_name():
     assert plan_compiled(SNAPSHOT, _median_over_users()).name_columns == {"d0": "country_ko_nm"}
 
