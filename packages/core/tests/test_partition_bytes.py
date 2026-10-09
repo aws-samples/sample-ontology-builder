@@ -12,13 +12,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from core.analysis.profile import (
-    RECENT_PARTITIONS,
-    glue_partitions,
-    pin_of,
-    profile_table,
-)
-from core.analysis.size import partition_bytes
+from adapters.warehouse.profile import glue_partitions, profile_table
+from adapters.warehouse.size import partition_bytes
+from core.analysis.profile import RECENT_PARTITIONS, pin_of
 from core.sources.catalog import Column, Table
 
 sys.path.insert(0, str(Path(__file__).parent))

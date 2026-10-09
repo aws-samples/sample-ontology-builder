@@ -99,7 +99,7 @@ def main() -> None:
     if args.model:
         from botocore.config import Config
 
-        from core.bedrock import model_client
+        from adapters.models.bedrock import model_client
 
         if args.max_usd <= 0:
             parser.error("--model needs --max-usd")

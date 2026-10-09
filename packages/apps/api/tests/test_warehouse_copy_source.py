@@ -39,7 +39,7 @@ def test_it_is_read_with_our_role_and_no_customer_role(monkeypatch):
     def assumed(*_a, **_k):
         raise AssertionError("no customer role is assumed for a copy")
 
-    monkeypatch.setattr(warehouse_access.athena_glue, "assume", assumed)
+    monkeypatch.setattr(warehouse_access.glue_access, "assume", assumed)
     copy = _source({"import_id": "imp1", "glue_database": "kcopy_imp1"})
     session = warehouse_access.session_for(copy)
     assert session.region_name is None or isinstance(session.region_name, str)

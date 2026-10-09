@@ -4,8 +4,9 @@ import `core`, `application` and `adapters`; an older tree names them otherwise:
 
 - core was packages/core/src/knoria_core (before c9a93191): `core.x` is `knoria_core.x`.
 - application's modules were knoria_api's (before the application step), and adapters'
-  were application's or knoria_api's (before the adapters step): each is read from the
-  module it was moved out of (MOVED), followed back until the tree has it.
+  were application's, knoria_api's or core's (before the adapters and core-ports steps):
+  each is read from the module it was moved out of (MOVED), followed back until the tree
+  has it (an adapters module of core's, in a tree before the flat core, is knoria_core's).
 
 Each name asked for is the older tree's module itself, the same module object, so its
 classes are the ones the tree's other code makes. A name of a missing library that the
@@ -17,7 +18,7 @@ import importlib.abc
 import importlib.machinery
 import importlib.util
 import sys
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 from types import ModuleType
 
@@ -40,6 +41,7 @@ MOVED: dict[str, str] = {
     "adapters.execution.question_starters": "application.questions.question_starters",
     "adapters.execution.source_catalog": "knoria_api.sources",
     "adapters.models.analysis": "application.analysis.analysis",
+    "adapters.models.bedrock": "core.bedrock",
     "adapters.models.document_pipeline": "application.documents.document_pipeline",
     "adapters.persistence.analysis_store": "application.analysis.analysis_store",
     "adapters.persistence.artifacts": "application.artifacts",
@@ -57,10 +59,16 @@ MOVED: dict[str, str] = {
     "adapters.persistence.source_store": "application.projects.source_store",
     "adapters.persistence.verified_store": "application.questions.verified_store",
     "adapters.warehouse.analysis": "application.analysis.analysis",
+    "adapters.warehouse.athena": "core.analysis.athena",
+    "adapters.warehouse.athena_glue": "core.sources.athena_glue",
     "adapters.warehouse.csv_warehouse": "application.projects.csv_warehouse",
+    "adapters.warehouse.inventory": "core.analysis.inventory",
+    "adapters.warehouse.profile": "core.analysis.profile",
     "adapters.warehouse.project_deletion": "application.projects.project_deletion",
+    "adapters.warehouse.size": "core.analysis.size",
     "adapters.warehouse.source_access": "application.projects.source_access",
     "adapters.warehouse.source_catalog": "knoria_api.sources",
+    "adapters.warehouse.warehouse_copy": "core.sources.warehouse_copy",
     "application.analysis.analysis": "knoria_api.analysis",
     "application.analysis.analysis_store": "knoria_api.analysis_store",
     "application.analysis.deadlines": "knoria_api.deadlines",
@@ -118,10 +126,27 @@ def missing_in(tree: Path) -> set[str]:
     return {name for name in LIBRARIES if not (tree / "packages" / name / "__init__.py").exists()}
 
 
-def older(name: str, missing: Collection[str]) -> str | None:
-    """The name a module has in a tree missing those libraries (None: none known)."""
-    while name.partition(".")[0] in missing:
-        if name == "core" or name.startswith("core."):
+def holds(tree: Path, name: str) -> bool:
+    """Whether a tree has a library's module by that name (its file or its package)."""
+    top, _, rest = name.partition(".")
+    if top not in LIBRARIES:
+        return True
+    where = tree / "packages" / top / Path(*rest.split(".")) if rest else tree / "packages" / top
+    return where.with_suffix(".py").exists() or (where / "__init__.py").exists()
+
+
+def older(
+    name: str, missing: Collection[str], has: Callable[[str], bool] | None = None
+) -> str | None:
+    """The name a module has in a tree missing those libraries, or (`has`: what the tree
+    holds) a module it does not have yet (None: none known)."""
+
+    def absent(name: str) -> bool:
+        top = name.partition(".")[0]
+        return top in missing or (has is not None and top in LIBRARIES and not has(name))
+
+    while absent(name):
+        if name.partition(".")[0] == "core" and "core" in missing:
             name = OLD + name.removeprefix("core")
         elif name in MOVED:
             name = MOVED[name]
@@ -131,15 +156,22 @@ def older(name: str, missing: Collection[str]) -> str | None:
 
 
 class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-    def __init__(self, missing: Collection[str]) -> None:
+    def __init__(self, missing: Collection[str], has: Callable[[str], bool] | None = None) -> None:
         self.missing = set(missing)
+        self.has = has
+
+    def _absent(self, name: str) -> bool:
+        top = name.partition(".")[0]
+        if top in self.missing:
+            return True
+        return self.has is not None and top in LIBRARIES and not self.has(name)
 
     def find_spec(
         self, name: str, path: object = None, target: ModuleType | None = None
     ) -> importlib.machinery.ModuleSpec | None:
-        if name.partition(".")[0] not in self.missing:
+        if not self._absent(name):
             return None
-        if older(name, self.missing) is not None:
+        if older(name, self.missing, self.has) is not None:
             return importlib.util.spec_from_loader(name, self)
         if any(moved.startswith(f"{name}.") for moved in MOVED):
             # A package of moved modules (application, application.questions): a module
@@ -148,7 +180,7 @@ class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         raise ModuleNotFoundError(f"{name}: the older tree has no such module", name=name)
 
     def create_module(self, spec: importlib.machinery.ModuleSpec) -> ModuleType:
-        found = older(spec.name, self.missing)
+        found = older(spec.name, self.missing, self.has)
         if found is None:
             package = ModuleType(spec.name)
             package.__path__ = []
@@ -159,8 +191,9 @@ class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         """The module ran when it was imported under its own name."""
 
 
-def read_older_names(missing: Collection[str]) -> None:
-    """From here, a module of a missing library is read from where the older tree has it
-    (first: before this tree's own, which the virtual environment puts on the path)."""
-    if missing and not any(isinstance(f, _Alias) for f in sys.meta_path):
-        sys.meta_path.insert(0, _Alias(missing))
+def read_older_names(missing: Collection[str], has: Callable[[str], bool] | None = None) -> None:
+    """From here, a module of a missing library, or one the older tree does not have yet
+    (`has`), is read from where the older tree has it (first: before this tree's own, which
+    the virtual environment puts on the path)."""
+    if (missing or has) and not any(isinstance(f, _Alias) for f in sys.meta_path):
+        sys.meta_path.insert(0, _Alias(missing, has))

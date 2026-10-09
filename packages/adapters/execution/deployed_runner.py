@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 from adapters.execution.evidence import graph_evidence
 from adapters.execution.paths import lambda_translator
+from adapters.models.bedrock import question_client
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.document_store import DynamoDocumentRepository
@@ -48,6 +49,7 @@ def deployed_runner(
         artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
+        model_client=question_client,
         models=settings.model_choices,
         changes=DynamoChangeRepository(settings.table_name),
         scopes=DynamoProjectRepository(settings.table_name).scope_of,

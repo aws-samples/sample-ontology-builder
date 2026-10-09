@@ -33,7 +33,6 @@ from application.documents.document_store import (
 )
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
-from application.outside_errors import answered
 from application.projects.source_store import SourceRepository
 from core.analysis.athena import QueryResult
 from core.documents.extract import (
@@ -61,6 +60,7 @@ from core.documents.rdf import document_graph
 from core.documents.resolve import resolve
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
 from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
+from core.outside_errors import answered
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,

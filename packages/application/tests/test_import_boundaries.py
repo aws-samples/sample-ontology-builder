@@ -1,7 +1,7 @@
 """The layers' boundaries (docs/ARCHITECTURE.md), read from the sources: every import, a
-lazy one inside a function included. core imports none of application, adapters or an
-app; application imports neither adapters nor an app, nor the AWS SDK (its ports are
-Protocols, their AWS implementations adapters'); adapters import no app. An app
+lazy one inside a function included. core imports none of application, adapters, an app
+or the AWS SDK; application imports neither adapters nor an app, nor the AWS SDK (their
+ports are Protocols, their AWS implementations adapters'); adapters import no app. An app
 (knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_mcp) may import
 anything."""
 
@@ -16,7 +16,7 @@ APPS = ("knoria_api", "knoria_worker", "knoria_steward", "knoria_answerer", "kno
 AWS_SDK = ("boto3", "botocore", "s3transfer", "aiobotocore", "aioboto3")
 # What each layer may not import.
 REFUSED = {
-    "core": ("application", "adapters", *APPS),
+    "core": ("application", "adapters", *APPS, *AWS_SDK),
     "application": ("adapters", *APPS, *AWS_SDK),
     "adapters": APPS,
 }

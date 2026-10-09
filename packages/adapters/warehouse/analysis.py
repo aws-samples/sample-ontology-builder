@@ -3,17 +3,15 @@ the QueryFactory and ScopedQuery of application.analysis.analysis."""
 
 from collections.abc import Callable
 
+from adapters.warehouse.athena import run_query
+from adapters.warehouse.profile import profile_table
 from adapters.warehouse.source_access import session_for
 from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
 from application.projects.source_access import target_for
 from application.projects.source_store import Source
 from application.settings import get_settings
-from core.analysis.athena import (
-    QueryFailed,
-    QueryResult,
-    run_query,
-)
-from core.analysis.profile import ScanMeter, TableProfile, profile_table
+from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.profile import ScanMeter, TableProfile
 from core.sources.catalog import Table
 from core.stopping import Cancelled
 

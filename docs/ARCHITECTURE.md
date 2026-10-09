@@ -42,8 +42,8 @@ scripts/, docs/
 | 1b | core를 평평하게(import `core`, knoria_core 전부 기계적으로 바꿈), infra의 src/를 평평하게, test/를 tests/로 | c9a93191 |
 | 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | 298f28b7, b4e38cbe |
 | 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | 1a8ba428 |
-| 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*가 옮겨 가고, 두 앱이 함께 쓰던 logs와 deployed_runner는 adapters/execution으로 간다 | restructure-worker |
-| 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | |
+| 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*가 옮겨 가고, 두 앱이 함께 쓰던 logs와 deployed_runner는 adapters/execution으로 간다 | 4d896633 |
+| 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | restructure-core-ports |
 | 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | |
 
 - 4단계는 Lambda 핸들러 문자열(`knoria_api.workers.analysis_worker.handler` → `knoria_worker...`)과 narrow-roles의 `entry`가 바뀐다. synth diff가 asset 말고도 바뀌므로 2·3단계와 섞지 않고 따로 배포한다.
@@ -202,14 +202,26 @@ scripts/, docs/
   - `_settled` → `settle_if_unchanged`(question_store)
 - **Ontop 이미지:** packages/apps/ontop/.dockerignore가 `__pycache__`와 `*.pyc`를 build context에서 뺀다. CDK가 stack의 exclude와 함께 읽는다. 이 파일이 생긴 것 때문에 이미지 해시가 한 번 바뀐다.
 
-## core에 남은 AWS 호출 (다음 단계)
+## 5단계: core의 AWS 호출
 
-core가 아직 AWS SDK를 import한다.
+core는 이제 AWS SDK를 import하지 않는다. 경계 테스트가 core에 대해서도 AWS_SDK를 막는다. 남은 것은 모델과 계산 규칙이고, 호출은 adapters/warehouse와 adapters/models로 갔다.
 
-- 모듈: analysis/athena.py(run_query), analysis/inventory.py, analysis/profile.py(glue_partitions), analysis/size.py(S3 footer 읽기), bedrock.py(model_client, question_client), query/context.py(converse_within), sources/athena_glue.py(assume, 카탈로그 capture), sources/warehouse_copy.py
-- client를 받아 `.converse`를 부르지만 SDK를 import하지 않는 모듈: analysis/interpret.py, documents/extract.py, query/review.py, query/shapes.py
-- 이것들을 core의 포트와 adapters 구현으로 나누는 것이 5단계다.
-- 경계 테스트는 core에 대해 지금은 application, adapters, 앱만 막는다. 5단계가 끝나면 AWS_SDK도 막는다.
+| core 모듈 | core에 남은 것 | adapters로 간 것 |
+|---|---|---|
+| analysis/athena.py | QueryResult, QueryFailed, ScanStopped, AthenaTarget, retrying, BUSY, tables_of, outside_the_data | warehouse/athena.py: run_query, 중지 후 청구 확인, 폴링·재시도 판정(`_now`, `_sleep`은 자기 것) |
+| analysis/profile.py | TableProfile, ColumnProfile, PartitionPin, SQL(profile_sql, count_sql, partition_filter), pin_of, column_profile_of, profiled_column | warehouse/profile.py: profile_table(Glue 파티션, Athena 쿼리, 바이트 측정을 묶는 실행), glue_partitions, pin_partition |
+| analysis/size.py | held, Unsized, file_layout, by_column, apportioned, FOOTER_MAX(호출할 때 읽음) | warehouse/size.py: S3 목록, partition_bytes, column_bytes, Parquet·ORC footer 읽기 |
+| analysis/inventory.py | PartCount, TableInventory | warehouse/inventory.py: inventory |
+| sources/athena_glue.py | AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable, external_id, storage_format, 규칙(정규식) | warehouse/athena_glue.py: assume, require_bound, 데이터베이스 목록, 카탈로그 capture(Glue 응답 해석 포함) |
+| sources/warehouse_copy.py | SourceObject, Copied, copy_key, copy_location, count_sql | warehouse/warehouse_copy.py: 객체 복사, 카탈로그 복사, 삭제, client |
+| bedrock.py | PRICES, tokens_of, usd(호출의 비용) | models/bedrock.py: model_client, question_client, QUESTION_CONFIG, drop_foreign_key, KEY |
+| query/context.py | converse_within 전체 | - |
+
+- **context.py:** converse_within은 core에 남는다. botocore 예외 대신 `core/outside_errors.py`(3단계에 application에 만든 것을 core로 옮김)로 읽는다. ReadTimeoutError와 ConnectionError(하위 클래스 포함)는 ModelBusy로, 오류 코드 _BUSY도 ModelBusy로, ValidationException과 너무 긴 프롬프트는 ContextTooLarge로 간다. 범위는 전과 같다.
+- **QuestionRunner.model_client:** 기본값 question_client를 빼고 kw_only 필수 필드로 바꿨다. app.py, steward main, deployed_runner가 넘긴다.
+- **client를 받아 부르는 모듈:** interpret.py, extract.py, review.py, shapes.py는 그대로 core에 있다. SDK를 import하지 않는다.
+- **adapters가 쓰는 core의 이름:** 공개 이름으로 바꿨다. `_BUSY` → BUSY, `_parse` → column_profile_of, `_profiled` → profiled_column, `_named` → by_column, `_apportioned` → apportioned.
+- **로그:** run_query의 로그는 core.analysis.athena의 logger로 남는다(adapter가 그 logger를 import한다). 모델 client의 `bedrock.key_dropped`는 adapters.models.bedrock의 logger가 된다.
 
 ## 남은 일 (이동과 별개)
 

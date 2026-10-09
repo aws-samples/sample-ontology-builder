@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel, CacheConfig, Model
 
-from core.bedrock import drop_foreign_key
+from adapters.models.bedrock import drop_foreign_key
 from core.knowledge.steward import (
     LookUp,
     MeasureInput,

@@ -2,7 +2,7 @@
 
 The asker's stop is recorded on the question (the question store); the answer loop asks
 for it between its paths and between its queries, and a query running when it comes is
-stopped in Athena (athena.run_query). What is raised then is Cancelled.
+stopped in Athena (adapters.warehouse.athena.run_query). What is raised then is Cancelled.
 """
 
 from collections.abc import Callable

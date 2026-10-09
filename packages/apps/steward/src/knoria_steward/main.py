@@ -16,6 +16,7 @@ from typing import Any
 import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
+from adapters.models.bedrock import question_client
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
@@ -93,6 +94,7 @@ def services() -> Services:
         Overdue(DynamoSourceRepository(table), deadlines.source),
         settings.llm_model_id,
         query_factory=source_query,
+        model_client=question_client,
         changes=changes,
         scopes=projects.scope_of,
     )

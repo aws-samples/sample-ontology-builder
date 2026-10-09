@@ -11,7 +11,7 @@ from pathlib import Path as FilePath
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
 
-from core import bedrock
+from adapters.models import bedrock
 from core.query.answer import answer
 from core.query.context import ModelBusy, converse_within
 from core.query.path import Path, PathAnswer

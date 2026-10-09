@@ -39,7 +39,6 @@ from application.questions.verified_store import (
     VerifiedRepository,
     similar,
 )
-from core.bedrock import question_client
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.sql import row_rules
@@ -60,7 +59,7 @@ log = logging.getLogger(__name__)
 FINISH_TRIES = 6
 
 # A later path starts only this long after the question began to be answered: one more
-# model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
+# model call's every try (adapters.models.bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
 LATER_PATHS_BY = 480
 
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
@@ -82,7 +81,9 @@ class QuestionRunner(TermLearning, NewestData):
     artifacts: ArtifactStore
     sources: SourceRepository
     model_id: str
-    model_client: Callable[[], Any] = question_client
+    # The model client its calls go through, as the app assembles it (adapters.models.bedrock
+    # question_client: bounded waits, adaptive retries; or a test's own).
+    model_client: Callable[[], Any] = field(kw_only=True)
     # The models a person may pick for a question beside model_id, the default
     # (Settings.model_choices); a question names its own (Question.model_id).
     models: tuple[str, ...] = ()

@@ -10,10 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 from adapters.execution import analysis as execution_analysis
+from adapters.warehouse import athena_glue as glue_access
 from application.projects.source_store import CaptureSummary, Source
 from application.questions.question_runner import QuestionRunner
 from core.query.firewall import DataScope, Refused
-from core.sources import athena_glue, scope_policy
+from core.sources import scope_policy
 from core.sources.athena_glue import AthenaGlueConfig
 from core.sources.catalog import Catalog, Column, Table
 
@@ -181,11 +182,11 @@ def test_the_policy_goes_with_the_query_to_the_worker_and_to_aws(monkeypatch):
                 "PackedPolicySize": 12,
             }
 
-    monkeypatch.setattr(athena_glue.boto3, "client", lambda *a, **k: Sts())
-    athena_glue.assume(CONFIG, "project-0000000000p1", '{"Version":"2012-10-17"}')
+    monkeypatch.setattr(glue_access.boto3, "client", lambda *a, **k: Sts())
+    glue_access.assume(CONFIG, "project-0000000000p1", '{"Version":"2012-10-17"}')
     assert asked["Policy"] == '{"Version":"2012-10-17"}'
     asked.clear()
-    athena_glue.assume(CONFIG, "project-0000000000p1")
+    glue_access.assume(CONFIG, "project-0000000000p1")
     assert "Policy" not in asked  # a person with no scope: the role's session as before
 
 

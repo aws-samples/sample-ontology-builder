@@ -11,6 +11,7 @@ from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, l
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.models.analysis import interpret_with_bedrock
+from adapters.models.bedrock import question_client
 from adapters.models.document_pipeline import document_client, read_with_bedrock
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
@@ -201,13 +202,12 @@ def create_app(
         app.state.sources,
         settings.llm_model_id,
         query_factory=source_query,
+        model_client=model_client or question_client,
         models=settings.model_choices,
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
         split_questions=settings.split_questions,
     )
-    if model_client:
-        runner.model_client = model_client
     if query_factory:
         runner.query_factory = query_factory
     elif settings.source_function_name:

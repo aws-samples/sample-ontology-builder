@@ -85,3 +85,22 @@ def test_an_older_tree_s_modules_are_read_under_this_tree_s_names(tmp_path, monk
     assert Question is old.Question
     with pytest.raises(ModuleNotFoundError):
         import application.questions.not_moved  # noqa: F401
+
+
+def test_a_module_a_present_library_does_not_have_yet_is_read_where_the_tree_has_it(tmp_path):
+    """A tree from before core's AWS calls moved has adapters, but not
+    adapters.warehouse.athena: its run_query is core.analysis.athena's there."""
+    (tmp_path / "packages/adapters/warehouse").mkdir(parents=True)
+    for folder in ("core", "core/analysis", "adapters", "adapters/warehouse"):
+        (tmp_path / "packages" / folder / "__init__.py").parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "packages" / folder / "__init__.py").write_text("")
+    (tmp_path / "packages/core/analysis/athena.py").write_text("")
+    missing = older_layouts.missing_in(tmp_path)
+    assert missing == {"application"}
+
+    def has(name):
+        return older_layouts.holds(tmp_path, name)
+
+    assert older_layouts.older("adapters.warehouse.athena", missing, has) == "core.analysis.athena"
+    assert older_layouts.older("adapters.warehouse", missing, has) == "adapters.warehouse"
+    assert older_layouts.older("core.analysis.athena", missing, has) == "core.analysis.athena"

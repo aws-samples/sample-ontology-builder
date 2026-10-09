@@ -8,7 +8,7 @@ tries. One the model refuses as too long all the same (the estimate is an estima
 the same refusal, not a model error.
 
 A model too busy to answer (throttled, unavailable, not ready, or past the client's read
-timeout, each after the client's own retries: bedrock.question_client) is the path's
+timeout, each after the client's own retries: adapters.models.bedrock.question_client) is the path's
 refusal too, by its own code (model.busy): the cascade records it, a later path may be
 asked, and the person is told to ask again shortly, not shown the AWS error.
 """
@@ -18,7 +18,7 @@ import logging
 import re
 from typing import Any
 
-from botocore.exceptions import ClientError, ConnectionError, ReadTimeoutError
+from core.outside_errors import error_code, error_message, sdk_failed
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -143,17 +143,17 @@ def converse_within(client: Any, path: str, **request: Any) -> Any:
         raise ContextTooLarge(path, tokens, CONTEXT_BUDGET)
     try:
         return client.converse(**request)
-    except (ReadTimeoutError, ConnectionError) as error:
-        log.warning("%s path=%s error=%s", ModelBusy.code, path, type(error).__name__)
-        raise ModelBusy(path) from error
-    except ClientError as error:
-        failed = error.response.get("Error", {})
-        if failed.get("Code") in _BUSY:
-            log.warning("%s path=%s error=%s", ModelBusy.code, path, failed.get("Code"))
+    except Exception as error:
+        if sdk_failed(error, "ReadTimeoutError", "ConnectionError"):
+            log.warning("%s path=%s error=%s", ModelBusy.code, path, type(error).__name__)
             raise ModelBusy(path) from error
-        if failed.get("Code") == "ValidationException" and _TOO_LONG.search(
-            failed.get("Message", "")
-        ):
+        code = error_code(error)
+        if code is None:  # no service's answer (botocore's ClientError): not the model's
+            raise
+        if code in _BUSY:
+            log.warning("%s path=%s error=%s", ModelBusy.code, path, code)
+            raise ModelBusy(path) from error
+        if code == "ValidationException" and _TOO_LONG.search(error_message(error)):
             log.warning(
                 "%s path=%s tokens=%d budget=%d refused=model",
                 ContextTooLarge.code,

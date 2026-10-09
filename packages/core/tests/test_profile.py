@@ -5,15 +5,14 @@ import pytest
 import sqlglot
 from moto import mock_aws
 
+from adapters.warehouse.profile import pin_partition, profile_table
 from core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
 from core.analysis.profile import (
     ROWS_KEY,
     PartitionPin,
     ScanMeter,
     partition_filter,
-    pin_partition,
     profile_sql,
-    profile_table,
     sample_percent,
 )
 from core.sources.catalog import Column, Table
@@ -231,7 +230,7 @@ def test_a_value_most_rows_hold_is_among_the_frequent_whatever_the_hash_sample_k
     measures): a placeholder most rows hold falls out of it in a column of many values.
     Its most frequent values come back beside it, read from a fifth field (an answer of
     four, from before, reads none). Run on Athena: profile's live check."""
-    from core.analysis.profile import FREQUENT_PER_COLUMN, _parse
+    from core.analysis.profile import FREQUENT_PER_COLUMN, column_profile_of
 
     sql = profile_sql(SALES, "", ["account_ref"], sample_rows=1000, per_column=3)
     tree = sqlglot.parse_one(sql, dialect="trino")
@@ -239,10 +238,17 @@ def test_a_value_most_rows_hold_is_among_the_frequent_whatever_the_hash_sample_k
     assert f"rf <= {FREQUENT_PER_COLUMN}" in sql
     sample = "u7\x021\x01u3\x021\x01u9\x021"
     frequent = "~\x0260\x01u1\x021\x01u2\x021\x01u3\x021\x01u4\x021"
-    profile = _parse(["account_ref", "41", "100", sample, frequent], {"account_ref": "string"}, 3)
+    profile = column_profile_of(
+        ["account_ref", "41", "100", sample, frequent], {"account_ref": "string"}, 3
+    )
     assert len(profile.values) == 3 and not profile.values_complete
     assert [(v.value, v.count) for v in profile.frequent][:2] == [("~", 60), ("u1", 1)]
-    assert _parse(["account_ref", "41", "100", sample], {"account_ref": "string"}, 3).frequent == []
+    assert (
+        column_profile_of(
+            ["account_ref", "41", "100", sample], {"account_ref": "string"}, 3
+        ).frequent
+        == []
+    )
 
 
 @pytest.mark.parametrize("marker", ["-", "~", "#"])

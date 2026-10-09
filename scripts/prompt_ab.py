@@ -1240,7 +1240,7 @@ def _client(workers: int) -> Any:
     from botocore.config import Config
     from model_account import as_profile
 
-    from core.bedrock import model_client
+    from adapters.models.bedrock import model_client
 
     as_profile()  # said where the model is asked: --reports and --detect-only ask none
     config = Config(

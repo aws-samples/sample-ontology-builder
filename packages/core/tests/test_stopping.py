@@ -10,8 +10,10 @@ from pathlib import Path as FilePath
 
 import pytest
 
+from adapters.warehouse import athena as athena_runs
+from adapters.warehouse.athena import run_query
 from core.analysis import athena
-from core.analysis.athena import AthenaTarget, QueryResult, run_query
+from core.analysis.athena import AthenaTarget, QueryResult
 from core.query.answer import answer
 from core.query.path import Path, PathAnswer
 from core.stopping import Cancelled
@@ -124,8 +126,8 @@ class Session:
 
 def test_a_running_query_is_stopped_in_athena_and_what_it_scanned_is_billed(monkeypatch):
     clock = {"now": 0.0}
-    monkeypatch.setattr(athena, "_now", lambda: clock["now"])
-    monkeypatch.setattr(athena, "_sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
+    monkeypatch.setattr(athena_runs, "_now", lambda: clock["now"])
+    monkeypatch.setattr(athena_runs, "_sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
     client = Athena()
     asked = []
 

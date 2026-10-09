@@ -3,6 +3,7 @@
 
 import boto3
 
+from adapters.warehouse import athena_glue as glue_access
 from application.projects import current_account
 from application.projects.source_store import CsvConfig, Source, WarehouseCopyConfig
 from application.settings import get_settings
@@ -32,7 +33,7 @@ def session_for(source: Source, policy: str | None = None) -> boto3.Session:
         if policy is None:
             return boto3.Session(region_name=source.config.region)
         return _as_current_reader(source, policy)
-    return athena_glue.assume(source.config, source.project_id, policy)
+    return glue_access.assume(source.config, source.project_id, policy)
 
 
 def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
