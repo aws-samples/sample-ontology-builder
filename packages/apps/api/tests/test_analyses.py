@@ -589,3 +589,8 @@ def test_whether_a_column_holds_time_is_read_on_the_run_s_own_profile():
         False,
     ]
     assert holds("dw.other", "base_dt") is False  # no profile, a string: no time shown
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

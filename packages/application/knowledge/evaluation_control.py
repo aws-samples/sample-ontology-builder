@@ -1,0 +1,172 @@
+"""A private evaluation's time, cancellation and aggregate warehouse budget."""
+
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
+from application.artifacts import ArtifactStore
+from application.knowledge.evaluation_models import EvaluationRun
+from application.knowledge.evaluation_store import EvaluationRepository
+from application.projects.source_store import Source
+from core.analysis.athena import QueryFailed, QueryResult
+from core.stopping import Cancelled
+
+WRITE_SECONDS = 30
+MODEL_SECONDS = 80
+RUNS_AS = {"EvaluationControl": ("api", "worker")}
+
+
+class PauseEvaluation(Cancelled):
+    """A checkpoint boundary, not a failed reference case."""
+
+
+class StopEvaluation(Cancelled):
+    """Cancellation, a deleted project or a lost lease."""
+
+
+class BudgetExhausted(Cancelled):
+    """No further warehouse query may begin."""
+
+
+class PrivateArtifacts:
+    """Read operational inputs; keep the newest-data measurement in this execution."""
+
+    def __init__(self, source: ArtifactStore) -> None:
+        self.source = source
+        self.local: dict[str, str] = {}
+
+    def get_json(self, key: str) -> str:
+        return self.local[key] if key in self.local else self.source.get_json(key)
+
+    def put_json(self, key: str, body: str) -> None:
+        if not key.endswith("/newest.json"):
+            raise RuntimeError("평가는 운영 산출물을 저장하지 않습니다.")
+        self.local[key] = body
+
+    def delete(self, key: str) -> None:
+        raise RuntimeError("평가는 운영 산출물을 삭제하지 않습니다.")
+
+
+class EvaluationControl:
+    def __init__(
+        self,
+        store: EvaluationRepository,
+        run: EvaluationRun,
+        remaining_s: Callable[[], float],
+        project_open: Callable[[str], bool],
+    ) -> None:
+        self.store, self.run, self.remaining_s = store, run, remaining_s
+        self.project_open = project_open
+        self._lock = threading.RLock()
+        self._checked_at = -1.0
+        self._stopped = False
+        self.stop = Stop(run.project_id, run.id, self.stopped)
+
+    def check(self, minimum_s: float = 0) -> None:
+        # Provider calls use a bounded client. Start none that cannot leave a write margin.
+        if self.remaining_s() <= WRITE_SECONDS + minimum_s:
+            raise PauseEvaluation()
+        now = time.monotonic()
+        if now - self._checked_at >= 0.5:
+            self._stopped = not self.project_open(self.run.project_id) or self.store.stopped(
+                self.run
+            )
+            self._checked_at = now
+        if self._stopped:
+            raise StopEvaluation()
+
+    def stopped(self) -> bool:
+        try:
+            self.check()
+            return False
+        except Cancelled:
+            return True
+
+    def client(self, factory: Callable[[], Any]) -> Callable[[], Any]:
+        control = self
+
+        class Client:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(factory(), name)
+
+            def converse(self, **kwargs: Any) -> Any:
+                control.check(MODEL_SECONDS)
+                value = factory().converse(**kwargs)
+                control.check()
+                return value
+
+        return lambda: Client()
+
+    def _query(
+        self,
+        build: Callable[[int, Stop], Callable[[str], QueryResult]],
+        sql: str,
+        asked: int | None,
+    ) -> QueryResult:
+        # A model may plan queries in parallel. Serializing this run's warehouse calls
+        # makes every query receive precisely the remaining aggregate budget.
+        with self._lock:
+            self.check()
+            left = self.run.max_scan_bytes - self.run.scanned_bytes - self.run.unknown_bytes
+            if left <= 0:
+                raise BudgetExhausted()
+            cap = min(left, asked) if asked is not None else left
+            query_cap = self.run.runtime.get("scan_limit_bytes")
+            if isinstance(query_cap, int) and query_cap > 0:
+                cap = min(cap, query_cap)
+            self.run.reserved_bytes = cap
+            self.store.budget(self.run)
+            try:
+                result = build(cap, self.stop)(sql)
+            except (QueryFailed, Cancelled) as error:
+                self.run.scanned_bytes += error.scanned_bytes
+                self.run.reserved_bytes = 0
+                self.store.budget(self.run)
+                self.check()
+                raise
+            except Exception:
+                # No final meter: retain the reservation as unknown expenditure.
+                self.run.unknown_bytes += cap
+                self.run.reserved_bytes = 0
+                self.store.budget(self.run)
+                raise
+            self.run.scanned_bytes += result.scanned_bytes
+            self.run.reserved_bytes = 0
+            self.store.budget(self.run)
+            self.check()
+            return result
+
+    def factory(self, original: QueryFactory) -> QueryFactory:
+        def factory(
+            source: Source,
+            consume: Callable[[int], None],
+            asked: int | None = None,
+            /,
+            *,
+            stop: Stop | None = None,
+        ) -> Callable[[str], QueryResult]:
+            return lambda sql: self._query(
+                lambda cap, control: original(source, consume, cap, stop=control), sql, asked
+            )
+
+        return factory
+
+    def scoped(self, original: ScopedQuery | None) -> ScopedQuery | None:
+        if original is None:
+            return None
+
+        def factory(
+            source: Source,
+            policy: str,
+            asked: int | None = None,
+            /,
+            *,
+            stop: Stop | None = None,
+        ) -> Callable[[str], QueryResult]:
+            return lambda sql: self._query(
+                lambda cap, control: original(source, policy, cap, stop=control), sql, asked
+            )
+
+        return factory

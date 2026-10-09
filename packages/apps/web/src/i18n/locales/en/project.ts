@@ -249,18 +249,6 @@ export default {
     landsNote:
       'Point at or focus a proposal to light only the tables and concepts it reaches. {{count}} tables now.',
     version: 'The version the chosen ones make, v{{from}} → v{{to}}',
-    map: 'Where the proposals are',
-    answered: 'Answered {{done}} of {{count}}',
-    row: '{{table}}: {{count}} proposals, go to them',
-    legend: 'Key',
-    kind: {
-      metric: 'Metric definition',
-      exclusion: 'Rows to exclude',
-      no_value: 'No-value marker',
-      exclusion_scope: 'Whom an exclusion is about',
-      definition_pair: 'Two definitions of one figure',
-    },
-    state: { accept: 'Taken (filled)', reject: 'Kept as is (ring)' },
   },
   start: {
     title: 'Join your data first',

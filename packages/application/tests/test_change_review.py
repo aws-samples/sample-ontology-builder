@@ -68,3 +68,18 @@ def test_removing_and_editing_the_same_knowledge_needs_a_decision():
             TermUpdate(term="AU", meaning="7일 로그인"),
         ],
     )[0].fields == ["$remove"]
+
+
+def test_sequential_add_then_update_is_allowed_within_one_proposed_set():
+    term = TermAdd(
+        term=TermKnowledge(
+            term="AU",
+            meaning="Old definition",
+            source="doc",
+            added_by="editor",
+            added_at=datetime.now(UTC),
+        )
+    )
+    edit = TermUpdate(term="AU", meaning="Corrected definition")
+    assert conflicting_writes(snapshot(), [], groups=[[term, edit]]) == []
+    assert conflicting_writes(snapshot(), [], groups=[[term], [edit]])

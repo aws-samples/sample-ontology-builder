@@ -284,3 +284,71 @@ def as_user():
         return {"authorization": f"Bearer {sub}"}
 
     return headers
+
+
+class ReviewedClient:
+    """Legacy behavior tests act as a client that has read its edit's current contents.
+
+    Guard-contract tests use the ordinary client, so missing or stale readings are
+    still tested as raw requests. This fixture adds no authorization or data writes.
+    """
+
+    def __init__(self, client):
+        self.client = client
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def post(self, url, **kwargs):
+        import re
+
+        from pydantic import TypeAdapter, ValidationError
+
+        from core.knowledge.edit import Change
+        from knoria_api.knowledge_changes import impact_token
+
+        match = re.match(r"/projects/([^/]+)/knowledge/(changes|chats)(.*)", url)
+        if not match:
+            return self.client.post(url, **kwargs)
+        project, kind, tail = match.groups()
+        body = dict(kwargs.get("json") or {})
+        if not (tail.endswith("/apply") or (kind == "changes" and not tail and body.get("apply"))):
+            return self.client.post(url, **kwargs)
+        state = self.client.app.state
+        version = state.knowledge.active(project)
+        base = version.version if version else 1
+        applies = []
+        raw = body.get("changes", [])
+        if kind == "changes" and tail == "/apply":
+            applies = body.get("ids", [])
+        elif kind == "changes" and tail.endswith("/apply"):
+            applies = [tail.split("/")[1]]
+        elif kind == "chats":
+            parts = tail.split("/")
+            chat = state.knowledge_chats.get(project, parts[1])
+            proposal = chat.messages[int(parts[3])].proposal if chat else None
+            if proposal:
+                applies, raw = proposal.applies, proposal.changes
+        waiting = [state.knowledge_changes.get(project, id) for id in set(applies)]
+        waiting = sorted((c for c in waiting if c), key=lambda c: (c.created_at, c.id))
+        try:
+            changes = [c for s in waiting for c in s.changes] + TypeAdapter(
+                list[Change]
+            ).validate_python(raw)
+        except ValidationError:
+            return self.client.post(
+                url,
+                **{
+                    **kwargs,
+                    "json": {**body, "base_version": base, "impact_token": "invalid-input"},
+                },
+            )
+        body.setdefault("base_version", base)
+        body.setdefault("impact_token", impact_token(project, base, changes, applies))
+        return self.client.post(url, **{**kwargs, "json": body})
+
+
+@pytest.fixture
+def reviewed_client(app):
+    with TestClient(app) as client:
+        yield ReviewedClient(client)

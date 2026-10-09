@@ -178,16 +178,20 @@ def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
     return runner.at(int(version))
 
 
-def _evaluate_registered(event: dict[str, Any]) -> dict[str, Any]:
+def _evaluate_registered(
+    event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
+) -> dict[str, Any]:
     """A project editor's stored run, reauthorized before customer data is read."""
-    from adapters.execution.evaluations import evaluation_starter
-    from adapters.models.evaluation import grader
+    from dataclasses import replace
+
+    from adapters.execution.evaluations import evaluation_starter, execution_config
+    from adapters.models.evaluation import evaluation_client, grader
     from adapters.persistence.evaluation_store import DynamoEvaluationRepository
     from application.knowledge.evaluation_runner import execute
     from application.projects.access import Role, require_whole_data
 
     settings = get_settings()
-    runner = _questions()
+    runner = replace(_questions(), model_client=evaluation_client)
     store = DynamoEvaluationRepository(settings.table_name, runner.artifacts)
     project_id, run_id = event["project_id"], event["run_id"]
     run = store.get_run(project_id, run_id)
@@ -195,8 +199,8 @@ def _evaluate_registered(event: dict[str, Any]) -> dict[str, Any]:
         raise LookupError("평가 실행을 찾을 수 없습니다.")
     if run.status != "queued":
         return {"run_id": run_id}
-    if run.commit and getattr(settings, "commit", "") and run.commit != settings.commit:
-        message = "평가 도중 실행 코드가 변경되었습니다. 같은 조건으로 다시 평가하세요."
+    if run.fingerprint != execution_config(runner, settings)[0]:
+        message = "평가 도중 코드나 실행 설정이 변경되었습니다. 현재 조건에서 새 평가를 시작하세요."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}
     if run.judge_model_id and run.judge_model_id not in runner.choices:
@@ -217,9 +221,12 @@ def _evaluate_registered(event: dict[str, Any]) -> dict[str, Any]:
         project_id,
         run_id,
         grader(runner.model_client, run.judge_model_id or run.model_id),
-        evaluation_starter(settings.question_function_name)
-        if settings.question_function_name
+        evaluation_starter(
+            settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+        )
+        if settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
         else None,
+        remaining_s=remaining_s,
     )
     return {"run_id": run_id}
 
@@ -932,7 +939,7 @@ ACTIONS = {
 # The actions that act on a deleted project: its erasure, and the sweep.
 _UNFENCED = {"delete_project", "redrive_erasures"}
 # The actions that end within the invocation's own time, told what is left of it.
-_TIMED = {"redrive_erasures", "publish"}
+_TIMED = {"redrive_erasures", "publish", "evaluate_registered"}
 
 
 def _remaining(context: Any) -> Callable[[], float]:

@@ -7,6 +7,7 @@ members = [
     "packages/apps/worker",
     "packages/apps/steward",
     "packages/apps/answerer",
+    "packages/apps/evaluator",
     "packages/apps/mcp",
 ]
 
@@ -59,7 +60,7 @@ files = [
 ]
 # packages: core, the folder that is the package (no src/). scripts/ is no package: its
 # modules import one another by their bare names.
-mypy_path = "packages,packages/apps/api/src,packages/apps/worker/src,packages/apps/steward/src,packages/apps/answerer/src,scripts"
+mypy_path = "packages,packages/apps/api/src,packages/apps/worker/src,packages/apps/steward/src,packages/apps/answerer/src,packages/apps/evaluator/src,scripts"
 explicit_package_bases = true
 # Modules around it are read for their types, their own errors not reported.
 follow_imports = "silent"
@@ -80,5 +81,6 @@ known-first-party = [
     "knoria_steward",
     "knoria_worker",
     "knoria_answerer",
+    "knoria_evaluator",
     "knoria_mcp",
 ]

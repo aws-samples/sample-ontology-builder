@@ -188,8 +188,7 @@
   align-self: start;
 }
 
-.review-side h3,
-.proposal-map h3 {
+.review-side h3 {
   margin: 0;
   color: var(--ink);
   font-size: var(--text-xs);
@@ -245,222 +244,13 @@
 }
 
 /* What the analysis proposes: the cards, beside a map of them */
-.proposal-progress {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.proposal-progress > span {
-  flex: 1;
-  max-width: 180px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: rgb(var(--glass-edge-rgb) / 12%);
-}
-
-.proposal-progress > span > span {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--viz-single);
-  transition: width var(--dur-slow) var(--ease-out);
-}
-
-.proposal-map-rows {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.proposal-map-rows button {
-  display: grid;
-  grid-template-columns: minmax(0, 118px) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  text-align: left;
-  transition: background var(--dur-quick) var(--ease-out);
-}
-
-.proposal-map-rows button:hover,
-.proposal-map-rows button:focus-visible,
-.proposal-map-rows [data-pointed] button {
-  background: rgb(var(--glass-edge-rgb) / 7%);
-}
-
-.proposal-map-table {
-  overflow: hidden;
-  color: var(--ink);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.proposal-map-units {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
 
 /* A proposal waiting: its hue, dim; taken: filled and lit; kept as it is: a ring. The
    change of state is the map filling in, not a jump. */
-.proposal-map-units i,
-.proposal-legend i {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--hue, var(--muted));
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--hue, var(--muted)) 35%, transparent);
-  transition:
-    background var(--dur-slow) var(--ease-out),
-    box-shadow var(--dur-slow) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.proposal-map-units i[data-answer='accept'],
-.proposal-legend [data-answer='accept'] i {
-  background: var(--hue, var(--ink));
-  box-shadow: 0 0 10px color-mix(in srgb, var(--hue, var(--ink)) 55%, transparent);
-}
-
-.proposal-map-units i {
-  animation: unit-in 300ms var(--ease-out) both;
-  animation-delay: calc(80ms + var(--i, 0) * 25ms);
-}
-
-@keyframes unit-in {
-  from {
-    opacity: 0;
-    transform: scale(0.3);
-  }
-}
-
-.proposal-map-units i[data-answer] {
-  animation: unit-settle 480ms var(--ease-out);
-}
-
-@keyframes unit-settle {
-  40% {
-    transform: scale(1.35);
-  }
-}
-
-.proposal-map-units i[data-answer='reject'],
-.proposal-legend [data-answer='reject'] i {
-  background: transparent;
-}
-
-.proposal-legend [data-answer] i {
-  --hue: var(--muted);
-}
-
-.proposal-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: 0;
-  padding: 10px 2px 0;
-  border-top: 1px solid rgb(var(--glass-edge-rgb) / 8%);
-  list-style: none;
-}
-
-.proposal-legend li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: var(--text-2xs);
-}
-
-.proposal-legend i {
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-}
-
-.proposal-legend strong {
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
 
 /* A card to review in a row: what it says in a few lines, its answers beside it. */
-.proposal-cards .item.proposal {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 172px;
-  column-gap: 14px;
-  align-items: center;
-  padding-bottom: 10px;
-}
-
-.proposal-cards .item.proposal > * {
-  grid-column: 1;
-}
-
-.proposal-cards .item.proposal > .proposal-actions {
-  flex-direction: column;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  grid-row: 1 / span 6;
-  grid-column: 2;
-  padding: 10px 12px 0 0;
-}
-
-.proposal-cards .item-head {
-  padding-bottom: 2px;
-}
-
-.proposal-cards .proposal-actions .draft-button {
-  justify-content: center;
-  white-space: normal;
-  text-align: center;
-}
 
 /* What is in force, as one line beside its name, not a box. */
-.proposal-cards .proposal-now {
-  display: flex;
-  gap: 10px;
-  padding: 0;
-  background: none;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
-.proposal-cards .proposal-now span {
-  flex: none;
-  min-width: 44px;
-  font-size: inherit;
-}
-
-.proposal-cards .proposal-diff[data-compact] {
-  gap: 3px;
-  padding-bottom: 0;
-}
-
-.proposal-cards :is(.proposal-now, .proposal-said, .proposal-why) {
-  overflow: hidden;
-  margin: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.proposal-cards .proposal-why {
-  padding-bottom: 0;
-}
-
-.proposal-cards .proposal-share {
-  margin-top: 2px;
-  margin-bottom: 4px;
-}
 
 .proposal-diff-lines {
   display: grid;
@@ -499,30 +289,6 @@
 }
 
 /* The cards: each edged in its kind's hue, the same as its mark in the map. */
-.proposal-cards .item.proposal {
-  border-left: 3px solid var(--hue);
-  scroll-margin: 24px;
-}
-
-.proposal-cards .item.proposal:focus {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
-.proposal-cards .item.proposal[data-answer] {
-  opacity: 0.72;
-}
-
-.proposal-map .draft-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-top: 4px;
-}
-
-.proposal-map .draft-bar > strong,
-.proposal-map .draft-bar > span {
-  grid-column: 1 / -1;
-}
 
 @media (width < 860px) {
   .review-body {
@@ -568,18 +334,6 @@
 
   .review-set-title strong {
     white-space: normal;
-  }
-
-  .proposal-cards .item.proposal {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .proposal-cards .item.proposal > .proposal-actions {
-    flex-direction: row;
-    grid-row: auto;
-    grid-column: 1;
-    justify-content: flex-end;
-    padding: 6px 11px 0;
   }
 }
 

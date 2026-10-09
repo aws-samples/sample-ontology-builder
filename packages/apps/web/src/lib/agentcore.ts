@@ -8,7 +8,10 @@ import { ApiError, authorization, signInAgain } from './api';
  * Where a runtime's invocations are sent: the deployed runtime by its ARN, through
  * CloudFront; locally the runtime itself (vite's proxy), which serves `/invocations`.
  */
-export function invocationsOf(prefix: 'steward' | 'answerer', arn: string | undefined): string {
+export function invocationsOf(
+  prefix: 'steward' | 'answerer' | 'evaluator',
+  arn: string | undefined,
+): string {
   return arn
     ? `/${prefix}/runtimes/${encodeURIComponent(arn)}/invocations?qualifier=DEFAULT`
     : `/${prefix}/invocations`;
@@ -20,7 +23,10 @@ export function invocationsOf(prefix: 'steward' | 'answerer', arn: string | unde
  * conversations (the conversation itself is named in the payload). It must be 33
  * characters or more.
  */
-export function runtimeSession(prefix: 'steward' | 'answerer', projectId: string): string {
+export function runtimeSession(
+  prefix: 'steward' | 'answerer' | 'evaluator',
+  projectId: string,
+): string {
   let browser = localStorage.getItem('knoria-steward-browser');
   if (!browser) {
     browser = crypto.randomUUID();

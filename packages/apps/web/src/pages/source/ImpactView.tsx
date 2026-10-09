@@ -2,9 +2,17 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Radar } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { knowledgeApi, type Change, type Impact, type Reread } from '../../lib/knowledge';
+import {
+  knowledgeApi,
+  type Change,
+  type Impact,
+  type ReviewedImpact,
+  type Reread,
+} from '../../lib/knowledge';
 import './impact.css';
 import { keys } from '../../lib/query-keys';
+import { evaluationKeys, evaluationsApi } from '../../lib/evaluations';
+import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 
 const SHOWN_REACH = 8;
 const SHOWN_QUESTIONS = 5;
@@ -43,13 +51,14 @@ export function ImpactView({
   /** Told whether applying may go ahead: known safe, or the person said it is meant. */
   onAllowed?: (allowed: boolean) => void;
   /** Told the impact read, so an apply can name the reading it was allowed on. */
-  onRead?: (impact: Impact) => void;
+  onRead?: (impact: ReviewedImpact) => void;
 }) {
   const { t } = useTranslation('knowledge');
   const { t: tr } = useTranslation('review');
   const [run, setRun] = useState(false);
   const [consent, setConsent] = useState<string | null>(null);
   const [shown, setShown] = useState(SHOWN_QUESTIONS);
+  const [reviewingEvaluation, setReviewingEvaluation] = useState(false);
   const impact = useQuery({
     queryKey: keys.knowledge.impact(projectId, changes, applies, run),
     queryFn: () => knowledgeApi.impact(projectId, { changes, applies, run }),
@@ -57,15 +66,53 @@ export function ImpactView({
     retry: false,
   });
   const data: Impact | undefined = impact.data;
-  const identity = JSON.stringify([changes, applies, data?.base_version, data?.impact_token]);
+  const assessment = useQuery({
+    queryKey: [...evaluationKeys.all(projectId), 'latest', data?.impact_token],
+    queryFn: () => evaluationsApi.latest(projectId, data!.impact_token),
+    enabled: !!data?.impact_token,
+    refetchInterval: (q) =>
+      q.state.data && ['queued', 'running'].includes(q.state.data.status) ? 2000 : false,
+  });
+  const evaluated = assessment.data?.id ? assessment.data : null;
+  const summary = evaluated?.summary;
+  const unsettled = !!evaluated && ['queued', 'running'].includes(evaluated.status);
+  const needsReview = !!summary && (summary.regressed > 0 || (summary.changed ?? 0) > 0);
+  const unverified =
+    !!evaluated &&
+    (evaluated.status !== 'completed' ||
+      (summary
+        ? (summary.needs_acknowledgement ?? summary.unverified + summary.failed) > 0
+        : true));
+  const identity = JSON.stringify([
+    changes,
+    applies,
+    run,
+    data,
+    evaluated?.id,
+    evaluated?.revision,
+  ]);
   const meant = consent === identity;
   const baseline = data ? (data.confirmed_read ?? data.questions_read) > 0 : false;
   const conflicts = data?.conflicts ?? [];
-  const allowed = data ? conflicts.length === 0 && ((data.safe && baseline) || meant) : false;
+  const allowed = data
+    ? !impact.isFetching &&
+      !assessment.isPending &&
+      !assessment.isError &&
+      !unsettled &&
+      !needsReview &&
+      conflicts.length === 0 &&
+      ((data.safe && baseline && !unverified) || meant)
+    : false;
   useEffect(() => onAllowed?.(allowed), [allowed, onAllowed]);
   useEffect(() => {
-    if (data) onRead?.(data);
-  }, [data, onRead]);
+    if (data)
+      onRead?.({
+        ...data,
+        evaluation_id: evaluated?.id ?? null,
+        evaluation_revision: evaluated?.revision ?? null,
+        acknowledge_unverified: meant,
+      });
+  }, [data, evaluated?.id, evaluated?.revision, meant, onRead]);
 
   if (impact.isPending) {
     return (
@@ -79,7 +126,11 @@ export function ImpactView({
     return (
       <div className="impact" role="alert">
         <AlertTriangle size={14} aria-hidden="true" />
+        <p>{tr('impactFailed')}</p>
         {impact.error.message}
+        <button type="button" onClick={() => void impact.refetch()}>
+          {tr('retryImpact')}
+        </button>
       </div>
     );
   }
@@ -92,6 +143,7 @@ export function ImpactView({
         <Radar size={14} aria-hidden="true" />
         {t('impact.title', { version: data!.base_version + 1 })}
       </p>
+      <p className="field-hint">{tr('recompile')}</p>
       {data!.reached_total > 0 && (
         <ul className="impact-reach" aria-label={t('impact.reach')}>
           {data!.reached.slice(0, SHOWN_REACH).map((r) => (
@@ -164,6 +216,28 @@ export function ImpactView({
           {t('impact.compare')}
         </button>
       )}
+      {(evaluated || assessment.isError) && (
+        <section className="impact-evaluation" aria-label={tr('evaluationReview')}>
+          <strong>{tr('evaluationReview')}</strong>
+          {assessment.isError && <p role="alert">{tr('evaluationLoadFailed')}</p>}
+          {needsReview && <p className="form-error">{tr('evaluationChanged')}</p>}
+          {(unsettled || unverified) && <p>{tr('evaluationPending')}</p>}
+          {evaluated && (
+            <>
+              <button type="button" onClick={() => setReviewingEvaluation(true)}>
+                {tr('evaluationOpen')}
+              </button>
+              <EvaluationDialog
+                projectId={projectId}
+                canEdit={!!onAllowed}
+                initialRunId={evaluated.id}
+                open={reviewingEvaluation}
+                onClose={() => setReviewingEvaluation(false)}
+              />
+            </>
+          )}
+        </section>
+      )}
       {conflicts.length > 0 ? (
         <div className="form-error" role="alert">
           <p>{tr('conflicts')}</p>
@@ -173,12 +247,12 @@ export function ImpactView({
             ))}
           </ul>
         </div>
-      ) : data!.safe && baseline ? (
+      ) : data!.safe && baseline && !unverified && !needsReview && !unsettled ? (
         <p className="impact-verdict">
           <CheckCircle2 size={14} aria-hidden="true" />
           {tr('measured')}
         </p>
-      ) : (
+      ) : onAllowed && !needsReview && !unsettled ? (
         <label className="impact-verdict" data-warn>
           <input
             type="checkbox"
@@ -188,7 +262,7 @@ export function ImpactView({
           <AlertTriangle size={14} aria-hidden="true" />
           {tr('acknowledge')}
         </label>
-      )}
+      ) : null}
       <p className="field-hint">{tr('noProof')}</p>
     </div>
   );

@@ -9,9 +9,10 @@ import {
   GitBranch,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import i18n, { locale } from '../../i18n';
+import { locale } from '../../i18n';
 import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import { conceptGraph } from '../../lib/concept-graph';
 import {
@@ -45,27 +46,28 @@ export type SourceSummary = {
 export function summaries(
   databaseCount: number | undefined,
   documents: number | undefined,
+  t: TFunction<'project'>,
 ): SourceSummary[] {
   return [
     {
       kind: 'databases',
       icon: Database,
-      title: i18n.t('project:sources.databases'),
-      caption: i18n.t('project:sources.databasesCaption'),
+      title: t('sources.databases'),
+      caption: t('sources.databasesCaption'),
       value: databaseCount,
     },
     {
       kind: 'documents',
       icon: FileText,
-      title: i18n.t('project:sources.documents'),
-      caption: i18n.t('project:sources.documentsCaption'),
+      title: t('sources.documents'),
+      caption: t('sources.documentsCaption'),
       value: documents,
     },
     {
       kind: 'apis',
       icon: Braces,
       title: 'API',
-      caption: i18n.t('project:sources.apisCaption'),
+      caption: t('sources.apisCaption'),
       value: null,
     },
   ];

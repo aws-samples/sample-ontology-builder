@@ -366,6 +366,82 @@
   color: var(--muted);
   font-size: 12px;
 }
+.evaluation-performance {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin: 20px 0 8px;
+}
+.evaluation-performance > div {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+}
+.evaluation-performance strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.evaluation-performance span,
+.evaluation-performance small,
+.evaluation-latency-delta {
+  color: var(--muted);
+  font-size: 12px;
+}
+.learning-outcome > .evaluation-outcome-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px 20px;
+}
+.evaluation-outcome-filters > button {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  min-width: 85px;
+  padding: 10px;
+  color: var(--ink);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: transparent;
+}
+.evaluation-outcome-filters > button[aria-pressed='true'] {
+  background: rgb(87 196 216 / 12%);
+  border-color: var(--brand);
+}
+.evaluation-intent-form,
+.evaluation-intended-note {
+  padding: 16px;
+  margin-top: 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+}
+.reference-performance-add {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+}
+.reference-performance-add > button {
+  padding: 7px 0;
+  color: var(--link);
+  font-size: 12px;
+  text-align: left;
+}
+.reference-observed {
+  min-width: 0;
+  padding: 12px 0;
+}
+.reference-observed pre {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.evaluation-budget {
+  max-width: 250px;
+}
 
 /* Reference registration follows a question, then one clear expectation. */
 .dialog.evaluation-dialog:has(.reference-editor) {

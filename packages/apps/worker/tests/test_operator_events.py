@@ -103,6 +103,7 @@ def test_normal_questions_cannot_pin_the_clock_only_isolated_evaluators_do():
             assert where in {
                 "application/questions/evaluation.py",
                 "application/questions/replay.py",
+                "application/knowledge/evaluation_runner.py",
             }, f"{where}:{line} pins a day"
         if any(k.arg == "pins" for k in node.keywords):
             seen.add(("pins", where))

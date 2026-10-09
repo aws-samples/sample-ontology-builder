@@ -256,7 +256,12 @@ export type QuestionModel = {
 };
 
 /** What the composer offers: the models (the default first), and whether to stop. */
-export type QuestionOptions = { models: QuestionModel[]; default_model: string; stop: boolean };
+export type QuestionOptions = {
+  models: QuestionModel[];
+  default_model: string;
+  stop: boolean;
+  time_zone?: string;
+};
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 

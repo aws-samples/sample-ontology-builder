@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from application.analysis.deadlines import START_FAILED
 from application.projects.access import Role, require
 from application.questions.fallthroughs import FallthroughReport, report
+from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import (
     ClarificationReply,
     QuestionInput,
@@ -193,6 +194,7 @@ class QuestionOptions(BaseModel):
     models: list[QuestionModel]
     default_model: str
     stop: bool
+    time_zone: str = LOCAL_ZONE.key
 
 
 @router.get("/question-options")

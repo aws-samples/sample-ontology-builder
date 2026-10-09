@@ -21,17 +21,19 @@ SOURCES = [
     ROOT / "packages/adapters",
     ROOT / "packages/apps/steward/src",
     ROOT / "packages/apps/answerer/src",
+    ROOT / "packages/apps/evaluator/src",
 ]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
 # operator: code in the packages an operator's script runs with their own profile
 # (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
-ROLES = {"worker", "api", "steward", "answerer", "customer", "operator", "none"}
+ROLES = {"worker", "api", "steward", "answerer", "evaluator", "customer", "operator", "none"}
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
     "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),
     "worker": ("knoria_worker/analysis_worker.py",),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
     "answerer": ("knoria_answerer/main.py",),
+    "evaluator": ("knoria_evaluator/main.py",),
 }
 MODULE = "<module>"
 # boto3's S3 transfers: several operations each (a large upload in parts), listed by name.

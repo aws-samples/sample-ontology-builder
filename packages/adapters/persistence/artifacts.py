@@ -4,7 +4,7 @@ import boto3
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "S3ArtifactStore": ("answerer", "api", "steward", "worker"),
+    "S3ArtifactStore": ("answerer", "api", "evaluator", "steward", "worker"),
 }
 
 

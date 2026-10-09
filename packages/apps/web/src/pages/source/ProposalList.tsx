@@ -7,6 +7,7 @@ import {
   proposalAnswer,
   proposalChoices,
   proposalKey,
+  proposalFingerprint,
   proposalTable,
   proposedBy,
   tableTitle,
@@ -58,6 +59,7 @@ function ProposalCard({
   reject,
   rejectTone = 'reject',
   children,
+  beforeActions,
 }: {
   proposal: Proposal;
   kind: string;
@@ -68,6 +70,7 @@ function ProposalCard({
   /** Two answers alike (either side of a pair): the second is no rejection. */
   rejectTone?: 'accept' | 'reject';
   children?: ReactNode;
+  beforeActions?: ReactNode;
 }) {
   const draft = useDraft();
   const choices = proposalChoices(proposal);
@@ -88,11 +91,20 @@ function ProposalCard({
         <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
       </button>
       {children}
+      {beforeActions}
       <div className="proposal-actions">
-        <DraftButton change={choices.accept} tone="accept">
+        <DraftButton
+          change={choices.accept}
+          tone="accept"
+          fingerprint={proposalFingerprint(proposal)}
+        >
           {accept}
         </DraftButton>
-        <DraftButton change={choices.reject} tone={rejectTone}>
+        <DraftButton
+          change={choices.reject}
+          tone={rejectTone}
+          fingerprint={proposalFingerprint(proposal)}
+        >
           {reject}
         </DraftButton>
       </div>
@@ -105,11 +117,13 @@ function Card({
   metrics,
   onFocus,
   compact,
+  beforeActions,
 }: {
   proposal: Proposal;
   metrics: MetricKnowledge[];
   onFocus: Go;
   compact: boolean;
+  beforeActions?: ReactNode;
 }) {
   const { t } = useTranslation('knowledge');
   switch (proposal.kind) {
@@ -117,6 +131,7 @@ function Card({
       const { metric, table } = proposal;
       return (
         <ProposalCard
+          beforeActions={beforeActions}
           proposal={proposal}
           kind={t('lists.metricDefinition', { table: table ? tableTitle(table) : metric.table })}
           title={<strong>{metric.label}</strong>}
@@ -138,6 +153,7 @@ function Card({
           : null;
       return (
         <ProposalCard
+          beforeActions={beforeActions}
           proposal={proposal}
           kind={t('lists.exclusion', { table: tableTitle(table) })}
           title={
@@ -175,6 +191,7 @@ function Card({
       const share = column.proposed_no_value_share;
       return (
         <ProposalCard
+          beforeActions={beforeActions}
           proposal={proposal}
           kind={t('lists.noValue', { table: tableTitle(table) })}
           title={
@@ -207,6 +224,7 @@ function Card({
       const other = proposed === 'entity' ? 'row' : 'entity';
       return (
         <ProposalCard
+          beforeActions={beforeActions}
           proposal={proposal}
           kind={t('lists.exclusionScope', { table: tableTitle(table) })}
           title={
@@ -227,7 +245,9 @@ function Card({
       );
     }
     case 'definition_pair':
-      return <DefinitionPairCard proposal={proposal} onFocus={onFocus} />;
+      return (
+        <DefinitionPairCard proposal={proposal} onFocus={onFocus} beforeActions={beforeActions} />
+      );
   }
 }
 
@@ -242,9 +262,11 @@ const DAYS_SHOWN = 5;
 function DefinitionPairCard({
   proposal,
   onFocus,
+  beforeActions,
 }: {
   proposal: Extract<Proposal, { kind: 'definition_pair' }>;
   onFocus: Go;
+  beforeActions?: ReactNode;
 }) {
   const { t } = useTranslation('knowledge');
   const { pair, metrics, tables } = proposal;
@@ -258,6 +280,7 @@ function DefinitionPairCard({
   const [first, second] = metrics;
   return (
     <ProposalCard
+      beforeActions={beforeActions}
       proposal={proposal}
       kind={t('lists.definitionPair')}
       title={<strong>{first.label}</strong>}
@@ -317,6 +340,7 @@ export function Proposals({
   onFocus,
   compact = false,
   showIntro = true,
+  beforeActions,
 }: {
   projectId: string;
   proposals: Proposal[];
@@ -326,6 +350,7 @@ export function Proposals({
   /** Each card a few lines, its answers beside it: for reviewing many in a row. */
   compact?: boolean;
   showIntro?: boolean;
+  beforeActions?: ReactNode;
 }) {
   const { t } = useTranslation('knowledge');
   if (!proposals.length) {
@@ -352,6 +377,7 @@ export function Proposals({
             metrics={metrics}
             onFocus={onFocus}
             compact={compact}
+            beforeActions={beforeActions}
           />
         ))}
       </ul>

@@ -4,6 +4,7 @@ import { useState, type PointerEvent, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   describeChange,
+  reviewReading,
   type ChangeSet,
   type Impact,
   type KnowledgeSnapshot,
@@ -389,17 +390,7 @@ export function StewardChat({
   const decide = useMutation({
     mutationFn: ({ index, apply, read }: { index: number; apply: boolean; read?: Impact }) =>
       apply
-        ? chatApi.apply(
-            projectId,
-            chatId!,
-            index,
-            read
-              ? {
-                  base_version: read.base_version,
-                  impact_token: read.impact_token,
-                }
-              : undefined,
-          )
+        ? chatApi.apply(projectId, chatId!, index, read ? reviewReading(read) : undefined)
         : chatApi.accept(projectId, chatId!, index),
     onSuccess: (next, { apply }) => {
       put(next);

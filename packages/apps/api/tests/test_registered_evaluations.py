@@ -197,8 +197,6 @@ def test_reference_history_and_case_revision_are_bound_before_starting(client, a
 def test_worker_authorizes_the_stored_requester_and_runs_registered_cases(
     client, as_user, project, app, monkeypatch
 ):
-    from types import SimpleNamespace
-
     from adapters.persistence import evaluation_store
     from knoria_worker import analysis_worker
 
@@ -213,9 +211,8 @@ def test_worker_authorizes_the_stored_requester_and_runs_registered_cases(
     monkeypatch.setattr(
         analysis_worker,
         "get_settings",
-        lambda: SimpleNamespace(
-            table_name="test",
-            question_function_name="",
+        lambda: app.state.connection_settings.model_copy(
+            update={"table_name": "test", "question_function_name": ""}
         ),
     )
     monkeypatch.setattr(
@@ -224,3 +221,143 @@ def test_worker_authorizes_the_stored_requester_and_runs_registered_cases(
     result = analysis_worker._evaluate_registered({"project_id": project, "run_id": run["id"]})
     assert result == {"run_id": run["id"]}
     assert app.state.evaluations.get_run(project, run["id"]).status == "completed"
+
+
+def test_duplicate_runs_and_cancellation_are_enforced_on_the_server(client, as_user, project, app):
+    base = f"/projects/{project}/evaluations"
+    app.state.evaluation_start = lambda *_: None
+    case = client.post(f"{base}/cases", json=CASE, headers=as_user("alice")).json()
+    body = {"case_ids": [case["id"]]}
+    first = client.post(f"{base}/runs", json=body, headers=as_user("alice")).json()
+    assert client.post(f"{base}/runs", json=body, headers=as_user("alice")).status_code == 409
+    path = f"{base}/runs/{first['id']}/cancel"
+    assert client.post(path, headers=as_user("viewer")).status_code == 403
+    assert client.post(path, headers=as_user("outsider")).status_code == 404
+    assert client.post(path, headers=as_user("alice")).json()["status"] == "cancelled"
+    assert client.post(f"{base}/runs", json=body, headers=as_user("alice")).status_code == 202
+
+
+def test_interrupted_comparisons_keep_the_baseline_and_resume_the_unfinished_side(
+    client, as_user, project, app, monkeypatch
+):
+    base = f"/projects/{project}/evaluations"
+    app.state.evaluation_start = lambda *_: None
+    case = client.post(f"{base}/cases", json=CASE, headers=as_user("alice")).json()
+    run = client.post(
+        f"{base}/runs", json={"case_ids": [case["id"]], "changes": [TERM]}, headers=as_user("alice")
+    ).json()
+    remaining = [900]
+    calls = []
+    cut = [True]
+
+    def ask(self, _project, question, snapshot, **_kwargs):
+        side = "after" if snapshot.terms else "before"
+        calls.append(side)
+        if side == "after" and cut[0]:
+            remaining[0] = 20
+        return Answer(
+            question=question,
+            status="answered",
+            knowledge_version=snapshot.version,
+            columns=["count"],
+            rows=[["2" if snapshot.terms else "1"]],
+        )
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    store = app.state.evaluations
+    continuations = []
+    execute(
+        store,
+        app.state.question_runner,
+        project,
+        run["id"],
+        continuation=lambda *args: continuations.append(args),
+        remaining_s=lambda: remaining[0],
+    )
+    interrupted = store.get_run(project, run["id"])
+    assert interrupted.status == "queued" and interrupted.results == []
+    assert store.checkpoint(interrupted, case["id"]).before.verdict == "failed"
+    cut[0], remaining[0] = False, 900
+    execute(store, app.state.question_runner, project, run["id"], remaining_s=lambda: remaining[0])
+    assert calls == ["before", "after", "after"]
+    complete = store.get_run(project, run["id"])
+    assert complete.status == "completed" and complete.results[0].change == "improved"
+
+
+def test_reference_sql_is_executed_once_for_both_sides(client, as_user, project, app, monkeypatch):
+    from application.questions.pins import Pins
+    from core.analysis.athena import QueryResult
+
+    base = f"/projects/{project}/evaluations"
+    sql = "SELECT count(*) AS n FROM game_dw.sales_txn"
+    case = client.post(
+        f"{base}/cases",
+        json=CASE | {"checks": [{"kind": "sql_result", "value": sql}]},
+        headers=as_user("alice"),
+    ).json()
+    calls = []
+
+    def sql_runner(*_args, **_kwargs):
+        def read(_table, query):
+            calls.append(query)
+            return QueryResult(["n"], [["2"]], 0)
+
+        return read
+
+    monkeypatch.setattr(QuestionRunner, "pin", lambda self, p, s, today: Pins(today=today))
+    monkeypatch.setattr(QuestionRunner, "sql_runner", sql_runner)
+    result = client.post(
+        f"{base}/runs", json={"case_ids": [case["id"]], "changes": [TERM]}, headers=as_user("alice")
+    )
+    assert result.status_code == 202
+    assert calls == [sql]
+
+
+def test_large_run_responses_are_paged_and_stay_below_the_lambda_payload_limit():
+    from application.knowledge.evaluation_models import (
+        EvaluationAnswer,
+        EvaluationRun,
+        ReferenceCase,
+        ReferenceResult,
+    )
+    from knoria_api.evaluations import run_page
+
+    now = datetime.now(UTC)
+    reference = ReferenceCase(
+        id="c",
+        project_id="p",
+        title="baseline",
+        question="count?",
+        checks=[{"kind": "status", "value": "answered"}],
+        created_by="editor",
+        updated_at=now,
+    )
+    answer = EvaluationAnswer(
+        status="answered",
+        verdict="passed",
+        total_rows=100,
+        columns=["column" * 30] * 40,
+        rows=[["\\\u0001" * 500] * 40] * 20,
+        sql="SELECT '" + "한" * 40000,
+        message="한" * 4000,
+    )
+    run = EvaluationRun(
+        id="r",
+        project_id="p",
+        requested_by="editor",
+        created_at=now,
+        base_version=1,
+        model_id="test",
+        candidate_model_id="test",
+        today=now.date(),
+        cases=[reference.model_copy(update={"id": str(i)}) for i in range(200)],
+        results=[
+            ReferenceResult(case_id=str(i), revision=1, title="count", before=answer, after=answer)
+            for i in range(200)
+        ],
+    )
+    page = run_page(run)
+    assert len(page.results) == 20 and page.next == 20
+    assert len(page.model_dump_json().encode()) < 5_000_000
+    assert page.summary.cases == 200
+    assert page.results[0].before.total_rows == 100

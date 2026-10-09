@@ -1,4 +1,11 @@
-import type { Change } from '../../lib/knowledge';
+import {
+  decisionKey,
+  proposalChoices,
+  proposalFingerprint,
+  proposalsOf,
+  type Change,
+  type KnowledgeSnapshot,
+} from '../../lib/knowledge';
 
 // What a draft of knowledge changes is: the changes gathered, in order, and the knowledge
 // version it was begun on. How it is kept and shared is DraftContext; this is what each
@@ -8,11 +15,17 @@ export type SavedDraft = {
   /** The knowledge version the draft was begun on; null before it has a change. */
   base: number | null;
   changes: Change[];
+  fingerprints?: Record<string, string>;
 };
 
 export const draftKey = (projectId: string) => `knoria:draft:${projectId}`;
 
 export const emptyDraft = (): SavedDraft => ({ base: null, changes: [] });
+
+function fingerprinted(draft: SavedDraft, fingerprints: Record<string, string>): SavedDraft {
+  const plain: SavedDraft = { base: draft.base, changes: draft.changes };
+  return Object.keys(fingerprints).length ? { ...plain, fingerprints } : plain;
+}
 
 /**
  * The draft as it was kept, with the version it was begun on. A draft kept before the
@@ -24,7 +37,13 @@ export function parseSavedDraft(kept: string | null): SavedDraft {
     const saved = JSON.parse(kept ?? 'null');
     if (Array.isArray(saved)) return { base: -1, changes: saved };
     if (saved && Array.isArray(saved.changes))
-      return { base: saved.base ?? null, changes: saved.changes };
+      return fingerprinted(
+        {
+          base: saved.base ?? null,
+          changes: saved.changes,
+        },
+        saved.fingerprints ?? {},
+      );
   } catch {
     // An unreadable draft is none.
   }
@@ -35,15 +54,54 @@ export function parseSavedDraft(kept: string | null): SavedDraft {
 export const beginOn = (draft: SavedDraft, version: number): SavedDraft =>
   draft.base === null ? { ...draft, base: version } : draft;
 
-export const withChange = (draft: SavedDraft, change: Change): SavedDraft => ({
-  ...draft,
-  changes: [...draft.changes, change],
-});
+export function withChange(draft: SavedDraft, change: Change, fingerprint?: string): SavedDraft {
+  const key = decisionKey(change);
+  const fingerprints = { ...draft.fingerprints };
+  if (key) {
+    delete fingerprints[key];
+    if (fingerprint) fingerprints[key] = fingerprint;
+  }
+  return fingerprinted(
+    {
+      ...draft,
+      changes: [...draft.changes.filter((c) => !key || decisionKey(c) !== key), change],
+    },
+    fingerprints,
+  );
+}
+
+export function withoutDecision(draft: SavedDraft, key: string): SavedDraft {
+  const changes = draft.changes.filter((c) => decisionKey(c) !== key);
+  const fingerprints = { ...draft.fingerprints };
+  delete fingerprints[key];
+  return changes.length ? fingerprinted({ ...draft, changes }, fingerprints) : emptyDraft();
+}
+
+/** A mutable proposal is approved only for the content the person actually selected. */
+export function staleDecisions(draft: SavedDraft, snapshot: KnowledgeSnapshot): string[] {
+  const proposals = new Map(
+    proposalsOf(snapshot.tables, snapshot.metrics, snapshot.definition_pairs).map((p) => [
+      decisionKey(proposalChoices(p).accept),
+      proposalFingerprint(p),
+    ]),
+  );
+  return draft.changes
+    .filter((c) => {
+      const key = decisionKey(c);
+      if (!key) return false;
+      const fingerprint = draft.fingerprints?.[key];
+      return fingerprint ? proposals.get(key) !== fingerprint : c.kind.startsWith('proposal.');
+    })
+    .map((c) => decisionKey(c)!);
+}
 
 /** One change taken out; the last one taken out leaves no draft, nor its version. */
 export function withoutChange(draft: SavedDraft, index: number): SavedDraft {
   const left = draft.changes.filter((_, i) => i !== index);
-  return left.length ? { ...draft, changes: left } : emptyDraft();
+  const fingerprints = { ...draft.fingerprints };
+  const key = draft.changes[index] ? decisionKey(draft.changes[index]) : null;
+  if (key) delete fingerprints[key];
+  return left.length ? fingerprinted({ ...draft, changes: left }, fingerprints) : emptyDraft();
 }
 
 /** Begun on another version than the one in force now: what it does is not what it did. */

@@ -72,7 +72,7 @@ import aws_sites  # noqa: E402
 EVERY = aws_sites.modules()
 SITES = aws_sites.sites(EVERY)
 # Our own roles; customer is a customer's session.
-RUN = ("worker", "api", "steward", "answerer")
+RUN = ("worker", "api", "steward", "answerer", "evaluator")
 
 
 def declared(site: tuple[str, str]) -> set[str]:

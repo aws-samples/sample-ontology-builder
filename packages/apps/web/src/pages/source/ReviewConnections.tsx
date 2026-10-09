@@ -16,7 +16,7 @@ export function ReviewConnections({
 }: {
   snapshot: KnowledgeSnapshot;
   tables: string[];
-  onFocus: Go;
+  onFocus?: Go;
 }) {
   const { t } = useTranslation('review');
   const [model, setModel] = useState(false);
@@ -44,15 +44,19 @@ export function ReviewConnections({
         </strong>
         <p>{t('connectedTables', { count: connected.length })}</p>
         <div className="review-connected-names">
-          {connected.slice(0, 4).map((table) => (
-            <button
-              type="button"
-              key={table.id}
-              onClick={() => onFocus({ kind: 'table', id: table.id })}
-            >
-              {tableTitle(table)}
-            </button>
-          ))}
+          {connected.slice(0, 4).map((table) =>
+            onFocus ? (
+              <button
+                type="button"
+                key={table.id}
+                onClick={() => onFocus({ kind: 'table', id: table.id })}
+              >
+                {tableTitle(table)}
+              </button>
+            ) : (
+              <span key={table.id}>{tableTitle(table)}</span>
+            ),
+          )}
         </div>
         <button type="button" className="review-model-open" onClick={() => setModel(true)}>
           <Box size={14} />
@@ -80,7 +84,7 @@ export function ReviewConnections({
                 waiting={{ concepts: 0, proposals: 0 }}
                 onTable={(id) => {
                   setModel(false);
-                  onFocus({ kind: 'table', id });
+                  onFocus?.({ kind: 'table', id });
                 }}
               />
             </Suspense>

@@ -295,6 +295,7 @@ export type ChangeSet = {
   /** `conversation:{id}` for a word taught in a conversation; empty for an edit. */
   origin?: string;
   evidence?: string[];
+  evidence_by_change?: Record<string, string[]>;
 };
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
@@ -350,6 +351,13 @@ export type Impact = {
   results_compared?: number;
   results_unchecked?: number;
   conflicts?: { target: string; fields: string[] }[];
+};
+
+/** A user's acknowledgement joins two separate readings without changing the API impact model. */
+export type ReviewedImpact = Impact & {
+  evaluation_id?: string | null;
+  evaluation_revision?: number | null;
+  acknowledge_unverified?: boolean;
 };
 
 export type VersionChanges = {
@@ -491,6 +499,20 @@ export function overlapSubject(key: string, snapshot: KnowledgeSnapshot): string
   return `${i18n.t(`knowledge:impact.kind.${kind as Reached['kind']}`, { defaultValue: kind })} ${name}`;
 }
 
+export function reviewReading(read: ReviewedImpact) {
+  return {
+    base_version: read.base_version,
+    impact_token: read.impact_token,
+    ...(read.evaluation_id
+      ? {
+          evaluation_id: read.evaluation_id,
+          evaluation_revision: read.evaluation_revision,
+          acknowledge_unverified: read.acknowledge_unverified ?? false,
+        }
+      : {}),
+  };
+}
+
 export const knowledgeApi = {
   /** What `changes`, with the waiting sets `applies`, would do; `run` compares results too. */
   impact: (projectId: string, body: { changes: Change[]; applies: string[]; run: boolean }) =>
@@ -535,22 +557,22 @@ export const knowledgeApi = {
       base_version?: number | null;
       /** The impact the person read before applying: refused (409) if it no longer holds. */
       impact_token?: string | null;
+      evaluation_id?: string | null;
+      evaluation_revision?: number | null;
+      acknowledge_unverified?: boolean;
     },
   ) =>
     request<ChangeSet>(`${project(projectId)}/knowledge/changes`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  applyChange: (projectId: string, id: string) =>
+  applyChange: (projectId: string, id: string, review: ReturnType<typeof reviewReading>) =>
     request<ChangeSet>(`${project(projectId)}/knowledge/changes/${encodeURIComponent(id)}/apply`, {
       method: 'POST',
+      body: JSON.stringify(review),
     }),
   /** Several pending change sets as one new version. */
-  applyTogether: (
-    projectId: string,
-    ids: string[],
-    review?: Pick<Impact, 'base_version' | 'impact_token'>,
-  ) =>
+  applyTogether: (projectId: string, ids: string[], review: ReturnType<typeof reviewReading>) =>
     request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes/apply`, {
       method: 'POST',
       body: JSON.stringify({ ids, ...review }),
@@ -957,14 +979,62 @@ export function proposalChoices(proposal: Proposal): { accept: Change; reject: C
 
 const sameChange = (a: Change, b: Change) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Choices about one definition replace each other in the draft. */
+export function decisionKey(change: Change): string | null {
+  if ('metric' in change && change.kind !== 'definition.decide') return `metric:${change.metric}`;
+  if (change.kind === 'definition.decide')
+    return `definition:${[...change.metrics].sort().join('|')}`;
+  if (change.kind === 'exclusion.set' || change.kind === 'exclusion.reject')
+    return `exclusion:${change.table}.${change.column}`;
+  if (
+    change.kind === 'column.update' &&
+    (change.no_value_marker !== undefined || change.declined_no_value_marker !== undefined)
+  )
+    return `no_value:${change.table}.${change.column}`;
+  return null;
+}
+
+export function proposalFingerprint(proposal: Proposal): string {
+  const p = proposal;
+  return JSON.stringify([
+    proposalKey(p),
+    p.kind === 'metric'
+      ? [
+          p.metric.label,
+          p.metric.aggregation,
+          p.metric.target_column,
+          p.metric.time_column,
+          p.metric.filters,
+          p.metric.divide_by,
+          p.metric.proposed,
+        ]
+      : p.kind === 'definition_pair'
+        ? p.pair
+        : [
+            p.column.name,
+            p.column.label,
+            p.column.excludes_rows_when,
+            p.column.proposed_exclusion,
+            p.column.proposed_exclusion_scope,
+            p.column.proposed_no_value_marker,
+            p.column.proposed_no_value_share,
+          ],
+  ]);
+}
+
 /** How a proposal has been answered in a draft: taken, kept as it is, or not yet. */
 export function proposalAnswer(
   proposal: Proposal,
   draft: readonly Change[],
-): 'accept' | 'reject' | null {
+): 'accept' | 'reject' | 'modified' | null {
   const { accept, reject } = proposalChoices(proposal);
   if (draft.some((c) => sameChange(c, accept))) return 'accept';
   if (draft.some((c) => sameChange(c, reject))) return 'reject';
+  if (
+    proposal.kind === 'metric' &&
+    draft.some((c) => c.kind === 'metric.update' && c.metric === proposal.metric.id)
+  )
+    return 'modified';
   return null;
 }
 

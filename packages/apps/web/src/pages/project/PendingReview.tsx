@@ -1,3 +1,4 @@
+import { ReviewWorkbench } from '../source/ReviewWorkbench';
 import { Check, Search } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -5,6 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import {
   changeFamily,
+  changeTables,
   describeChange,
   describeMetric,
   overlapping,
@@ -16,6 +18,8 @@ import { EvaluationButton } from '../evaluation/EvaluationDialog';
 import { ImpactView } from '../source/ImpactView';
 import { cameFrom, waitedSince } from '../source/pending-changes';
 import { usePendingReview } from '../source/usePendingReview';
+import { ReviewConnections } from '../source/ReviewConnections';
+import { WithdrawChange } from '../source/WithdrawChange';
 import '../source/proposal-workspace.css';
 import './review.css';
 
@@ -111,6 +115,7 @@ function PendingBody({
   const [words, setWords] = useState('');
   const [family, setFamily] = useState<ChangeFamily | ''>('');
   const [pointed, setPointed] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [reading, setReading] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
@@ -128,17 +133,25 @@ function PendingBody({
   const start = Math.min(page * 25, Math.max(0, Math.ceil(filtered.length / 25) - 1) * 25);
   const shown = filtered.slice(start, start + 25);
   const focused = pending.find((s) => s.id === pointed) ?? shown[0];
+  const tracing = pending.find((s) => s.id === hovered) ?? focused;
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [start, words, family]);
   useLayoutEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0;
+    if (reading && window.matchMedia?.('(max-width: 800px)').matches)
+      detailRef.current?.querySelector<HTMLElement>('h3')?.focus();
   }, [focused?.id, reading]);
   if (review.loading) return <p className="field-hint">{t('loading', { ns: 'common' })}</p>;
   if (!pending.length) return <p className="field-hint">{t('review.nothing')}</p>;
   return (
     <div className="proposal-workspace" data-reading={reading || undefined}>
       <p className="review-intro">{tr('pendingNote')}</p>
+      {review.changed > 0 && (
+        <p className="form-error" role="status">
+          {tr('selectionChanged', { count: review.changed })}
+        </p>
+      )}
       <div className="decision-filters">
         <label className="decision-search">
           <Search size={15} />
@@ -173,7 +186,7 @@ function PendingBody({
       </div>
       {canApply && (
         <div className="decision-tools">
-          <button type="button" onClick={review.chooseAll}>
+          <button type="button" onClick={() => review.chooseAll(filtered.map((s) => s.id))}>
             {tr('chooseAll')}
           </button>
           <button type="button" onClick={review.chooseNone}>
@@ -182,127 +195,144 @@ function PendingBody({
           <span>{tr('selected', { count: chosen.length })}</span>
         </div>
       )}
-      <div className="decision-workbench">
-        <section className="decision-list" aria-label={tr('list')}>
-          <ul ref={listRef}>
-            {shown.map((set) => (
-              <li key={set.id} className="pending-decision-row">
-                {canApply && (
-                  <input
-                    type="checkbox"
-                    aria-label={tk('pending.include', { title: set.title })}
-                    checked={review.isChosen(set.id)}
-                    onChange={() => review.toggle(set.id)}
-                  />
-                )}
-                <button
-                  type="button"
-                  aria-current={focused?.id === set.id ? 'true' : undefined}
-                  onClick={() => {
-                    setPointed(set.id);
-                    setReading(true);
-                  }}
-                >
-                  <strong>{set.title}</strong>
-                  <span>
-                    {tk(cameFrom(set.origin))} · {set.author}
-                  </span>
-                  <small>
-                    {[...new Set(set.changes.map(changeFamily))]
-                      .map((f) => t(`review.family.${f}`))
-                      .join(' · ')}
-                  </small>
-                  {overlaps.has(set.id) && <small>{t('review.overlaps')}</small>}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {!shown.length && <p>{tr('empty')}</p>}
-          {filtered.length > 25 && (
-            <nav className="decision-pages" aria-label={tr('list')}>
-              <button type="button" disabled={start === 0} onClick={() => setPage((p) => p - 1)}>
-                {tr('previous')}
-              </button>
-              <span>
-                {tr('page', { from: start + 1, to: start + shown.length, count: filtered.length })}
-              </span>
-              <button
-                type="button"
-                disabled={start + 25 >= filtered.length}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                {tr('next')}
-              </button>
-            </nav>
-          )}
-        </section>
-        <section className="decision-detail" aria-label={tr('detail')} ref={detailRef}>
-          <button
-            type="button"
-            className="decision-mobile-back"
-            onClick={() => {
-              setReading(false);
-              requestAnimationFrame(() =>
-                listRef.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus(),
-              );
-            }}
-          >
-            {tr('backToList')}
-          </button>
-          {focused && (
-            <>
-              <h3>{focused.title}</h3>
-              <p className="field-hint">
-                {tk(cameFrom(focused.origin))} · {focused.author} ·{' '}
-                {waitedSince().format(new Date(focused.created_at))}
-              </p>
-              <ul className="pending-definition-list">
-                {focused.changes.map((c, i) => (
-                  <li key={i}>
-                    <small>{t(`review.family.${changeFamily(c)}`)}</small>
-                    {currentMeaning(c, snapshot) && (
-                      <div className="decision-current">
-                        <strong>{tr('current')}</strong>
-                        <p>{currentMeaning(c, snapshot)}</p>
-                      </div>
-                    )}
-                    <strong>{tr('incoming')}</strong>
-                    <p>{describeChange(c, snapshot)}</p>
-                  </li>
-                ))}
-              </ul>
-              {!!focused.evidence?.length && (
-                <details>
-                  <summary>{tr('evidenceLinks')}</summary>
-                  <ul>
-                    {focused.evidence.map((e) => (
-                      <li key={e}>
-                        <code>{e}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              {canApply && (
-                <div className="decision-tools">
-                  <button type="button" onClick={() => review.toggle(focused.id)}>
-                    {review.isChosen(focused.id)
-                      ? tr('undo')
-                      : tk('pending.include', { title: focused.title })}
-                  </button>
+      <ReviewWorkbench
+        listRef={listRef}
+        detailRef={detailRef}
+        onBack={() => setReading(false)}
+        list={
+          <>
+            <ul ref={listRef}>
+              {shown.map((set) => (
+                <li key={set.id} className="pending-decision-row">
+                  {canApply && (
+                    <input
+                      type="checkbox"
+                      aria-label={tk('pending.include', { title: set.title })}
+                      checked={review.isChosen(set.id)}
+                      onChange={() => review.toggle(set.id)}
+                    />
+                  )}
                   <button
                     type="button"
-                    disabled={review.busy}
-                    onClick={() => review.withdraw(focused.id)}
+                    onMouseEnter={() => setHovered(set.id)}
+                    onMouseLeave={() => setHovered(null)}
+                    onFocus={() => setHovered(set.id)}
+                    onBlur={() => setHovered(null)}
+                    aria-current={focused?.id === set.id ? 'true' : undefined}
+                    onClick={() => {
+                      setPointed(set.id);
+                      setReading(true);
+                    }}
                   >
-                    {tk('pending.withdraw')}
+                    <strong>{set.title}</strong>
+                    <span>
+                      {tk(cameFrom(set.origin))} · {set.author}
+                    </span>
+                    <small>
+                      {[...new Set(set.changes.map(changeFamily))]
+                        .map((f) => t(`review.family.${f}`))
+                        .join(' · ')}
+                    </small>
+                    {overlaps.has(set.id) && <small>{t('review.overlaps')}</small>}
                   </button>
-                </div>
-              )}
-            </>
-          )}
-        </section>
-      </div>
+                </li>
+              ))}
+            </ul>
+            {!shown.length && <p>{tr('empty')}</p>}
+            {filtered.length > 25 && (
+              <nav className="decision-pages" aria-label={tr('pagination')}>
+                <button
+                  type="button"
+                  disabled={start === 0}
+                  onClick={() => setPage(start / 25 - 1)}
+                >
+                  {tr('previous')}
+                </button>
+                <span>
+                  {tr('page', {
+                    from: start + 1,
+                    to: start + shown.length,
+                    count: filtered.length,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  disabled={start + 25 >= filtered.length}
+                  onClick={() => setPage(start / 25 + 1)}
+                >
+                  {tr('next')}
+                </button>
+              </nav>
+            )}
+          </>
+        }
+        detail={
+          <>
+            {focused && (
+              <>
+                <h3 tabIndex={-1}>{focused.title}</h3>
+                <p className="field-hint">
+                  {tk(cameFrom(focused.origin))} · {focused.author} ·{' '}
+                  {waitedSince().format(new Date(focused.created_at))}
+                </p>
+                <ul className="pending-definition-list">
+                  {focused.changes.map((c, i) => (
+                    <li key={i}>
+                      <small>{t(`review.family.${changeFamily(c)}`)}</small>
+                      {currentMeaning(c, snapshot) && (
+                        <div className="decision-current">
+                          <strong>{tr('current')}</strong>
+                          <p>{currentMeaning(c, snapshot)}</p>
+                        </div>
+                      )}
+                      <strong>{tr('incoming')}</strong>
+                      <p>{describeChange(c, snapshot)}</p>
+                      {!!focused.evidence_by_change?.[i]?.length && (
+                        <small>
+                          {tr('evidenceLinks')} · {focused.evidence_by_change[i].join(' · ')}
+                        </small>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {!!focused.evidence?.length &&
+                  !Object.keys(focused.evidence_by_change ?? {}).length && (
+                    <details>
+                      <summary>{tr('evidenceLinks')}</summary>
+                      <ul>
+                        {focused.evidence.map((e) => (
+                          <li key={e}>
+                            <code>{e}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                {canApply && (
+                  <div className="decision-tools">
+                    <button type="button" onClick={() => review.toggle(focused.id)}>
+                      {review.isChosen(focused.id)
+                        ? tr('undo')
+                        : tk('pending.include', { title: focused.title })}
+                    </button>
+                    <WithdrawChange
+                      title={focused.title}
+                      busy={review.busy}
+                      onConfirm={() => review.withdraw(focused.id)}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        }
+      />
+      {tracing && (
+        <ReviewConnections
+          snapshot={snapshot}
+          tables={[...new Set(tracing.changes.flatMap((c) => changeTables(c, snapshot)))]}
+        />
+      )}
       {canApply && chosen.length > 0 && (
         <section className="review-draft-details" aria-label={t('review.lands')}>
           <h3>{t('review.version', { from: snapshot.version, to: snapshot.version + 1 })}</h3>

@@ -16,6 +16,7 @@ test('a confirmed question that would answer differently holds applying until it
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_url: string, init?: RequestInit) => {
+      if (_url.includes('/evaluations/latest?')) return Response.json(null);
       sent.push(JSON.parse(String(init?.body)));
       return Response.json({
         base_version: 7,
@@ -38,6 +39,7 @@ test('a confirmed question that would answer differently holds applying until it
           },
         ],
         safe: false,
+        impact_token: 'read-7',
       });
     }),
   );
@@ -155,4 +157,78 @@ test('waiting change sets that say the same thing are found together', () => {
   expect(
     overlapping([set('a', 'NPU'), set('b', 'ARPPU'), set('c', 'NPU')]).map((s) => s.id),
   ).toEqual(['a', 'c']);
+});
+
+test('comparing results invalidates earlier consent even when the input token is unchanged', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/evaluations/latest?')) return Response.json(null);
+      const { run } = JSON.parse(String(init?.body));
+      return Response.json({
+        base_version: 1,
+        impact_token: 'same-input',
+        reached: [],
+        reached_total: 0,
+        questions_read: 1,
+        confirmed_read: 1,
+        safe: false,
+        counts: { same: 0, changes: 1, breaks: 0, mends: 0 },
+        differing: [
+          {
+            question_id: 'q',
+            question: '매출은?',
+            confirmed: true,
+            how: 'changes',
+            before_sql: 'SELECT 1',
+            after_sql: 'SELECT 2',
+            compared: run
+              ? { columns: ['n'], before: [['1']], after: [['2']], same: false, error: '' }
+              : null,
+          },
+        ],
+      });
+    }),
+  );
+  const allowed = vi.fn();
+  render(
+    <QueryClientProvider client={client()}>
+      <ImpactView projectId="p" changes={[]} onAllowed={allowed} />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('checkbox'));
+  await waitUntil(() => expect(allowed).toHaveBeenLastCalledWith(true));
+  await userEvent.click(screen.getByRole('button', { name: '데이터로 결과까지 비교' }));
+  await waitUntil(() => expect(document.querySelector('.impact-diff')).toHaveTextContent('1 → 2'));
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(allowed).toHaveBeenLastCalledWith(false);
+});
+
+test('an informational impact view has no ineffective consent checkbox', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/evaluations/latest?')
+          ? null
+          : {
+              base_version: 1,
+              impact_token: 'read-only',
+              reached: [],
+              reached_total: 0,
+              questions_read: 0,
+              counts: { same: 0, changes: 0, breaks: 0, mends: 0 },
+              differing: [],
+              safe: false,
+            },
+      ),
+    ),
+  );
+  render(
+    <QueryClientProvider client={client()}>
+      <ImpactView projectId="p" changes={[]} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText('기존 답변을 비교할 확인 기록이 없습니다.');
+  expect(screen.queryByRole('checkbox')).toBeNull();
 });

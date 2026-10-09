@@ -53,3 +53,48 @@ test('a change is queued when the very same change is in the draft', () => {
   expect(isQueued([one], { kind: 'term.remove', term: 'a' })).toBe(true);
   expect(isQueued([one], two)).toBe(false);
 });
+
+test('accept, keep and edit are exclusive choices and undo removes the entire decision', async () => {
+  const { withoutDecision } = await import('./knowledge-draft');
+  const accepted = withChange(emptyDraft(), { kind: 'proposal.accept', metric: 'm' }, 'proposal-1');
+  const kept = withChange(accepted, { kind: 'proposal.reject', metric: 'm' }, 'proposal-1');
+  expect(kept.changes).toEqual([{ kind: 'proposal.reject', metric: 'm' }]);
+  const edited = withChange(kept, { kind: 'metric.update', metric: 'm', label: 'Correct unit' });
+  expect(edited.changes).toEqual([{ kind: 'metric.update', metric: 'm', label: 'Correct unit' }]);
+  expect(withoutDecision(edited, 'metric:m')).toEqual(emptyDraft());
+});
+
+test('a changed proposal cannot be accepted using an earlier content fingerprint', async () => {
+  const { staleDecisions } = await import('./knowledge-draft');
+  const { proposalFingerprint } = await import('../../lib/knowledge');
+  const metric = {
+    id: 'm',
+    table: 't',
+    label: 'Count',
+    aggregation: 'count',
+    target_column: null,
+    filters: [],
+    proposed: { label: 'Rows', aggregation: 'count', filters: [] },
+  };
+  const proposal = {
+    kind: 'metric',
+    metric,
+    table: undefined,
+  } as unknown as import('../../lib/knowledge').Proposal;
+  const snapshot = {
+    version: 1,
+    tables: [],
+    metrics: [metric],
+  } as unknown as import('../../lib/knowledge').KnowledgeSnapshot;
+  const draft = withChange(
+    emptyDraft(),
+    { kind: 'proposal.accept', metric: 'm' },
+    proposalFingerprint(proposal),
+  );
+  expect(staleDecisions(draft, snapshot)).toEqual([]);
+  const revised = {
+    ...snapshot,
+    metrics: [{ ...metric, proposed: { ...metric.proposed, aggregation: 'count_distinct' } }],
+  } as unknown as import('../../lib/knowledge').KnowledgeSnapshot;
+  expect(staleDecisions(draft, revised)).toEqual(['metric:m']);
+});

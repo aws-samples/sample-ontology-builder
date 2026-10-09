@@ -7,6 +7,7 @@ import {
   parseSavedDraft,
   withChange,
   withoutChange,
+  withoutDecision,
   type SavedDraft,
 } from './knowledge-draft';
 
@@ -21,7 +22,9 @@ export type Draft = {
   base: number | null;
   /** Records the version the draft is begun on (once, with its first change). */
   begin: (version: number) => void;
-  add: (change: Change) => void;
+  add: (change: Change, fingerprint?: string) => void;
+  fingerprints?: Record<string, string>;
+  removeDecision: (key: string) => void;
   remove: (index: number) => void;
   clear: () => void;
 };
@@ -57,18 +60,23 @@ export function DraftProvider({
   const [draft, setDraft] = useState<SavedDraft>(() => savedDraft(projectId));
   const { changes, base } = draft;
   useEffect(() => {
-    if (changes.length)
-      localStorage.setItem(draftKey(projectId), JSON.stringify({ base, changes }));
-    else localStorage.removeItem(draftKey(projectId));
-  }, [projectId, changes, base]);
+    try {
+      if (changes.length) localStorage.setItem(draftKey(projectId), JSON.stringify(draft));
+      else localStorage.removeItem(draftKey(projectId));
+    } catch {
+      /* A blocked local store still permits this session's draft. */
+    }
+  }, [projectId, changes, draft]);
   return (
     <DraftContext.Provider
       value={{
         changes,
         canApply,
         base,
+        fingerprints: draft.fingerprints,
         begin: (version) => setDraft((d) => beginOn(d, version)),
-        add: (change) => setDraft((d) => withChange(d, change)),
+        add: (change, fingerprint) => setDraft((d) => withChange(d, change, fingerprint)),
+        removeDecision: (key) => setDraft((d) => withoutDecision(d, key)),
         remove: (index) => setDraft((d) => withoutChange(d, index)),
         clear: () => setDraft(emptyDraft()),
       }}

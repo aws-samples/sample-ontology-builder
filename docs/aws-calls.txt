@@ -30,17 +30,17 @@ athena ListTableMetadata | athena:ListTableMetadata | customer worker
 athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartition glue:GetPartitions glue:CreateTable glue:BatchCreatePartition s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
-dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer
+dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api steward answerer
+dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api steward answerer
-dynamodb Query | dynamodb:Query | worker api steward answerer operator
+dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator
+dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator
 dynamodb Scan | dynamodb:Scan | worker operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator
 glue BatchCreatePartition | glue:BatchCreatePartition | worker
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker
@@ -52,15 +52,15 @@ glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
 lambda Invoke | lambda:InvokeFunction | worker api steward answerer
-s3 DeleteObject | s3:DeleteObject | worker api steward answerer
-s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
+s3 DeleteObject | s3:DeleteObject | worker api steward answerer evaluator
+s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward evaluator
 s3 GetBucketLocation | s3:GetBucketLocation | customer
-s3 GetObject | s3:GetObject | worker api steward answerer customer
-s3 GetObjectVersion | s3:GetObjectVersion | worker api steward
-s3 HeadObject | s3:GetObject | worker api steward customer
-s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
+s3 GetObject | s3:GetObject | worker api steward answerer customer evaluator
+s3 GetObjectVersion | s3:GetObjectVersion | worker api steward evaluator
+s3 HeadObject | s3:GetObject | worker api steward customer evaluator
+s3 ListObjectVersions | s3:ListBucketVersions | worker api steward evaluator
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
-s3 PutObject | s3:PutObject | worker api steward answerer
+s3 PutObject | s3:PutObject | worker api steward answerer evaluator
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker

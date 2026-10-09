@@ -1,7 +1,13 @@
+import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../lib/api';
-import { knowledgeApi, type Impact, type KnowledgeSnapshot } from '../../lib/knowledge';
+import {
+  knowledgeApi,
+  reviewReading,
+  type Impact,
+  type KnowledgeSnapshot,
+} from '../../lib/knowledge';
 import { keys } from '../../lib/query-keys';
 import { useDraft } from './DraftContext';
 
@@ -17,6 +23,7 @@ export function useDraftSend(
 ) {
   const draft = useDraft();
   const queryClient = useQueryClient();
+  const { t } = useTranslation('review');
   const [title, setTitle] = useState('');
   // The impact read in the review: its token goes with the apply.
   const [read, setRead] = useState<Impact | null>(null);
@@ -25,16 +32,18 @@ export function useDraftSend(
     if (begun) draft?.begin(snapshot.version);
   }, [begun, draft, snapshot.version]);
   const send = useMutation({
-    mutationFn: () =>
-      knowledgeApi.propose(projectId, {
+    mutationFn: () => {
+      if (draft!.canApply && !read) throw new Error(t('needImpact'));
+      return knowledgeApi.propose(projectId, {
         title,
         changes: draft!.changes,
         apply: draft!.canApply,
         // Checked on the version shown now (the review read its impact on it), so the
         // server refuses it if the knowledge moves on before it lands.
+        ...(draft!.canApply && read ? reviewReading(read) : {}),
         base_version: snapshot.version,
-        impact_token: draft!.canApply ? (read?.impact_token ?? null) : null,
-      }),
+      });
+    },
     onSuccess: () => {
       draft!.clear();
       onSent();

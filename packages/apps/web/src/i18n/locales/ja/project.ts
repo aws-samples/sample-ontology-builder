@@ -237,18 +237,6 @@ export default {
     landsNote:
       '提案にポインタを合わせるかフォーカスすると、触れるテーブルと概念だけが明るくなります。今 {{count}} テーブル。',
     version: '選んだもので作るバージョン v{{from}} → v{{to}}',
-    map: '提案の位置',
-    answered: '回答済み {{done}} / {{count}}',
-    row: '{{table}}: 提案 {{count}}件、カードへ',
-    legend: '凡例',
-    kind: {
-      metric: '指標の定義',
-      exclusion: '除外する行',
-      no_value: '値なしの印',
-      exclusion_scope: '除外の対象',
-      definition_pair: '同じ数値の二つの定義',
-    },
-    state: { accept: '採用 (塗り)', reject: '現状維持 (輪郭)' },
   },
   start: {
     title: 'まずデータをつないでください',

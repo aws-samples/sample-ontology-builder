@@ -1,23 +1,35 @@
-"""Run frozen reference cases on active and proposed knowledge without publishing either."""
+"""Evaluate frozen references with private state, shared gold and resumable checkpoints."""
 
 import builtins
 import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Literal
 
-from application.analysis.analysis import Stop
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_checks import Judge, check_answer, overall
+from application.knowledge.evaluation_control import (
+    MODEL_SECONDS,
+    BudgetExhausted,
+    EvaluationControl,
+    PauseEvaluation,
+    PrivateArtifacts,
+    StopEvaluation,
+)
 from application.knowledge.evaluation_models import (
+    CaseProgress,
     ChangeOutcome,
     EvaluationAnswer,
+    EvaluationCheck,
     EvaluationRun,
     ReferenceCase,
     ReferenceResult,
+    ReferenceRows,
 )
-from application.knowledge.evaluation_store import EvaluationRepository
-from application.questions.pins import Pins, TablePin
+from application.knowledge.evaluation_results import answer_digest, full_sql, preview, result_of
+from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
+from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository
 from application.questions.scoped_sql import Billed
@@ -25,39 +37,30 @@ from application.questions.verified_store import VerifiedQuery, VerifiedReposito
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.answer import Answer
 from core.query.evaluate import read_only_tables
 from core.query.firewall import EVERYTHING
 from core.query.terms import term_from_text
+from core.stopping import Cancelled
 
-# Leave time for the worker to write partial results before its invocation ends.
-RUN_SECONDS = 600
+RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
 
 
 class EvaluationExamples:
-    """Production examples remain available, except the run's held-out questions.
+    """Regression uses approved examples; generalization uses none of their SQL.
 
-    The reference registry is never an example source. A read-only wrapper also prevents
-    future answering code from accidentally recording examples during an evaluation.
+    Excluding the entire example source for just that case also excludes equivalent SQL
+    or results under differently worded questions without querying the example set.
     """
 
-    def __init__(self, source: VerifiedRepository, run: EvaluationRun) -> None:
-        self.source = source
-        held = [c for c in run.cases if c.purpose == "generalization"]
-        self.words = {" ".join(c.question.casefold().split()) for c in held}
-        self.ids = {c.origin_question for c in held if c.origin_question}
-
-    def _keeps(self, query: VerifiedQuery) -> bool:
-        return (
-            query.question_id not in self.ids
-            and " ".join(query.question.casefold().split()) not in self.words
-        )
+    def __init__(self, source: VerifiedRepository, case: ReferenceCase) -> None:
+        self.source, self.held_out = source, case.purpose == "generalization"
 
     def list(self, project_id: str) -> builtins.list[VerifiedQuery]:
-        return [q for q in self.source.list(project_id) if self._keeps(q)]
+        return [] if self.held_out else self.source.list(project_id)
 
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None:
-        query = self.source.get(project_id, verified_id)
-        return query if query and self._keeps(query) else None
+        return None if self.held_out else self.source.get(project_id, verified_id)
 
     def put(self, verified: VerifiedQuery) -> None:
         raise RuntimeError("평가는 학습 예시를 저장하지 않습니다.")
@@ -66,31 +69,76 @@ class EvaluationExamples:
         raise RuntimeError("평가는 학습 예시를 삭제하지 않습니다.")
 
 
+class ReferenceCache:
+    def __init__(
+        self,
+        runner: QuestionRunner,
+        snapshot: KnowledgeSnapshot,
+        case: ReferenceCase,
+        progress: CaseProgress,
+        control: EvaluationControl,
+    ) -> None:
+        self.runner, self.snapshot, self.case = runner, snapshot, case
+        self.progress, self.control = progress, control
+
+    def save(self) -> None:
+        self.control.store.save_checkpoint(self.control.run, self.case.id, self.progress)
+
+    def read(self, sql: str) -> QueryResult:
+        self.control.check()
+        if sql in self.progress.reference_errors:
+            raise ValueError(self.progress.reference_errors[sql])
+        if sql not in self.progress.references:
+            try:
+                tables = sorted(read_only_tables(sql))
+                if not tables:
+                    raise ValueError("기준 SQL은 프로젝트의 테이블을 읽어야 합니다.")
+                result = self.runner.sql_runner(
+                    self.control.run.project_id,
+                    self.snapshot,
+                    EVERYTHING,
+                    stop=self.control.stop,
+                )(tables[0], sql)
+                kept = ReferenceRows(
+                    columns=result.columns,
+                    rows=result.rows,
+                    types=list(result.types),
+                    truncated=result.truncated,
+                )
+                if len(kept.model_dump_json().encode()) > 8_000_000:
+                    raise ValueError("기준 결과가 너무 큽니다. 집계된 기준 SQL로 나누어 주세요.")
+                self.progress.references[sql] = kept
+            except Exception as error:
+                self.progress.reference_errors[sql] = str(error)[:500]
+                self.save()
+                raise
+            self.save()
+        rows = self.progress.references[sql]
+        return QueryResult(
+            rows.columns, rows.rows, 0, truncated=rows.truncated, types=tuple(rows.types)
+        )
+
+
 def answer_case(
     runner: QuestionRunner,
     run: EvaluationRun,
     case: ReferenceCase,
     snapshot: KnowledgeSnapshot,
-    deadline: float,
+    pins: Pins,
+    control: EvaluationControl,
+    reference: ReferenceCache,
     judge: Judge | None,
+    *,
+    candidate: bool = False,
 ) -> EvaluationAnswer:
-    started = time.monotonic()
     billed = Billed()
-    reference_bytes = 0
-    stop = Stop(run.project_id, run.id, lambda: time.monotonic() >= deadline)
-    day = case.as_of or run.today
-    pins = Pins(
-        today=day,
-        tables={
-            t.id: TablePin(latest_partition=t.latest_partition, newest_date=t.newest_date)
-            for t in snapshot.tables
-        },
-    )
-    turns = 0
+    turns, elapsed = 0, 0
     try:
         taught: list[dict[str, str]] = []
         while True:
+            control.check()
             turns += 1
+            started = time.monotonic()
             answer = runner.ask(
                 run.project_id,
                 case.question,
@@ -98,16 +146,24 @@ def answer_case(
                 scope=EVERYTHING,
                 answered=taught or None,
                 pins=pins,
-                today=day,
-                later=runner.later(run.project_id, EVERYTHING, today=day, billed=billed, stop=stop),
+                today=pins.today,
+                later=runner.later(
+                    run.project_id, EVERYTHING, today=pins.today, billed=billed, stop=control.stop
+                ),
                 split=runner.split_questions,
                 billed=billed,
-                stop=stop,
+                stop=control.stop,
             )
-            if answer.status != "needs_clarification" or turns > len(case.replies):
+            elapsed += int((time.monotonic() - started) * 1000)
+            control.check()
+            if (
+                answer.status != "needs_clarification"
+                or turns > len(case.replies)
+                or answer.clarification is None
+            ):
                 break
-            if answer.clarification is None:
-                break
+            # Parsing a supplied clarification is setup for the next answer, not its latency.
+            control.check(MODEL_SECONDS)
             term = term_from_text(
                 answer.clarification,
                 case.replies[turns - 1],
@@ -117,51 +173,101 @@ def answer_case(
                 source=f"evaluation:{run.id}",
                 added_by=run.requested_by,
             )
+            control.check()
             snapshot = apply_changes(snapshot, [TermAdd(term=term)])
             taught.append({"term": term.term, "meaning": term.meaning})
-        if runner.evidence and answer.status == "answered" and answer.spec is not None:
+        evidence_mode: Literal["base", "unavailable", "none"] = (
+            "unavailable" if candidate and run.changes else "none"
+        )
+        if (
+            runner.evidence
+            and answer.status == "answered"
+            and answer.spec is not None
+            and not (candidate and run.changes)
+        ):
+            control.check(40)
+            started = time.monotonic()
             answer.evidence = runner.evidence(run.project_id, snapshot, answer.spec)
-        elapsed = int((time.monotonic() - started) * 1000)
+            elapsed += int((time.monotonic() - started) * 1000)
+            evidence_mode = "base"
+            control.check()
+        actual = result_of(answer)
+        # SQL checks can read beyond the 1,000-row display bound. If an actual full result
+        # cannot be obtained, checks keep the truncation and report missing evidence.
+        if (
+            answer.status == "answered"
+            and actual.truncated
+            and any(c.kind not in {"status", "latency", "scan_bytes"} for c in case.checks)
+        ):
+            sql = full_sql(answer)
+            if sql:
+                tables = sorted(read_only_tables(sql))
+                try:
+                    actual = runner.sql_runner(
+                        run.project_id, snapshot, EVERYTHING, stop=control.stop
+                    )(tables[0], sql)
+                except Exception:
+                    control.check()
 
-        def reference(sql: str) -> QueryResult:
-            nonlocal reference_bytes
-            tables = sorted(read_only_tables(sql))
-            if not tables:
-                raise ValueError("기준 SQL은 프로젝트의 테이블을 읽어야 합니다.")
-            meter = Billed()
-            try:
-                return runner.sql_runner(run.project_id, snapshot, EVERYTHING, meter, stop)(
-                    tables[0], sql
-                )
-            finally:
-                reference_bytes += meter.bytes
+        def judged(check: EvaluationCheck, question: str, response: Answer) -> tuple[float, str]:
+            control.check(MODEL_SECONDS)
+            assert judge is not None
+            value = judge(check, question, response)
+            control.check()
+            return value
 
-        results = [
-            check_answer(c, case.question, answer, elapsed, reference, judge) for c in case.checks
+        checks = [
+            check_answer(
+                c,
+                case.question,
+                answer,
+                elapsed,
+                reference.read,
+                judged if judge else None,
+                actual=actual,
+            )
+            for c in case.checks
         ]
+        control.check()
+        columns, rows = preview(actual)
         return EvaluationAnswer(
             status=answer.status,
             engine=answer.engine,
-            message=answer.message or answer.reason_shown,
-            sql=answer.sql,
-            columns=answer.columns,
-            rows=answer.rows[:20],
-            total_rows=len(answer.rows),
+            message=(answer.message or answer.reason_shown)[:4000],
+            sql=answer.sql[:32_000],
+            columns=columns,
+            rows=rows,
+            total_rows=None if actual.truncated else len(actual.rows),
+            row_lower_bound=len(actual.rows),
+            truncated=actual.truncated,
             elapsed_ms=elapsed,
             billed_bytes=billed.bytes,
-            reference_bytes=reference_bytes,
-            checks=results,
-            verdict=overall(results),
+            checks=checks,
+            verdict=overall(checks, answer.status),
             turns=turns,
+            result_digest=answer_digest(answer, actual),
+            evidence_mode=evidence_mode,
         )
     except Exception as error:
         return EvaluationAnswer(
             status="failed",
             billed_bytes=billed.bytes,
-            elapsed_ms=int((time.monotonic() - started) * 1000),
+            elapsed_ms=elapsed,
             error=f"{type(error).__name__}: {error}"[:500],
             turns=turns,
         )
+
+
+def outcome(old: EvaluationAnswer, new: EvaluationAnswer | None) -> ChangeOutcome:
+    if new is None or old.verdict == "unverified" or new.verdict == "unverified":
+        return "unverified"
+    if old.verdict == "failed" and new.verdict == "passed":
+        return "improved"
+    if old.verdict == "passed" and new.verdict == "failed":
+        return "regressed"
+    if old.result_digest != new.result_digest:
+        return "changed"
+    return "unchanged"
 
 
 def execute(
@@ -171,6 +277,7 @@ def execute(
     run_id: str,
     judge: Judge | None = None,
     continuation: Callable[[str, str], None] | None = None,
+    remaining_s: Callable[[], float] | None = None,
 ) -> None:
     if not store.claim_run(project_id, run_id):
         return
@@ -178,68 +285,105 @@ def execute(
     if run is None:
         return
     deadline = time.monotonic() + RUN_SECONDS
+    control = EvaluationControl(
+        store, run, remaining_s or (lambda: deadline - time.monotonic()), runner.project_open
+    )
     more = False
-    processed = 0
     try:
-        # No evaluation learns into conversations, pending changes, or verified examples.
         private = replace(
             runner,
             questions=InMemoryQuestionRepository(),
             changes=InMemoryChangeRepository(),
-            verified=EvaluationExamples(runner.verified, run),
+            artifacts=PrivateArtifacts(runner.artifacts),
             version=run.base_version,
+            query_factory=control.factory(runner.query_factory),
+            scoped_query=control.scoped(runner.scoped_query),
+            model_client=control.client(runner.model_client),
+            start_part=None,
         )
         if run.model_id not in private.choices or run.candidate_model_id not in private.choices:
             raise ValueError("평가에 선택한 모델이 더 이상 허용되지 않습니다.")
         before = private.snapshot(project_id)
         after = apply_changes(before, run.changes)
-        baseline = private.with_model(run.model_id)
-        candidate = private.with_model(run.candidate_model_id)
         completed = {(r.case_id, r.revision) for r in run.results}
+        processed = 0
         for case in run.cases:
             if (case.id, case.revision) in completed:
                 continue
-            if not runner.project_open(project_id):
-                return
-            if continuation is not None and (processed >= 4 or time.monotonic() > deadline - 120):
-                run.status = "queued"
-                more = True
-                break
-            if time.monotonic() >= deadline:
-                raise TimeoutError("실행 시간 안에 남은 기준 질문을 확인하지 못했습니다.")
-            old = answer_case(baseline, run, case, before, deadline, judge)
-            new = answer_case(candidate, run, case, after, deadline, judge) if run.compare else None
-            change: ChangeOutcome = "unverified"
-            if new and old.verdict != "unverified" and new.verdict != "unverified":
-                change = (
-                    "improved"
-                    if old.verdict == "failed" and new.verdict == "passed"
-                    else "regressed"
-                    if old.verdict == "passed" and new.verdict == "failed"
-                    else "unchanged"
+            control.check(MODEL_SECONDS)
+            if continuation is not None and processed >= 4:
+                raise PauseEvaluation()
+            per_case = replace(private, verified=EvaluationExamples(runner.verified, case))
+            baseline = per_case.with_model(run.model_id)
+            candidate = per_case.with_model(run.candidate_model_id)
+            progress = store.checkpoint(run, case.id)
+            reference = ReferenceCache(baseline, before, case, progress, control)
+            if progress.pins is None:
+                # The operational pin path measures newest data and applies the as-of bound.
+                progress.pins = baseline.pin(project_id, before, case.as_of or run.today)
+                control.check()
+                reference.save()
+            old = progress.before
+            if old is None:
+                old = answer_case(
+                    baseline, run, case, before, progress.pins, control, reference, judge
                 )
-            run.results.append(
-                ReferenceResult(
-                    case_id=case.id,
-                    revision=case.revision,
-                    title=case.title,
-                    before=old,
-                    after=new,
-                    change=change,
+                progress.before = old
+                reference.save()
+            new = (
+                answer_case(
+                    candidate,
+                    run,
+                    case,
+                    after,
+                    progress.pins,
+                    control,
+                    reference,
+                    judge,
+                    candidate=True,
                 )
+                if run.compare
+                else None
             )
+            change = outcome(old, new)
+            result = ReferenceResult(
+                case_id=case.id,
+                revision=case.revision,
+                title=case.title,
+                before=old,
+                after=new,
+                change=change,
+                observed_change=change,
+            )
+            store.save_result(run, result)
+            run.results.append(result)
             store.save_run(run)
             processed += 1
-        if not more:
-            run.status = "completed"
+        run.status = "completed"
+    except PauseEvaluation:
+        more = continuation is not None
+        run.status = "queued" if more else "interrupted"
+        run.error = "" if more else "실행 시간이 끝났습니다. 남은 사례부터 이어서 실행하세요."
+    except BudgetExhausted:
+        run.status = "failed"
+        run.error = "이 실행의 스캔 예산에 도달했습니다. 완료한 사례만 판정했습니다."
+    except StopEvaluation:
+        run.status = "cancelled"
+    except Cancelled:
+        # A provider stopped between checks. No partial answer becomes a completed case.
+        more = continuation is not None and not store.stopped(run)
+        run.status = "queued" if more else "interrupted"
+        run.error = "실행이 중단되었습니다. 완료한 사례는 보존했습니다."
     except Exception as error:
         run.status = "failed"
         run.error = f"{type(error).__name__}: {error}"[:500]
     finally:
         run.finished_at = None if more else datetime.now(UTC)
         if runner.project_open(project_id):
-            store.save_run(run)
-    # No writes after scheduling: the next invocation may already have claimed the run.
+            try:
+                store.save_run(run)
+            except EvaluationConflict:
+                more = False  # A late worker may not overwrite the next owner or a cancellation.
     if more and continuation is not None and runner.project_open(project_id):
         try:
             continuation(project_id, run_id)

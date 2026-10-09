@@ -507,3 +507,8 @@ def test_conflicting_batch_does_not_silently_keep_the_last_definition(client, pr
     )
     assert refused.status_code == 409
     assert active(client, project_id, as_user)["version"]["version"] == 1
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

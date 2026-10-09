@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     csv_max_file_bytes: int = 1024**3
     # Empty means questions are answered inline in the API process (local development).
     question_function_name: str = ""
+    # Registered evaluations have a separate concurrency pool from interactive questions.
+    evaluation_function_name: str = ""
     # The Ontop translator, when the Ontop comparison is deployed.
     ontop_function_name: str = ""
     # Loads a published version into the graph; empty when there is no graph (locally).

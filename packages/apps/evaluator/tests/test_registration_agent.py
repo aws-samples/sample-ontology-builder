@@ -1,0 +1,179 @@
+import asyncio
+import json
+from datetime import UTC, datetime
+
+import pytest
+from strands.models import Model
+
+from application.documents.document_store import InMemoryDocumentFiles
+from application.knowledge.evaluation_import_models import ImportSource, SourceRow
+from application.knowledge.evaluation_import_service import Registration
+from application.knowledge.evaluation_import_store import InMemoryImportRepository
+from application.projects.access import Role
+from application.projects.repository import InMemoryProjectRepository, Project
+from core.untrusted import RULE
+from knoria_evaluator.agent import SYSTEM, Desk, ProposedDraft
+from knoria_evaluator.conversation import turn
+
+
+class Scripted(Model):
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.tools = []
+
+    def update_config(self, **config):
+        pass
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, *args, **kwargs):
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.tools = tool_specs
+        reply = self.replies.pop(0)
+        yield {"messageStart": {"role": "assistant"}}
+        if isinstance(reply, str):
+            yield {"contentBlockStart": {"start": {}}}
+            yield {"contentBlockDelta": {"delta": {"text": reply}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+        else:
+            name, body = reply
+            yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "t1", "name": name}}}}
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(body)}}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+
+
+@pytest.fixture
+def services():
+    now = datetime.now(UTC)
+    projects = InMemoryProjectRepository()
+    projects.create(Project("p", "References", "", now, now), "alice")
+    projects.add_member("p", "viewer", Role.VIEWER)
+    return Registration(InMemoryImportRepository(), None, InMemoryDocumentFiles(), projects)
+
+
+def test_conversation_prepares_expectations_and_latency_without_a_publish_tool(services):
+    session = services.create("p", "alice")
+    model = Scripted(
+        (
+            "propose_cases",
+            {
+                "cases": [
+                    {
+                        "reference": {
+                            "question": "How many orders?",
+                            "checks": [
+                                {"kind": "number", "minimum": 12, "maximum": 12},
+                                {"kind": "latency", "maximum": 5000},
+                            ],
+                        }
+                    }
+                ]
+            },
+        ),
+        "기준 초안 하나를 준비했습니다.",
+    )
+
+    async def collect():
+        return [
+            event
+            async for event in turn(
+                services,
+                "alice",
+                {
+                    "project_id": "p",
+                    "session_id": session.id,
+                    "revision": session.revision,
+                    "message": "How many orders? Expect 12 and at most 5 seconds.",
+                },
+                model_id="test",
+                region="test",
+                model=model,
+            )
+        ]
+
+    events = asyncio.run(collect())
+    assert events[-1]["type"] == "done"
+    saved = services.sessions.get("p", session.id)
+    assert saved.status == "idle", saved.error
+    assert len(saved.drafts) == 1
+    assert [c.kind for c in saved.drafts[0].reference.checks] == ["number", "latency"]
+    assert not saved.drafts[0].registered_case_id
+    assert {t["name"] for t in model.tools} == {
+        "read_source",
+        "list_drafts",
+        "get_draft",
+        "propose_cases",
+    }
+    assert RULE in SYSTEM
+
+
+def test_file_mode_requires_real_rows_and_preserves_wrong_sql_as_an_observation(services):
+    session = services.create("p", "alice")
+    task = services.begin(session, "thinking")
+    source = ImportSource(
+        file_id="f",
+        name="reference.csv",
+        rows=[
+            SourceRow(
+                location="row 2", text="Sales | How many orders? | X | SELECT 0 FROM shop.orders"
+            )
+        ],
+    )
+    desk = Desk(services, session, task, {"f": source}, files_only=True)
+    body = {
+        "source_file": "f",
+        "source_location": "row 2",
+        "reference": {
+            "question": "How many orders?",
+            "observed_outcome": "incorrect",
+            "observed_sql": "SELECT 0 FROM shop.orders",
+            "checks": [{"kind": "sql_result", "value": "SELECT 0 FROM shop.orders"}],
+        },
+    }
+    desk.propose([ProposedDraft.model_validate(body)])
+    [draft] = services.sessions.get("p", session.id).drafts
+    assert draft.source_quote == source.rows[0].text
+    assert draft.reference.source_location == "reference.csv · row 2"
+    assert draft.problems()
+    with pytest.raises(ValueError):
+        desk.propose([ProposedDraft.model_validate({**body, "source_location": "row 99"})])
+    with pytest.raises(ValueError):
+        desk.propose(
+            [
+                ProposedDraft.model_validate(
+                    {**body, "reference": {**body["reference"], "question": "Invented question?"}}
+                )
+            ]
+        )
+
+
+def test_viewers_and_other_owners_cannot_invoke_a_registration_turn(services):
+    session = services.create("p", "alice")
+
+    async def collect(user):
+        return [
+            event
+            async for event in turn(
+                services,
+                user,
+                {
+                    "project_id": "p",
+                    "session_id": session.id,
+                    "revision": session.revision,
+                    "message": "Start",
+                },
+                model_id="test",
+                region="test",
+                model=Scripted(),
+            )
+        ]
+
+    assert asyncio.run(collect("viewer"))[0]["status"] == 403
+    assert asyncio.run(collect("outsider"))[0]["status"] == 404
+    assert services.sessions.get("p", session.id).status == "idle"

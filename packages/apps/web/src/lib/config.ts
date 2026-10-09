@@ -1,6 +1,7 @@
 /** Where questions are answered: the answerer's AgentCore Runtime, streamed (/answerer/*). */
 type Answering = {
   answererRuntimeArn?: string;
+  evaluatorRuntimeArn?: string;
   /** Questions are streamed from the answerer only when this is on; else the API polled. */
   answerStream?: boolean;
 };
@@ -23,6 +24,8 @@ function answering(config: Record<string, unknown>): Answering {
   const found: Answering = {};
   const arn = config.answererRuntimeArn;
   if (typeof arn === 'string' && arn) found.answererRuntimeArn = arn;
+  if (typeof config.evaluatorRuntimeArn === 'string' && config.evaluatorRuntimeArn)
+    found.evaluatorRuntimeArn = config.evaluatorRuntimeArn;
   if (config.answerStream === true) found.answerStream = true;
   return found;
 }
@@ -42,5 +45,6 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   const settings = { ...config };
   delete settings.answererRuntimeArn;
   delete settings.answerStream;
+  delete settings.evaluatorRuntimeArn;
   return { ...(settings as RuntimeConfig), ...answering(config) };
 }

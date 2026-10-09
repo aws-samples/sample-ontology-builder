@@ -4,12 +4,26 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from botocore.config import Config
 from pydantic import BaseModel, ConfigDict, Field
 
+from adapters.models.bedrock import model_client
 from application.knowledge.evaluation_checks import Judge, text_of
 from application.knowledge.evaluation_models import EvaluationCheck
 from core.query.answer import Answer
 from core.query.context import converse_within
+from core.untrusted import BLOCK
+
+
+def evaluation_client() -> Any:
+    """One bounded call leaves time for a checkpoint; retries happen at run boundaries."""
+    return model_client(
+        Config(
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"mode": "standard", "total_max_attempts": 1},
+        )
+    )
 
 
 class Grade(BaseModel):
@@ -30,6 +44,7 @@ def grader(client: Callable[[], Any], model_id: str) -> Judge:
             "evaluation",
             modelId=model_id,
             system=[
+                BLOCK,
                 {
                     "text": (
                         "Evaluate the supplied response against only the reference/criterion. "
@@ -40,7 +55,7 @@ def grader(client: Callable[[], Any], model_id: str) -> Judge:
                         "Missing required evidence lowers "
                         "the score. You are not executing or validating SQL."
                     )
-                }
+                },
             ],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}

@@ -18,6 +18,7 @@ from pydantic import BaseModel, computed_field
 from application.questions.local_time import today_here
 from application.questions.pins import Pins, tables_read
 from application.questions.question_runner import QuestionRunner
+from application.questions.result_judging import result_judge
 from application.questions.scoped_sql import Billed
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import KnowledgeSnapshot
@@ -25,12 +26,9 @@ from core.query.answer import Answer, Refusal, failure_of, goes_on
 from core.query.evaluate import (
     NotReadOnly,
     Verdict,
-    compare_results,
-    fixed_days,
     read_only_tables,
     result_digest,
     same_result,
-    tie_query,
 )
 from core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
 from core.query.sparql import construct_refusal
@@ -1053,20 +1051,8 @@ def _judge(
     ends in ORDER BY and LIMIT, with its ranked rows when its last places can tie (one
     more gold query, run once for every path), and a gold column of the one day its own
     conditions fix left to the answer (fixed_days)."""
-    ranked = tie_query(gold_sql)
-    ties = None
-    if ranked is not None:
-        try:
-            ties = run_gold(runner, project_id, snapshot, ranked)
-        except GoldFailed as error:
-            log.warning("tie query of the gold failed: %s", error)
-    ordered = ranked is not None
-    at = {name: i for i, name in enumerate(gold.columns)}
-    alternatives = [[at[n] for n in group if n in at] for group in keys or []]
-    alternatives = [group for group in alternatives if len(group) > 1]
-    days = fixed_days(gold_sql)
-    return lambda answer: compare_results(
-        gold, answer, ordered=ordered, ties=ties, alternatives=alternatives or None, days=days
+    return result_judge(
+        gold_sql, gold, lambda sql: run_gold(runner, project_id, snapshot, sql), keys=keys
     )
 
 
