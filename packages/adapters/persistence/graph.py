@@ -25,7 +25,8 @@ def _post(endpoint: str, form: dict[str, str], timeout: int) -> bytes:
     SigV4Auth(session.get_credentials(), "neptune-db", session.region_name).add_auth(request)
     prepared = urllib.request.Request(url, data=body, headers=dict(request.headers), method="POST")
     with urllib.request.urlopen(prepared, timeout=timeout) as response:
-        return response.read()
+        read: bytes = response.read()
+    return read
 
 
 def update(endpoint: str, sparql: str) -> None:
@@ -34,4 +35,7 @@ def update(endpoint: str, sparql: str) -> None:
 
 def select(endpoint: str, sparql: str, timeout: int = 20) -> list[dict[str, Any]]:
     """The rows of a SELECT, as SPARQL JSON bindings."""
-    return json.loads(_post(endpoint, {"query": sparql}, timeout))["results"]["bindings"]
+    rows: list[dict[str, Any]] = json.loads(_post(endpoint, {"query": sparql}, timeout))["results"][
+        "bindings"
+    ]
+    return rows

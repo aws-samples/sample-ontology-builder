@@ -9,7 +9,6 @@ import threading
 from dataclasses import dataclass
 from typing import Protocol
 
-from application.artifacts import ArtifactStore
 from core.documents.model import Document, DocumentAnalysis, Segment
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -35,25 +34,31 @@ def analysis_key(project_id: str, document_id: str, version: int) -> str:
     return f"{document_prefix(project_id, document_id)}/analysis/v{version:04d}.json"
 
 
-def save_segment(artifacts: ArtifactStore, project_id: str, document_id: str, s: Segment) -> None:
+class JsonFiles(Protocol):
+    """Where a document's segments and analyses are kept as JSON: its files
+    (DocumentFiles), or an artifact store (application.artifacts)."""
+
+    def put_json(self, key: str, body: str) -> None: ...
+    def get_json(self, key: str) -> str: ...
+
+
+def save_segment(artifacts: JsonFiles, project_id: str, document_id: str, s: Segment) -> None:
     artifacts.put_json(segment_key(project_id, document_id, s.index), s.model_dump_json())
 
 
-def load_segment(
-    artifacts: ArtifactStore, project_id: str, document_id: str, index: int
-) -> Segment:
+def load_segment(artifacts: JsonFiles, project_id: str, document_id: str, index: int) -> Segment:
     return Segment.model_validate_json(
         artifacts.get_json(segment_key(project_id, document_id, index))
     )
 
 
-def save_analysis(artifacts: ArtifactStore, analysis: DocumentAnalysis) -> None:
+def save_analysis(artifacts: JsonFiles, analysis: DocumentAnalysis) -> None:
     key = analysis_key(analysis.project_id, analysis.document_id, analysis.version)
     artifacts.put_json(key, analysis.model_dump_json())
 
 
 def load_analysis(
-    artifacts: ArtifactStore, project_id: str, document_id: str, version: int
+    artifacts: JsonFiles, project_id: str, document_id: str, version: int
 ) -> DocumentAnalysis:
     return DocumentAnalysis.model_validate_json(
         artifacts.get_json(analysis_key(project_id, document_id, version))

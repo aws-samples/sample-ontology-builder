@@ -102,15 +102,18 @@ class FileLink(BaseModel):
 
 
 def _documents(request: Request) -> DocumentRepository:
-    return request.app.state.documents
+    kept: DocumentRepository = request.app.state.documents
+    return kept
 
 
 def _files(request: Request) -> DocumentFiles:
-    return request.app.state.document_files
+    kept: DocumentFiles = request.app.state.document_files
+    return kept
 
 
 def _starter(request: Request) -> DocumentAnalysisStarter:
-    return request.app.state.document_starter
+    kept: DocumentAnalysisStarter = request.app.state.document_starter
+    return kept
 
 
 Documents = Annotated[DocumentRepository, Depends(_documents)]
@@ -203,7 +206,9 @@ def reanalyze(
     return _start(documents, starter, document)
 
 
-def _start(documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document):
+def _start(
+    documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document
+) -> Document:
     started = document.model_copy(
         update={
             "status": "processing",

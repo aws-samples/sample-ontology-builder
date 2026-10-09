@@ -22,6 +22,7 @@ from typing import Annotated, Literal, Self
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from application.artifacts import ArtifactStore
 from application.knowledge.change_review import conflicting_writes
 from application.knowledge.change_store import (
     ChangeBusy,
@@ -29,9 +30,16 @@ from application.knowledge.change_store import (
     ChangeSet,
     new_change_set,
 )
-from application.knowledge.knowledge_store import load_snapshot, next_version, publish_version
+from application.knowledge.knowledge_store import (
+    KnowledgeRepository,
+    load_snapshot,
+    next_version,
+    publish_version,
+)
 from application.projects.access import Role, require, require_whole_data
+from application.questions.question_runner import QuestionRunner
 from core.knowledge.edit import Change, EditError, apply_changes, recorded
+from core.knowledge.model import KnowledgeSnapshot
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.edit_verification import Verify, verifying
 from knoria_api.errors import coded
@@ -66,11 +74,13 @@ class ChangeList(BaseModel):
 
 
 def _changes(request: Request) -> ChangeRepository:
-    return request.app.state.knowledge_changes
+    kept: ChangeRepository = request.app.state.knowledge_changes
+    return kept
 
 
-def _graph(request: Request):
-    return request.app.state.graph_loader
+def _graph(request: Request) -> Callable[[str, int], None]:
+    kept: Callable[[str, int], None] = request.app.state.graph_loader
+    return kept
 
 
 Changes = Annotated[ChangeRepository, Depends(_changes)]
@@ -78,7 +88,9 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}/knowledge/changes", tags=["knowledge"])
 
 
-def _active(knowledge, artifacts, project_id: str):
+def _active(
+    knowledge: KnowledgeRepository, artifacts: ArtifactStore, project_id: str
+) -> KnowledgeSnapshot:
     version = knowledge.active(project_id)
     if version is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
@@ -134,14 +146,14 @@ def _refuse_moved(project_id: str, body: ChangeInput, active_version: int) -> No
 def _verify(request: Request, projects: ProjectRepo, project_id: str, user: str) -> Verify:
     """How an apply of this request verifies what it adds or redefines: on the question
     runner's sources, in the person's scope."""
-    runner = request.app.state.question_runner
+    runner: QuestionRunner = request.app.state.question_runner
     return verifying(runner, project_id, projects.scope_of(project_id, user))
 
 
 def apply_sets(
     load_graph: Callable[[str, int], None],
-    knowledge,
-    artifacts,
+    knowledge: KnowledgeRepository,
+    artifacts: ArtifactStore,
     sets: list[ChangeSet],
     user: str,
     verify: Verify,
@@ -261,7 +273,7 @@ def propose(
     return change
 
 
-def applied_in(knowledge, project_id: str) -> dict[str, int]:
+def applied_in(knowledge: KnowledgeRepository, project_id: str) -> dict[str, int]:
     """Each change set id a version applied (its origin, change:<id>) -> that version."""
     found: dict[str, int] = {}
     for version in knowledge.list(project_id):
@@ -272,14 +284,14 @@ def applied_in(knowledge, project_id: str) -> dict[str, int]:
 
 
 def applied_once(
-    load_graph,
-    knowledge,
-    artifacts,
+    load_graph: Callable[[str, int], None],
+    knowledge: KnowledgeRepository,
+    artifacts: ArtifactStore,
     sets: list[ChangeSet],
     user: str,
     verify: Verify,
     expected_base: int | None = None,
-):
+) -> list[ChangeSet]:
     """apply_sets, but a change a version already applied (a decision whose claim ran out
     while it published, then decided again) is not applied twice: it is written applied
     with the version that applied it."""

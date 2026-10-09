@@ -106,16 +106,16 @@ def discover(
         scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
     states: dict[str, str] = {}
     owners: dict[str, set[str]] = defaultdict(set)  # Glue database -> projects
-    for pk, found in items.items():
+    for pk, records in items.items():
         if not pk.startswith("PROJECT#"):
             ambiguous.append(
                 {"what": "records", "where": pk.split("#", 1)[0], "why": "no project in the key"}
-                | {"count": len(found)}
+                | {"count": len(records)}
             )
             continue
         project = pk.removeprefix("PROJECT#")
-        states[project] = meta_state(next((i for i in found if i["SK"] == "META"), None))
-        for item in found:
+        states[project] = meta_state(next((i for i in records if i["SK"] == "META"), None))
+        for item in records:
             if item["SK"].startswith("SOURCE#"):
                 owners[glue_database_for(item["SK"].removeprefix("SOURCE#"))].add(project)
 
@@ -206,8 +206,9 @@ def discover(
             reasons["Athena no longer remembers the query"].append(version)
             continue
         read = projects_of(execution, known, stores.datalake_bucket)
-        if len(read) == 1 and None not in read:
-            results[next(iter(read))].append(version)  # type: ignore[arg-type]
+        only = next(iter(read)) if len(read) == 1 else None
+        if only is not None:
+            results[only].append(version)
         elif not read:
             reasons["the query names no project's data"].append(version)
         elif None in read:
@@ -234,7 +235,7 @@ def discover(
     leftovers: list[Found] = []
     kept: dict[str, dict[str, Any]] = {}
     for project in sorted(seen):
-        files = [
+        files: list[dict[str, Any]] = [
             {"bucket": bucket, "prefix": folder(parent, project), "versions": grouped[project]}
             for (bucket, parent), grouped in folders.items()
             if project in grouped
@@ -474,4 +475,5 @@ def load_manifest(path: str) -> dict[str, Any]:
     if path.endswith(".txt"):
         path = path[: -len(".txt")] + ".json"
     with open(path, encoding="utf-8") as found:
-        return json.load(found)
+        manifest: dict[str, Any] = json.load(found)
+    return manifest

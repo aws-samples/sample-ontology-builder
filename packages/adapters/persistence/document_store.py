@@ -161,18 +161,20 @@ class S3DocumentFiles:
         return self.read(key).decode()
 
     def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
-        return self._s3.generate_presigned_url(
+        url: str = self._s3.generate_presigned_url(
             "put_object",
             Params={"Bucket": self._bucket, "Key": key, "ContentType": media_type},
             ExpiresIn=expires_s,
         )
+        return url
 
     def view_url(self, key: str, expires_s: int, version: str | None = None) -> str:
-        return self._s3.generate_presigned_url(
+        url: str = self._s3.generate_presigned_url(
             "get_object",
             Params={"Bucket": self._bucket, "Key": key, **_version(version)},
             ExpiresIn=expires_s,
         )
+        return url
 
     def stat(self, key: str) -> Stored | None:
         try:
@@ -191,7 +193,8 @@ class S3DocumentFiles:
             found = self._s3.get_object(Bucket=self._bucket, Key=key, VersionId=version)
         else:
             found = self._s3.get_object(Bucket=self._bucket, Key=key)
-        return found["Body"].read()
+        body: bytes = found["Body"].read()
+        return body
 
     def write(self, key: str, body: bytes, media_type: str) -> None:
         self._s3.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=media_type)

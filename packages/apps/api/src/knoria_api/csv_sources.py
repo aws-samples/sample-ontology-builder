@@ -71,18 +71,20 @@ class TablesInput(BaseModel):
 
 
 def _warehouse(request: Request) -> CsvWarehouse:
-    warehouse = request.app.state.csv_warehouse
+    warehouse: CsvWarehouse | None = request.app.state.csv_warehouse
     if warehouse is None:
         raise HTTPException(503, "CSV 기능을 쓰려면 KNORIA_DATALAKE_BUCKET 설정이 필요합니다.")
     return warehouse
 
 
 def _uploads(request: Request) -> CsvUploadRepository:
-    return request.app.state.csv_uploads
+    kept: CsvUploadRepository = request.app.state.csv_uploads
+    return kept
 
 
 def _starter(request: Request) -> CsvImportStarter:
-    return request.app.state.csv_import_starter
+    kept: CsvImportStarter = request.app.state.csv_import_starter
+    return kept
 
 
 Warehouse = Annotated[CsvWarehouse, Depends(_warehouse)]
@@ -240,7 +242,9 @@ def _start(sources: SourceRepository, starter: CsvImportStarter, source: Source)
     return sources.get(source.project_id, source.id) or source
 
 
-def _csv_source(sources, project_id: str, source_id: str) -> tuple[Source, CsvConfig]:
+def _csv_source(
+    sources: SourceRepository, project_id: str, source_id: str
+) -> tuple[Source, CsvConfig]:
     source = source_or_404(sources, project_id, source_id)
     if not isinstance(source.config, CsvConfig):
         raise HTTPException(409, "CSV 소스가 아닙니다.")

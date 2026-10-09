@@ -10,6 +10,7 @@ CloudFront and the function take the secret in either order); off checks nothing
 
 import hmac
 import logging
+from typing import Any
 
 from mangum import Mangum
 
@@ -29,7 +30,7 @@ _REFUSED = {
 }
 
 
-def handler(event, context):
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     settings = get_settings()
     headers = {k: v for k, v in (event.get("headers") or {}).items() if k.lower() != HEADER}
     sent = next((v for k, v in (event.get("headers") or {}).items() if k.lower() == HEADER), "")
