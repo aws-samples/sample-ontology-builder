@@ -1,4 +1,4 @@
-"""A model client is made in one place (core/bedrock.py), which drops a Bedrock API
+"""A model client is made in one place (adapters/models/bedrock.py), which drops a Bedrock API
 key the environment holds outside Lambda, so the model is asked as the profile."""
 
 import os
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from core import bedrock
+from adapters.models import bedrock
 
 ROOT = Path(__file__).parents[3]
 # The packages that are their folders: their sources, not their tests.
@@ -40,7 +40,7 @@ def test_a_deployed_function_is_left_as_it_is(monkeypatch):
 @pytest.mark.parametrize("path", SOURCES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_no_module_makes_a_model_client_but_the_factory(path):
     text = path.read_text(encoding="utf-8")
-    if path.name == "bedrock.py" and path.parent.name == "core":
+    if path.name == "bedrock.py" and path.parent.parts[-2:] == ("adapters", "models"):
         return
     assert '"bedrock-runtime"' not in text and "'bedrock-runtime'" not in text
     if "BedrockModel(" in text:

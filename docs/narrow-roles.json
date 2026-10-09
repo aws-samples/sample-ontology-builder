@@ -70,16 +70,16 @@
       "adapters.warehouse.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
-      "core.sources.athena_glue:assume": [
+      "adapters.warehouse.athena_glue:assume": [
         "sts AssumeRole"
       ],
-      "core.analysis.athena:run_query": [
+      "adapters.warehouse.athena:run_query": [
         "athena GetQueryExecution",
         "athena GetQueryResults",
         "athena StartQueryExecution",
         "athena StopQueryExecution"
       ],
-      "core.analysis.athena:_billed_once_stopped": [
+      "adapters.warehouse.athena:_billed_once_stopped": [
         "athena GetQueryExecution"
       ],
       "adapters.persistence.project_deletion:S3Prefixes": [
@@ -139,16 +139,16 @@
       "adapters.warehouse.source_access:_as_current_reader": [
         "sts AssumeRole"
       ],
-      "core.sources.athena_glue:assume": [
+      "adapters.warehouse.athena_glue:assume": [
         "sts AssumeRole"
       ],
-      "core.analysis.athena:run_query": [
+      "adapters.warehouse.athena:run_query": [
         "athena GetQueryExecution",
         "athena GetQueryResults",
         "athena StartQueryExecution",
         "athena StopQueryExecution"
       ],
-      "core.analysis.athena:_billed_once_stopped": [
+      "adapters.warehouse.athena:_billed_once_stopped": [
         "athena GetQueryExecution"
       ]
     },

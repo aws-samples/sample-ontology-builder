@@ -527,7 +527,7 @@ def main() -> int:
     args = parser.parse_args()
     from model_account import as_profile
 
-    from core.bedrock import QUESTION_CONFIG, model_client
+    from adapters.models.bedrock import QUESTION_CONFIG, model_client
 
     as_profile()
     started = time.monotonic()

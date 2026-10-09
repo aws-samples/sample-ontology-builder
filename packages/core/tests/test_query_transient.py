@@ -8,15 +8,10 @@ from collections.abc import Callable
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 
+from adapters.warehouse import athena as athena_runs
+from adapters.warehouse.athena import run_query
 from core.analysis import athena
-from core.analysis.athena import (
-    RETRY_TRIES,
-    AthenaTarget,
-    QueryFailed,
-    QueryResult,
-    retrying,
-    run_query,
-)
+from core.analysis.athena import RETRY_TRIES, AthenaTarget, QueryFailed, QueryResult, retrying
 
 TARGET = AthenaTarget(workgroup="primary", output_location="s3://r/")
 
@@ -108,8 +103,8 @@ def test_a_query_that_did_not_start_is_transient_when_athena_refused_it_for_now(
 
 def test_a_query_stopped_at_its_time_is_transient_when_it_spent_most_of_it_queued(monkeypatch):
     clock = iter(range(0, 10_000, 100))
-    monkeypatch.setattr(athena, "_now", lambda: next(clock))
-    monkeypatch.setattr(athena, "_sleep", lambda seconds: None)
+    monkeypatch.setattr(athena_runs, "_now", lambda: next(clock))
+    monkeypatch.setattr(athena_runs, "_sleep", lambda seconds: None)
 
     queued = Ended({"State": "QUEUED"})
     assert failure(queued, timeout_s=150).transient and queued.stopped

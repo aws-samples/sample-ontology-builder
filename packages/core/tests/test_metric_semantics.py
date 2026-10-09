@@ -325,7 +325,8 @@ def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the
     """2026-10-06: a wide scan's count jumps past its cap and goes on past the stop (15.5 GB
     seen at a 5 GB cap's stop, 66.0 GB billed). The read is run through run_query's own
     stop, on an engine that reads on after it: its record and the budget say the bill."""
-    from core.analysis.athena import AthenaTarget, run_query
+    from adapters.warehouse.athena import run_query
+    from core.analysis.athena import AthenaTarget
 
     GiB = 1024**3
 

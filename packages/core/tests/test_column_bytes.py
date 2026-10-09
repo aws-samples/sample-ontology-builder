@@ -1,8 +1,9 @@
-"""A columnar table's columns' compressed bytes in one partition (analysis/size.column_bytes):
-each column's share of the chunk bytes in the footers of its newest partitions' largest
-files (ranged reads), times its partition_bytes, summing to them to the byte; the shares
-checked against the bytes DuckDB wrote. No data is scanned; a text table, or one whose
-files cannot be read, is not measured."""
+"""A columnar table's columns' compressed bytes in one partition
+(adapters.warehouse.size.column_bytes): each column's share of the chunk bytes in the
+footers of its newest partitions' largest files (ranged reads), times its
+partition_bytes, summing to them to the byte; the shares checked against the bytes
+DuckDB wrote. No data is scanned; a text table, or one whose files cannot be read, is
+not measured."""
 
 import struct
 import sys
@@ -15,8 +16,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 import test_partition_bytes
 from test_partition_bytes import BUCKET, DAYS, catalogued, partition
 
-from core.analysis.profile import glue_partitions, pin_of
-from core.analysis.size import FILES, SAMPLED, column_bytes, partition_bytes
+from adapters.warehouse.profile import glue_partitions
+from adapters.warehouse.size import column_bytes, partition_bytes
+from core.analysis.profile import pin_of
+from core.analysis.size import FILES, SAMPLED
 from core.sources.athena_glue import storage_format
 
 aws = test_partition_bytes.aws  # the same Glue and S3, mocked

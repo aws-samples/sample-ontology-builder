@@ -469,8 +469,8 @@ def fallthroughs_report(args: argparse.Namespace) -> None:
     if args.merge:
         from model_account import as_profile
 
+        from adapters.models.bedrock import model_client
         from application.settings import get_settings as deployed_settings
-        from core.bedrock import model_client
         from core.query.shapes import merge_shapes
 
         as_profile()

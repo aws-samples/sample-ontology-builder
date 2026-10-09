@@ -33,12 +33,14 @@ from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, Sha
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.repository import DynamoProjectRepository
 from adapters.persistence.source_store import DynamoSourceRepository
+from adapters.warehouse import athena_glue as glue_access
 from adapters.warehouse.analysis import (
     capped_query,
     profile_source_table,
     scoped_query,
     source_query,
 )
+from adapters.warehouse.athena import run_query
 from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
 from adapters.warehouse.project_deletion import athena_executions, glue_dropper, glue_existence
 from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
@@ -65,13 +67,7 @@ from application.questions.question_store import OntopRun, Question, QuestionCha
 from application.questions.replay import ReplayCase, replay
 from application.questions.scoped_sql import later_sql
 from application.settings import get_settings
-from core.analysis.athena import (
-    AthenaTarget,
-    QueryFailed,
-    QueryResult,
-    ScanStopped,
-    run_query,
-)
+from core.analysis.athena import AthenaTarget, QueryFailed, QueryResult, ScanStopped
 from core.knowledge.model import STORED
 from core.knowledge.steward import MeasureInput
 from core.query.evaluate import same_result
@@ -598,10 +594,10 @@ def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py inventory): what a source's tables hold in S3,
     counted with the session its analysis reads with (analysis/inventory.py): objects and
     bytes per table and partition, the encryption, the region. No object is read."""
+    from adapters.warehouse.inventory import inventory
+    from adapters.warehouse.profile import glue_partitions
     from adapters.warehouse.source_access import session_for
     from application.projects.source_store import load_catalog
-    from core.analysis.inventory import inventory
-    from core.analysis.profile import glue_partitions
 
     runner = _questions()
     source = runner.sources.get(event["project_id"], event["source_id"])
@@ -622,10 +618,10 @@ def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
     manifest in our copies bucket (one JSON object a line). Counts said; no object read."""
     import json
 
+    from adapters.warehouse.profile import glue_partitions
     from adapters.warehouse.source_access import session_for
+    from adapters.warehouse.warehouse_copy import clients, listed
     from application.projects.source_store import load_catalog
-    from core.analysis.profile import glue_partitions
-    from core.sources.warehouse_copy import clients, listed
 
     runner = _questions()
     source = runner.sources.get(event["project_id"], event["source_id"])
@@ -651,11 +647,13 @@ def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
 
 def _copy_objects(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (knoria_ops warehouse-copy): a batch of the manifest's objects copied
-    (warehouse_copy.copy_object): read with the customer's session, written with ours."""
+    (adapters.warehouse.warehouse_copy.copy_object): read with the customer's session,
+    written with ours."""
     from concurrent.futures import ThreadPoolExecutor
 
     from adapters.warehouse.source_access import session_for
-    from core.sources.warehouse_copy import SourceObject, clients, copy_object
+    from adapters.warehouse.warehouse_copy import clients, copy_object
+    from core.sources.warehouse_copy import SourceObject
 
     runner = _questions()
     source = runner.sources.get(event["project_id"], event["source_id"])
@@ -675,10 +673,10 @@ def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (knoria_ops warehouse-copy): a source's tables made again in our
     Glue database for the import (kcopy_<import>): the same definitions, read with the
     customer's session, their locations the copy's, every partition registered."""
+    from adapters.warehouse.profile import glue_partitions
     from adapters.warehouse.source_access import session_for
+    from adapters.warehouse.warehouse_copy import copy_catalog, glue_clients
     from application.projects.source_store import load_catalog
-    from core.analysis.profile import glue_partitions
-    from core.sources.warehouse_copy import copy_catalog, glue_clients
 
     runner = _questions()
     source = runner.sources.get(event["project_id"], event["source_id"])
@@ -742,7 +740,6 @@ def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
         catalog_key,
         save_catalog,
     )
-    from core.sources import athena_glue
 
     runner = _questions()
     projects = DynamoProjectRepository(get_settings().table_name)
@@ -761,7 +758,7 @@ def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
     config = WarehouseCopyConfig(
         import_id=event["import_id"], glue_database=f"kcopy_{event['import_id']}"
     )
-    catalog = athena_glue.capture_catalog(boto3.Session(), [config.glue_database])
+    catalog = glue_access.capture_catalog(boto3.Session(), [config.glue_database])
     source_id = f"source-{uuid.uuid4().hex[:12]}"
     key = catalog_key(project.id, source_id, catalog.captured_at)
     save_catalog(runner.artifacts, key, catalog)
@@ -785,7 +782,7 @@ def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
 def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (knoria_ops warehouse-copy delete): what the copy made, removed (its
     objects and its Glue database); the customer's side is never touched."""
-    from core.sources.warehouse_copy import delete_copy, our_clients
+    from adapters.warehouse.warehouse_copy import delete_copy, our_clients
 
     our_s3, our_glue = our_clients()
     import_id = event["import_id"]

@@ -16,21 +16,13 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, Literal
 
-import boto3
 from pydantic import BaseModel
 
-from core.analysis.athena import AthenaTarget, QueryFailed, outside_the_data, run_query
-from core.analysis.size import column_bytes, file_layout, partition_bytes
 from core.sources.catalog import Column, Table
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
-# steward, customer (in a customer's session), none (a name the scan matches, not a call).
-RUNS_AS = {
-    "glue_partitions": ("api", "customer", "worker"),
-}
 
 
 log = logging.getLogger(__name__)
@@ -99,7 +91,7 @@ class TableProfile(BaseModel):
     partition_bytes: int | None = None
     # How its files are written, and each column's compressed bytes in one partition of a
     # columnar one: its share of sampled footers' chunks times partition_bytes, summing
-    # to them (analysis/size.column_bytes).
+    # to them (adapters/warehouse/size.column_bytes).
     storage_format: str | None = None
     column_bytes: dict[str, int] = {}
     # Why they are not measured, coded ("" when measured): column_bytes.not_columnar,
@@ -131,30 +123,12 @@ def literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _profiled(column: Column) -> bool:
+def profiled_column(column: Column) -> bool:
     return not column.type.lower().startswith(_COMPLEX)
 
 
 # A partition value that names a time (2026-09-26, 20260926, 202609, 2026-09-26 10).
 TEMPORAL_PARTITION = re.compile(r"^\d{4}-?\d{2}(-?\d{2})?([ T]?\d{2}(:?\d{2})?)?$")
-
-
-def glue_partitions(session: boto3.Session, table: Table) -> list[dict[str, Any]]:
-    """Every partition of the table as Glue declares it (its values, its location and the
-    parameters the catalog holds), read without scanning data."""
-    if not table.partition_keys:
-        return []
-    pages = (
-        session.client("glue")
-        .get_paginator("get_partitions")
-        .paginate(DatabaseName=table.database, TableName=table.name, ExcludeColumnSchema=True)
-    )
-    return [p for page in pages for p in page["Partitions"]]
-
-
-def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
-    """The newest temporal partition, read from Glue without scanning data."""
-    return pin_of(table, glue_partitions(session, table))
 
 
 def pin_of(table: Table, glue: list[dict[str, Any]]) -> PartitionPin | None:
@@ -259,7 +233,9 @@ def _unpacked(packed: str | None) -> list[ValueCount]:
     return sorted(values, key=lambda v: (-v.count, v.value))
 
 
-def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> ColumnProfile:
+def column_profile_of(
+    row: list[str | None], types: dict[str, str], per_column: int
+) -> ColumnProfile:
     # A row of four fields: an answer from before `frequent` was asked for.
     name, distinct, non_null, packed, *rest = row
     values = _unpacked(packed)
@@ -406,115 +382,3 @@ class ScanMeter:
     """
 
     consume: Callable[[int], None]
-
-
-def profile_table(
-    session: boto3.Session,
-    target: AthenaTarget,
-    table: Table,
-    meter: ScanMeter,
-    *,
-    sample_rows: int = SAMPLE_ROWS,
-    per_column: int = VALUES_PER_COLUMN,
-    query: Callable[..., Any] | None = None,
-) -> TableProfile:
-    # Every row of a profile's result is a column's value: a cut one fails (and is halved).
-    query = query or partial(run_query, whole=True)
-    result = TableProfile(database=table.database, table=table.name, status="profiled")
-    try:
-        partitions = glue_partitions(session, table)
-        result.partition = pin_of(table, partitions)
-    except Exception as error:
-        log.exception("profile_table failed")
-        return result.model_copy(
-            update={
-                "status": "failed",
-                "error": f"partitions: {error}",
-                "cause": outside_the_data(error),
-            }
-        )
-    result.partition_bytes = partition_bytes(session, table, partitions, result.partition)
-    result.storage_format = table.storage_format or None
-    groups: list[int] = []
-    result.column_bytes, result.column_bytes_unmeasured = column_bytes(
-        session, table, partitions, result.partition, result.partition_bytes, groups
-    )
-    result.file_layout = file_layout(table.storage_format, groups)
-    where = partition_filter(table, result.partition)
-    # Each read lost, its cause outside the data ("" for the data's own): the count, and
-    # each column left unreadable. A query asked again in halves that answered lost nothing.
-    lost: list[str] = []
-    try:
-        counted = query(session, target, count_sql(table, where))
-        meter.consume(counted.scanned_bytes)
-        result.scanned_bytes += counted.scanned_bytes
-        result.queries += 1
-        result.partition_rows = int(counted.rows[0][0] or 0)
-    except QueryFailed as error:
-        meter.consume(error.scanned_bytes)  # billed though it answered nothing
-        result.scanned_bytes += error.scanned_bytes
-        result.partition_rows = None  # sample without a percentage; LIMIT still bounds it
-        lost.append(outside_the_data(error))
-    result.sample_percent = sample_percent(result.partition_rows, sample_rows)
-    all_columns = [*table.columns, *table.partition_keys]
-    types = {c.name: c.type for c in all_columns}
-    profiled: dict[str, ColumnProfile] = {}
-    unreadable: list[str] = []
-    last_error = ""
-
-    def attempt(names: list[str]) -> None:
-        """Profile `names`, halving on a failed query; past the query allowance, the
-        rest are unreadable."""
-        nonlocal last_error
-        if not names:
-            return
-        if result.queries >= MAX_QUERIES_PER_TABLE:
-            unreadable.extend(names)
-            return
-        result.queries += 1
-        sql = profile_sql(
-            table,
-            where,
-            names,
-            sample_rows=sample_rows,
-            per_column=per_column,
-            percent=result.sample_percent,
-        )
-        try:
-            answer = query(session, target, sql)
-        except QueryFailed as error:
-            meter.consume(error.scanned_bytes)  # billed though it answered nothing
-            result.scanned_bytes += error.scanned_bytes
-            last_error = str(error)
-            if len(names) == 1:
-                unreadable.append(names[0])
-                lost.append(outside_the_data(error))
-                return
-            middle = len(names) // 2
-            attempt(names[:middle])
-            attempt(names[middle:])
-            return
-        result.scanned_bytes += answer.scanned_bytes
-        meter.consume(answer.scanned_bytes)
-        for row in answer.rows:
-            if row[0] == ROWS_KEY:
-                result.sample_rows = max(result.sample_rows, int(row[2] or 0))
-                continue
-            column = _parse(row, types, per_column)
-            profiled[column.name] = column
-
-    names = [c.name for c in all_columns if _profiled(c)]
-    attempt(names)
-    # Columns with no non-null value in the sample return no row; record them as empty.
-    for name in names:
-        if name not in profiled and name not in unreadable:
-            profiled[name] = ColumnProfile(
-                name=name, type=types[name], non_null=0, distinct=0, values_complete=True, values=[]
-            )
-    result.columns = [profiled[n] for n in names if n in profiled]
-    result.unreadable_columns = unreadable
-    if unreadable:
-        result.status = "partial" if profiled else "failed"
-        result.error = last_error
-    result.cause = next((c for c in lost if c), "")
-    return result

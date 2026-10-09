@@ -9,9 +9,10 @@ import tempfile
 import boto3
 from botocore.exceptions import ClientError
 
+from adapters.warehouse import athena_glue as glue_access
+from adapters.warehouse.athena import run_query
 from application.projects.csv_warehouse import CHUNK_BYTES, project_output
-from core.analysis.athena import AthenaTarget, QueryResult, run_query
-from core.sources import athena_glue
+from core.analysis.athena import AthenaTarget, QueryResult
 from core.sources.catalog import Catalog
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
@@ -90,4 +91,4 @@ class AwsCsvWarehouse:
                 self._s3.delete_objects(Bucket=self._bucket, Delete={"Objects": keys})
 
     def capture(self, database: str) -> Catalog:
-        return athena_glue.capture_catalog(self._session, [database])
+        return glue_access.capture_catalog(self._session, [database])

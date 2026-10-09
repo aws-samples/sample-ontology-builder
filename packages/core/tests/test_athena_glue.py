@@ -4,17 +4,19 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 from pydantic import ValidationError
 
+from adapters.warehouse.athena_glue import (
+    assume,
+    capture_catalog,
+    capture_catalog_metadata,
+    list_catalog_databases,
+    list_databases,
+    require_bound,
+)
 from core.sources.athena_glue import (
     AthenaGlueAccess,
     AthenaGlueConfig,
     SourceUnreachable,
-    assume,
-    capture_catalog,
-    capture_catalog_metadata,
     external_id,
-    list_catalog_databases,
-    list_databases,
-    require_bound,
 )
 
 ROLE = "arn:aws:iam::123456789012:role/CustomerDataAccess"

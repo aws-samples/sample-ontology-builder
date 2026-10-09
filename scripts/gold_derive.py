@@ -256,7 +256,7 @@ def _client() -> Any:
     from botocore.config import Config
     from model_account import as_profile
 
-    from core.bedrock import model_client
+    from adapters.models.bedrock import model_client
 
     as_profile()  # said where the model is asked, not before agree or resolve
     return model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))

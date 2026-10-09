@@ -6,6 +6,7 @@ from typing import Any
 
 from botocore.config import Config
 
+from adapters.models.bedrock import model_client
 from application.settings import get_settings
 from core.analysis.interpret import (
     InterpretationResult,
@@ -14,7 +15,6 @@ from core.analysis.interpret import (
 )
 from core.analysis.link_relationships import Relationship
 from core.analysis.profile import TableProfile
-from core.bedrock import model_client
 from core.sources.catalog import Table
 
 

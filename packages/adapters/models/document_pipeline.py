@@ -6,8 +6,8 @@ from typing import Any
 
 from botocore.config import Config
 
+from adapters.models.bedrock import model_client
 from application.documents.document_pipeline import READ_PROMPT, ReadFn
-from core.bedrock import model_client
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).

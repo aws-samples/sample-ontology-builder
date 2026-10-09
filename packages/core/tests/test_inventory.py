@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import test_partition_bytes
 from test_partition_bytes import BUCKET, catalogued, partition, stored
 
-from core.analysis.inventory import inventory
-from core.analysis.profile import glue_partitions
+from adapters.warehouse.inventory import inventory
+from adapters.warehouse.profile import glue_partitions
 
 aws = test_partition_bytes.aws  # the same Glue and S3, mocked
 

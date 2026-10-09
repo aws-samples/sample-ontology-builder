@@ -1379,9 +1379,9 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
 def _read(out: Path, tree: Path) -> None:
     sys.path.insert(0, str(Path(__file__).parent))
-    from older_layouts import missing_in, read_older_names
+    from older_layouts import holds, missing_in, read_older_names
 
-    read_older_names(missing_in(tree))
+    read_older_names(missing_in(tree), lambda name: holds(tree, name))
     import core
     import knoria_api
 

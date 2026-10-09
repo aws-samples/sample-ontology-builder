@@ -596,7 +596,7 @@ def render(
 
 
 def _bedrock_ask(model: str) -> tuple[Callable[[str], str], dict[str, int]]:
-    from core.bedrock import model_client
+    from adapters.models.bedrock import model_client
 
     client = model_client()
     used = {"input": 0, "output": 0}

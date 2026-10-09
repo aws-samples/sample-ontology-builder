@@ -204,7 +204,7 @@ def test_actual_glue_capture_uses_local_session(monkeypatch):
             ),
         )
         monkeypatch.setattr(
-            "adapters.warehouse.source_catalog.athena_glue.assume", Mock(side_effect=AssertionError)
+            "adapters.warehouse.athena_glue.assume", Mock(side_effect=AssertionError)
         )
         assert connector.capture(granted, "p1").tables[0].qualified_name == "dw.sales"
 
