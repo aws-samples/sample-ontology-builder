@@ -487,11 +487,14 @@ class OwnRule:
 @dataclass(frozen=True)
 class ParentRule:
     """Rows whose parent row (through `join`) is excluded by its own rules, inherited
-    transitively (§2.3): the parent's rules, read on the parent."""
+    transitively (§2.3): the parent's rules, read on the parent. `partner`: the parent is
+    one entity with the row it is reached from (joined key to key, a user and its
+    business record), read beside that row in the same check, not in one of its own."""
 
     join: BoundJoin
     rules: tuple[OwnRule | ParentRule, ...]
     hidden: bool = False
+    partner: bool = False
 
 
 BoundRule = OwnRule | ParentRule

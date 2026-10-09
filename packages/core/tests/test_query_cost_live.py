@@ -12,7 +12,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 import sqlglot
 from sqlglot import exp
 
@@ -62,11 +61,6 @@ def _weights() -> list[tuple[str, int, int, str]]:
     return found
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backlog (perf): the plan checks an inherited rule twice in 2 live questions "
-    "(once through the empty-value guard); phase 1's SQL read it once",
-)
 def test_the_real_questions_read_each_rule_once_and_not_much_more_than_before():
     require_live(LIVE)
     weights = _weights()
