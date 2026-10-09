@@ -1285,3 +1285,47 @@ def test_a_reference_crowding_the_newest_end_of_its_parents_sampled_range_still_
     lines = table("lines", [column("guid", [str(i) for i in range(1, 8)], counts=[9] * 7)])
     [line] = candidate_columns([lines])
     assert not names_agree(line, by["db.users.guid"], own)
+
+
+def _markets(order: list[str], fact_columns):
+    """A shared code table of one code group per service: services S1 and S2 list the
+    same three market codes (and their names alike), S3 others; its rows read back in
+    `order` of services, as a read without ORDER BY returns them."""
+    lists = {"S1": ["APP", "WEB", "PC"], "S2": ["APP", "WEB", "PC"], "S3": ["APP", "TV", "BOX"]}
+    rows = [[s, code, f"name-{code}"] for s in order for code in lists[s]]
+    codes = Counter(r[1] for r in rows)
+    dictionary = table(
+        "codes",
+        [
+            column("svc", sorted(lists), counts=[3, 3, 3]),
+            column("code", sorted(codes), counts=[codes[c] for c in sorted(codes)]),
+            column("name", sorted({r[2] for r in rows})),
+        ],
+        rows=len(rows),
+    )
+    fact = table("users", fact_columns, rows=50, partitioned=True)
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["svc", "code", "name"], rows, 0)
+        return QueryResult([], [["0"] * 10], 0)
+
+    found = discover([dictionary, fact], {}, query)
+    return [
+        (r.pairs[0].child, [(c.column, c.value) for c in r.parent_conditions])
+        for r in found.relationships
+        if r.parent_conditions
+    ]
+
+
+def test_groups_holding_a_childs_codes_alike_are_chosen_between_the_same_way_every_run():
+    """2026-10-09, a warehouse copy: a game's market codes (named, not numbered) are
+    listed alike under four services' groups, and the group the join took followed the
+    order the code table's rows came back in, another game's in one run. The group a
+    child's table names (its service id beside the codes) is taken; with none named, the
+    same one whatever the order."""
+    market = column("market_cd", ["APP", "WEB", "PC"], counts=[5, 5, 5])
+    for order in (["S1", "S2", "S3"], ["S2", "S3", "S1"], ["S3", "S2", "S1"]):
+        assert _markets(order, [market]) == [("market_cd", [("svc", "S1")])]
+        named = [market, column("svc_id", ["S2"], counts=[15])]
+        assert ("market_cd", [("svc", "S2")]) in _markets(order, named)

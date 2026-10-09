@@ -136,6 +136,12 @@ def discover(
         errors += missed
     lap("lookup")
     dictionary_rows: dict[str, list[list[str | None]]] = {}
+    # Each table's profiled values: which code group of a dictionary is a child table's
+    # own, where groups tie (scoped_candidates).
+    held = {
+        f"{p.database}.{p.table}": {v.value for c in p.columns for v in c.listed()}
+        for p in profiles
+    }
     ambiguous_domains: list[str] = []
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
@@ -158,7 +164,7 @@ def discover(
                 continue
             dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
             relationships += scoped_candidates(
-                columns, dictionary, rows, joined, markers, ambiguous_domains
+                columns, dictionary, rows, joined, markers, ambiguous_domains, held
             )
     lap("dictionary")
     measured = len(relationships)
@@ -298,6 +304,7 @@ def discover(
                     joined - failed,
                     markers,
                     ambiguous_domains,
+                    held,
                 )
                 if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
                 and {c.column for c in r.parent_conditions} <= split

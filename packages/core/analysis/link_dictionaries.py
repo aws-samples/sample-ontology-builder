@@ -193,6 +193,7 @@ def scoped_candidates(
     joined: set[tuple[str, str]],
     markers: Markers | None = None,
     ambiguous: list[str] | None = None,
+    held: dict[str, set[str]] | None = None,
 ) -> list[Relationship]:
     """Child domains that are the codes of one group of a dictionary table.
 
@@ -211,6 +212,10 @@ def scoped_candidates(
     are codes of many groups alike (10001), so neither the first group nor the smallest
     is taken for it: the column takes none, appended to `ambiguous` (DOMAIN_AMBIGUOUS
     and the column), and stays a plain code.
+
+    Groups ranking alike for a child are chosen between the same way in every run
+    (tie_break): first one whose scope value the child's table holds (`held`: each
+    table's profiled values, a service id beside its codes), then the least scope value.
     """
     names = [c.name for c in dictionary.columns]
     table_id = f"{dictionary.database}.{dictionary.table}"
@@ -258,6 +263,18 @@ def scoped_candidates(
                 if code in groups[key]:
                     duplicated.add(key)
                 groups[key][code] = at
+    held_by = held or {}
+
+    def tie_break(
+        child: Column, key: tuple[tuple[int, ...], tuple[str, ...], int]
+    ) -> tuple[int, tuple[str, ...], int]:
+        """Among groups ranking alike: one whose scope values the child's table holds,
+        then the least scope values, then the code column: never the order the
+        dictionary's rows came back in (a read has none)."""
+        _, scope_values, c_index = key
+        own = sum(v in held_by.get(child.table_id, set()) for v in scope_values)
+        return (-own, scope_values, c_index)
+
     found = []
     for child in columns:
         if child.table_id == table_id or not child.complete or len(child.values) < 2:
@@ -266,7 +283,7 @@ def scoped_candidates(
             continue
         best = None
         shares: list[tuple[float, dict[str, int]]] = []
-        for key, group in groups.items():
+        for key, group in sorted(groups.items(), key=lambda item: tie_break(child, item[0])):
             if key in duplicated:
                 continue
             if short_numbers(child.values) and all(v.lstrip("-").isdigit() for v in group):
