@@ -41,14 +41,26 @@ def columns_in(sql: str) -> list[str]:
 class FakeAthena:
     """Answers profile queries from fixed column data; any query touching `broken` fails."""
 
-    def __init__(self, scanned=1_000, partition_rows=4):
+    def __init__(self, scanned=1_000, partition_rows=4, partition=None):
         self.scanned = scanned
         self.partition_rows = partition_rows
         self.queries: list[list[str]] = []
+        # Each column's values over the whole partition, for a read of its rare values.
+        self.partition = partition or {}
+        self.rare_reads: list[str] = []
 
     def __call__(self, session, target, sql):
         if sql.startswith("SELECT count(*)"):
             return QueryResult(["_col0"], [[str(self.partition_rows)]], 10)
+        if "WHERE n <=" in sql:
+            self.rare_reads.append(sql)
+            asked = re.search(r"MAP\(ARRAY\[(.*?)\], ARRAY", sql).group(1)
+            rows = [
+                [name, value, str(count)]
+                for name in (k.strip("'") for k in asked.split(", "))
+                for value, count in self.partition.get(name, [])
+            ]
+            return QueryResult(["k", "v", "c"], rows, 300)
         names = columns_in(sql)
         self.queries.append(names)
         if "broken" in names:
@@ -337,3 +349,95 @@ def test_a_profile_query_that_failed_after_reading_is_charged_what_it_scanned(se
     failed_reads = 3_000 * 3  # the batch holding broken, its half, then broken alone
     assert profile.scanned_bytes == 10 + failed_reads + 1_000 * 2
     assert left[0] == 10**9 - profile.scanned_bytes
+
+
+def test_a_few_valued_column_knows_the_values_its_sample_missed(session):
+    """A flag whose rare value a few rows hold is in no sample of 5,000 of 190,000 rows
+    (2026-10-09, a warehouse copy: 6 rows of a new-user flag's 1): its values are read
+    over the whole pinned partition, once for every such column. A column of many values
+    is not read so; the sample's counts stay the sample's."""
+    athena = FakeAthena(
+        partition_rows=2_000_000,
+        partition={"payment_amount": [("100.00", 1_999_990), ("0.00", 10)]},
+    )
+    meter, left = budget_of(10**9)
+
+    profile = profile_table(session, TARGET, SALES, meter, query=athena)
+
+    [read] = athena.rare_reads
+    sqlglot.parse_one(read, dialect="trino")
+    assert "TABLESAMPLE" not in read and "LIMIT" not in read
+    assert "\"base_dt\" = '2026-09-22'" in read
+    # guid (two values, every one listed) and payment_amount are few-valued; the pinned
+    # partition key and the column all null in the sample are not.
+    asked = re.search(r"MAP\(ARRAY\[(.*?)\], ARRAY", read).group(1)
+    assert asked == "'guid', 'payment_amount'"  # no rows key: every row is a value
+    amount = next(c for c in profile.columns if c.name == "payment_amount")
+    assert [(v.value, v.count) for v in amount.values] == [("100.00", 4)]
+    assert [(v.value, v.count) for v in amount.rare] == [("0.00", 10)]
+    assert [v.value for v in amount.listed()] == ["100.00", "0.00"]
+    assert left[0] == 10**9 - profile.scanned_bytes and profile.scanned_bytes >= 300
+
+
+def test_a_partition_the_sample_read_whole_is_not_read_again(session):
+    athena = FakeAthena(partition_rows=4, partition={"payment_amount": [("0.00", 1)]})
+    profile_table(session, TARGET, SALES, budget_of(10**9)[0], query=athena)
+    assert athena.rare_reads == []
+
+
+def test_which_columns_are_read_whole_for_their_rare_values():
+    from core.analysis.profile import (
+        FEW_VALUES,
+        ColumnProfile,
+        TableProfile,
+        ValueCount,
+        few_valued,
+    )
+
+    def column(name, distinct, complete=True):
+        values = [ValueCount(value=str(i), count=1) for i in range(distinct)]
+        return ColumnProfile(
+            name=name, type="string", non_null=distinct, distinct=distinct,
+            values_complete=complete, values=values,
+        )  # fmt: skip
+
+    pin = PartitionPin(values={"base_dt": "2026-09-22"}, partition_count=3, first={}, last={})
+    profile = TableProfile(
+        database="dw", table="t", status="profiled", partition_rows=190_000,
+        sample_rows=5_000, partition=pin,
+        columns=[
+            column("flag", 1), column("status", FEW_VALUES), column("many", FEW_VALUES + 1),
+            column("ids", 250, complete=False), column("empty", 0), column("base_dt", 1),
+        ],
+    )  # fmt: skip
+    assert few_valued(profile) == ["flag", "status"]
+    whole = profile.model_copy(update={"partition_rows": 5_000})
+    assert few_valued(whole) == []
+    # Rows not counted: the sample may have stopped short of the partition.
+    assert few_valued(profile.model_copy(update={"partition_rows": None})) == ["flag", "status"]
+
+
+def test_rare_values_are_those_the_sample_did_not_show_most_first():
+    from core.analysis.profile import ColumnProfile, TableProfile, ValueCount, with_rare
+
+    flag = ColumnProfile(
+        name="flag", type="string", non_null=5000, distinct=1, values_complete=True,
+        values=[ValueCount(value="N", count=5000)],
+    )  # fmt: skip
+    profile = TableProfile(database="dw", table="t", status="profiled", columns=[flag])
+    rows = [["flag", "N", "189000"], ["flag", "X", "3"], ["flag", "Y", "40"], ["other", "1", "2"]]
+
+    [read] = with_rare(profile, rows).columns
+    assert [(v.value, v.count) for v in read.rare] == [("Y", 40), ("X", 3)]
+    assert read.values == flag.values
+    assert with_rare(profile, []).columns == [flag]
+
+
+def test_rare_values_sql_returns_only_columns_of_few_values_in_the_partition():
+    from core.analysis.profile import FEW_VALUES, rare_values_sql
+
+    sql = rare_values_sql(SALES, " WHERE \"base_dt\" = '2026-09-22'", ["guid", "memo"])
+    tree = sqlglot.parse_one(sql, dialect="trino")
+    assert sql.count('FROM "dw"."sales_txn"') == 1
+    assert f"WHERE n <= {FEW_VALUES}" in sql
+    assert [c.alias_or_name for c in tree.selects] == ["k", "v", "c"]

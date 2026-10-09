@@ -212,6 +212,9 @@ def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
         "all_values_seen": profile.values_complete,
         "frequent_values": values,
     }
+    if profile.rare:
+        # Values the whole partition holds that its sample missed (a flag's rare value).
+        summary["rare_values"] = [v.value for v in profile.rare[:limit]]
     marker = no_value_marker(profile)
     if marker and profile.non_null:
         summary["no_value_marker"] = marker.value
@@ -319,7 +322,9 @@ def holds_time(column_type: str, observed: ColumnProfile | None) -> bool:
 def profiled_values(profiles: dict[str, ColumnProfile], column: str) -> set[str] | None:
     """A column's values as profiled, when every one is listed (unseen.unseen_values)."""
     seen = profiles.get(column)
-    return {v.value for v in seen.values} if seen is not None and seen.values_complete else None
+    if seen is None or not seen.values_complete:
+        return None
+    return {v.value for v in seen.listed()}
 
 
 def check(result: TableInterpretation, table: Table, profile: TableProfile) -> list[Issue]:

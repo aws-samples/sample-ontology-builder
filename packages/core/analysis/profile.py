@@ -78,6 +78,14 @@ class ColumnProfile(BaseModel):
     # Its most frequent values (FREQUENT_PER_COLUMN), most first, whether listed in
     # `values` or not: what a no-value marker is found among.
     frequent: list[ValueCount] = []
+    # The values the whole pinned partition holds that the sample did not show (a flag's
+    # rare Y), most first, with their counts in the partition: read for a column of few
+    # values (few_valued). Empty when it was not read, or the sample missed none.
+    rare: list[ValueCount] = []
+
+    def listed(self) -> list[ValueCount]:
+        """Every value known of it: the sample's, then those only the partition showed."""
+        return [*self.values, *self.rare]
 
 
 class TableProfile(BaseModel):
@@ -222,6 +230,63 @@ def profile_sql(
         f"FILTER (WHERE rf <= {FREQUENT_PER_COLUMN}), chr(1)) AS frequent "
         f"FROM r WHERE rn <= {per_column} OR rf <= {FREQUENT_PER_COLUMN} GROUP BY k"
     )
+
+
+# A column whose sample shows at most this many distinct values is a code or a flag:
+# its values are read over the whole pinned partition, for those the sample missed. A
+# sample of 5,000 rows misses a value a few rows hold: measured on a warehouse copy
+# (2026-10-09), 6 of 188,786 rows held a new-user flag's 1, 37 a status code's other
+# value, and 26 code columns knew one value only.
+FEW_VALUES = 40
+
+
+def few_valued(profile: TableProfile) -> list[str]:
+    """The columns read whole for their rare values: every value of the sample listed, at
+    most FEW_VALUES of them, where the sample did not read the whole partition. A pinned
+    partition key holds its one value."""
+    if profile.partition_rows is not None and profile.sample_rows >= profile.partition_rows:
+        return []
+    pinned = set(profile.partition.values) if profile.partition else set()
+    return [
+        c.name
+        for c in profile.columns
+        if c.values_complete and 1 <= c.distinct <= FEW_VALUES and c.name not in pinned
+    ]
+
+
+def rare_values_sql(table: Table, where: str, columns: list[str]) -> str:
+    """Each column's values over the whole pinned partition with their rows, one scan for
+    them all (unpivoted as profile_sql is): only of a column that holds at most
+    FEW_VALUES there, so what comes back is bounded by the columns asked."""
+    keys = ", ".join(literal(c) for c in columns)
+    casts = ", ".join(f"CAST({ident(c)} AS VARCHAR)" for c in columns)
+    selected = ", ".join(ident(c) for c in columns)
+    source = f"{ident(table.database)}.{ident(table.name)}"
+    return (
+        f"WITH s AS (SELECT {selected} FROM {source}{where}), "
+        "u AS (SELECT k, v FROM s "
+        f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
+        f"WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND {MAX_VALUE_LENGTH}), "
+        "d AS (SELECT k, v, count(*) AS c FROM u GROUP BY k, v), "
+        "r AS (SELECT k, v, c, count(*) OVER (PARTITION BY k) AS n FROM d) "
+        f"SELECT k, v, CAST(c AS VARCHAR) AS c FROM r WHERE n <= {FEW_VALUES}"
+    )
+
+
+def with_rare(profile: TableProfile, rows: list[list[str | None]]) -> TableProfile:
+    """The profile, each column read whole (rare_values_sql's rows) knowing the values
+    the partition holds and its sample did not show, most first."""
+    whole: dict[str, list[ValueCount]] = {}
+    for name, value, count in rows:
+        if name is not None and value is not None:
+            whole.setdefault(name, []).append(ValueCount(value=value, count=int(count or 0)))
+    columns = []
+    for column in profile.columns:
+        seen = {v.value for v in column.values}
+        rare = [v for v in whole.get(column.name, []) if v.value not in seen]
+        rare.sort(key=lambda v: (-v.count, v.value))
+        columns.append(column.model_copy(update={"rare": rare}) if rare else column)
+    return profile.model_copy(update={"columns": columns})
 
 
 def _unpacked(packed: str | None) -> list[ValueCount]:

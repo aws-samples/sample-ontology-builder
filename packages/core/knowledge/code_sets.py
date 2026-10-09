@@ -193,7 +193,7 @@ def _columns(
                 continue
             if not column.values_complete:
                 continue
-            held = members & {v.value for v in column.values}
+            held = members & {v.value for v in column.listed()}
             if len(held) >= PRESENT and len(held) / len(members) >= OVERLAP:
                 attached.append(f"{table_id}.{column.name}")
     return attached

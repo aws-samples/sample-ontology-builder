@@ -38,9 +38,13 @@ MAX_LISTED_LENGTH = 40
 
 def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
-    if found is None or not found.values_complete or found.distinct > MAX_LISTED_VALUES:
+    if found is None or not found.values_complete:
         return []
+    if found.distinct + len(found.rare) > MAX_LISTED_VALUES:
+        return []
+    # The sample's, most first, then the values only the whole partition showed (rare).
     values = [v.value for v in sorted(found.values, key=lambda v: -v.count)]
+    values += [v.value for v in found.rare]
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
         return []  # free text, not a set of codes
     return [v for v in values if not no_value(v, _measured(found))]

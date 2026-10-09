@@ -21,12 +21,15 @@ from core.analysis.profile import (
     TableProfile,
     column_profile_of,
     count_sql,
+    few_valued,
     log,
     partition_filter,
     pin_of,
     profile_sql,
     profiled_column,
+    rare_values_sql,
     sample_percent,
+    with_rare,
 )
 from core.analysis.size import file_layout
 from core.sources.catalog import Table
@@ -35,6 +38,10 @@ from core.sources.catalog import Table
 RUNS_AS = {
     "glue_partitions": ("api", "customer", "worker"),
 }
+
+# The few-valued columns read whole in one query: their values (at most FEW_VALUES each)
+# within the rows a query returns (run_query's max_rows, 5,000).
+RARE_PER_QUERY = 120
 
 
 def glue_partitions(session: boto3.Session, table: Table) -> list[dict[str, Any]]:
@@ -159,9 +166,44 @@ def profile_table(
                 name=name, type=types[name], non_null=0, distinct=0, values_complete=True, values=[]
             )
     result.columns = [profiled[n] for n in names if n in profiled]
+    result = _read_rare(session, target, table, where, result, meter, query)
     result.unreadable_columns = unreadable
     if unreadable:
         result.status = "partial" if profiled else "failed"
         result.error = last_error
     result.cause = next((c for c in lost if c), "")
     return result
+
+
+def _read_rare(
+    session: boto3.Session,
+    target: AthenaTarget,
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    query: Callable[..., Any],
+) -> TableProfile:
+    """The profile with the values its few-valued columns hold beyond the sample, read
+    over the whole pinned partition (core.analysis.profile.few_valued), RARE_PER_QUERY
+    columns a query so a result stays within the rows a query returns. A read that fails
+    leaves those columns' values as the sample had them: what it scanned is still counted."""
+    columns = few_valued(result)
+    rows: list[list[str | None]] = []
+    for start in range(0, len(columns), RARE_PER_QUERY):
+        result.queries += 1
+        try:
+            answer = query(
+                session,
+                target,
+                rare_values_sql(table, where, columns[start : start + RARE_PER_QUERY]),
+            )
+        except QueryFailed as error:
+            meter.consume(error.scanned_bytes)
+            result.scanned_bytes += error.scanned_bytes
+            log.warning("rare values of %s.%s not read: %s", table.database, table.name, error)
+            continue
+        meter.consume(answer.scanned_bytes)
+        result.scanned_bytes += answer.scanned_bytes
+        rows += answer.rows
+    return with_rare(result, rows) if rows else result

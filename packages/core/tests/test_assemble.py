@@ -214,3 +214,27 @@ def test_a_label_the_model_gave_that_names_nothing_is_never_written_and_the_run_
         "[label.not_a_name] metric d.sales_txn.pay_count",
         "[label.not_a_name] concept payer",
     ]
+
+
+def test_a_columns_known_values_are_its_samples_then_those_only_the_partition_held():
+    """A flag's rare value the sample missed and the whole partition read (profile.rare)
+    is one of its values: a question naming it finds it."""
+    flag = column("new_user_flag", ["0"]).model_copy(
+        update={"rare": [ValueCount(value="1", count=6)]}
+    )
+    profile = TableProfile(database="dw", table="users", status="profiled", columns=[flag])
+
+    [table] = assembled(profile, ["new_user_flag"]).tables
+    assert table.columns[0].values == ["0", "1"]
+
+
+def test_the_model_reads_a_few_valued_columns_rare_values_beside_its_frequent_ones():
+    from core.analysis.interpret import _value_summary, profiled_values
+
+    flag = column("new_user_flag", ["0"]).model_copy(
+        update={"rare": [ValueCount(value="1", count=6)]}
+    )
+    summary = _value_summary(flag, 20)
+    assert (summary["frequent_values"], summary["rare_values"]) == (["0"], ["1"])
+    assert "rare_values" not in _value_summary(column("other", ["a"]), 20)
+    assert profiled_values({"new_user_flag": flag}, "new_user_flag") == {"0", "1"}
