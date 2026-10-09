@@ -229,7 +229,9 @@ def _later(s: SemiJoin) -> Note | str:
 
 def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     """How the other table's rows were read: in the question's period, every row, or its
-    newest partition; what the data does not hold yet of a period later or a range."""
+    newest partition; every partition for a period on a date whose lag from them was
+    never measured (as the counted table's says it); what the data does not hold yet of
+    a period later or a range."""
     named = s.table.label or s.table.name
     filters = [n for n in walk(s.other) if isinstance(n, Filter)]
     said: list[Note] = []
@@ -260,6 +262,11 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
         if pins and s.table.day_key is None:
             latest = ", ".join(f"{c.name}={v}" for c, v in pins[0].values)
             said.append(note("rows_in.latest", other=named, latest=latest))
+    if any(
+        isinstance(f.predicate, EveryPartition) and f.predicate.reason == "lag_unmeasured"
+        for f in filters
+    ):
+        said.append(note("period.lag_unmeasured", table=named))
     newest = s.table.newest
     if s.later is not None and period is not None and newest is not None:
         grain = s.later.grain

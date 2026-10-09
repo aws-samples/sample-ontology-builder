@@ -497,10 +497,6 @@ def test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partiti
 LOGINS_ASKED: list = []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="unit (h): the plan reads every partition of the rows_in's table, and does not say why",
-)
 def test_the_rows_in_table_read_in_every_partition_says_its_lag_was_not_measured():
     if not LOGINS_ASKED:
         test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partition(JULY, 2)
