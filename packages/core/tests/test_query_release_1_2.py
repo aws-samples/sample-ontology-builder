@@ -447,21 +447,13 @@ def _kind(label: str, kind: str, aggregation: str = "count") -> Measure:
         QuerySpec(
             answerable=True, measures=[_kind("버그", "bug")], rows_in=[RowsIn(table="s.nope")]
         ),
-        pytest.param(
-            QuerySpec(
-                answerable=True,
-                measures=[_kind("버그", "bug")],
-                period=Period(
-                    start=date(2026, 7, 1),
-                    end=date(2026, 7, 2),
-                    column=ColumnRef(table="s.nope", column="x"),
-                ),
-            ),
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="words: a period on a table the knowledge does not hold is refused as "
-                "another table's date (period.column_elsewhere), not by its name; phase 1 "
-                "named it",
+        QuerySpec(
+            answerable=True,
+            measures=[_kind("버그", "bug")],
+            period=Period(
+                start=date(2026, 7, 1),
+                end=date(2026, 7, 2),
+                column=ColumnRef(table="s.nope", column="x"),
             ),
         ),
     ],

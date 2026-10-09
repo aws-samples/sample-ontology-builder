@@ -522,13 +522,15 @@ def _named_column(
     ref = spec.period.column if spec.period is not None else None
     if ref is None:
         return None
+    # A table the knowledge does not hold is refused by its name (table.unknown) before
+    # it is told to be another table's date.
+    table = _table(snapshot, ref.table)
     if ref.table not in counted:
         raise ResolveError(
             "period.column_elsewhere",
             column=f"{ref.table}.{ref.column}",
             column_label=f"{ref.table}.{ref.column}",
         )
-    table = _table(snapshot, ref.table)
     known = next((c for c in table.columns if c.name == ref.column), None)
     if known is None:
         raise ResolveError("column.unknown", table=ref.table, column=ref.column)
