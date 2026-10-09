@@ -1398,7 +1398,6 @@ def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_b
     assert refused.value.code == "shift.period"
 
 
-@pytest.mark.xfail(strict=True, reason=UNIT_H)
 def test_a_trend_moved_in_time_is_told_to_compare_with_the_value_before_first():
     # The intent's retry reads this error: naming the period first sent it on to add one,
     # and the trend was refused again (a month-over-month question, twice in a row).

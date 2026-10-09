@@ -181,11 +181,13 @@ def resolve(
     if counted_ids:
         _named_column(snapshot, spec, counted_ids)
     if any(m.period_shift for m in spec.measures):
-        # 정의 표 shift.period: a period to move, and no time bucket beside it.
-        if spec.period is None:
-            raise ResolveError("shift.period")
+        # 정의 표 shift.period: no time bucket beside it, and a period to move. The bucket
+        # first: a trend refused for its missing period came back with one and was refused
+        # again; told it is a trend, the intent's retry compares with the value before.
         if any(d.time_grain for d in spec.dimensions):
             raise ResolveError("shift.time_dimension")
+        if spec.period is None:
+            raise ResolveError("shift.period")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
         return _met(snapshot, spec, placed, counted_ids, today, question)

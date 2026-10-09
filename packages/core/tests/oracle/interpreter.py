@@ -2434,10 +2434,10 @@ def shifted_answer(ctx: Context) -> Answer:
     breakdown; a group a figure has no rows of by the rule of a group of no time bucket
     (0 when the data covers its period)."""
     data, spec = ctx.data, ctx.spec
-    if ctx.period is None:
-        raise Undefined("shift.period", "a period to move")
     if any(d.time_grain for d in spec.dimensions):
         raise Undefined("shift.time_dimension", "moved figures beside a time bucket")
+    if ctx.period is None:
+        raise Undefined("shift.period", "a period to move")
     resolved = resolve_measures(data, spec)
     base = [f for f in resolved if isinstance(f, Figure)]
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
