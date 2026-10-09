@@ -97,7 +97,9 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
   );
   expect(metadata.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
   expect(metadata.ViewerProtocolPolicy).toBe('https-only');
-});
+  // A stack synthesized whole: seconds alone, past vitest's 5 s default on CI's shared
+  // runner (failed there on 66775a6c and e1ac7190), as stacks.test.ts's synthesis is.
+}, 60_000);
 
 test('changing the bundled API changes the MCP asset even when the MCP sources did not change', () => {
   const fixture = mkdtempSync(path.join(tmpdir(), 'knoria-mcp-bundle-'));
@@ -127,4 +129,6 @@ test('changing the bundled API changes the MCP asset even when the MCP sources d
   const before = code();
   writeFileSync(path.join(fixture, 'packages/apps/api/src/__init__.py'), '# changed API source\n');
   expect(code()).not.toEqual(before);
-});
+  // A stack synthesized whole: seconds alone, past vitest's 5 s default on CI's shared
+  // runner (failed there on 66775a6c and e1ac7190), as stacks.test.ts's synthesis is.
+}, 60_000);
