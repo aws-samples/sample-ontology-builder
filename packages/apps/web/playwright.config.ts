@@ -14,6 +14,9 @@ export default defineConfig({
   // page there gets three times as long, and one more try, which the report marks flaky.
   retries: process.env.CI ? 1 : 0,
   expect: { timeout: process.env.CI ? 15_000 : 5_000 },
+  // A whole test as well: a long one (registering from a sheet, an evaluation run through)
+  // takes 5 s here and about six times that there, past the default 30 s.
+  timeout: process.env.CI ? 90_000 : 30_000,
   reporter: 'list',
   use: {
     baseURL: `http://localhost:${WEB}`,
