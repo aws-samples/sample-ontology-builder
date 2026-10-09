@@ -142,7 +142,10 @@ def _newest_kept(plan: Plan) -> bool:
 
 def _read_with(bound: BoundSpec, read: frozenset[int]) -> BoundSpec:
     """The measures settle read time_sense for (settle.by_sense), each consuming it where
-    its own node does: in the spec's measures and in the parts they are split into."""
+    its own node does: in the spec's measures and in the parts they are split into; of a
+    question over an inner one, the inner query's (the outer figures have no time)."""
+    if bound.inner is not None:
+        return replace(bound, inner=_read_with(bound.inner, read))
 
     def told(m: BoundMeasure) -> BoundMeasure:
         return replace(m, read_with=(*m.read_with, "time_sense")) if m.index in read else m

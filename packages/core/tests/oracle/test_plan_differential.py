@@ -22,6 +22,7 @@ from oracle.generator import (
     JOIN_DAY_KINDS,
     SENSE_KINDS,
     SHAPES,
+    TOP_SHARE_KINDS,
     RandomChooser,
     _time_column,
     code_set_example,
@@ -34,6 +35,7 @@ from oracle.generator import (
     ranged_example,
     sense_example,
     shaped_example,
+    top_share_example,
     typed_world,
 )
 from oracle.known import known
@@ -290,4 +292,23 @@ def test_a_joined_daily_snapshot_s_state_answers_as_the_interpreter_counts(kind)
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", TOP_SHARE_KINDS)
+def test_the_top_percents_of_an_inner_query_s_rows_answer_as_the_interpreter_counts(kind):
+    """정의 표 over.top_share, on the plan compiler: each percent's rows, the figures ranked
+    counting only their own top share (of all the inner rows, within an outer breakdown,
+    two rankings of their own conditions), another inner figure of the top rows too."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(100, N // 20)
+    for i in range(n):
+        ex = top_share_example(RandomChooser(SEED * 1_000_003 + i), kind=kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("top share", kind, dict(kinds))
+    assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]

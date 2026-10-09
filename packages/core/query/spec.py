@@ -349,6 +349,13 @@ class Measure(BaseModel):
         description="비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 "
         "(분자 지표를 분모 지표로 나눈 값)",
     )
+    ranked_by: str | None = Field(
+        default=None,
+        description="top_share가 있을 때만: 이 측정값은 바깥 그룹마다 안쪽 행 중 이 안쪽 "
+        "측정값(m0…)이 높은 상위 퍼센트의 행만 센다 (상위 1% 유저의 획득량: column m0, "
+        "ranked_by m0). 순위는 이 측정값 자기 조건이 남긴 행 중 그 값이 0보다 큰 행 사이에서 "
+        "매긴다",
+    )
 
 
 class Dimension(BaseModel):
@@ -492,6 +499,20 @@ class InnerQuery(BaseModel):
     rows_in: list[RowsIn] = []
 
 
+class TopShare(BaseModel):
+    """Of an inner query's rows, those in the top percents by an inner figure, within each
+    outer group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표
+    `over.top_share`): the measures ranked_by that figure count only them."""
+
+    percents: list[float] = Field(
+        min_length=1,
+        max_length=10,
+        description="상위 몇 %인지 (상위 1%, 3% → [1, 3]). 퍼센트마다 답의 한 행이 된다. "
+        "커트라인은 올림(행 수 * 퍼센트 / 100을 올린 수의 행)",
+    )
+    label: str = Field(default="상위 %", description="퍼센트 열의 이름(한국어)")
+
+
 # Rows an answer shows when the question asks for no top n: every group, up to this.
 ROWS_SHOWN = 1000
 
@@ -593,6 +614,12 @@ class QuerySpec(BaseModel):
         "(예: 한 테이블에는 행이 있고 다른 테이블에는 없는 대상)",
     )
     top_per_group: TopPerGroup | None = Field(default=None, description="그룹마다 상위 n개만")
+    top_share: TopShare | None = Field(
+        default=None,
+        description="over가 있을 때만: 안쪽 행(대상) 중 상위 몇 %만 셀 때 (상위 1% 유저의 "
+        "합계). 순위를 매길 안쪽 측정값은 그 행만 셀 바깥 측정값의 ranked_by에 쓴다. 바깥 "
+        "기준은 안쪽 결과의 컬럼 그대로, 조건은 안쪽 질의에",
+    )
     compare: list[MeasureCompare] = Field(
         default=[],
         description="집계한 뒤 그룹을 거르는 조건. 두 수치가 다르거나 기준을 넘는 그룹만 "

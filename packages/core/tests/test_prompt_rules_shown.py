@@ -29,9 +29,11 @@ PLAIN = snapshot(
 # writing the period asked, quoted, a range without its year named (2026-10-05, N=3); direct's
 # with the rule that a period past the newest day is answered for the days held (2026-10-05);
 # intent's with a population picked first (rows_in.period, rows_in.having, from_day; prompt-ab
-# N=5 on the customer questions it is for and ten answered right, N=3 and N=8 on the fixture).
+# N=5 on the customer questions it is for and ten answered right, N=3 and N=8 on the fixture);
+# intent's with the top percents of subjects (over.top_share; prompt-ab N=5 on the customer
+# question it is for, N=3 on it and nine others with their gold, N=5 on the fixture).
 BEFORE = {
-    intent: "532f826c703c482fb67e1bbac780e206eaf64aa552a19dbd6eca8dca23f4aeac",
+    intent: "a21ad46ee548f85c3367b3c91c80eae496804dbdba3a5972ffe8eb1e8b613f13",
     sparql: "c6def535f2665209d17e94cab9da2d02b027acf7451446a6a632d83a105f7be3",
     direct: "712b6d4e840dfc0b8b1d288f63d3c9f9d0cfae8b6d638f97b32bfbe1e5379926",
 }

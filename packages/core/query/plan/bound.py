@@ -6,6 +6,7 @@ beside the bound values for reading, never compared or hashed.
 
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from core.knowledge.model import TableKnowledge
@@ -401,6 +402,33 @@ class BoundTopPerGroup:
 
 
 @dataclass(frozen=True)
+class BoundShareRank:
+    """정의 표 over.top_share: the inner rows outer measures (`measures`, of one ranking)
+    count, those in the top share by the inner figure `by`, ranked among the rows their own
+    `conditions` keep whose figure is above 0; `name`: the inner rows' column saying so, per
+    percent."""
+
+    name: str
+    measures: tuple[int, ...]
+    by: str
+    conditions: tuple[BoundPredicate, ...]
+
+
+@dataclass(frozen=True)
+class BoundTopShare:
+    """정의 표 over.top_share: each percent (exact) a row of the answer, its value in the
+    inner rows' column `tier`; the ranks within the outer groups (`within`, inner columns),
+    ties broken by the inner dimensions in order (`order`)."""
+
+    percents: tuple[Decimal, ...]
+    tier: str
+    within: tuple[str, ...]
+    order: tuple[str, ...]
+    ranks: tuple[BoundShareRank, ...]
+    source: SpecPath = "top_share"
+
+
+@dataclass(frozen=True)
 class BoundCompare:
     """Groups kept where a measure compares so with another or with a number."""
 
@@ -517,6 +545,9 @@ class BoundSpec:
     windows: tuple[BoundWindow, ...] = ()
     # The counted rows inside another table's periods (정의 표 during).
     during: BoundDuring | None = None
+    # Of a question over an inner one, the inner rows its ranked figures count (정의 표
+    # over.top_share).
+    top_share: BoundTopShare | None = None
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"

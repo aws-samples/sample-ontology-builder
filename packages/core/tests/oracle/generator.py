@@ -49,6 +49,7 @@ from core.query.spec import (
     Step,
     Top,
     TopPerGroup,
+    TopShare,
     Window,
 )
 
@@ -1178,6 +1179,130 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, asked, feats)
 
 
+# 정의 표 over.top_share: ranked among all the inner rows, within an outer breakdown, two
+# rankings each of its own conditions, or two inner figures of conditions of their own
+# (over.population: the rows any of them counts), each ranked by itself.
+TOP_SHARE_KINDS = ("all", "each", "own", "figures")
+TOP_PERCENTS = [[50], [10, 50], [1, 3, 5, 10], [25, 100], [33.3], [0.5, 50], [100]]
+
+
+def top_share_example(c: Chooser, w: World | None = None, kind: str | None = None) -> Example:
+    """The top percents of an inner query's rows (정의 표 over.top_share): each player's
+    figure first (by platform, by day), then of the top percents by it, the figure itself,
+    their number or another inner figure, beside a figure of every row or not."""
+    w = w or world(c)
+    kind = kind or c.pick(TOP_SHARE_KINDS)
+    feats = set(w.features) | {"over", f"top_share.{kind}"}
+    table = PAY if kind == "figures" else c.pick([PAY, PAY, LOGINS])
+    if kind == "figures":
+        column = c.pick(["platform", "status"])
+        values = {"platform": ["aos", "ios"], "status": ["PAID", "REFUND"]}[column]
+        agg = c.pick(["sum", "count"])
+        figures = [
+            Measure(
+                table=PAY,
+                aggregation=agg,
+                column="amt" if agg == "sum" else None,
+                label=v,
+                filters=[Condition(table=PAY, column=column, op="=", value=v)],
+            )
+            for v in values
+        ]
+    elif table == PAY:
+        figures = [
+            c.pick(
+                [
+                    Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+                    Measure(table=PAY, aggregation="count", label="건수"),
+                    Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+                ]
+            )
+        ]
+        if c.chance(0.4):
+            beside = (
+                Measure(table=PAY, aggregation="sum", column="amt", label="합 옆")
+                if figures[0].aggregation == "count"
+                else Measure(table=PAY, aggregation="count", label="건수 옆")
+            )
+            figures.append(beside)
+    else:
+        figures = [Measure(table=LOGINS, aggregation="count", label="건수")]
+    dims = [Dimension(table=table, column="player_id", label="대상")]
+    if table == PAY and (kind != "all" or c.chance(0.3)):
+        dims.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    if c.chance(0.3):
+        time = _time_column(w, table)
+        dims.append(Dimension(table=table, column=time, label="일", time_grain="day"))
+        feats.add("top_share.days")
+    inner = InnerQuery(measures=figures, dimensions=dims)
+    # A calendar of the rows' own buckets beside figures of conditions of their own is not
+    # planned (derived: the groups would be the question's rows'): with a period.
+    dated = kind == "figures" and "top_share.days" in feats
+    if dated or c.chance(0.6):
+        start, end = c.pick(PERIODS)
+        inner = inner.model_copy(update={"period": Period(start=start, end=end)})
+    outer_dims: list[Dimension] = []
+    if kind == "each" and len(dims) > 1:
+        last = dims[-1]
+        outer = Dimension(table="over", column=f"d{len(dims) - 1}", label="기준")
+        if last.time_grain and c.chance(0.4):
+            # The inner day bucketed by a day again: the day itself.
+            outer = outer.model_copy(update={"time_grain": last.time_grain})
+            feats.add("top_share.day_again")
+        outer_dims = [outer]
+
+    def top(label: str, agg: str, column: str | None, filters=()) -> Measure:
+        return Measure(
+            table="over",
+            aggregation=agg,
+            column=column,
+            label=label,
+            filters=list(filters),
+            ranked_by="m0",
+        )
+
+    measures = [top("상위 합", c.pick(["sum", "avg", "max", "min"]), "m0")]
+    if c.chance(0.5):
+        measures.append(top("상위 수", c.pick(["count", "count_distinct"]), "d0"))
+    if len(figures) > 1 and c.chance(0.6):
+        # Another inner figure of the top rows: which of a tie is in reads it.
+        measures.append(top("상위 옆", "sum", "m1"))
+        feats.add("top_share.beside")
+    if kind == "figures":
+        measures = [top("첫 상위", "sum", "m0"), top("둘째 상위", "sum", "m1")]
+        measures[1] = measures[1].model_copy(update={"ranked_by": "m1"})
+        if c.chance(0.5):
+            measures.append(
+                top("둘째 상위 수", "count", "d0").model_copy(update={"ranked_by": "m1"})
+            )
+    if kind == "own" and table == PAY and len(dims) > 1:
+        platforms = [Condition(table="over", column="d1", op="=", value=v) for v in ("aos", "ios")]
+        measures = [
+            top("aos 상위", "sum", "m0", [platforms[0]]),
+            top("ios 상위", "sum", "m0", [platforms[1]]),
+            top("ios 상위 수", "count", "d0", [platforms[1]]),
+        ]
+    if c.chance(0.3):
+        measures.append(Measure(table="over", aggregation="sum", column="m0", label="전체"))
+        if c.chance(0.5):
+            last = len(measures) - 1
+            measures.append(Measure(label="비율", derive=Derived(op="ratio", of=0, other=last)))
+    spec = QuerySpec(
+        answerable=True,
+        over=inner,
+        top_share=TopShare(percents=c.pick(TOP_PERCENTS)),
+        measures=measures,
+        dimensions=outer_dims,
+    )
+    if c.chance(0.15):
+        spec = spec.model_copy(update={"top": Top(n=1)})
+    if c.chance(0.3):
+        # A sense of time stated: read on the inner figures (D20, settle.by_sense).
+        spec = spec.model_copy(update={"time_sense": "period"})
+        feats.add("top_share.sense")
+    return Example(w, spec, feats)
+
+
 def _share_over(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
     """A share over an inner query (정의 표 D20, 2026-10-07): each subject's figure by
     platform first, then the outer rows per platform, or the distinct subjects among them,
@@ -1933,6 +2058,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
         return day_sense_example(c, kind, shape)
     if field == "join.day":
         return joined_day_example(c, kind, shape)
+    if field == "top_share":
+        return top_share_example(c, kind=kind)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])

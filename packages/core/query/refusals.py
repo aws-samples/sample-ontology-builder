@@ -322,6 +322,31 @@ PLAN = {
     "top_per_group.index": (
         "그룹별 상위 조건이 없는 기준({dimension})이나 측정값({measure})을 가리킵니다."
     ),
+    "top_share.along": (
+        "{measure}: 상위 퍼센트(top_share)를 셀 때는 그룹 전체를 읽는 파생 값(비중, 누적)을 "
+        "계산하지 않습니다."
+    ),
+    "top_share.bucketed": (
+        "{dimension}: 상위 퍼센트(top_share)는 안쪽 결과의 컬럼 그대로인 바깥 기준마다 "
+        "매깁니다. 시간 단위나 구간으로 묶는 기준은 안쪽 질의(over)에 둡니다."
+    ),
+    "top_share.missing": "{measure}: ranked_by는 top_share(상위 몇 %인지)와 함께 씁니다.",
+    "top_share.no_inner": (
+        "상위 퍼센트(top_share)는 안쪽 질의(over)의 행 중에서 셉니다: 대상마다의 값을 먼저 "
+        "구하는 over가 필요합니다."
+    ),
+    "top_share.outer_filter": (
+        "상위 퍼센트(top_share)를 셀 때 조건은 순위보다 먼저 걸리도록 안쪽 질의(over)의 "
+        "filters에 둡니다."
+    ),
+    "top_share.percents": "상위 퍼센트는 0보다 크고 100 이하인 서로 다른 값입니다: {percents}",
+    "top_share.ranked_by": (
+        "{measure}: ranked_by는 순위를 매길 안쪽 측정값(m0, m1…, 숫자)입니다. 지금은 '{by}'입니다."
+    ),
+    "top_share.unranked": (
+        "상위 퍼센트(top_share)를 셀 측정값이 없습니다: 상위 행만 셀 바깥 측정값의 ranked_by에 "
+        "순위를 매길 안쪽 측정값(m0…)을 씁니다."
+    ),
     "window.anchor_self": "{text}",
     # A window that tells no rows apart (query/windows.py: the words phase 1 says too).
     "window.empty": "{text}",

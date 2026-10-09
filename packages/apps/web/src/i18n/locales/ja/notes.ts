@@ -186,7 +186,10 @@ export default {
   over: {
     twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
     population: '対象は{{measures}}がある{{by}}のみです。',
+    population_any: '対象は{{measures}}のいずれかがある{{by}}のみです。',
     table_ignored: '{{what}}：記載のテーブル{{table}}は読まず、内側のクエリの結果で数えます。',
+    top_share:
+      '{{measures}}：{{within}}内側の行のうち{{by}}が0より大きい行を大きい順に並べ、上位{{percents}}%のみ数えました。カットラインは行数*パーセント/100の切り上げで、同じ値は{{order}}の順で区切りました。',
   },
   funnel: {
     steps:

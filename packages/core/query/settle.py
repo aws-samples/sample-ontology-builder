@@ -263,6 +263,31 @@ def _reached(snapshot: KnowledgeSnapshot, start: str) -> set[str]:
     return found
 
 
+def _over_inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
+    """A question over an inner one: the figures counted of the rows are the inner query's,
+    so the question's sense of time is read on them, as of a question of its own (the
+    outer figures, of the inner rows, have no time); `read` names inner measures."""
+    over = spec.over
+    assert over is not None
+    inner = QuerySpec(
+        answerable=True,
+        measures=over.measures,
+        dimensions=over.dimensions,
+        filters=over.filters,
+        period=over.period or spec.period,
+        windows=over.windows,
+        rows_in=over.rows_in,
+        time_sense=spec.time_sense,
+    )
+    reading = by_sense(snapshot, inner)
+    if reading.refused:
+        return reading
+    asked = spec.model_copy(
+        update={"over": over.model_copy(update={"measures": reading.spec.measures})}
+    )
+    return SenseReading(asked, reading.notes, read=reading.read)
+
+
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     """Each measure's metric among its namesakes (valid metrics of one label and another
     measured semantics): the one of the question's stated sense; none stated, the first
@@ -277,6 +302,8 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     states up (_a_period_of_days); a day's state asked of what happened, where the
     question's grain is a day: that day's events (_a_day_of_events), a state of the
     subject from another daily table met on the row's own day (_apart_from_its_day)."""
+    if spec.over is not None and spec.time_sense != "unstated":
+        return _over_inner(snapshot, spec)
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     for index, measure in enumerate(spec.measures):

@@ -198,7 +198,10 @@ export default {
   },
   over: {
     population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
+    population_any: '대상은 {{measures}} 중 하나라도 있는 {{by}}만입니다.',
     table_ignored: '{{what}}: 적힌 테이블 {{table}}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.',
+    top_share:
+      '{{measures}}: {{within}} 안쪽 행 중 {{by}}이(가) 0보다 큰 행을 큰 순으로 세워 상위 {{percents}}%만 셌습니다. 커트라인은 행 수 * 퍼센트 / 100을 올린 수이고, 같은 값은 {{order}} 순으로 끊었습니다.',
     twice: '먼저 {{by}}마다 {{measures}}을(를) 구한 뒤, 그 값을 다시 집계했습니다.',
   },
   funnel: {

@@ -41,6 +41,7 @@ from core.query.plan.nodes import (
     NOT_SNAPSHOT,
     AggMeasure,
     Aggregate,
+    AnyFigure,
     AnyInPeriod,
     DaySelection,
     Each,
@@ -556,10 +557,18 @@ def rows_of(
     if spec.inner is not None:
         # A question over an inner one: its rows are the inner query's (no partitions,
         # no rules of their own: the inner query's are applied inside it).
+        share = spec.top_share
         rows: Plan = InnerRows(
             query=_inner_part(spec.inner),
             table=table,
-            source=frozenset({"over", *(["period"] if spec.inner.period else [])}),
+            shares=share,
+            source=frozenset(
+                {
+                    "over",
+                    *(["period"] if spec.inner.period else []),
+                    *([share.source] if share is not None else []),
+                }
+            ),
         )
         for path, predicate in spec.filters:
             rows = Filter(input=rows, predicate=predicate, scope="row", source=frozenset({path}))
@@ -660,13 +669,11 @@ def _inner_part(inner: BoundSpec) -> Project:
     ):
         raise Unsupported("plan.unplanned", field="over")
     # Its rows are the subjects of the statistic over them: those its figure counts, its
-    # conditions a row filter (post.prefilter_keeps_groups, inner). Several figures each
-    # of their own rows would need a disjunction: not planned yet.
+    # conditions a row filter (post.prefilter_keeps_groups, inner); of several figures each
+    # of conditions of their own, those any of them counts (part: AnyFigure). Not beside
+    # a figure's rows elsewhere, window, denominator or gaps yet.
     conditioned = [m for m in inner.measures if m.filters or m.metric_filters]
-    if conditioned and (
-        len(inner.measures) > 1
-        or any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures)
-    ):
+    if conditioned and any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures):
         raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
     shown, keys = part(inner, inner=True)
     axis = axis_of(inner, keys)
@@ -871,6 +878,16 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
             plan = Filter(
                 input=plan, predicate=predicate, scope="row", source=frozenset({alone.source})
             )
+    elif inner and all(m.filters or m.metric_filters for m in spec.measures):
+        # Several figures, each of conditions of its own: the rows any of them counts
+        # (정의 표 over.inner, over.population); each counts its own within them.
+        figures = tuple((*m.metric_filters, *m.filters) for m in spec.measures)
+        plan = Filter(
+            input=plan,
+            predicate=AnyFigure(figures),
+            scope="row",
+            source=frozenset(m.source for m in spec.measures),
+        )
     elif _alone(spec):
         alone = spec.measures[0]
         for predicate in alone.metric_filters:

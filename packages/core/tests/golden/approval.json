@@ -33732,6 +33732,537 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "9f377717699cb35e": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-09T06:01:03.150164Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "x.members",
+     "source_id": "s",
+     "database": "x",
+     "name": "members",
+     "label": "",
+     "description": "",
+     "role": "dimension",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "test_yn",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": "Y",
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [
+      "member_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    },
+    {
+     "id": "x.changes",
+     "source_id": "s",
+     "database": "x",
+     "name": "changes",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": "2026-07-31",
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "logged_at",
+       "type": "timestamp",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "member_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "kind",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amount",
+       "type": "bigint",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "x.changes->x.members",
+     "child_table": "x.changes",
+     "parent_table": "x.members",
+     "pairs": [
+      [
+       "member_id",
+       "member_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
+  },
+  "425d6d932b5e000d": {
+   "schema_version": 1,
+   "project_id": "p",
+   "version": 1,
+   "created_at": "2026-10-09T06:39:24.182434Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "dw.pay",
+     "source_id": "s",
+     "database": "dw",
+     "name": "pay",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "paid_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "guid",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "platform",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      },
+      {
+       "name": "amt",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null
+      }
+     ],
+     "key_columns": [],
+     "key_verified": false,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {}
+    }
+   ],
+   "joins": [],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [
+    {
+     "id": "dw.pay.payers",
+     "name": "payers",
+     "label": "결제자",
+     "description": "",
+     "synonyms": [],
+     "table": "dw.pay",
+     "aggregation": "count_distinct",
+     "target_column": "guid",
+     "filters": [],
+     "time_column": "paid_on",
+     "divide_by": null,
+     "time_semantics": null,
+     "unknowns": [],
+     "status": "valid",
+     "problems": [],
+     "unverified": null,
+     "proposed": null,
+     "proposed_by": null,
+     "declined": []
+    },
+    {
+     "id": "dw.pay.revenue",
+     "name": "revenue",
+     "label": "매출",
+     "description": "",
+     "synonyms": [],
+     "table": "dw.pay",
+     "aggregation": "sum",
+     "target_column": "amt",
+     "filters": [],
+     "time_column": "paid_on",
+     "divide_by": null,
+     "time_semantics": null,
+     "unknowns": [],
+     "status": "valid",
+     "problems": [],
+     "unverified": null,
+     "proposed": null,
+     "proposed_by": null,
+     "declined": []
+    },
+    {
+     "id": "dw.pay.arppu",
+     "name": "arppu",
+     "label": "ARPPU",
+     "description": "",
+     "synonyms": [],
+     "table": "dw.pay",
+     "aggregation": "sum",
+     "target_column": "amt",
+     "filters": [],
+     "time_column": "paid_on",
+     "divide_by": "dw.pay.payers",
+     "time_semantics": null,
+     "unknowns": [],
+     "status": "valid",
+     "problems": [],
+     "unverified": null,
+     "proposed": null,
+     "proposed_by": null,
+     "declined": []
+    }
+   ],
+   "definition_pairs": [],
+   "terms": [],
+   "edits": []
   }
  },
  "cases": [
@@ -64771,6 +65302,2703 @@
     "join_day",
     "join_day.newest",
     "inherited_rule"
+   ]
+  },
+  {
+   "id": "27b9afc17e14f6ca",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "사용량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "획득 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "사용 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      50.0,
+      100.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "members",
+       "rule": "test_yn = Y",
+       "table_id": "x.members"
+      },
+      "text": "members에서 test_yn = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "period.spine_from_rows",
+      "params": {
+       "tables": "changes"
+      },
+      "text": "changes: 데이터가 언제부터 있는지 아직 재지 않아, 기간은 질문 기간(없으면 행이 있는 기간)의 구간마다 셌습니다. 재고 나면 데이터가 덮는 구간만 셉니다."
+     },
+     {
+      "code": "over.twice",
+      "params": {
+       "by": "일, 회원, 유형",
+       "measures": "양"
+      },
+      "text": "먼저 일, 회원, 유형마다 양을(를) 구한 뒤, 그 값을 다시 집계했습니다."
+     },
+     {
+      "code": "over.population",
+      "params": {
+       "by": "일, 회원, 유형",
+       "measures": "양"
+      },
+      "text": "대상은 양이(가) 있는 일, 회원, 유형만입니다."
+     },
+     {
+      "code": "over.top_share",
+      "params": {
+       "measures": "획득량, 획득 회원",
+       "within": {
+        "code": "whose.each",
+        "params": {
+         "subject": "일"
+        },
+        "text": "일마다"
+       },
+       "by": "양",
+       "percents": "50, 100",
+       "order": "일, 회원, 유형"
+      },
+      "text": "획득량, 획득 회원: 일마다 안쪽 행 중 양이(가) 0보다 큰 행을 큰 순으로 세워 상위 50, 100%만 셌습니다. 커트라인은 행 수 * 퍼센트 / 100을 올린 수이고, 같은 값은 일, 회원, 유형 순으로 끊었습니다."
+     },
+     {
+      "code": "over.top_share",
+      "params": {
+       "measures": "사용량, 사용 회원",
+       "within": {
+        "code": "whose.each",
+        "params": {
+         "subject": "일"
+        },
+        "text": "일마다"
+       },
+       "by": "양",
+       "percents": "50, 100",
+       "order": "일, 회원, 유형"
+      },
+      "text": "사용량, 사용 회원: 일마다 안쪽 행 중 양이(가) 0보다 큰 행을 큰 순으로 세워 상위 50, 100%만 셌습니다. 커트라인은 행 수 * 퍼센트 / 100을 올린 수이고, 같은 값은 일, 회원, 유형 순으로 끊었습니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-06-18",
+       "end": "2026-06-19"
+      },
+      "text": "2026-06-18~2026-06-19 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last, d0 asc nulls last, d1 asc nulls last\n    Project outputs: d0 DATE, d1 DOUBLE, m0 DOUBLE, m1 DOUBLE, m2 BIGINT, m3 BIGINT\n      Aggregate grain: d0=over.d0 <- dimensions[0]; d1=over.p <- top_share; measures: m0=sum(over.m0) by over.d0 [over.d2 = GET, over.s0 = 1] <- measures[0]; m1=sum(over.m0) by over.d0 [over.d2 = USE, over.s1 = 1] <- measures[1]; m2=count(over.d1) by over.d0 [over.d2 = GET, over.s0 = 1] <- measures[2]; m3=count(over.d1) by over.d0 [over.d2 = USE, over.s1 = 1] <- measures[3]\n        InnerRows percents: p in 50, 100; ranks: s0: m0 desc within d0 of over.d2 = GET and m0 > 0, ties d0, d1, d2, the first ceil(n * p / 100), s1: m0 desc within d0 of over.d2 = USE and m0 > 0, ties d0, d1, d2, the first ceil(n * p / 100)  <- over, period, top_share",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last",
+       "d0 asc nulls last",
+       "d1 asc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "d0",
+         "label": "일",
+         "type": "DATE",
+         "value": "d0"
+        },
+        {
+         "name": "d1",
+         "label": "상위 %",
+         "type": "DOUBLE",
+         "value": "d1"
+        },
+        {
+         "name": "m0",
+         "label": "획득량",
+         "type": "DOUBLE",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "사용량",
+         "type": "DOUBLE",
+         "value": "m1"
+        },
+        {
+         "name": "m2",
+         "label": "획득 회원",
+         "type": "BIGINT",
+         "value": "m2"
+        },
+        {
+         "name": "m3",
+         "label": "사용 회원",
+         "type": "BIGINT",
+         "value": "m3"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [
+         {
+          "name": "d0",
+          "column": "over.d0",
+          "source": [
+           "dimensions[0]"
+          ]
+         },
+         {
+          "name": "d1",
+          "column": "over.p",
+          "source": [
+           "top_share"
+          ]
+         }
+        ],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "획득량",
+          "aggregation": "sum",
+          "target": "over.m0",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "filters": [
+           "over.d2 = GET",
+           "over.s0 = 1"
+          ],
+          "time": "over.d0"
+         },
+         {
+          "name": "m1",
+          "label": "사용량",
+          "aggregation": "sum",
+          "target": "over.m0",
+          "additivity": "additive",
+          "source": [
+           "measures[1]"
+          ],
+          "filters": [
+           "over.d2 = USE",
+           "over.s1 = 1"
+          ],
+          "time": "over.d0"
+         },
+         {
+          "name": "m2",
+          "label": "획득 회원",
+          "aggregation": "count",
+          "target": "over.d1",
+          "additivity": "additive",
+          "source": [
+           "measures[2]"
+          ],
+          "filters": [
+           "over.d2 = GET",
+           "over.s0 = 1"
+          ],
+          "time": "over.d0"
+         },
+         {
+          "name": "m3",
+          "label": "사용 회원",
+          "aggregation": "count",
+          "target": "over.d1",
+          "additivity": "additive",
+          "source": [
+           "measures[3]"
+          ],
+          "filters": [
+           "over.d2 = USE",
+           "over.s1 = 1"
+          ],
+          "time": "over.d0"
+         }
+        ],
+        "input": {
+         "node": "InnerRows",
+         "source": [
+          "over",
+          "period",
+          "top_share"
+         ],
+         "percents": "p in 50, 100",
+         "ranks": [
+          "s0: m0 desc within d0 of over.d2 = GET and m0 > 0, ties d0, d1, d2, the first ceil(n * p / 100)",
+          "s1: m0 desc within d0 of over.d2 = USE and m0 > 0, ties d0, d1, d2, the first ceil(n * p / 100)"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "top_share",
+    "top_share.each",
+    "top_share.own"
+   ]
+  },
+  {
+   "id": "822ed9e76df98da9",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "over",
+      "column": null,
+      "label": "행",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      0.5,
+      25.0,
+      30.0
+     ],
+     "label": "상위"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "members",
+       "rule": "test_yn = Y",
+       "table_id": "x.members"
+      },
+      "text": "members에서 test_yn = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "period.spine_from_rows",
+      "params": {
+       "tables": "changes"
+      },
+      "text": "changes: 데이터가 언제부터 있는지 아직 재지 않아, 기간은 질문 기간(없으면 행이 있는 기간)의 구간마다 셌습니다. 재고 나면 데이터가 덮는 구간만 셉니다."
+     },
+     {
+      "code": "over.twice",
+      "params": {
+       "by": "일, 회원, 유형",
+       "measures": "양"
+      },
+      "text": "먼저 일, 회원, 유형마다 양을(를) 구한 뒤, 그 값을 다시 집계했습니다."
+     },
+     {
+      "code": "over.population",
+      "params": {
+       "by": "일, 회원, 유형",
+       "measures": "양"
+      },
+      "text": "대상은 양이(가) 있는 일, 회원, 유형만입니다."
+     },
+     {
+      "code": "over.top_share",
+      "params": {
+       "measures": "획득량",
+       "within": {
+        "code": "all",
+        "params": {},
+        "text": "전체"
+       },
+       "by": "양",
+       "percents": "0.5, 25, 30",
+       "order": "일, 회원, 유형"
+      },
+      "text": "획득량: 전체 안쪽 행 중 양이(가) 0보다 큰 행을 큰 순으로 세워 상위 0.5, 25, 30%만 셌습니다. 커트라인은 행 수 * 퍼센트 / 100을 올린 수이고, 같은 값은 일, 회원, 유형 순으로 끊었습니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-06-18",
+       "end": "2026-06-19"
+      },
+      "text": "2026-06-18~2026-06-19 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last, d0 asc nulls last\n    Project outputs: d0 DOUBLE, m0 DOUBLE, m1 BIGINT\n      Aggregate grain: d0=over.p <- top_share; measures: m0=sum(over.m0) by over.d0 [over.d2 = GET, over.s0 = 1] <- measures[0]; m1=count(*) by over.d0 <- measures[1]\n        InnerRows percents: p in 0.5, 25, 30; ranks: s0: m0 desc of over.d2 = GET and m0 > 0, ties d0, d1, d2, the first ceil(n * p / 100)  <- over, period, top_share",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last",
+       "d0 asc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "d0",
+         "label": "상위",
+         "type": "DOUBLE",
+         "value": "d0"
+        },
+        {
+         "name": "m0",
+         "label": "획득량",
+         "type": "DOUBLE",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "행",
+         "type": "BIGINT",
+         "value": "m1"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [
+         {
+          "name": "d0",
+          "column": "over.p",
+          "source": [
+           "top_share"
+          ]
+         }
+        ],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "획득량",
+          "aggregation": "sum",
+          "target": "over.m0",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ],
+          "filters": [
+           "over.d2 = GET",
+           "over.s0 = 1"
+          ],
+          "time": "over.d0"
+         },
+         {
+          "name": "m1",
+          "label": "행",
+          "aggregation": "count",
+          "target": "*",
+          "additivity": "additive",
+          "source": [
+           "measures[1]"
+          ],
+          "time": "over.d0"
+         }
+        ],
+        "input": {
+         "node": "InnerRows",
+         "source": [
+          "over",
+          "period",
+          "top_share"
+         ],
+         "percents": "p in 0.5, 25, 30",
+         "ranks": [
+          "s0: m0 desc of over.d2 = GET and m0 > 0, ties d0, d1, d2, the first ceil(n * p / 100)"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "top_share",
+    "top_share.all"
+   ]
+  },
+  {
+   "id": "f24981e77b2fffca",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "x.changes",
+      "column": "amount",
+      "label": "양",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      1.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.no_inner",
+     "params": {},
+     "text": "상위 퍼센트(top_share)는 안쪽 질의(over)의 행 중에서 셉니다: 대상마다의 값을 먼저 구하는 over가 필요합니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "1014c3cc78130468",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "사용량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "획득 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "사용 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.missing",
+     "params": {
+      "measure": "획득량"
+     },
+     "text": "획득량: ranked_by는 top_share(상위 몇 %인지)와 함께 씁니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "3fbd55999b602144",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "over",
+      "column": "m0",
+      "label": "합",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      50.0,
+      100.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.unranked",
+     "params": {},
+     "text": "상위 퍼센트(top_share)를 셀 측정값이 없습니다: 상위 행만 셀 바깥 측정값의 ranked_by에 순위를 매길 안쪽 측정값(m0…)을 씁니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "3ab93777f26c94cb",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "d1"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      50.0,
+      100.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.ranked_by",
+     "params": {
+      "measure": "획득량",
+      "by": "d1"
+     },
+     "text": "획득량: ranked_by는 순위를 매길 안쪽 측정값(m0, m1…, 숫자)입니다. 지금은 'd1'입니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "161b0ebffdd93973",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "사용량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "획득 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "사용 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      0.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.percents",
+     "params": {
+      "percents": "0"
+     },
+     "text": "상위 퍼센트는 0보다 크고 100 이하인 서로 다른 값입니다: 0"
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "7ec8f7329e006244",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "사용량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "획득 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "사용 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      5.0,
+      5.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.percents",
+     "params": {
+      "percents": "5, 5"
+     },
+     "text": "상위 퍼센트는 0보다 크고 100 이하인 서로 다른 값입니다: 5, 5"
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "0c71959a8a027367",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "사용량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "획득 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "사용 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "월",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": "month",
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      50.0,
+      100.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.bucketed",
+     "params": {
+      "dimension": "월"
+     },
+     "text": "월: 상위 퍼센트(top_share)는 안쪽 결과의 컬럼 그대로인 바깥 기준마다 매깁니다. 시간 단위나 구간으로 묶는 기준은 안쪽 질의(over)에 둡니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "d781e0b019156b36",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "사용량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "획득 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "USE",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "d1",
+      "label": "사용 회원",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [
+     {
+      "table": "over",
+      "column": "d1",
+      "op": "!=",
+      "value": "d",
+      "code_set": null,
+      "reading": null
+     }
+    ],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      50.0,
+      100.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.outer_filter",
+     "params": {},
+     "text": "상위 퍼센트(top_share)를 셀 때 조건은 순위보다 먼저 걸리도록 안쪽 질의(over)의 filters에 둡니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "2eef347e0b0d0d63",
+   "snapshot": "9f377717699cb35e",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [],
+       "table": "x.changes",
+       "column": "amount",
+       "label": "양",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.changes",
+       "column": "logged_at",
+       "label": "일",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": "day",
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "member_id",
+       "label": "회원",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      },
+      {
+       "table": "x.changes",
+       "column": "kind",
+       "label": "유형",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-06-18",
+      "end": "2026-06-19",
+      "column": null,
+      "quote": "2026-06-18 ~ 2026-06-19"
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [
+       {
+        "table": "over",
+        "column": "d2",
+        "op": "=",
+        "value": "GET",
+        "code_set": null,
+        "reading": null
+       }
+      ],
+      "table": "over",
+      "column": "m0",
+      "label": "획득량",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": "m0"
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": null,
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": null,
+      "column": null,
+      "label": "비중",
+      "derive": {
+       "op": "share",
+       "of": 0,
+       "other": null,
+       "within": null,
+       "periods": null
+      },
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "일",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": false
+     }
+    ],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": {
+     "percents": [
+      50.0,
+      100.0
+     ],
+     "label": "상위 %"
+    },
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27",
+    "question": "2026-06-18 ~ 2026-06-19 일별 상위 50%, 100% 회원의 획득량, 사용량"
+   },
+   "expect": {
+    "refusal": {
+     "code": "top_share.along",
+     "params": {
+      "measure": "비중"
+     },
+     "text": "비중: 상위 퍼센트(top_share)를 셀 때는 그룹 전체를 읽는 파생 값(비중, 누적)을 계산하지 않습니다."
+    }
+   },
+   "features": [
+    "top_share",
+    "refusal"
+   ]
+  },
+  {
+   "id": "6421c57c4a627937",
+   "snapshot": "425d6d932b5e000d",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "chat": "",
+    "unsupported": "",
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [
+        {
+         "table": "dw.pay",
+         "column": "platform",
+         "op": "=",
+         "value": "aos",
+         "code_set": null,
+         "reading": null
+        }
+       ],
+       "table": "dw.pay",
+       "column": "amt",
+       "label": "f0",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      },
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "rows_in": [],
+       "filters": [
+        {
+         "table": "dw.pay",
+         "column": "platform",
+         "op": "=",
+         "value": "web",
+         "code_set": null,
+         "reading": null
+        }
+       ],
+       "table": "dw.pay",
+       "column": "amt",
+       "label": "f1",
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "dw.pay",
+       "column": "guid",
+       "label": "결제자",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-07-01",
+      "end": "2026-07-03",
+      "column": null,
+      "quote": null
+     },
+     "windows": [],
+     "rows_in": []
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "over",
+      "column": null,
+      "label": "행",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": null
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "rows_in": [],
+      "filters": [],
+      "table": "over",
+      "column": "m1",
+      "label": "둘째",
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [],
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "assumed_terms": [],
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "offset": 0
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "over.twice",
+      "params": {
+       "by": "결제자",
+       "measures": "f0, f1"
+      },
+      "text": "먼저 결제자마다 f0, f1을(를) 구한 뒤, 그 값을 다시 집계했습니다."
+     },
+     {
+      "code": "over.population_any",
+      "params": {
+       "by": "결제자",
+       "measures": "f0, f1"
+      },
+      "text": "대상은 f0, f1 중 하나라도 있는 결제자만입니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-07-01",
+       "end": "2026-07-03"
+      },
+      "text": "2026-07-01~2026-07-03 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 BIGINT, m1 DOUBLE\n      Aggregate measures: m0=count(*) <- measures[0]; m1=sum(over.m1) <- measures[1]\n        InnerRows  <- over, period",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "행",
+         "type": "BIGINT",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "둘째",
+         "type": "DOUBLE",
+         "value": "m1"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "행",
+          "aggregation": "count",
+          "target": "*",
+          "additivity": "additive",
+          "source": [
+           "measures[0]"
+          ]
+         },
+         {
+          "name": "m1",
+          "label": "둘째",
+          "aggregation": "sum",
+          "target": "over.m1",
+          "additivity": "additive",
+          "source": [
+           "measures[1]"
+          ]
+         }
+        ],
+        "input": {
+         "node": "InnerRows",
+         "source": [
+          "over",
+          "period"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "features": [
+    "over",
+    "over.population_any"
    ]
   }
  ]
