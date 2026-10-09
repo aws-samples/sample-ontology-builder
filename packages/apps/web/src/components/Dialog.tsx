@@ -38,8 +38,11 @@ export function Dialog({
       style={style}
       aria-label={title}
       // A dialog opened inside this one closes too; React passes that event up the tree.
+      // The platform fires `close` a task after the closing, in Chromium at times a frame
+      // later: one that finds the dialog open is an old closing's, the dialog opened again
+      // since (closed, then the gear's Enter at once), and would close it as it opens.
       onClose={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !event.currentTarget.open) onClose();
       }}
     >
       <header className="dialog-header">
