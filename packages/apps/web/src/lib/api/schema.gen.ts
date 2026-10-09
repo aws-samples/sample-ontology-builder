@@ -6194,6 +6194,21 @@ export interface components {
             /** @description 대상마다 그 테이블 행(filters와 기간이 남긴 행)을 집계한 값의 조건: 그 값이 조건을 만족하는 대상만 (기간 중 구매액 합계 >= 100, 그날 보유량 합계 >= 500). 그 테이블에 행이 없는 대상은 들지 않는다. 세는 행 자신의 컬럼(그 행이 가진 누적액 >= N)은 having이 아니라 filters */
             having?: components["schemas"]["RowsHaving"] | null;
         };
+        /**
+         * RunLease
+         * @description The one run answering a question now: claimed by it (claim), named by a token of
+         *     its own that each of its writes names (holds), and held until `until`, past which
+         *     the run has stopped for certain and another delivery may claim it again.
+         */
+        RunLease: {
+            /** Token */
+            token: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
         /** Runs */
         Runs: {
             /** Runs */

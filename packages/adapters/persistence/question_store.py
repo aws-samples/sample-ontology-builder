@@ -55,7 +55,7 @@ def _without_rows(question: Question) -> str:
     )
     body = stored_json(kept)
     if len(body.encode()) > INLINE_MOST:
-        body = kept.model_copy(update={"answer": None, "ontop": None}).model_dump_json()
+        body = stored_json(kept.model_copy(update={"answer": None, "ontop": None}))
     return body
 
 

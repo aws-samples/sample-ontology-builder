@@ -4,13 +4,14 @@ import builtins
 import json
 import logging
 import random
+import threading
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol, Self
 
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from core.query.answer import Answer
 from core.query.path import parallel_types
@@ -47,6 +48,11 @@ class QuestionChanged(Exception):
     def __init__(self, project_id: str, question_id: str) -> None:
         super().__init__(f"question {question_id} of {project_id} was written since it was read")
         self.project_id, self.question_id = project_id, question_id
+
+
+class LeaseLost(QuestionChanged):
+    """The question is held by another run's lease now (claim): the run that read it,
+    past its own, writes nothing of its answer."""
 
 
 class ConversationMissing(Exception):
@@ -113,6 +119,15 @@ class OntopRun(BaseModel):
         return self
 
 
+class RunLease(BaseModel):
+    """The one run answering a question now: claimed by it (claim), named by a token of
+    its own that each of its writes names (holds), and held until `until`, past which
+    the run has stopped for certain and another delivery may claim it again."""
+
+    token: str
+    until: datetime
+
+
 class Question(BaseModel):
     id: str
     project_id: str
@@ -155,6 +170,8 @@ class Question(BaseModel):
     # Its asker stopped it while it ran (cancel_question): the answer loop stops at its
     # next path or query, and the question ends cancelled.
     cancel_requested: bool = False
+    # The run answering it while it runs (claim): stored with it, never served.
+    lease: RunLease | None = Field(default=None, exclude=True)
     # How many times it was written, as the store holds it: the item's own attribute,
     # never in the stored body nor what makes two questions the same (one owner). A put
     # names the rev it read, and one read before the last write is refused
@@ -200,18 +217,23 @@ class ConversationRepository(Protocol):
 class InMemoryQuestionRepository:
     def __init__(self) -> None:
         self._questions: dict[tuple[str, str], Question] = {}
+        # A put's check of the rev and its write are one step, as DynamoDB's condition is:
+        # two writers of one rev from two threads are one write and a refusal.
+        self._lock = threading.Lock()
 
     def put(self, question: Question) -> None:
         key = (question.project_id, question.id)
-        stored = self._questions.get(key)
-        if stored is not None and stored.rev and stored.rev != question.rev:
-            raise QuestionChanged(question.project_id, question.id)
-        question._rev += 1
-        self._questions[key] = question.model_copy()
+        with self._lock:
+            stored = self._questions.get(key)
+            if stored is not None and stored.rev and stored.rev != question.rev:
+                raise QuestionChanged(question.project_id, question.id)
+            question._rev += 1
+            self._questions[key] = question.model_copy()
 
     def get(self, project_id: str, question_id: str) -> Question | None:
-        found = self._questions.get((project_id, question_id))
-        return found.model_copy() if found else None
+        with self._lock:
+            found = self._questions.get((project_id, question_id))
+            return found.model_copy() if found else None
 
     def settle_overdue(self, read: Question, settled: Question) -> bool:
         return settle_if_unchanged(self, read, settled)
@@ -289,20 +311,60 @@ def update(
     return None
 
 
+def claim(
+    questions: QuestionRepository,
+    project_id: str,
+    question_id: str,
+    holds_for: timedelta,
+    *,
+    tries: int = 6,
+) -> Question | None:
+    """The question claimed for one run of its answer: written running, begun now
+    (started_at), with a lease of the run's own (RunLease) for `holds_for`, over the
+    question as it was read (its rev), and only while it runs and no live lease holds
+    it. Two deliveries of it, from any path, read it at one rev: one write is kept, and
+    the other, read again, finds it held. A lease past its time (its run died) is taken
+    again, the run that held it fenced off (holds). The question as claimed; None: not
+    running, or held by another run."""
+    token = uuid.uuid4().hex
+
+    def claimed(question: Question) -> Question | None:
+        now = datetime.now(UTC)
+        held = question.lease is not None and question.lease.until > now
+        if question.status != "running" or held:
+            return None
+        if question.lease is not None:
+            log.warning("question.lease_reclaimed question=%s", question.id)
+        lease = RunLease(token=token, until=now + holds_for)
+        return question.model_copy(update={"started_at": now, "lease": lease})
+
+    return update(questions, project_id, question_id, claimed, tries=tries)
+
+
+def holds(question: Question, lease: RunLease) -> bool:
+    """Whether `lease` is the one the question is held by: a run's write names it, and
+    one whose lease was taken again (it ran past its time) writes nothing."""
+    return question.lease is not None and question.lease.token == lease.token
+
+
 def _pause(attempt: int) -> None:
     """Before reading again: longer each time, jittered (writers met each other)."""
     time.sleep(random.uniform(0, 0.05 * 2**attempt))
 
 
 def stored_json(question: Question) -> str:
-    """The question as it is stored: as served, and its answer's plan_crash record, which
-    is never served (operators read it: knoria_ops fallthroughs)."""
+    """The question as it is stored: as served, its run's lease, and its answer's
+    plan_crash record, which are never served (operators read the crash: knoria_ops
+    fallthroughs)."""
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None
-    if crash is None:
+    if crash is None and question.lease is None:
         return body
     data = json.loads(body)
-    data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
+    if crash is not None:
+        data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
+    if question.lease is not None:
+        data["lease"] = json.loads(question.lease.model_dump_json())
     return json.dumps(data, ensure_ascii=False)
 
 
