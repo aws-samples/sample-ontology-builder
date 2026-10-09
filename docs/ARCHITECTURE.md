@@ -44,7 +44,8 @@ scripts/, docs/
 | 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | 1a8ba428 |
 | 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*가 옮겨 가고, 두 앱이 함께 쓰던 logs와 deployed_runner는 adapters/execution으로 간다 | 4d896633 |
 | 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | f916efd0 |
-| 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | restructure-tests |
+| 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | bcbe92da |
+| 7 | application의 거절을 HTTPException에서 application.refusals.Refused로. 앱이 HTTP로 답한다 | restructure-refusals |
 
 - 4단계는 Lambda 핸들러 문자열(`knoria_api.workers.analysis_worker.handler` → `knoria_worker...`)과 narrow-roles의 `entry`가 바뀐다. synth diff가 asset 말고도 바뀌므로 2·3단계와 섞지 않고 따로 배포한다.
 - 5단계는 core의 분석·질의 함수가 boto3 세션을 직접 받는 자리를 바꾸는 일이다. 순수 이동이 아니므로 2·3단계 밖에 둔다.
@@ -235,11 +236,18 @@ apps/api/tests에서 무엇을 시험하는지에 따라 각 패키지의 tests/
 - **scripts/tests 설정:** mypy는 이 폴더를 strict로 보지 않는다(`exclude`). 다른 패키지의 테스트와 같은 대우다. precommit의 tests_for가 이 폴더도 읽는다. prompt_ab의 fixture는 scripts/tests/fixtures/prompt_ab로 옮겼다.
 - **증명:** 테스트 ID(파일 이름과 테스트 이름)의 집합이 옮기기 전과 같다. 바뀐 것은 경로뿐이다(6단계 보고).
 
+## 7단계: application의 거절
+
+- **Refused:** access.py와 question_intake.py는 HTTPException 대신 `application.refusals.Refused(status_code, detail)`를 낸다. application은 fastapi와 starlette를 import하지 않고, 의존성에서도 뺐다. 경계 테스트가 이를 지킨다.
+- **앱의 답:**
+  - API: exception handler가 `{"detail": ...}`를 그 상태 코드로 답한다. FastAPI가 HTTPException에 답하는 것과 같다.
+  - answerer와 steward: 자기 HTTPException을 잡던 자리에서 Refused도 잡는다. 같은 오류 이벤트(message, status)를 낸다.
+- **worker의 Lambda 묶음:** fastapi가 빠진다. worker는 웹을 쓰지 않는다.
+
 ## 남은 일 (이동과 별개)
 
 - **dev-mode-dirs:** `[".."]`는 packages/ 전체를 sys.path에 올린다. 그래서 `apps`, `infra`, `mutants`(mutmut 결과)도 namespace 이름으로 import된다.
   - 쓰는 코드는 없다. 다만 오타가 조용히 빈 namespace가 될 수 있다.
   - 좁히려면 라이브러리 셋만 담은 폴더를 경로에 올리거나, hatchling의 dev-mode-exact를 써야 한다.
   - dev-mode-exact는 `sources` 경로 재작성과 함께 쓸 수 없다(hatchling이 거절한다). 그래서 지금은 두었다.
-- **application의 fastapi 의존:** access.py와 question_intake.py가 HTTPException으로 거절한다. application의 거절 타입을 만들고, apps가 그것을 HTTP로 바꾸게 한다.
-- **Settings:** application/settings.py에 API 인증 필드(cognito, origin, dev)도 함께 있다. 흐름이 읽는 설정과 앱의 인증 설정을 나눈다.
+- **Settings:** application/settings.py에 API 인증 필드(cognito, origin, dev)도 함께 있다. 흐름이 읽는 설정과 앱의 인증 설정을 나누는 일은 순수 이동이 아니어서 하지 않았다. Settings(auth_mode=...)로 만드는 조립과 테스트가 많고, 두 BaseSettings가 같은 KNORIA_* 환경을 읽게 된다.

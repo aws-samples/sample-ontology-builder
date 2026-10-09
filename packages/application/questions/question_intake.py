@@ -9,7 +9,6 @@ itself, streaming its steps (knoria_answerer).
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import HTTPException
 from pydantic import BaseModel, StringConstraints
 
 from application.knowledge.knowledge_store import KnowledgeRepository
@@ -25,6 +24,7 @@ from application.questions.question_store import (
     update,
 )
 from application.questions.small_talk import reply as small_talk_reply
+from application.refusals import Refused
 from core.query.answer import Answer
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -58,7 +58,7 @@ def conversation_or_404(
 ) -> Conversation:
     conversation = conversations.get(project_id, conversation_id)
     if conversation is None or conversation.created_by != user:
-        raise HTTPException(404, "대화를 찾을 수 없습니다.")
+        raise Refused(404, "대화를 찾을 수 없습니다.")
     return conversation
 
 
@@ -78,7 +78,7 @@ def asked(
     (QuestionRunner.pick) by the caller."""
     require(projects, project_id, user, Role.VIEWER)
     if knowledge.active(project_id) is None:
-        raise HTTPException(409, "아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
+        raise Refused(409, "아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
     now = datetime.now(UTC)
     if body.conversation_id:
         conversation = conversation_or_404(conversations, project_id, body.conversation_id, user)
@@ -138,14 +138,14 @@ def replied(
     require(projects, project_id, user, Role.VIEWER)
     asked_back = questions.get(project_id, question_id)
     if asked_back is None or asked_back.asked_by != user:
-        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+        raise Refused(404, "질문을 찾을 수 없습니다.")
     clarification = asked_back.answer.clarification if asked_back.answer else None
     if asked_back.status != "needs_clarification" or clarification is None:
-        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
+        raise Refused(409, "되묻는 중인 질문이 아닙니다.")
     if body.option is None and not body.text:
-        raise HTTPException(422, "선택지를 고르거나 직접 입력하세요.")
+        raise Refused(422, "선택지를 고르거나 직접 입력하세요.")
     if body.option is not None and not 0 <= body.option < len(clarification.options):
-        raise HTTPException(422, "없는 선택지입니다.")
+        raise Refused(422, "없는 선택지입니다.")
     now = datetime.now(UTC)
     clarified = update(
         questions,
@@ -158,7 +158,7 @@ def replied(
         ),
     )
     if clarified is None:
-        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
+        raise Refused(409, "되묻는 중인 질문이 아닙니다.")
     conversation = conversations.get(project_id, asked_back.conversation_id)
     if conversation:
         conversations.put(conversation.model_copy(update={"updated_at": now}))
@@ -194,7 +194,7 @@ def cancel_question(
     _, role = require(projects, project_id, user, Role.VIEWER)
     found = questions.get(project_id, question_id)
     if found is None or (found.asked_by != user and not role.allows(Role.OWNER)):
-        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+        raise Refused(404, "질문을 찾을 수 없습니다.")
     stopped = update(
         questions,
         project_id,

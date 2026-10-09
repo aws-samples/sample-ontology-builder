@@ -17,7 +17,8 @@ AWS_SDK = ("boto3", "botocore", "s3transfer", "aiobotocore", "aioboto3")
 # What each layer may not import.
 REFUSED = {
     "core": ("application", "adapters", *APPS, *AWS_SDK),
-    "application": ("adapters", *APPS, *AWS_SDK),
+    # A refusal is application.refusals.Refused; the apps answer it on the web.
+    "application": ("adapters", *APPS, *AWS_SDK, "fastapi", "starlette"),
     "adapters": APPS,
 }
 

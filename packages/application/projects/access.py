@@ -6,8 +6,7 @@ Owners manage the project; editors change sources and knowledge; viewers read.
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from fastapi import HTTPException
-
+from application.refusals import Refused
 from core.query.firewall import EVERYTHING
 
 if TYPE_CHECKING:
@@ -36,9 +35,9 @@ def require(
     role = repo.role_of(project_id, sub)
     project = repo.get(project_id) if role else None
     if project is None or role is None:
-        raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
+        raise Refused(404, "프로젝트를 찾을 수 없습니다.")
     if not role.allows(minimum):
-        raise HTTPException(403, "이 작업을 할 권한이 없습니다.")
+        raise Refused(403, "이 작업을 할 권한이 없습니다.")
     return project, role
 
 
@@ -50,5 +49,5 @@ def require_whole_data(
     pending changes and documents, which name, sample and describe every table."""
     project, role = require(repo, project_id, sub, minimum)
     if repo.scope_of(project_id, sub) != EVERYTHING:
-        raise HTTPException(403, "데이터 일부만 볼 수 있는 멤버는 원본 정보를 볼 수 없습니다.")
+        raise Refused(403, "데이터 일부만 볼 수 있는 멤버는 원본 정보를 볼 수 없습니다.")
     return project, role
