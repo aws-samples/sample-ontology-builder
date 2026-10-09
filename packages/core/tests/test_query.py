@@ -96,7 +96,6 @@ USERS = TableKnowledge(
 
 # Tests of what phase 1 answered that the plan does not yet, each with its unit.
 OVER_NAMES = "backlog: an outer breakdown over an inner query gets no name column (the plan's)"
-UNIT_I = "unit (i): an event table's own later rows tied by the counted identifier (D8: snapshots)"
 UNIT_J = "unit (j): rows elsewhere tied through a measured shared domain, no join (undefined yet)"
 
 
@@ -2962,7 +2961,6 @@ def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
     assert any("직전 행부터" in n for n in texts(compiled.notes))
 
 
-@pytest.mark.xfail(strict=True, reason=UNIT_I)
 def test_of_each_months_subjects_those_back_the_month_after_are_counted():
     from core.query.spec import ColumnRef, RowsIn
 
@@ -3090,7 +3088,6 @@ def test_distinct_subjects_so_far_count_each_subject_once_on_its_first_day():
     plan_compiled(SNAPSHOT, spec)
 
 
-@pytest.mark.xfail(strict=True, reason=UNIT_I)
 def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back():
     from core.query.spec import ColumnRef, RowsIn
 
@@ -3115,7 +3112,6 @@ def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back()
     Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
 
 
-@pytest.mark.xfail(strict=True, reason=UNIT_I)
 def test_a_retention_on_a_table_joined_to_no_other_ties_its_rows_by_the_counted_subject():
     from core.query.spec import ColumnRef, RowsIn
 
@@ -3151,7 +3147,9 @@ def test_a_retention_on_a_table_joined_to_no_other_ties_its_rows_by_the_counted_
     compiled = plan_compiled(
         snapshot, QuerySpec(answerable=True, measures=[active, back], period=june)
     )
-    assert '"guid" AS k' in compiled.sql
+    # Tied by the guid counted, its own rows of the month after (phase 1's SQL named it as
+    # a projected key, `"guid" AS k`; the plan's ties it in the check).
+    assert 't1."guid" = t0."guid"' in compiled.sql
 
 
 def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():

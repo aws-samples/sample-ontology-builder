@@ -99,6 +99,7 @@ from core.query.sticky import sticky_values
 from core.query.subjects import (
     Untied,
     counted_columns,
+    counted_identifier,
     own_key,
     own_rows_ask_nothing,
     tie,
@@ -1045,8 +1046,9 @@ def rows_in(
     if own_rows_ask_nothing(counted, other.id, subject_id, asks):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     if counted == subject_id == other.id:
-        # Its own rows of a later period (a retention): tied by its own key (D8).
-        own = own_key(other)
+        # Its own rows of a later period (a retention): tied by its own key, else by the
+        # one identifier the question counts it by (정의 표 rows_in.own, D8).
+        own = own_key(other) or counted_identifier(other, named)
         if own is None:
             raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
         mine = theirs = [own]

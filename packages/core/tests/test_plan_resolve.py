@@ -440,14 +440,31 @@ def test_its_own_rows_of_a_later_period_are_tied_by_its_key_less_its_day():
     assert kept.later is not None and kept.span is None
 
 
+UNKEYED = snapshot([MEMBERS.model_copy(update={"key_verified": False})])
+
+
+def test_its_own_rows_of_a_table_of_no_key_are_tied_by_the_identifier_counted():
+    """정의 표 rows_in.own: with no verified key, the one identifier the figure counts."""
+    [measure] = bound(_kept(UNKEYED, **NEXT_MONTH, grain="month"), UNKEYED).measures
+    [kept] = measure.rows_in
+    assert kept.subject.id == kept.other.id == "dw.members"
+    assert [c.name for c in kept.mine] == [c.name for c in kept.theirs] == ["member_id"]
+
+
 @pytest.mark.parametrize(
     "knowledge",
-    [MEMBERED, snapshot([MEMBERS.model_copy(update={"key_verified": False})])],
-    ids=["undated", "dated, its key unverified"],
+    [MEMBERED, UNKEYED],
+    ids=["undated", "dated, its key unverified, no identifier counted"],
 )
 def test_its_own_rows_with_no_date_or_no_key_to_tie_by_are_refused_naming_the_table(knowledge):
     fields = {} if knowledge is MEMBERED else {**NEXT_MONTH, "grain": "month"}
-    said = refused("rows_in.tie", _kept(knowledge, **fields), knowledge)
+    asked = _kept(knowledge, **fields)
+    if knowledge is UNKEYED:
+        # Its rows counted, not a member: no identifier names whose rows come back.
+        [m] = asked.measures
+        rows = m.model_copy(update={"aggregation": "count", "column": None})
+        asked = asked.model_copy(update={"measures": [rows]})
+    said = refused("rows_in.tie", asked, knowledge)
     assert said.params == {"table": "dw.members", "subject": "dw.members"}
 
 

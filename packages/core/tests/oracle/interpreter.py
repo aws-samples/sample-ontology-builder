@@ -1496,6 +1496,8 @@ class Presence:
             mine = {j.parent_table for j in data.parents(counted)}
             if not mine and self._own_key(counted) is not None:
                 return counted  # D8: its subject is itself, its key less its day
+            if not mine and self._counted_identifier(counted) is not None:
+                return counted  # D8: its subject is the one identifier the figures count
             if len(mine) != 1:
                 raise uncovered("rows_in.subject", f"{counted}: {sorted(mine)}")
             return next(iter(mine))
@@ -1551,6 +1553,14 @@ class Presence:
         left = [k for k in t.key_columns if k not in t.temporal_partition_keys]
         return left[0] if t.key_verified and len(left) == 1 else None
 
+    def _counted_identifier(self, table_id: str) -> str | None:
+        """정의 표 rows_in.own: a table of no own key's subject, the one identifier of it
+        the question counts or breaks down by (those who paid, by the guid counted)."""
+        t = self.data.table(table_id)
+        ids = {c.name for c in t.columns if c.role == "identifier" and not c.partition_key}
+        found = sorted(ids & self._counted_columns(table_id))
+        return found[0] if len(found) == 1 else None
+
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
         data = self.data
         if table_id == subject:
@@ -1558,6 +1568,11 @@ class Presence:
             own = self._own_key(table_id)
             if not joins and own is not None:
                 return lambda r: (r.get(own),)
+            counted = self._counted_identifier(table_id)
+            if not joins and counted is not None:
+                # Who each row is by it, as the figure counts it (D22).
+                ident = row_identity(data.table(table_id), counted)
+                return lambda r: (who_is(ident, r, counted),)
             if not joins:
                 raise uncovered("rows_in.tie", subject)
             columns = [p for _, p in joins[0].pairs]
