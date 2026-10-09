@@ -70,16 +70,28 @@
       "score": 98.87
     },
     "render": {
-      "equivalent": 0,
-      "killed": 1248,
-      "lived": 642,
-      "score": 66.03
+      "equivalent": 74,
+      "killed": 2109,
+      "lived": 19,
+      "score": 99.11
     },
     "resolve": {
       "equivalent": 0,
-      "killed": 3401,
-      "lived": 913,
-      "score": 78.84
+      "killed": 1082,
+      "lived": 328,
+      "score": 76.74
+    },
+    "resolve_fields": {
+      "equivalent": 0,
+      "killed": 2452,
+      "lived": 372,
+      "score": 86.83
+    },
+    "resolve_tables": {
+      "equivalent": 0,
+      "killed": 621,
+      "lived": 97,
+      "score": 86.49
     },
     "rewrite": {
       "equivalent": 0,
