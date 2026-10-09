@@ -434,7 +434,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
             select = _shown(calendared, node.query)
             q.reads |= calendared.reads
         if node.shares is not None:
-            select = ranked_rows(q.names, select, node, q.drop_hidden)
+            select = ranked_rows(q.names, select, node)
         q.base = q.names("q")
         q.aliases[()] = q.base
         source = subquery(select, q.base)

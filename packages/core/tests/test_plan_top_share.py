@@ -3,6 +3,7 @@
 inner rows in its own top share, ranked among the rows its conditions keep whose figure is
 above 0, the cut rounded up, ties broken by the inner dimensions."""
 
+import re
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -186,6 +187,74 @@ def test_a_share_of_the_top_over_all_is_made_after_aggregating():
     assert rows == [(50.0, 150.0, 230.0, pytest.approx(150 / 230))]
 
 
+# Ties at the cut and figures of 1: a 50 in one row, b 50 in two, a member of no id 50 in
+# one, c 10 in one, all gained on 6/18.
+TIES = {
+    "x.members": ROWS["x.members"],
+    "x.changes": [
+        (_at(18), "a", "GET", 50),
+        (_at(18), "b", "GET", 20),
+        (_at(18, 10), "b", "GET", 30),
+        (_at(18), None, "GET", 50),
+        (_at(18), "c", "GET", 4),
+        (_at(18, 10), "c", "GET", 6),
+    ],
+}
+PER_MEMBER = InnerQuery(
+    measures=[
+        Measure(table="x.changes", column="amount", aggregation="sum", label="양"),
+        Measure(table="x.changes", aggregation="count", label="건수"),
+    ],
+    dimensions=[
+        Dimension(table="x.changes", column="member_id", label="회원"),
+        Dimension(table="x.changes", column="kind", label="유형"),
+    ],
+    period=Period(start=date(2026, 6, 18), end=date(2026, 6, 18), quote="2026-06-18"),
+)
+
+
+def test_a_tie_at_the_cut_is_broken_by_the_inner_breakdown_with_no_value_last():
+    """By what was gained (m0): a, b and the member of no id tie at 50 and are ranked a, b,
+    then the one of no id (NULL last), then c (10); the top 25.1% of 4 is ceil(1.004) = 2
+    rows (a, b: 1 + 2 changes), 50% 2, all 6. By the number of changes (m1, figures of 1
+    ranked too): b and c tie at 2 (b first), then a, the one of no id: what the top two
+    gained is 60, of all 160, and the members counted 2, 2 and 3 (no id is no one's)."""
+    spec = QuerySpec(
+        answerable=True,
+        over=PER_MEMBER,
+        top_share=TopShare(percents=[25.1, 50, 100]),
+        measures=[
+            Measure(table="over", column="m1", aggregation="sum", label="건수", ranked_by="m0"),
+            Measure(table="over", column="m0", aggregation="sum", label="양", ranked_by="m1"),
+            Measure(table="over", column="d0", aggregation="count", label="회원", ranked_by="m1"),
+        ],
+    )
+    c = compile_plan(KNOWN, spec, today_is=T, question=QUESTION)
+    rows = sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(KNOWN, TIES), c.sql))
+    assert rows == [(25.1, 3.0, 60.0, 2), (50.0, 3.0, 60.0, 2), (100.0, 6.0, 160.0, 3)]
+    # Each scope one source, the inner rows' and then the ranked ones, aliased (Trino needs
+    # its VALUES so); the percents read beside every row; each ranking's share a truth.
+    shape = (
+        r'FROM \(SELECT \*, .* FROM \(.*\) AS \w+\) AS \w+ CROSS JOIN \(VALUES .*\) AS \w+\("p"\)'
+    )
+    assert re.search(shape, c.sql) and '"s0" = TRUE' in c.sql
+
+
+def test_the_ranking_is_within_every_outer_breakdown_and_says_so():
+    by_kind = TOP_BY_DAY.model_copy(
+        update={
+            "dimensions": [
+                Dimension(table="over", column="d0", label="일"),
+                Dimension(table="over", column="d2", label="유형"),
+            ]
+        }
+    )
+    _, c = answer(by_kind)
+    said = next(n for n in c.notes if n.code == "over.top_share")
+    assert said.text.startswith("획득량, 획득 회원: 일, 유형마다 안쪽 행 중")
+    assert "s0: m0 desc within d0, d2 of" in c.explain
+
+
 REFUSED = [
     # No inner query to rank the rows of.
     QuerySpec(
@@ -216,6 +285,47 @@ REFUSED = [
     TOP_BY_DAY.model_copy(
         update={"filters": [Condition(table="over", column="d1", op="!=", value="d")]}
     ),
+    # A percent over all, a figure ranked by that is none of the inner ones, one of a
+    # date, an inner breakdown however numeric.
+    TOP_BY_DAY.model_copy(update={"top_share": TopShare(percents=[100.5])}),
+    TOP_BY_DAY.model_copy(
+        update={"measures": [ranked("획득량", "GET").model_copy(update={"ranked_by": "m5"})]}
+    ),
+    TOP_BY_DAY.model_copy(
+        update={
+            "over": PER_DAY.model_copy(
+                update={
+                    "measures": [
+                        *PER_DAY.measures,
+                        Measure(
+                            table="x.changes", column="logged_at", aggregation="max", label="끝"
+                        ),
+                    ]
+                }
+            ),
+            "measures": [ranked("획득량", "GET").model_copy(update={"ranked_by": "m1"})],
+        }
+    ),
+    TOP_BY_DAY.model_copy(
+        update={
+            "over": PER_DAY.model_copy(
+                update={
+                    "dimensions": [
+                        *PER_DAY.dimensions,
+                        Dimension(table="x.changes", column="amount", label="양"),
+                    ]
+                }
+            ),
+            "measures": [ranked("획득량", "GET").model_copy(update={"ranked_by": "d3"})],
+        }
+    ),
+    # The outer groups ranges of an inner figure, or one bucketed as a day.
+    TOP_BY_DAY.model_copy(
+        update={"dimensions": [Dimension(table="over", column="m0", label="구간", bins=[10])]}
+    ),
+    TOP_BY_DAY.model_copy(
+        update={"dimensions": [Dimension(table="over", column="m0", label="일", time_grain="day")]}
+    ),
     # A share of the group's total: of every percent's rows at once.
     TOP_BY_DAY.model_copy(
         update={
@@ -243,5 +353,11 @@ def test_each_refusal_of_a_top_share_is_its_own_code():
         "top_share.percents",
         "top_share.bucketed",
         "top_share.outer_filter",
+        "top_share.percents",
+        "top_share.ranked_by",
+        "top_share.ranked_by",
+        "top_share.ranked_by",
+        "top_share.bucketed",
+        "top_share.bucketed",
         "top_share.along",
     ]

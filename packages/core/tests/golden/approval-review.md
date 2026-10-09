@@ -382,10 +382,13 @@ rule, their gains and uses as rows of one change table), read against the defini
   the ties' order; the explain's InnerRows says the percents and each ranking.
 - 822ed9e76df98da9: of all the inner rows (no outer breakdown), 0.5%, 25% and 30%, beside
   a count of every row (unranked): the note says the ranking is over the whole (`전체`).
-- Nine refusals, one per code (top_share.percents twice: a percent of nothing, one
-  twice): top_share.no_inner, top_share.missing, top_share.unranked, top_share.ranked_by,
-  top_share.percents, top_share.bucketed, top_share.outer_filter, top_share.along; each
-  code's values were compared with its spec.
+- Fifteen refusals: top_share.no_inner, top_share.missing, top_share.unranked,
+  top_share.ranked_by four times (an inner breakdown, a figure no inner one is, a figure
+  of a date, a numeric inner breakdown), top_share.percents three times (a percent of
+  nothing, one twice, one over 100), top_share.bucketed three times (a month of the inner
+  day, ranges of an inner figure, an inner figure as a day), top_share.outer_filter,
+  top_share.along; each code's values were compared with its spec.
+- The share columns are truths: the explain's measures read `over.s0 = true`.
 - 6421c57c4a627937 (over.population): an inner query of two figures, each of a condition
   of its own (aos, a platform no one paid on), over the 1단계 payments: its rows are the
   payers either counts, said `over.population_any` ("…중 하나라도 있는…") where one figure

@@ -2673,12 +2673,12 @@ def _top_shares(
             for p in percents
         ]
     read = [
-        (*row.values(), float(p), *(int(j in shares[c][k]) for c in rankings))
+        (*row.values(), float(p), *(j in shares[c][k] for c in rankings))
         for k, p in enumerate(percents)
         for j, row in enumerate(inner)
     ]
     more = [ColumnKnowledge(name="p", type="double", role="dimension")] + [
-        ColumnKnowledge(name=c, type="bigint", role="dimension") for c in rankings
+        ColumnKnowledge(name=c, type="boolean", role="dimension") for c in rankings
     ]
     table = over.model_copy(update={"columns": [*over.columns, *more]})
     known = data.snapshot.model_copy(
@@ -2694,7 +2694,7 @@ def _top_shares(
                         table="over",
                         column=next(c for c, r in rankings.items() if _same_ranking(r, m)),
                         op="=",
-                        value="1",
+                        value="true",
                     ),
                 ],
             }

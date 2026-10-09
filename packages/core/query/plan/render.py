@@ -30,7 +30,6 @@ from core.query.plan.bound import (
 from core.query.plan.check import keeps_null
 from core.query.plan.nodes import (
     Aggregate,
-    AnyFigure,
     AnyInPeriod,
     Combine,
     Derive,
@@ -865,10 +864,6 @@ def _predicate(p: Any) -> str:
         return f"{_column(p.column)} in {p.start}~{p.end}"
     if isinstance(p, AnyInPeriod):
         return " or ".join(_predicate(x) for x in p.parts)
-    if isinstance(p, AnyFigure):
-        return " or ".join(
-            "(" + " and ".join(_predicate(x) for x in figure) + ")" for figure in p.figures
-        )
     if isinstance(p, Pin):
         return "newest " + ", ".join(f"{c.name}={v}" for c, v in p.values)
     if isinstance(p, EveryPartition):

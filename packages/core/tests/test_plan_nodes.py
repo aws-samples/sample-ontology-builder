@@ -316,3 +316,36 @@ def test_a_funnel_s_steps_read_its_tables_and_steps_before_them():
     last = len(funnel.steps) - 1
     again = replace(funnel.steps[last], again=(last,))
     _named(lambda: replace(funnel, steps=(*funnel.steps[:last], again)), "Funnel", "")
+
+
+def _drawn_by(kind: str, strategy: str, keep=lambda n: True):
+    """The first node of `kind` (one `keep` takes) in a plan the generator's `strategy`
+    draws."""
+    from oracle import generator
+    from oracle.generator import RandomChooser
+
+    from core.query.plan import PlanRefusal, compile_plan
+    from core.query.plan.nodes import walk
+
+    draw = getattr(generator, strategy)
+    for at in range(400):
+        ex = draw(RandomChooser(at))
+        try:
+            plan = compile_plan(ex.world.snapshot, ex.spec, today_is=date(2026, 9, 27)).plan
+        except PlanRefusal:
+            continue
+        found = next((n for n in walk(plan) if type(n).__name__ == kind and keep(n)), None)
+        if found is not None:
+            return found
+    raise AssertionError(f"no {strategy} draw plans a {kind}")
+
+
+def test_a_population_s_figure_is_of_its_rows_not_of_each_row_s_days():
+    having = _drawn_by("SemiJoin", "population_example", lambda n: n.having is not None)
+    spanned = _drawn_by("SemiJoin", "ranged_example", lambda n: n.span is not None)
+    _named(lambda: replace(having, span=spanned.span), "SemiJoin", "not of each row's days")
+
+
+def test_a_row_inside_periods_is_tied_by_as_many_columns_on_each_side():
+    periods = _drawn_by("JoinPeriods", "during_example")
+    _named(lambda: replace(periods, mine=(), theirs=()), "JoinPeriods", "as many columns")
