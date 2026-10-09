@@ -25,6 +25,10 @@ COOKIE = Path(os.environ.get("KNORIA_MIDWAY_COOKIE", Path.home() / ".midway" / "
 # to come; a canceled one (by hand: a newer push no longer cancels main's, .gitlab-ci.yml)
 # or a skipped one said nothing, so the one before it is read.
 VERDICTS = frozenset({"success", "failed"})
+# The nightly's pipelines (a schedule on main: oracle 10k, the full mutation run) run none
+# of the gate's jobs (.gitlab-ci.yml): their success is no gate's verdict, nor their
+# failure a red main. They are not read.
+NOT_THE_GATE = frozenset({"schedule"})
 
 
 def token() -> str:
@@ -40,7 +44,8 @@ def token() -> str:
 
 
 def pipelines(**query: str) -> list[dict[str, Any]]:
-    """main's pipelines, newest first, filtered by `query` (sha=...)."""
+    """main's gate pipelines, newest first, filtered by `query` (sha=...): a scheduled
+    one (the nightly) is none."""
     params = urllib.parse.urlencode({"ref": "main", "order_by": "id", "sort": "desc", **query})
     url = f"{API}/projects/{urllib.parse.quote(PROJECT, safe='')}/pipelines?{params}"
     read = subprocess.run(
@@ -55,7 +60,7 @@ def pipelines(**query: str) -> list[dict[str, Any]]:
         sys.exit(f"ci-status: GitLab sent no JSON (curl {read.returncode}): `mwinit`, then retry")
     if not isinstance(found, list):
         sys.exit(f"ci-status: GitLab refused the read: {str(found.get('message', found))[:200]}")
-    return found
+    return [p for p in found if p.get("source") not in NOT_THE_GATE]
 
 
 def main(argv: list[str]) -> int:

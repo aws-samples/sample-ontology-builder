@@ -108,6 +108,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
   - 작업들은 병렬 job으로 나뉜다: `lint`, `hooks`(push된 커밋의 훅 점검, `tree-check`, `rollback-ref-check`), `test-core-a`, `test-core-b`, `test-others`, `test-js`, `e2e`. 각 job은 필요한 `ci-setup-*`만 설치한다.
   - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `scripts/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
   - 로컬의 `mise run ci`는 같은 작업을 한 번에 차례로 돈다.
+  - 밤에만 도는 job(`oracle-10k`, `mutation`)은 예약 파이프라인에만 있다. 아래 "밤마다 도는 CI"를 본다.
   - main의 파이프라인은 뒤이은 push로 취소되지 않는다(`workflow:rules`의 `auto_cancel: on_new_commit: none`). 배포가 기다리는 것은 배포할 커밋 자신의 판정이기 때문이다. 머지 리퀘스트의 파이프라인은 새 push가 오면 취소된다.
   - 캐시: uv 캐시, pnpm store, Playwright 브라우저를 `.ci-cache/` 아래에 두고 lockfile과 `mise.toml`로 키를 잡는다. 셋을 모두 설치하는 `e2e`만 쓰고(`pull-push`) 나머지 job은 읽기만 한다(`pull`). mise 데이터는 이미지의 것을 그대로 쓴다. 이미지가 digest로 고정한 CPython과 Node가 거기 있기 때문이다.
 - **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다. 회사 GitLab API는 사내 로그인 뒤에 있어 Midway 쿠키(`~/.midway/cookie`)가 함께 간다. 읽기가 "no JSON"으로 실패하면 `mwinit` 뒤 다시 한다.
@@ -158,7 +159,7 @@ GitLab CI(`.gitlab-ci.yml`, `mise run ci`의 작업을 병렬 job으로)가 전�
 - **main의 CI가 빨갛다면** 새 병합을 받지 않는다. 그 병합의 작성자가 앞으로 고치거나, 그 병합 하나를 되돌린다. 빨간 상태로 조용히 넘어가지 않는다.
 - **배포**: 후보 커밋 자신의 main CI가 초록일 때만 배포한다. 그 위에 rollback-check와 model-smoke가 더해진다.
 - **넘기기 전 로컬 점검**: lint, mypy, 훅, 바뀐 테스트 모듈만 돌린다. 전체 루트 pytest와 `pnpm -r test`는 로컬에서 돌리지 않는다(이 기기 부하가 200을 넘어 웹 테스트가 시간 초과로 실패했다).
-- **oracle 조사**(`KNORIA_ORACLE=1`, 1만 건, 두 차분 모두)는 CI가 돌리지 않으므로 로컬에서 돌린다. plan이나 oracle을 바꾼 단위에서만 돌리고, 결과를 요청에 싣는다. 빨간 결과는 모든 실패가 이름 붙은 알려진 종류가 아니면 막는다. CI가 생기면 밤마다 도는 작업으로 옮긴다.
+- **oracle 조사**(`KNORIA_ORACLE=1`, 1만 건, 두 차분 모두)는 push의 CI가 돌리지 않으므로 넘기기 전에는 로컬에서 돌린다. plan이나 oracle을 바꾼 단위에서만 돌리고, 결과를 요청에 싣는다. 빨간 결과는 모든 실패가 이름 붙은 알려진 종류가 아니면 막는다. main의 1만 건과 mutation 전체는 밤마다 CI가 돈다(아래 "밤마다 도는 CI"). 밤의 결과는 main의 것이라 넘기기 전 점검을 대신하지 않는다.
 - **도구 위치**: 병합·배포 도우미는 저장소(`scripts/`)나 `docs/local/`에 둔다. `/tmp`는 재부팅에 지워진다(2026-10-02에 모든 도우미와 작업 중이던 파일이 사라졌다).
 
 ### 릴리스 태스크
@@ -197,3 +198,49 @@ GitLab CI(`.gitlab-ci.yml`, `mise run ci`의 작업을 병렬 job으로)가 전�
 실패하면 전체 태스크도 실패한다. 실제 병합·배포·평가 없이 검증하려면
 `mise exec -- uv run pytest -q scripts/tests/test_release_scripts.py`를 실행한다.
 이 검사는 PATH의 가짜 명령만 실행하며 합성 프로젝트를 사용한다.
+
+## 밤마다 도는 CI (oracle 10k, mutation 전체)
+
+push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인(main)이 밤마다 돈다.
+
+- **무엇이 도나:** `.gitlab-ci.yml`의 `oracle-10k`(`KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=10000`, `packages/core/tests/oracle`)와 `mutation`(plan 모듈을 묶음 7개로 나눈 병렬 job, 묶음마다 새 `packages/mutants/`에서 `scripts/mutation_gate.py --modules <묶음>`).
+  - 규칙은 `$CI_PIPELINE_SOURCE == "schedule"`뿐이다. push와 머지 리퀘스트의 파이프라인에는 없다.
+  - 게이트 job 7개(`lint`…`e2e`)는 예약 파이프라인에서 돌지 않는다(`.gate`의 첫 규칙이 `when: never`).
+  - 모든 plan 모듈이 정확히 한 묶음에 든다. 모듈을 더하거나 나누면 `scripts/tests/test_ci_gate.py`가 묶음을 고치라고 실패한다.
+- **판정:** 기준선(`scripts/mutation_baseline.json`)은 읽기만 한다. `--raise-baseline`은 쓰지 않고 아무것도 커밋하지 않는다.
+  - mutation job이 빨간 경우: 한 모듈이라도 기준선 밑이거나, 오래된 등가 항목(`mutation_equivalents.tsv`)이 있거나, 변이 없이 테스트가 실패했다(로컬 게이트와 같은 판정, 같은 스크립트).
+  - oracle job이 빨간 경우: 이름 붙은 알려진 종류가 아닌 차이, 건너뛰면 안 되는 이유로 건너뛴 테스트(`CI_SKIPS`).
+- **판정 읽기와의 관계:** `scripts/ci_status.py`는 예약 파이프라인을 읽지 않는다. 그 성공은 커밋의 게이트 판정이 아니고, 그 실패는 main을 빨갛게 하지 않는다. 병합·배포를 막지 않으므로 아침에 사람이 결과를 본다.
+  - 빨간 밤 결과는 단위 하나로 받는다. mutation이면 그 모듈의 생존 변이(`survivors.txt`, `mutmut show`)를 테스트로 잡는다. oracle이면 그 시드를 줄여 기록된 반례로 만든다.
+- **결과물(30일 보관, 실패해도 남는다):** `docs/local/nightly/`(`oracle-10k.log`, `oracle-10k.xml`, 묶음마다 `mutation.log`), `packages/mutants/survivors.txt`, `packages/mutants/core/query/plan/*.meta`(mutmut의 변이별 결과와 시간). 파이프라인 → job → Job artifacts에서 받는다.
+- **예상 시간:** 각 job은 처음에 러너의 CPU 수(`nproc`)를 찍는다. 아래는 공유 러너 "amd64 small"을 2 vCPU로, 그 한 코어를 이 Mac의 절반 빠르기로 가정한 값이다(CI의 test-core-a·b가 615 s + 약 640 s, 같은 테스트가 Mac에서 632 s).
+  - mutation의 Mac 프로세스 시간: render·resolve·resolve_fields는 2026-10-10에 잰 값이다(mutmut의 변이별 시간 합, 다른 작업이 함께 돌던 12코어에서 3모듈 6,608개가 2시간 9분, 0.90개/초). 나머지는 그 측정으로 맞춘 추정이다: 살아남는 변이는 닿는 테스트를 모두 돌려 그 테스트 시간의 약 3배, 죽는 변이는 첫 실패에서 멈춰 약 3%. 모듈의 생존 수는 기준선의 것이다. 그래서 시간은 대부분 생존 변이의 것이다.
+  - 2 vCPU에서 한 묶음의 시간은 Mac 프로세스 시간과 거의 같다(코어 둘, 각 절반 빠르기). vCPU가 4면 절반이다. 추정의 오차는 크다(±50%).
+
+  | job | 모듈 | Mac 프로세스 시간 | 예상(2 vCPU) |
+  |---|---|---|---|
+  | `oracle-10k` | - | 51분(한 프로세스) | 약 2시간 |
+  | `mutation: [resolve_fields]` | resolve_fields | 14.2 h(실측) | 약 14시간 |
+  | `mutation: [single]` | single | 14.2 h | 약 14시간 |
+  | `mutation: [check,derived]` | check, derived | 9.8 h | 약 10시간 |
+  | `mutation: [resolve,resolve_tables]` | resolve(실측), resolve_tables | 8.5 h | 약 8.5시간 |
+  | `mutation: [lower_nodes]` | lower_nodes | 7.8 h | 약 8시간 |
+  | `mutation: [render,lower_calendar]` | render(실측), lower_calendar | 7.8 h | 약 8시간 |
+  | `mutation: [lower,…]` | 나머지 15개 | 7.1 h | 약 7시간 |
+
+  - job 시간 상한은 oracle 4h, mutation 16h다(`timeout`). job의 상한은 프로젝트 상한보다 길 수 있지만 러너의 상한은 넘지 못한다. 첫 밤에 job 페이지의 Timeout이 "(from runner)"로 이보다 짧게 나오면 러너가 job을 자른다. 한 모듈은 한 묶음 안에서만 잴 수 있어(점수가 모듈별이다) 묶음을 더 쪼개도 resolve_fields·single 한 job은 줄지 않는다. 그때는 더 큰 러너(태그)를 받거나, 상한 안에 드는 묶음만 밤마다 돌리고 큰 둘은 주말에 돌린다(사용자 결정).
+  - 하룻밤에 러너 시간 약 70시간을 쓴다(7개 job, 2 vCPU 가정). 공유 러너의 동시 실행 수가 작으면 job이 줄을 서서 다음 날까지 이어진다.
+  - 첫 밤 뒤 각 `mutation.log`의 끝("mutations/second")과 job 시간으로 위 표를 실측으로 바꾸고, 묶음을 다시 맞춘다.
+
+### 예약 만들기 (사용자가 한다: 바깥으로 나가는 변경)
+
+1. GitLab에서 `kr-prototyping/knoria` 프로젝트를 연다.
+2. 왼쪽 메뉴 **Build → Pipeline schedules**에서 **New schedule**을 누른다.
+3. **Description**: `nightly: oracle 10k + mutation full`
+4. **Interval Pattern**: **Custom**을 고르고 `0 18 * * *`를 적는다.
+5. **Cron timezone**: **[UTC 0] UTC**(`Etc/UTC`)를 고른다. 매일 18:00 UTC, 곧 03:00 KST다.
+6. **Select target branch or tag**: `main`
+7. **Variables**: 넣지 않는다.
+8. **Activated**를 켠 채로 **Create pipeline schedule**(저장)을 누른다.
+9. 확인: 목록에서 그 예약의 ▶(Run pipeline schedule)를 한 번 누른다. 파이프라인 목록에 `scheduled` 표시와 함께 `oracle-10k`와 `mutation: [...]` 7개만 생겨야 한다. 게이트 job이 같이 생기면 main에 이 규칙이 아직 없는 것이다.
+10. 예약은 만든 사람(소유자)의 권한으로 돈다. 소유자가 프로젝트를 떠나면 예약이 멈춘다. 그때 다른 사람이 **Take ownership**을 누른다.

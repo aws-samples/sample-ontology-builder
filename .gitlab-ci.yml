@@ -4,6 +4,8 @@
 # No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
+# The nightly jobs at the end (oracle 10k, the full mutation run) run only in a scheduled
+# pipeline of main, and the gate's jobs never do (docs/RUNBOOK.md "밤마다 도는 CI").
 workflow:
   rules:
     # A merge request's pipeline is cancelled by a newer push to it: only the newest
@@ -13,6 +15,7 @@ workflow:
         on_new_commit: interruptible
     # main's pipeline runs to its end whatever is pushed after it: a deploy waits on the
     # verdict of the commit it deploys (scripts/ci_status.py green), not of the newest.
+    # The nightly's scheduled pipeline is one of main's too.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       auto_cancel:
         on_new_commit: none
@@ -54,6 +57,10 @@ stages: [gate]
   # Cancellable when the workflow says so: a merge request's pipeline, never main's.
   interruptible: true
   rules:
+    # A scheduled pipeline is the nightly's alone: the gate is a push's, and
+    # scripts/ci_status.py reads a scheduled pipeline as no verdict.
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
@@ -179,3 +186,85 @@ e2e:
     # uv's advice for CI caches: keep the wheels built here, drop the ones the index serves
     # (fetched again faster than a larger cache moves).
     - mise exec -- uv cache prune --ci
+
+# The nightly (a pipeline schedule of main, 03:00 KST: docs/RUNBOOK.md "밤마다 도는 CI"): the
+# two gates too long for a push to wait on. Scheduled pipelines only, never a push's or a
+# merge request's. They write no baseline and commit nothing: a job fails only when the
+# gate it runs does (an oracle difference not named known, a module under
+# scripts/mutation_baseline.json or a stale equivalent, a test failing unmutated). Each
+# keeps its log and results as artifacts, failed or not. The runner's CPUs are printed
+# first (nproc): the estimates below assume a shared "small" runner of 2 vCPUs, each
+# about half as fast as the Mac they were measured on (test-core-a 615 s here).
+.nightly:
+  extends: .gate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  interruptible: false
+  cache: [*uv-cache]
+
+# The oracle's surveys at 10,000 examples, as the local gate runs them before a 10k
+# hand-off (about 51 min on the Mac, single process; about 2 h here). One process, no shards.
+oracle-10k:
+  extends: .nightly
+  timeout: 4h
+  variables:
+    KNORIA_ORACLE: "1"
+    KNORIA_ORACLE_EXAMPLES: "10000"
+  script:
+    - nproc
+    - mise run ci-setup-python
+    - mkdir -p docs/local/nightly
+    # The log whole as an artifact, its end in the job's: the run's verdict either way.
+    - >
+      status=0;
+      mise exec -- uv run pytest -q -rf --durations=30
+      --junitxml=docs/local/nightly/oracle-10k.xml packages/core/tests/oracle
+      > docs/local/nightly/oracle-10k.log 2>&1 || status=$?;
+      tail -n 80 docs/local/nightly/oracle-10k.log; exit $status
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [docs/local/nightly/]
+    reports:
+      junit: docs/local/nightly/oracle-10k.xml
+
+# The full mutation run, sharded by module group: `--modules` of each shard in a fresh
+# packages/mutants/ (the CI clone has none), each module at or above its baseline. Every
+# plan module is in one shard exactly once (scripts/tests/test_ci_gate.py). A module is
+# scored whole, so no shard splits one: the largest are shards of their own. Estimated
+# hours on the assumed runner (docs/RUNBOOK.md "밤마다 도는 CI"): a surviving mutant runs
+# every test reaching it, a killed one stops at the first that fails, so a module's time
+# is mostly its survivors'.
+mutation:
+  extends: .nightly
+  timeout: 16h
+  parallel:
+    matrix:
+      - MODULES:
+          - resolve_fields # ~14 h
+          - single # ~14 h
+          - check,derived # ~10 h
+          - resolve,resolve_tables # ~8.5 h
+          - lower_nodes # ~8 h
+          - render,lower_calendar # ~8 h
+          # ~7 h
+          - lower,lower_values,__init__,lower_figures,lower_rows,rewrite,funnel,lower_relations,nodes,periods,top_share,lower_shares,errors,bound,crash
+  script:
+    - nproc
+    - mise run ci-setup-python
+    - rm -rf packages/mutants
+    - mkdir -p docs/local/nightly
+    # The baseline is read, never raised here: the nightly does not move it. The job's log
+    # ends with the gate's table (mutmut's progress is one line of carriage returns).
+    - >
+      status=0;
+      mise exec -- uv run python scripts/mutation_gate.py --modules "$MODULES"
+      > docs/local/nightly/mutation.log 2>&1 || status=$?;
+      tr '\r' '\n' < docs/local/nightly/mutation.log | tail -n 60; exit $status
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - docs/local/nightly/
+      - packages/mutants/survivors.txt
+      - packages/mutants/core/query/plan/*.meta

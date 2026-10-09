@@ -1,9 +1,12 @@
-"""CI's jobs (.gitlab-ci.yml) run what `mise run ci` runs (mise.toml), split, none left out."""
+"""CI's jobs (.gitlab-ci.yml) run what `mise run ci` runs (mise.toml), split, none left out;
+the nightly's run only in a scheduled pipeline."""
 
 import re
 import subprocess
 import tomllib
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).parents[2]
 TASKS = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]
@@ -63,3 +66,107 @@ def test_the_python_parts_are_the_root_run_each_test_once():
     whole = collected("uv run pytest -q")
     assert len(each) == len(set(each)), "a test runs in two parts"
     assert sorted(each) == sorted(whole)
+
+
+# The nightly (a pipeline schedule of main, docs/RUNBOOK.md): oracle 10k and the full
+# mutation run, in scheduled pipelines only, the gate in none of them.
+SCHEDULE = '$CI_PIPELINE_SOURCE == "schedule"'
+NIGHTLY = {"oracle-10k", "mutation"}
+
+
+def ci_config() -> dict:
+    return yaml.safe_load((ROOT / ".gitlab-ci.yml").read_text())
+
+
+def job(config: dict, name: str) -> dict:
+    """A job with what it extends merged under it, as GitLab merges `extends` (hashes
+    deeply, anything else replaced)."""
+
+    def merged(base: dict, over: dict) -> dict:
+        out = dict(base)
+        for key, value in over.items():
+            both = isinstance(value, dict) and isinstance(base.get(key), dict)
+            out[key] = merged(base[key], value) if both else value
+        return out
+
+    found = config[name]
+    parents = found.get("extends", [])
+    out: dict = {}
+    for parent in [parents] if isinstance(parents, str) else parents:
+        out = merged(out, job(config, parent))
+    return merged(out, {k: v for k, v in found.items() if k != "extends"})
+
+
+def jobs(config: dict) -> list[str]:
+    named = [k for k, v in config.items() if not k.startswith(".") and isinstance(v, dict)]
+    return [k for k in named if "script" in job(config, k)]
+
+
+def test_the_nightly_runs_in_a_scheduled_pipeline_only_and_the_gate_never_there():
+    config = ci_config()
+    assert set(jobs(config)) >= NIGHTLY
+    for name in jobs(config):
+        rules = job(config, name)["rules"]
+        if name in NIGHTLY:
+            # Never a push's or a merge request's: only a schedule's.
+            assert rules == [{"if": SCHEDULE}], name
+        else:
+            # The gate first refuses a schedule, before any rule could take it.
+            assert rules[0] == {"if": SCHEDULE, "when": "never"}, name
+            assert all("schedule" not in r["if"] for r in rules[1:]), name
+
+
+def test_the_mutation_shards_hold_every_plan_module_once():
+    [shards] = job(ci_config(), "mutation")["parallel"]["matrix"]
+    named = [m for group in shards["MODULES"] for m in group.split(",")]
+    plan = sorted(p.stem for p in (ROOT / "packages/core/query/plan").glob("*.py"))
+    assert len(named) == len(set(named)), "a module in two shards"
+    assert sorted(named) == plan
+
+
+def test_the_nightly_reads_the_baseline_and_keeps_its_results():
+    config = ci_config()
+    oracle, mutation = job(config, "oracle-10k"), job(config, "mutation")
+    assert oracle["variables"]["KNORIA_ORACLE"] == "1"
+    assert oracle["variables"]["KNORIA_ORACLE_EXAMPLES"] == "10000"
+    run = " ".join(oracle["script"])
+    assert "pytest" in run and "packages/core/tests/oracle" in run and "exit $status" in run
+    run = " ".join(mutation["script"])
+    # Each shard's modules in a fresh mutants/, at or above the baseline; never written.
+    assert 'mutation_gate.py --modules "$MODULES"' in run and "exit $status" in run
+    assert run.index("rm -rf packages/mutants") < run.index("mutation_gate.py")
+    assert "--raise-baseline" not in (ROOT / ".gitlab-ci.yml").read_text()
+    for kept in (oracle, mutation):
+        assert kept["artifacts"]["when"] == "always"
+        assert "docs/local/nightly/" in kept["artifacts"]["paths"]
+    assert {"packages/mutants/survivors.txt", "packages/mutants/core/query/plan/*.meta"} <= set(
+        mutation["artifacts"]["paths"]
+    )
+
+
+def test_a_scheduled_pipeline_is_no_verdict_of_the_gate(monkeypatch, capsys):
+    """ci_status reads main's pipelines; the nightly's (source schedule) run none of the
+    gate's jobs, so neither its success nor its failure is a commit's verdict."""
+    import json
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import ci_status
+
+    found = [
+        {"status": "failed", "sha": "b", "source": "schedule"},
+        {"status": "success", "sha": "a", "source": "schedule"},
+        {"status": "success", "sha": "c", "source": "push"},
+    ]
+    monkeypatch.setattr(ci_status, "token", lambda: "t")
+
+    def run(command, **_):
+        sha = next((p.split("sha=")[1].split("&")[0] for p in command if "sha=" in p), None)
+        listed = [p for p in found if sha is None or p["sha"] == sha]
+        return subprocess.CompletedProcess(command, 0, json.dumps(listed), "")
+
+    monkeypatch.setattr(ci_status.subprocess, "run", run)
+    assert ci_status.main(["last"]) == 0
+    assert capsys.readouterr().out == "success c\n"
+    assert ci_status.main(["green", "a"]) == 1
+    assert ci_status.main(["green", "c"]) == 0
