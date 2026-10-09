@@ -217,8 +217,11 @@ class QuestionRunner(TermLearning, NewestData):
         finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
         said = finished.get("answer")
         if isinstance(said, Answer):
-            # Spent whether or not it is kept: said once, by the path that answered.
-            cost_metrics.question(said.tokens, said.engine if said.status == "answered" else "")
+            # Spent whether or not it is kept: said once, by the path that answered, and
+            # the model it was answered with.
+            model_id = said.model_id or self.pick(question.model_id).model_id
+            engine = said.engine if said.status == "answered" else ""
+            cost_metrics.spent(said.tokens, model_id, engine)
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}

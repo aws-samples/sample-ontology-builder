@@ -80,7 +80,7 @@ scripts/, docs/
 | lambdas.py | application/lambdas.py (2단계 임시) | 흐름의 Lambda 호출 | 모듈 전체 → adapters/execution |
 | question_runner.py | application/questions | 질문 하나의 답: 지식, 경로(QuerySpec, Ontop, LLM SQL), 기록. answerer·steward·worker·API가 함께 쓴다 | - |
 | question_intake.py | application/questions | 질문 받기(대화 기록, 인사 답). API와 answerer가 함께 쓴다. HTTPException으로 거절한다(후속: application 에러) | - |
-| conversation_state.py, question_terms.py, question_models.py, small_talk.py, pins.py, cost_metrics.py, local_time.py, fallthroughs.py | application/questions | 질문 흐름의 규칙과 기록 | - |
+| conversation_state.py, question_terms.py, question_models.py, small_talk.py, pins.py, cost_metrics.py, emf.py, local_time.py, fallthroughs.py | application/questions | 질문 흐름의 규칙과 기록. emf.py는 Knoria 지표 한 줄(EMF), cost_metrics.py는 모델 비용(경로·모델별)이다 | - |
 | paths.py | application/questions | QuerySpec 다음 경로(Ontop, LLM SQL)의 흐름 | `lambda_translator` → adapters/execution |
 | newest_data.py, scoped_sql.py | application/questions | 질문의 SQL이 어디서, 무엇을 읽는가(범위 규칙) | - |
 | evidence.py | application/questions | 답의 문서 근거 | `graph_evidence`(Lambda) → adapters/execution |
@@ -215,7 +215,7 @@ core는 이제 AWS SDK를 import하지 않는다. 경계 테스트가 core에 �
 | analysis/inventory.py | PartCount, TableInventory | warehouse/inventory.py: inventory |
 | sources/athena_glue.py | AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable, external_id, storage_format, 규칙(정규식) | warehouse/athena_glue.py: assume, require_bound, 데이터베이스 목록, 카탈로그 capture(Glue 응답 해석 포함) |
 | sources/warehouse_copy.py | SourceObject, Copied, copy_key, copy_location, count_sql | warehouse/warehouse_copy.py: 객체 복사, 카탈로그 복사, 삭제, client |
-| bedrock.py | PRICES, tokens_of, usd(호출의 비용) | models/bedrock.py: model_client, question_client, QUESTION_CONFIG, drop_foreign_key, KEY |
+| bedrock.py | Price, PRICES(모델별 가격, inference profile은 그 모델 값), price_of, tokens_of, usd(호출의 비용, 가격 없는 모델은 None) | models/bedrock.py: model_client, question_client, QUESTION_CONFIG, drop_foreign_key, KEY |
 | query/context.py | converse_within 전체 | - |
 
 - **context.py:** converse_within은 core에 남는다. botocore 예외 대신 `core/outside_errors.py`(3단계에 application에 만든 것을 core로 옮김)로 읽는다. ReadTimeoutError와 ConnectionError(하위 클래스 포함)는 ModelBusy로, 오류 코드 _BUSY도 ModelBusy로, ValidationException과 너무 긴 프롬프트는 ContextTooLarge로 간다. 범위는 전과 같다.

@@ -47,6 +47,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.bedrock import usd
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.semantics import measured_columns
 
@@ -65,8 +66,6 @@ HEADERS = {
 _TEMPLATE = re.compile(r"%[A-Za-z_]+%")
 # A label's model: small, and Claude's (customer names go to Claude models only).
 JUDGE_MODEL = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
-# Per million tokens, in and out (Bedrock's on-demand price for the judge model).
-JUDGE_PRICE = (1.0, 5.0)
 JUDGE_BATCH = 25
 
 
@@ -658,16 +657,18 @@ def main() -> None:
     labels = label_pairs(pairs)
     judged = labels.judged
     calls = -(-len(judged) // JUDGE_BATCH)
-    estimate = (len(judged) * 40 + calls * 250) / 1e6 * JUDGE_PRICE[0] + len(
-        judged
-    ) * 12 / 1e6 * JUDGE_PRICE[1]
-    print(f"labels to judge: {len(judged)} in {calls} calls of {args.model}, about ${estimate:.2f}")
+    # At the judge model's price (core.bedrock): none, the cost is said unknown.
+    expected = {"input": len(judged) * 40 + calls * 250, "output": len(judged) * 12}
+    estimate = usd(expected, args.model)
+    about = f"about ${estimate:.2f}" if estimate is not None else "cost unknown (no price)"
+    print(f"labels to judge: {len(judged)} in {calls} calls of {args.model}, {about}")
     if args.judge:
         ask, used = _bedrock_ask(args.model)
         verdicts = judge_labels(judged, ask)
-        cost = used["input"] / 1e6 * JUDGE_PRICE[0] + used["output"] / 1e6 * JUDGE_PRICE[1]
+        cost = usd(used, args.model)
         tokens = f"{used['input']} in / {used['output']} out tokens"
-        spent = f"{len(judged)} pairs, {calls} calls, {tokens}, ${cost:.3f}"
+        dollars = f"${cost:.3f}" if cost is not None else "cost unknown (no price)"
+        spent = f"{len(judged)} pairs, {calls} calls, {tokens}, {dollars}"
     else:
         verdicts, spent = ["not judged"] * len(judged), "not run (--judge)"
     scores = [

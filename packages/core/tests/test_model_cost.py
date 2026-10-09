@@ -1,6 +1,7 @@
 """What a model call cost, said the same way on every question path: the tokens read
 fresh, read from the cache, written to it (the dearest part of a cold question), and
-answered; and in dollars by the one price table the reports use too."""
+answered; and in dollars by the one price table the reports use too, at the price of the
+model that answered (an unknown model is said unknown, never priced as another)."""
 
 import sys
 from datetime import date
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from core.bedrock import PRICES, tokens_of, usd
+from core.bedrock import PRICES, price_of, tokens_of, usd
 from core.query import direct, intent, review, sparql
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -32,17 +33,32 @@ def test_a_call_s_tokens_name_what_it_wrote_to_the_cache():
     assert tokens_of({}) == {"input": 0, "cached": 0, "written": 0, "output": 0}
 
 
-def test_its_dollars_are_the_price_table_s():
+SONNET = "global.anthropic.claude-sonnet-5"
+OPUS = "global.anthropic.claude-opus-5"
+HAIKU = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+def test_its_dollars_are_its_model_s_price():
     tokens = tokens_of(USAGE)
-    assert usd(tokens) == pytest.approx(
-        (
-            10 * PRICES["input"]
-            + 900 * PRICES["read"]
-            + 40_000 * PRICES["write"]
-            + 5 * PRICES["output"]
+    for model in (SONNET, OPUS, HAIKU):
+        price = PRICES[model.removeprefix("global.")]
+        assert usd(tokens, model) == pytest.approx(
+            (10 * price.input + 900 * price.read + 40_000 * price.write + 5 * price.output) / 1e6
         )
-        / 1e6
-    )
+    assert usd(tokens, OPUS) > usd(tokens, SONNET) > usd(tokens, HAIKU)  # type: ignore[operator]
+
+
+def test_a_profile_is_priced_as_the_model_it_routes_to():
+    for profile in ("global.", "us.", "apac.", ""):
+        assert (
+            price_of(f"{profile}anthropic.claude-sonnet-5") == PRICES["anthropic.claude-sonnet-5"]
+        )
+
+
+def test_a_model_without_a_price_is_said_unknown_not_priced_as_another():
+    assert price_of("global.anthropic.claude-sonnet-9") is None
+    assert usd(tokens_of(USAGE), "global.anthropic.claude-sonnet-9") is None
+    assert usd(tokens_of(USAGE), "") is None
 
 
 def test_the_question_paths_count_what_they_wrote(monkeypatch):
@@ -58,6 +74,8 @@ def test_the_question_paths_count_what_they_wrote(monkeypatch):
 
 def test_the_reports_price_by_the_same_table():
     sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+    import gold_derive
     import model_budget
 
-    assert model_budget.PRICES is PRICES
+    assert model_budget.priced(SONNET) is PRICES["anthropic.claude-sonnet-5"]
+    assert gold_derive.price_of is price_of

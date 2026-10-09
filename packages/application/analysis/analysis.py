@@ -38,6 +38,7 @@ from application.knowledge.knowledge_store import (
     publish_version,
 )
 from application.projects.source_store import Source, SourceRepository, load_catalog
+from application.questions import cost_metrics
 from application.questions.question_store import QuestionRepository
 from application.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE
 from core.analysis.athena import (
@@ -351,6 +352,9 @@ class Pipeline:
         result = self.interpret_fn(
             table, profile, relationships, dict(list(neighbours.items())[:3])
         )
+        # What the table's interpretation cost (each try's call; its prompt is not cached).
+        tokens = {"input": result.input_tokens, "output": result.output_tokens}
+        cost_metrics.spent(tokens, result.model, engine="analysis")
         self.artifacts.put_json(
             interpretation_key(run, table.database, table.name), result.model_dump_json()
         )
