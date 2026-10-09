@@ -18,6 +18,7 @@ from application.projects.source_access import databases_of
 from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import (
     CaptureSummary,
+    CsvConfig,
     Source,
     SourceRepository,
     catalog_key,
@@ -292,7 +293,8 @@ def _as_seen(source: Source, role: Role, seen: set[str] | None) -> Source:
                 d for d in config.databases if any(t.startswith(f"{d}.") for t in ours)
             ]
         config = AthenaGlueConfig.model_construct(**fields)
-    elif ours is not None:
+    elif ours is not None and isinstance(config, CsvConfig):
+        # A copied warehouse's config names only its own database: nothing to trim.
         config = config.model_copy(
             update={
                 "tables": [

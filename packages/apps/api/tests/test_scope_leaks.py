@@ -110,6 +110,31 @@ def test_how_a_source_is_reached_is_for_those_who_edit_it(app, client, as_user):
         assert source["config"]["databases"] == CONFIG["databases"]
 
 
+def test_a_copied_warehouse_is_shown_to_a_member_kept_to_part_of_it():
+    """A copy's config names its own database and no tables to trim: a member kept to
+    part of the data sees it as it is, not its last error (2026-10-10: its tables were
+    read as a CSV source's, and the listing raised)."""
+    from datetime import UTC, datetime
+
+    from application.projects.source_store import Source, WarehouseCopyConfig
+    from knoria_api.sources import _as_seen
+
+    now = datetime.now(UTC)
+    copied = Source(
+        id="source-0000000000c1",
+        project_id="project-0000000000p1",
+        kind="warehouse_copy",
+        name="copy",
+        config=WarehouseCopyConfig(import_id="i1", glue_database="kcopy_i1"),
+        created_at=now,
+        updated_at=now,
+        last_error="kcopy_i1.vip_ledger: failed",
+    )
+    seen = _as_seen(copied, Role.VIEWER, {"source-0000000000c1/kcopy_i1.sales"})
+    assert seen.config == copied.config
+    assert seen.last_error == ""
+
+
 @pytest.fixture
 def client(reviewed_client):
     return reviewed_client
