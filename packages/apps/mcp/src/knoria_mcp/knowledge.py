@@ -1,0 +1,192 @@
+"""Read the same scoped snapshots as the UI, with explicit versions and pagination."""
+
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from knoria_mcp.api import Api, bounded, project_path
+from knoria_mcp.views import metric_view
+
+
+async def snapshot(
+    api: Api, project_id: str, version: int | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    path = project_path(project_id) + "/knowledge"
+    if version is not None:
+        path += f"/versions/{version}"
+    body = await api.get(path)
+    found, record = body.get("snapshot"), body.get("version")
+    if not isinstance(found, dict) or not isinstance(record, dict):
+        raise ToolError("Knoria returned an invalid knowledge snapshot.")
+    return found, {
+        "knowledge_version": found["version"],
+        "knowledge_status": record["status"],
+        "applied": record["applied"],
+        "selection": "active" if version is None else "explicit_version",
+    }
+
+
+def version_view(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: record.get(key)
+        for key in (
+            "version",
+            "created_at",
+            "origin",
+            "applied",
+            "tables",
+            "joins",
+            "metrics",
+            "valid_metrics",
+            "status",
+            "base_version",
+        )
+    }
+
+
+async def metrics(
+    api: Api,
+    project_id: str,
+    version: int | None,
+    query: str,
+    offset: int,
+    limit: int,
+) -> dict[str, Any]:
+    knowledge, selected = await snapshot(api, project_id, version)
+    words = query.strip().casefold()
+    values = [
+        metric
+        for metric in knowledge.get("metrics", [])
+        if metric.get("status") == "valid"
+        and (
+            not words
+            or words
+            in " ".join(
+                [
+                    metric.get("id", ""),
+                    metric.get("label", ""),
+                    metric.get("description", ""),
+                    *metric.get("synonyms", []),
+                ]
+            ).casefold()
+        )
+    ]
+    terms = [
+        term
+        for term in knowledge.get("terms", [])
+        if not words
+        or words
+        in " ".join(
+            [term.get("term", ""), term.get("meaning", ""), *term.get("synonyms", [])]
+        ).casefold()
+    ]
+    return bounded(
+        {
+            **selected,
+            "metrics": [metric_view(m) for m in values[offset : offset + limit]],
+            "terms": [
+                {
+                    key: term.get(key, "" if key != "synonyms" else [])
+                    for key in ("term", "meaning", "synonyms")
+                }
+                for term in terms[offset : offset + limit]
+            ],
+            "totals": {"metrics": len(values), "terms": len(terms)},
+            "next_offset": offset + limit
+            if max(len(values), len(terms)) > offset + limit
+            else None,
+        }
+    )
+
+
+async def definition(
+    api: Api, project_id: str, metric_id: str, version: int | None
+) -> dict[str, Any]:
+    knowledge, selected = await snapshot(api, project_id, version)
+    metric = next(
+        (
+            m
+            for m in knowledge.get("metrics", [])
+            if m["id"] == metric_id and m.get("status") == "valid"
+        ),
+        None,
+    )
+    if metric is None:
+        raise ToolError("This metric is not available in the selected project's scoped knowledge.")
+    # Pending alternatives must not silently become the operational definition.
+    active = {k: v for k, v in metric.items() if k not in {"proposed", "alternatives"}}
+    return bounded({**selected, "definition": active})
+
+
+async def describe(
+    api: Api, project_id: str, table: str | None, version: int | None, offset: int, limit: int
+) -> dict[str, Any]:
+    knowledge, selected = await snapshot(api, project_id, version)
+    if table:
+        found = next((t for t in knowledge["tables"] if t["id"] == table), None)
+        if found is None:
+            raise ToolError(
+                "This table is not available in the selected project's scoped knowledge."
+            )
+        columns = found.get("columns", [])
+        return bounded(
+            {
+                **selected,
+                "id": found["id"],
+                "label": found.get("label", ""),
+                "description": found.get("description", ""),
+                "grain": found.get("grain", ""),
+                "columns": [
+                    {
+                        "name": c["name"],
+                        "type": c.get("type", ""),
+                        "label": c.get("label", ""),
+                        "description": str(c.get("description", ""))[:1500],
+                        "role": c.get("role", ""),
+                        "values": c.get("values", [])[:12],
+                        "values_truncated": len(c.get("values", [])) > 12,
+                    }
+                    for c in columns[offset : offset + limit]
+                ],
+                "total": len(columns),
+                "next_offset": offset + limit if len(columns) > offset + limit else None,
+            }
+        )
+    values = {
+        "concepts": [
+            {
+                key: c.get(key, []) if key == "synonyms" else c.get(key, "")
+                for key in ("name", "label", "description", "synonyms")
+            }
+            for c in knowledge.get("concepts", [])
+        ],
+        "relations": [
+            {"subject": r["subject"], "object": r["object"], "label": r.get("label", "")}
+            for r in knowledge.get("concept_relations", [])
+        ],
+        "relation_types": [
+            {
+                key: relation.get(key, "")
+                for key in ("name", "label", "description", "domain", "range")
+            }
+            for relation in knowledge.get("relation_types", [])
+        ],
+        "tables": [
+            {key: table.get(key, "") for key in ("id", "label", "role", "grain")}
+            for table in knowledge.get("tables", [])
+        ],
+        "joins": [
+            {"from": j["child_table"], "to": j["parent_table"], "on": j["pairs"]}
+            for j in knowledge.get("joins", [])
+        ],
+    }
+    return bounded(
+        {
+            **selected,
+            **{key: items[offset : offset + limit] for key, items in values.items()},
+            "totals": {key: len(items) for key, items in values.items()},
+            "next_offset": offset + limit
+            if any(len(items) > offset + limit for items in values.values())
+            else None,
+        }
+    )

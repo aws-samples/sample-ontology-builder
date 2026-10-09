@@ -53,7 +53,7 @@ function sourceHash(repoRoot: string, packages: string[]): string {
  * third-party wheels for the target platform, then the workspace packages
  * themselves. No Docker is needed.
  */
-function bundle(repoRoot: string, pkg: string, outputDir: string) {
+function bundle(repoRoot: string, pkg: string, outputDir: string, workspacePackages: string[]) {
   const uv = (args: string[]) => execFileSync('uv', args, { cwd: repoRoot, stdio: 'inherit' });
   const requirements = path.join(outputDir, '.requirements.txt');
   uv([
@@ -97,6 +97,7 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     '--no-deps',
     '--no-cache',
     ...LIBRARIES.map((name) => `packages/${name}`),
+    ...workspacePackages.map((name) => `packages/${packageDir(name)}`),
     `packages/${packageDir(pkg)}`,
   ]);
 }
@@ -105,11 +106,13 @@ export interface PythonFunctionProps extends Omit<FunctionProps, 'code' | 'runti
   repoRoot: string;
   /** uv workspace package name, e.g. "knoria-api". */
   uvPackage: string;
+  /** Other workspace apps whose code this function imports, e.g. the MCP service's API. */
+  workspacePackages?: string[];
 }
 
 export class PythonFunction extends Function {
   constructor(scope: Construct, id: string, props: PythonFunctionProps) {
-    const { repoRoot, uvPackage, ...rest } = props;
+    const { repoRoot, uvPackage, workspacePackages = [], ...rest } = props;
     const dir = packageDir(uvPackage);
     super(scope, id, {
       runtime: RUNTIME,
@@ -119,12 +122,12 @@ export class PythonFunction extends Function {
       ...rest,
       code: Code.fromAsset(path.join(repoRoot, 'packages', dir, 'src'), {
         assetHashType: AssetHashType.CUSTOM,
-        assetHash: sourceHash(repoRoot, [...LIBRARIES, dir]),
+        assetHash: sourceHash(repoRoot, [...LIBRARIES, ...workspacePackages.map(packageDir), dir]),
         bundling: {
           image: RUNTIME.bundlingImage,
           local: {
             tryBundle(outputDir) {
-              bundle(repoRoot, uvPackage, outputDir);
+              bundle(repoRoot, uvPackage, outputDir, workspacePackages);
               return true;
             },
           },

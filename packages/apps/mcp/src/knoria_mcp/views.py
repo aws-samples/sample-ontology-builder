@@ -1,0 +1,136 @@
+"""Small public views of API responses; truncation and provenance remain explicit."""
+
+import json
+from typing import Any
+
+from knoria_mcp.api import MAX_TOOL_BYTES, bounded, segment
+
+MAX_ROWS = 200
+MAX_CELL = 2000
+
+
+def metric_view(metric: dict[str, Any]) -> dict[str, Any]:
+    column = metric.get("target_column") or "*"
+    computes = f"{metric.get('aggregation', '')}({column})"
+    if metric.get("divide_by"):
+        computes += f" / {metric['divide_by']}"
+    return {
+        "id": metric["id"],
+        "label": metric.get("label", metric["id"]),
+        "description": str(metric.get("description", ""))[:1500],
+        "synonyms": metric.get("synonyms", [])[:20],
+        "table": metric.get("table", ""),
+        "computes": computes,
+        "unverified": metric.get("unverified"),
+        "definition_tool": "get_metric",
+    }
+
+
+def answer_view(
+    project_id: str,
+    question: dict[str, Any],
+    *,
+    offset: int = 0,
+    limit: int = MAX_ROWS,
+) -> dict[str, Any]:
+    answer = question.get("answer") or {}
+    found: dict[str, Any] = {
+        "project_id": project_id,
+        "question_id": question["id"],
+        "conversation_id": question.get("conversation_id", ""),
+        "status": question["status"],
+        "message": str(answer.get("message") or question.get("error", ""))[:8000],
+        "uri": f"knoria://projects/{segment(project_id)}/questions/{segment(question['id'])}",
+    }
+    if question.get("withheld"):
+        # The API rechecks current scope. A stale answer must not survive in MCP either.
+        found["withheld"] = question["withheld"]
+        found["message"] = ""
+        found["next_action"] = (
+            "This answer is withheld under current permissions. Do not reuse its earlier contents."
+        )
+        return bounded(found)
+    if question["status"] == "running":
+        found["next_action"] = "Call get_question with this question_id; do not submit it again."
+    for key in ("stage", "step", "finished_at", "knowledge_added", "cancel_requested"):
+        if question.get(key) is not None:
+            found[key] = question[key]
+    if question.get("parts"):
+        found["parts"] = question["parts"]
+        found["next_action"] = "Call get_question for each part ID."
+    if not answer:
+        return bounded(found)
+    notes = answer.get("notes") or []
+    data_cut = any(
+        isinstance(note, dict) and str(note.get("code", "")).startswith("answer.truncated")
+        for note in notes
+    ) or bool(answer.get("truncated"))
+    original = answer.get("rows") or []
+    columns = answer.get("columns") or []
+    rows: list[list[str | None]] = []
+    clipped = len(columns) > 40
+    budget = 32_000
+    for row in original[offset : offset + limit]:
+        cells = [None if value is None else str(value)[:MAX_CELL] for value in row[:40]]
+        clipped |= len(row) > 40 or any(
+            value is not None and len(str(value)) > MAX_CELL for value in row[:40]
+        )
+        size = len(json.dumps(cells, ensure_ascii=False).encode())
+        if size > budget:
+            if not rows:
+                # Even a single wide row is readable as an explicitly clipped preview.
+                cells = [None if value is None else value[:160] for value in cells]
+                rows.append(cells)
+                clipped = True
+            break
+        rows.append(cells)
+        budget -= size
+    next_offset = offset + len(rows) if offset + len(rows) < len(original) else None
+    found.update(
+        engine=answer.get("engine", ""),
+        model_id=answer.get("model_id", ""),
+        knowledge_version=answer.get("knowledge_version"),
+        columns=[str(c)[:200] for c in columns[:40]],
+        column_types=(answer.get("column_types") or [])[:40],
+        rows=rows,
+        row_offset=offset,
+        rows_available=len(original),
+        total_rows=None if data_cut else len(original),
+        next_offset=next_offset,
+        truncated=data_cut or clipped or offset > 0 or next_offset is not None,
+        data_truncated=data_cut,
+        preview_clipped=clipped,
+        sql=str(answer.get("sql", ""))[:16_000],
+        sql_truncated=len(str(answer.get("sql", ""))) > 16_000,
+        notes=notes[:30],
+        notes_truncated=len(notes) > 30,
+        reason=str(answer.get("reason_shown", ""))[:4000],
+        evidence=(answer.get("evidence") or [])[:20],
+        evidence_truncated=len(answer.get("evidence") or []) > 20,
+        elapsed_ms=answer.get("elapsed_ms", {}),
+        billed_bytes=answer.get("billed_bytes", 0),
+    )
+    if answer.get("clarification"):
+        clarification = answer["clarification"]
+        found["clarification"] = {
+            "term": clarification.get("term", ""),
+            "question": clarification.get("question", ""),
+            "kind": clarification.get("kind", ""),
+            "options": [
+                {
+                    "option": i,
+                    "label": option.get("label", ""),
+                    "meaning": option.get("meaning", ""),
+                }
+                for i, option in enumerate(clarification.get("options", []))
+            ],
+        }
+    if answer.get("parts") and not found.get("parts"):
+        found["part_questions"] = answer["parts"]
+    # A large evidence object must not make an otherwise useful answer disappear.
+    if len(json.dumps(found, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
+        found["evidence"] = []
+        found["notes"] = []
+        found["evidence_omitted"] = True
+        found["notes_truncated"] = bool(notes)
+    return bounded(found)

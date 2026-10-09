@@ -14,7 +14,7 @@ packages/
 scripts/, docs/
 ```
 
-- **apps**는 각자 자기 배치를 유지한다(`packages/apps/api/src/knoria_api`). 앱 이름 `mcp`는 설치된 `mcp` 배포판과 겹치고, 앱은 아무도 import하지 않으므로 앱의 import 이름은 `knoria_<app>` 그대로 둔다.
+- **apps**는 각자 자기 배치를 유지한다(`packages/apps/api/src/knoria_api`). 앱 이름 `mcp`는 설치된 `mcp` 배포판과 겹치므로 import 이름은 `knoria_<app>` 그대로 둔다. 원격 MCP는 API의 라우트와 인증 의존성을 조립에 재사용하며, Lambda 번들에 `knoria-api` 앱을 명시적으로 포함한다.
 - **core, application, adapters**는 폴더 자체가 패키지다. src/도, 이름 폴더도 없고 import 이름이 폴더 이름이다(`from core.query.plan import compile_plan`).
   - 빌드는 hatchling으로 한다. uv_build는 module root를 프로젝트 밖(`..`)에 둘 수 없기 때문이다.
   - wheel에는 `<name>/`만 들어가고 tests/와 pyproject.toml은 빠진다.
@@ -115,7 +115,8 @@ scripts/, docs/
 |---|---|---|
 | knoria_steward.main, agent, conversation, desk | stays | steward 한 앱만 쓴다. conversation은 지식 학습 흐름이므로 API가 steward 턴을 직접 돌리게 되면 application/knowledge로 |
 | knoria_answerer.main, stream | stays | 전송(AgentCore 스트림)과 조립. 흐름은 application/questions의 intake·runner다 |
-| knoria_mcp.server | stays | API를 부르는 HTTP 클라이언트. 공유 로직이 없다 |
+| knoria_mcp.server, knowledge, documents, views | stays | MCP 도구·리소스, 크기 제한·페이지·근거 형식. 업무 판단은 API가 한다 |
+| knoria_mcp.auth, remote, lambda_handler | stays | 원격 OAuth 인증, 요청별 Principal을 쓰는 내부 API 조립, Lambda 전송. stdio는 cli에서 사용자 토큰으로 HTTP API를 부른다 |
 
 ## 포트와 구현
 
