@@ -115,7 +115,16 @@ DENSE_KEYS = "link.dense_keys"
 DENSE_KEYS_UNNAMED = "link.dense_keys_unnamed"
 
 
-UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED})
+# A join meeting a parent on a column that is itself a reference to another table's key,
+# named as a role of it (a user's highest-level character, top_character_id -> a
+# character master's character_id), from a child naming that other table's rows (a character):
+# it meets the one parent row holding the child's row in that role, not the parent row
+# the child is of (a character of a user who has several meets that user only if it is
+# the highest), however much the values hold. Kept with why, unconfirmed.
+ROLE_REFERENCE = "link.role_reference"
+
+
+UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED, ROLE_REFERENCE})
 
 
 def confirmed(rel: Relationship) -> bool:
@@ -206,6 +215,32 @@ def unconfirm_dense_keys(
             if own_number(rel.child_table, child) and own_number(rel.parent_table, parent)
             else DENSE_KEYS_UNNAMED
         )
+
+
+def _role_of(child: str, parent: str) -> bool:
+    """Whether a column named `child` names a role of a key named `parent` (a role before
+    its name: top_character_id of character_id, buyer_player_id of player_id)."""
+    c, p = child.lower(), parent.lower()
+    return c != p and c.endswith(f"_{p}")
+
+
+def unconfirm_role_references(relationships: list[Relationship]) -> None:
+    """Every single-pair join whose parent column is a role reference (ROLE_REFERENCE)
+    is left unconfirmed, its measurement kept: the parent column joins another table's
+    key as a reference named for it (a join itself, measured), and the child is that
+    key's own column or joins it too. Both then name the other table's rows; the parent
+    column says which of them a parent row holds in its role, and the child reaches its
+    own parent through the other table."""
+    joins = [r for r in relationships if r.status == "join" and len(r.pairs) == 1]
+    # Each column's references (child -> its parent key), as joins measured them.
+    refers: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for r in joins:
+        refers[(r.child_table, r.pairs[0].child)].add((r.parent_table, r.pairs[0].parent))
+    for r in joins:
+        child, parent = (r.child_table, r.pairs[0].child), (r.parent_table, r.pairs[0].parent)
+        roles = {key for key in refers[parent] if _role_of(parent[1], key[1])}
+        if any(key == child or key in refers[child] for key in roles):
+            r.status, r.why = "shared_domain", ROLE_REFERENCE
 
 
 def _counted(columns: list[Column], pairs: set[tuple[int, int]]) -> set[int]:

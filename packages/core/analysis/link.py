@@ -59,6 +59,7 @@ from core.analysis.link_relationships import (
     judge,
     two_own_keys,
     unconfirm_dense_keys,
+    unconfirm_role_references,
     witnesses,
 )
 from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
@@ -312,6 +313,7 @@ def discover(
             two_own_keys(rel, own, table_rows, witnessed)
         relationships = _without_redundant_composites(relationships)
         unconfirm_dense_keys(relationships, columns, own)
+        unconfirm_role_references(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:
