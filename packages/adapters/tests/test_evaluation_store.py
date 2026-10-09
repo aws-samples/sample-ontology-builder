@@ -182,8 +182,15 @@ def test_case_capacity_is_reserved_atomically(repository, monkeypatch):
         except EvaluationConflict:
             return False
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        outcomes = list(pool.map(save, range(2)))
+    if hasattr(repository, "_transaction"):
+        # DynamoDB evaluates a transaction's conditions atomically; moto does not between
+        # threads (two may both pass, as CI saw once on 19db8860). Run against moto, the
+        # condition is what is proven: the second reservation, made after the first, is
+        # refused.
+        outcomes = [save(0), save(1)]
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(save, range(2)))
     assert outcomes.count(True) == 1
     assert repository.case_count("p") == 1
 
