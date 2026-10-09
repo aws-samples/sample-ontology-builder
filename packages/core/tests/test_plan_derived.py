@@ -615,11 +615,6 @@ def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days
     assert said == [] and "empty.after_newest" in [n.code for n in plan.notes]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="backlog (words): the plan says a period wholly after the newest day twice, as "
-    "no data and as blanks after it (empty.after_newest); phase 1 said it once",
-)
 def test_a_period_wholly_after_a_snapshot_s_newest_day_is_said_once_as_no_data():
     """Live golden f762ce60…: a week asked after the data's newest day was said twice, as
     no data and as blanks after the newest day; phase 1 was made to say it once."""
