@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Box, History, Map as MapIcon, Search, X } from 'lucide-react';
+import { Box, FlaskConical, History, Map as MapIcon, Search, X } from 'lucide-react';
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
@@ -35,6 +35,7 @@ import {
   type AnswerTrace,
 } from './knowledge-search';
 import { keys } from '../../lib/query-keys';
+import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -131,6 +132,7 @@ export function KnowledgeView({
   const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
   // The overview as a model to turn over, beside the map (knowledge-diorama.ts).
   const [model, setModel] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
   const versions = useQuery({
     queryKey: keys.knowledge.versions(projectId),
     queryFn: () => knowledgeApi.versions(projectId),
@@ -323,6 +325,16 @@ export function KnowledgeView({
           {model ? <MapIcon size={14} aria-hidden="true" /> : <Box size={14} aria-hidden="true" />}
           {model ? t('diorama.hide') : t('diorama.show')}
         </button>
+        {mode === 'graph' && !past && (
+          <button
+            type="button"
+            className="knowledge-version-changes knowledge-evaluation-open"
+            onClick={() => setEvaluating(true)}
+          >
+            <FlaskConical size={14} aria-hidden="true" />
+            {t('title', { ns: 'evaluation' })}
+          </button>
+        )}
         <label className="knowledge-version">
           <span className="visually-hidden">{t('view.versionPick')}</span>
           <select
@@ -364,6 +376,13 @@ export function KnowledgeView({
             : t('versions.changes', { ns: 'knowledge' })}
         </button>
       </div>
+      <EvaluationDialog
+        projectId={projectId}
+        snapshot={active.data?.snapshot}
+        canEdit={canEdit}
+        open={evaluating}
+        onClose={() => setEvaluating(false)}
+      />
       {told && active.data && (
         <VersionChanges
           key={version.version}

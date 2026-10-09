@@ -1,5 +1,5 @@
 import { setAnswerTrace } from '../../lib/answer-trace';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { NotFound } from '../../app/RouteError';
@@ -18,7 +18,6 @@ import { ProposalReview } from './ProposalReview';
 import { SourcesModal } from './SourcesModal';
 import { StewardDock } from './StewardDock';
 import { useProjectReads } from './useProjectReads';
-import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 import { useProjectWindows } from './useProjectWindows';
 import './project.css';
 
@@ -63,7 +62,6 @@ export function ProjectPage() {
   } = useProjectReads(projectId);
   // The conversation's way to ask, for what asks from the sources window.
   const askHere = useRef<((question: string) => void) | null>(null);
-  const [evaluating, setEvaluating] = useState(false);
   const activity = useProjectActivity(
     projectId,
     (sources.data?.sources ?? []).map((s) => s.id),
@@ -111,7 +109,6 @@ export function ProjectPage() {
               onOpenPending={() => setReviewing('pending')}
               onOpenProposals={() => setReviewing('proposals')}
               onOpenOverlaps={() => setReviewing('overlaps')}
-              onOpenEvaluations={() => setEvaluating(true)}
             />
           </div>
           <Conversation
@@ -174,13 +171,6 @@ export function ProjectPage() {
           canApply={canImprove}
           open={reviewing === 'pending'}
           onClose={() => setReviewing(null)}
-        />
-        <EvaluationDialog
-          projectId={projectId}
-          snapshot={knowledge.data?.snapshot}
-          canEdit={canImprove}
-          open={evaluating}
-          onClose={() => setEvaluating(false)}
         />
         <OverlapReview
           projectId={projectId}

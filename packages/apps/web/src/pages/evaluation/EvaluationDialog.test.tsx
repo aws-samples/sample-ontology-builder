@@ -57,19 +57,23 @@ test('a reference is registered and evaluated against the frozen draft and case 
       />
     </QueryClientProvider>,
   );
-  await userEvent.click(screen.getByRole('button', { name: '기준 질문 등록' }));
-  await userEvent.type(screen.getByLabelText('제목'), '결제 사용자 확인');
+  await userEvent.click(await screen.findByRole('button', { name: '첫 기준 질문 등록' }));
   await userEvent.type(screen.getByLabelText('질문'), '결제 사용자는 몇 명인가요?');
-  await userEvent.click(screen.getByRole('button', { name: '검사 추가' }));
-  const checks = screen.getAllByRole('group');
-  const added = within(checks[1]);
-  await userEvent.selectOptions(added.getByLabelText('검사 종류'), 'sql_result');
+  await userEvent.click(screen.getByRole('button', { name: '기준 추가' }));
+  await userEvent.click(
+    within(screen.getByRole('group', { name: '함께 확인할 항목을 선택하세요.' })).getByRole(
+      'button',
+      { name: '정답 SQL 결과' },
+    ),
+  );
+  const added = within(screen.getByRole('group', { name: '기준 2' }));
   await userEvent.type(
-    added.getByLabelText('기대 내용 또는 기준 SQL'),
+    added.getByLabelText('정답으로 비교할 SQL'),
     'SELECT count(*) FROM shop.sales',
   );
   await userEvent.click(screen.getByRole('button', { name: '저장' }));
-  expect(await screen.findByText('결제 사용자 확인')).toBeInTheDocument();
+  expect(await screen.findByText('결제 사용자는 몇 명인가요?')).toBeInTheDocument();
+  expect(saved[0].title).toBe('결제 사용자는 몇 명인가요?');
   expect(saved[0].checks).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ kind: 'sql_result', value: 'SELECT count(*) FROM shop.sales' }),
@@ -104,7 +108,7 @@ test('a viewer can read reference questions but cannot register or start one', a
       <EvaluationDialog projectId="p" canEdit={false} open onClose={() => {}} />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/기준 질문이 없습니다/)).toBeInTheDocument();
+  expect(await screen.findByText('첫 기준 질문을 남겨 보세요')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '기준 질문 등록' })).toBeNull();
   expect(screen.queryByRole('button', { name: '선택한 질문 평가' })).toBeNull();
 });
