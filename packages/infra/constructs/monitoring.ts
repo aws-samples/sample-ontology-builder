@@ -3,6 +3,10 @@ import type { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import {
   Alarm,
   ComparisonOperator,
+  Dashboard,
+  GraphWidget,
+  MathExpression,
+  Metric,
   TreatMissingData,
   type IMetric,
 } from 'aws-cdk-lib/aws-cloudwatch';
@@ -13,10 +17,33 @@ import { EmailSubscription } from 'aws-cdk-lib/aws-sns-subscriptions';
 import type { IStateMachine } from 'aws-cdk-lib/aws-stepfunctions';
 import { Construct } from 'constructs';
 
+// The Knoria metrics the code says in CloudWatch's embedded metric format (no call, no
+// permission): application/questions/answer_metrics.py (how a question's run ended) and
+// cost_metrics.py (what the model cost). Their dimensions are a model id and a path, never
+// a project, a person or the customer's data.
+const NAMESPACE = 'Knoria';
+const HOUR = Duration.hours(1);
+
+/** A Knoria metric in all (no dimension), summed (or `statistic`) over an hour. */
+function knoria(metricName: string, statistic = 'Sum'): Metric {
+  return new Metric({ namespace: NAMESPACE, metricName, statistic, period: HOUR });
+}
+
+/** Each series of a Knoria metric by `dimensions` (a dashboard's search: alarms read none). */
+function each(metricName: string, dimensions: string[], statistic: string, label: string) {
+  const schema = [NAMESPACE, ...dimensions].join(',');
+  return new MathExpression({
+    expression: `SEARCH('{${schema}} MetricName="${metricName}"', '${statistic}', 3600)`,
+    label,
+    period: HOUR,
+  });
+}
+
 /**
  * What goes wrong, said to whoever keeps the deployment: a function that fails or is
- * throttled, an analysis, import or document run that fails, an API answering 5xx. Each
- * alarm tells the topic; an email subscribes when the deployment names one.
+ * throttled, an analysis, import or document run that fails, an API answering 5xx; and
+ * of the answers, the share that failed, how long they take and what the model costs.
+ * Each alarm tells the topic; an email subscribes when the deployment names one.
  */
 export class Monitoring extends Construct {
   readonly topic: Topic;
@@ -29,7 +56,13 @@ export class Monitoring extends Construct {
     this.action = new SnsAction(this.topic);
   }
 
-  private alarm(id: string, metric: IMetric, threshold: number, description: string): void {
+  private alarm(
+    id: string,
+    metric: IMetric,
+    threshold: number,
+    description: string,
+    percentile = false,
+  ): void {
     new Alarm(this, id, {
       metric,
       threshold,
@@ -37,7 +70,78 @@ export class Monitoring extends Construct {
       comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
       treatMissingData: TreatMissingData.NOT_BREACHING,
       alarmDescription: description,
+      // Few questions an hour: a percentile is read from what there is, not left unread.
+      ...(percentile ? { evaluateLowSampleCountPercentile: 'evaluate' } : {}),
     }).addAlarmAction(this.action);
+  }
+
+  /**
+   * The answers, each hour: the share of questions whose run failed (no path answered,
+   * or it raised), from 3 questions up; the 90th percentile of how long a run took; and
+   * what the model cost in all (questions, steward, evaluator, analysis, grades). And a
+   * dashboard of them, by model and path.
+   */
+  watchAnswers(): void {
+    const questions = knoria('Questions');
+    const failed = knoria('Failed');
+    const failedShare = new MathExpression({
+      expression: 'IF(questions >= 3, 100 * failed / questions, 0)',
+      usingMetrics: { questions, failed },
+      label: 'failed %',
+      period: HOUR,
+    });
+    // Two weeks to 2026-10-10: 77 runs, none raised; p90 43 s, the slowest 75 s; the
+    // dearest day $6.5 (knoria_ops cost). Each threshold is well past what is usual.
+    this.alarm(
+      'AnswerFailureRate',
+      failedShare,
+      25,
+      'A quarter or more of the questions in an hour failed (3 or more asked)',
+    );
+    const p90 = knoria('AnswerMs', 'p90');
+    this.alarm(
+      'AnswerLatencyP90',
+      p90,
+      180_000,
+      'The slowest tenth of the answers in an hour took 3 minutes or more',
+      true,
+    );
+    const usd = knoria('ModelUsd');
+    this.alarm('ModelCostHour', usd, 20, 'The model cost $20 or more in an hour');
+
+    new Dashboard(this, 'Dashboard', {
+      dashboardName: 'Knoria',
+      defaultInterval: Duration.days(7),
+      widgets: [
+        [
+          new GraphWidget({
+            width: 12,
+            title: 'Questions and failures an hour',
+            left: [questions, failed, knoria('Crashed')],
+            right: [failedShare],
+          }),
+          new GraphWidget({
+            width: 12,
+            title: 'Answer time p90 by model (ms)',
+            left: [p90.with({ label: 'all' }), each('AnswerMs', ['Model'], 'p90', 'p90')],
+            leftAnnotations: [{ value: 180_000, label: 'alarm' }],
+          }),
+        ],
+        [
+          new GraphWidget({
+            width: 12,
+            title: 'Model cost an hour (USD) by path and model',
+            left: [usd.with({ label: 'all' }), each('ModelUsd', ['Engine', 'Model'], 'Sum', 'usd')],
+            leftAnnotations: [{ value: 20, label: 'alarm' }],
+          }),
+          new GraphWidget({
+            width: 12,
+            title: 'Uses without a price, by path and model',
+            left: [each('UnpricedUses', ['Engine', 'Model'], 'Sum', 'unpriced')],
+          }),
+        ],
+      ],
+    });
   }
 
   watchFunction(name: string, fn: IFunction): void {

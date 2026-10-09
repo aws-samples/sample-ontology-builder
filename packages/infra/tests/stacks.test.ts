@@ -925,8 +925,9 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of five functions, three kinds of run, the API's 5xx.
-    expect(alarms).toHaveLength(5 * 2 + 3 + 1);
+    // Errors and throttles of five functions, three kinds of run, the API's 5xx, and the
+    // answers' failed share, latency and model cost.
+    expect(alarms).toHaveLength(5 * 2 + 3 + 1 + 3);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -941,6 +942,47 @@ describe('app', () => {
       expect(machine.Properties.LoggingConfiguration.Level).toBe('ERROR');
       expect(machine.Properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
     }
+  });
+
+  test("the answers' failures, latency and cost are alarmed from the Knoria metrics", () => {
+    const alarms = app.findResources('AWS::CloudWatch::Alarm');
+    const named = (id: string) => {
+      const found = Object.entries(alarms).filter(([key]) => key.includes(id));
+      expect(found).toHaveLength(1);
+      return found[0][1].Properties;
+    };
+    const failed = named('AnswerFailureRate');
+    expect(failed.Threshold).toBe(25);
+    const expression = failed.Metrics.find((m: { Expression?: string }) => m.Expression);
+    expect(expression.Expression).toBe('IF(questions >= 3, 100 * failed / questions, 0)');
+    const read = failed.Metrics.filter((m: { MetricStat?: unknown }) => m.MetricStat);
+    expect(read.map((m: { Id: string }) => m.Id).sort()).toEqual(['failed', 'questions']);
+    for (const m of read) {
+      expect(m.MetricStat.Metric.Namespace).toBe('Knoria');
+      expect(m.MetricStat.Metric.Dimensions).toBeUndefined();
+      expect(m.MetricStat).toMatchObject({ Period: 3600, Stat: 'Sum' });
+    }
+    expect(named('AnswerLatencyP90')).toMatchObject({
+      Namespace: 'Knoria',
+      MetricName: 'AnswerMs',
+      ExtendedStatistic: 'p90',
+      Period: 3600,
+      Threshold: 180_000,
+      EvaluateLowSampleCountPercentile: 'evaluate',
+    });
+    expect(named('ModelCostHour')).toMatchObject({
+      Namespace: 'Knoria',
+      MetricName: 'ModelUsd',
+      Statistic: 'Sum',
+      Period: 3600,
+      Threshold: 20,
+      TreatMissingData: 'notBreaching',
+    });
+    // In all: no dimension, so no project, person or customer value names one.
+    expect(named('ModelCostHour').Dimensions).toBeUndefined();
+    expect(named('AnswerLatencyP90').Dimensions).toBeUndefined();
+    const [dashboard] = Object.values(app.findResources('AWS::CloudWatch::Dashboard'));
+    expect(dashboard.Properties.DashboardName).toBe('Knoria');
   });
 
   test('every response of the distribution carries the security headers, behind the web ACL', () => {

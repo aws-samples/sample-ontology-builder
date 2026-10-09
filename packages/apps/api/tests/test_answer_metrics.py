@@ -1,0 +1,91 @@
+"""How each question's run ended is a metric of our own (answer_metrics, CloudWatch
+embedded metric format): one line a run, in all and by the model it was answered with,
+for the alarms on the share that failed and on how long an answer takes."""
+
+import json
+
+import pytest
+
+from application.questions import answer_metrics
+from application.settings import Settings
+
+SONNET = "global.anthropic.claude-sonnet-5"
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+ROWS = "game_dw.sales_txn.sales_txn_rows"
+
+
+@pytest.mark.parametrize(
+    ("status", "crashed", "failed"),
+    [("answered", False, 0), ("failed", False, 1), ("failed", True, 1), ("cancelled", False, 0)],
+)
+def test_a_run_s_end_is_one_line_in_all_and_by_model(capsys, status, crashed, failed):
+    answer_metrics.finished(status, crashed=crashed, ms=4_200, model_id=SONNET)
+
+    [line] = capsys.readouterr().out.splitlines()
+    said = json.loads(line)
+    [directive] = said["_aws"]["CloudWatchMetrics"]
+    assert directive["Namespace"] == "Knoria"
+    assert directive["Dimensions"] == [[], ["Model"]]
+    units = {m["Name"]: m["Unit"] for m in directive["Metrics"]}
+    assert units == {
+        "Questions": "Count",
+        "Failed": "Count",
+        "Crashed": "Count",
+        "AnswerMs": "Milliseconds",
+    }
+    assert (said["Questions"], said["Failed"], said["Crashed"]) == (1, failed, int(crashed))
+    assert (said["AnswerMs"], said["Model"]) == (4_200, SONNET)
+    # Nothing of a project, a person or the customer's data names a metric.
+    assert set(said) == {"_aws", "Model", *units}
+
+
+def _ended(monkeypatch) -> list[tuple[str, bool, str]]:
+    ended: list[tuple[str, bool, str]] = []
+    monkeypatch.setattr(
+        answer_metrics,
+        "finished",
+        lambda status, *, crashed, ms, model_id: ended.append((status, crashed, model_id)),
+    )
+    return ended
+
+
+def _ask(client, as_user, text: str) -> None:
+    alice = as_user("alice")
+    project_id = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    source = {"name": "DW", "config": CONFIG}
+    client.post(f"/projects/{project_id}/sources", json=source, headers=alice)
+    client.post(f"/projects/{project_id}/questions", json={"question": text}, headers=alice)
+
+
+def test_an_answered_question_says_its_end_once(
+    client, as_user, model, source_queries, monkeypatch
+):
+    ended = _ended(monkeypatch)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS, "label": "결제 건수"}]}
+
+    _ask(client, as_user, "결제 건수")
+
+    assert ended == [("answered", False, Settings.model_fields["llm_model_id"].default)]
+
+
+def test_a_question_whose_run_raised_is_said_crashed_and_failed(
+    client, as_user, model, source_queries, monkeypatch
+):
+    from application.questions.question_runner import QuestionRunner
+
+    ended = _ended(monkeypatch)
+
+    def raises(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(QuestionRunner, "_answer", raises)
+
+    _ask(client, as_user, "q")
+
+    [(status, crashed, model_id)] = ended
+    assert (status, crashed) == ("failed", True) and model_id

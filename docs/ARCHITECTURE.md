@@ -80,7 +80,7 @@ scripts/, docs/
 | lambdas.py | application/lambdas.py (2단계 임시) | 흐름의 Lambda 호출 | 모듈 전체 → adapters/execution |
 | question_runner.py | application/questions | 질문 하나의 답: 지식, 경로(QuerySpec, Ontop, LLM SQL), 기록. answerer·steward·worker·API가 함께 쓴다 | - |
 | question_intake.py | application/questions | 질문 받기(대화 기록, 인사 답). API와 answerer가 함께 쓴다. HTTPException으로 거절한다(후속: application 에러) | - |
-| conversation_state.py, question_terms.py, question_models.py, small_talk.py, pins.py, cost_metrics.py, emf.py, local_time.py, fallthroughs.py | application/questions | 질문 흐름의 규칙과 기록. emf.py는 Knoria 지표 한 줄(EMF), cost_metrics.py는 모델 비용(경로·모델별)이다 | - |
+| conversation_state.py, question_terms.py, question_models.py, small_talk.py, pins.py, cost_metrics.py, answer_metrics.py, emf.py, local_time.py, fallthroughs.py | application/questions | 질문 흐름의 규칙과 기록. emf.py는 Knoria 지표 한 줄(EMF), cost_metrics.py는 모델 비용(경로·모델별), answer_metrics.py는 질문 실행의 끝(실패, 시간)이다 | - |
 | paths.py | application/questions | QuerySpec 다음 경로(Ontop, LLM SQL)의 흐름 | `lambda_translator` → adapters/execution |
 | newest_data.py, scoped_sql.py | application/questions | 질문의 SQL이 어디서, 무엇을 읽는가(범위 규칙) | - |
 | evidence.py | application/questions | 답의 문서 근거 | `graph_evidence`(Lambda) → adapters/execution |
