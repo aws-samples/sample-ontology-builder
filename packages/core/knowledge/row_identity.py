@@ -14,7 +14,8 @@ the share where each other identifier of the same concept (the interpretation's 
 identifiers) holds a value. The marker holds a group when the Wilson lower bound of its
 share is at least HELD (ColumnKnowledge.no_value_groups); an RowIdentity is the marker's
 column with another identifier, not one of few values, filled on those rows at HELD as
-well. It reads the marker,
+well, by a grouping whose held groups hold HELD of the marker's rows, in a column the
+marker leaves filled elsewhere (read_row_identities). It reads the marker,
 never a group's value: a group keyed so later is read alike.
 
 What a marker is stays decided by what it is made of (the profile's rule): measured on one
@@ -122,12 +123,30 @@ def row_identity_query(
 def read_row_identities(
     result: QueryResult,
 ) -> tuple[dict[str, dict[str, list[str]]], list[RowIdentity]]:
-    """Column -> grouping -> the groups its marker holds; and each RowIdentity found."""
+    """Column -> grouping -> the groups its marker holds; and each RowIdentity found.
+
+    An identity is read by a grouping only where the marker is a group's, as the rows
+    say: its held groups hold at least HELD of the column's marker rows (a group of a
+    few of them does not say who the rest are: 2026-10-09, a market of 1,138 rows of a
+    marker on 15,075, the game the rows were of holding them all), and the column names
+    someone elsewhere (its marker on less than HELD of the rows: a column holding the
+    marker on every row is not filled in this table, and another column is no one's
+    instead of it)."""
     at = {name: i for i, name in enumerate(result.columns)}
     held: dict[str, dict[str, list[str]]] = {}
     filled: dict[tuple[str, str, str], list[bool]] = {}
+    # Per grouping: its rows; per (column, grouping): the marker's rows, and those of the
+    # groups it holds. A NULL group's rows are counted, never held.
+    rows_of: dict[str, int] = {}
+    marked_in: dict[tuple[str, str], int] = {}
+    held_in: dict[tuple[str, str], int] = {}
     for row in result.rows:
         grouping, group, rows = row[at["grouping"]] or "", row[at["grp"]], int(row[at["rows"]] or 0)
+        rows_of[grouping] = rows_of.get(grouping, 0) + rows
+        for name, i in at.items():
+            if name.startswith("m:"):
+                key = (name[2:], grouping)
+                marked_in[key] = marked_in.get(key, 0) + int(row[i] or 0)
         if group is None or not rows:
             continue
         for name, i in at.items():
@@ -138,14 +157,26 @@ def read_row_identities(
             if wilson(count, rows)[0] < HELD:
                 continue
             held.setdefault(column, {}).setdefault(grouping, []).append(group)
+            held_in[(column, grouping)] = held_in.get((column, grouping), 0) + count
             for other_name, j in at.items():
                 if other_name.startswith(f"f:{column}:"):
                     other = other_name.rsplit(":", 1)[1]
                     ok = wilson(int(row[j] or 0), count)[0] >= HELD
                     filled.setdefault((column, other, grouping), []).append(ok)
+
+    def a_group_s(column: str, grouping: str) -> bool:
+        marked = marked_in.get((column, grouping), 0)
+        return (
+            marked > 0
+            and held_in.get((column, grouping), 0) >= HELD * marked
+            and marked < HELD * rows_of.get(grouping, 0)
+        )
+
     found = []
     for (column, other, grouping), oks in sorted(filled.items()):
-        if oks and all(oks) and not any(i.column == column for i in found):
+        if not (oks and all(oks)) or any(i.column == column for i in found):
+            continue
+        if a_group_s(column, grouping):
             groups = {grouping: sorted(held[column][grouping])}
             found.append(RowIdentity(column=column, marker="", instead=other, groups=groups))
     return {c: {g: sorted(v) for g, v in by.items()} for c, by in held.items()}, found
