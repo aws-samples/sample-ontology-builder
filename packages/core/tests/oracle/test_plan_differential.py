@@ -15,6 +15,7 @@ from collections import Counter
 
 import pytest
 
+from core.query.spec import Dimension
 from oracle.engine import differ
 from oracle.generator import (
     DAY_SENSE_KINDS,
@@ -22,6 +23,7 @@ from oracle.generator import (
     SENSE_KINDS,
     SHAPES,
     RandomChooser,
+    _time_column,
     code_set_example,
     day_sense_example,
     first_value_over_example,
@@ -32,6 +34,7 @@ from oracle.generator import (
     ranged_example,
     sense_example,
     shaped_example,
+    typed_world,
 )
 from oracle.known import known
 from oracle.plan_survey import survey_subset
@@ -181,6 +184,28 @@ def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
     print(kind, dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
     assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("form", ["date", "timestamp", "iso", "compact"])
+def test_a_figure_moved_in_time_beside_a_time_bucket_is_refused_by_both(form):
+    """정의 표 shift.period: a figure moved in time is not split by a time bucket (D26),
+    the counted day of any form: both refuse (shift.time_dimension). Held here, not as a
+    coverage cell (coverage.REFUSED_BY_DEFINITION)."""
+    kinds: Counter = Counter()
+    n = max(50, N // 40)
+    for i in range(n):
+        c = RandomChooser(SEED * 1_000_003 + i)
+        w = typed_world(c, form=form)
+        ex = shaped_example(c, "shift", w)
+        m = ex.spec.measures[0]
+        table = m.table or m.metric.rsplit(".", 1)[0]
+        grain = c.pick(["day", "week", "month"])
+        column = _time_column(w, table)
+        bucket = Dimension(table=table, column=column, label="t", time_grain=grain)
+        spec = ex.spec.model_copy(update={"dimensions": [*ex.spec.dimensions, bucket]})
+        kinds[differ(ex.world.snapshot, spec, ex.world.rows).kind] += 1
+    print("shift beside a time bucket", form, dict(kinds))
+    assert kinds["refused_both"] == n, dict(kinds)
 
 
 def test_subjects_counted_by_a_first_text_value_answer_as_the_interpreter_counts():
