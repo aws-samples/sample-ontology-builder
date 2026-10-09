@@ -165,13 +165,54 @@ test('a reference question can be saved, selected and evaluated with a visible o
     });
   });
   await page.goto(`/projects/${projectId}`);
-  await page.getByRole('button', { name: '지식 평가', exact: true }).click();
+  await expect(page.getByRole('button', { name: '지식 평가', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '지식 그래프 보기', exact: true }).click();
+  const knowledge = page.getByRole('dialog', { name: '지식 그래프', exact: true });
+  await knowledge.getByRole('button', { name: '지식 평가', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '지식 평가' });
-  await dialog.getByRole('button', { name: '기준 질문 등록' }).click();
-  await dialog.getByLabel('제목', { exact: true }).fill('결제 사용자 확인');
+  await expect(dialog.getByRole('searchbox')).toHaveCount(0);
+  await expect(dialog.getByText('첫 기준 질문을 남겨 보세요')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('evaluation-empty.png') });
+  await dialog.getByRole('button', { name: '첫 기준 질문 등록' }).click();
+  await expect(dialog.getByLabel('질문', { exact: true })).toBeFocused();
   await dialog.getByLabel('질문', { exact: true }).fill('결제한 사용자는 몇 명인가요?');
+  await expect(dialog.getByLabel('제목', { exact: true })).toBeHidden();
+  await page.screenshot({ path: info.outputPath('reference-editor.png') });
+  await dialog.getByRole('button', { name: /^SQL 결과/ }).click();
+  await dialog
+    .getByLabel('정답으로 비교할 SQL')
+    .fill('SELECT count(DISTINCT customer_id) FROM shop.orders');
+  await expect(dialog.getByRole('button', { name: '저장', exact: true })).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('reference-editor-sql.png') });
+  await dialog.getByRole('button', { name: /^숫자 결과/ }).click();
+  await dialog.getByLabel('기대하는 값', { exact: true }).fill('125');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 2)).toBe(true);
+  await expect(dialog.getByRole('button', { name: '저장', exact: true })).toBeInViewport();
+  await dialog.getByLabel('기대하는 값', { exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('reference-editor-mobile.png') });
+  const formViolations = (
+    await new AxeBuilder({ page }).include('.evaluation-dialog').analyze()
+  ).violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => v.id);
+  expect(formViolations).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await dialog.getByRole('button', { name: /^답변 방식/ }).click();
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(dialog.getByText('결제 사용자 확인', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('결제한 사용자는 몇 명인가요?', { exact: true })).toBeVisible();
+  const searchLayout = await dialog.locator('.evaluation-search').evaluate((el) => {
+    const input = el.querySelector('input')!;
+    const icon = el.querySelector('svg')!;
+    const a = input.getBoundingClientRect(),
+      b = icon.getBoundingClientRect();
+    return {
+      aligned: Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 2,
+      border: getComputedStyle(input).borderTopWidth,
+    };
+  });
+  expect(searchLayout).toEqual({ aligned: true, border: '0px' });
+  await page.screenshot({ path: info.outputPath('evaluation-list.png') });
   await dialog.getByLabel('변경 전후 비교', { exact: true }).check();
   await dialog.getByRole('button', { name: '선택한 질문 평가' }).click();
   await expect(dialog.getByRole('region', { name: '결과' })).toBeVisible();

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FlaskConical, Plus, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FlaskConical, ListChecks, Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -120,6 +120,8 @@ function EvaluationWorkspace({
     ),
   );
   const items = (cases.data?.cases ?? []).filter((c) => archived || !c.archived);
+  const editing = tab === 'cases' && editor !== null;
+  const empty = !cases.isPending && !cases.isError && !(cases.data?.cases ?? []).length;
   const related = items.filter(
     (c) =>
       !c.archived &&
@@ -165,32 +167,46 @@ function EvaluationWorkspace({
       return next;
     });
   return (
-    <div className="evaluation-workspace">
-      <p className="field-hint">{t('intro')}</p>
+    <div className="evaluation-workspace" data-editing={editing || undefined}>
+      {editing ? (
+        <header className="reference-heading">
+          <button type="button" onClick={() => setEditor(null)}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            {t('editor.back')}
+          </button>
+          <h3>{t(editor === 'new' ? 'add' : 'editor.editTitle')}</h3>
+          <p>{t('editor.intro')}</p>
+        </header>
+      ) : (
+        <p className="field-hint">{t('intro')}</p>
+      )}
       {(changes.length > 0 || applies.length > 0) && (
         <p className="evaluation-draft">{t('draft', { count: allChanges.length })}</p>
       )}
-      <div className="evaluation-actions">
-        <button type="button" aria-pressed={tab === 'cases'} onClick={() => setTab('cases')}>
-          {t('cases')}
-        </button>
-        <button type="button" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>
-          {t('runs')}
-        </button>
-        {canEdit && (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setEditor('new');
-              setTab('cases');
-            }}
-          >
-            <Plus size={14} />
-            {t('add')}
-          </Button>
-        )}
-      </div>
-      {canEdit &&
+      {!editing && (
+        <div className="evaluation-actions evaluation-navigation">
+          <button type="button" aria-pressed={tab === 'cases'} onClick={() => setTab('cases')}>
+            {t('cases')}
+          </button>
+          <button type="button" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>
+            {t('runs')}
+          </button>
+          {canEdit && (!empty || tab === 'runs') && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditor('new');
+                setTab('cases');
+              }}
+            >
+              <Plus size={14} />
+              {t('add')}
+            </Button>
+          )}
+        </div>
+      )}
+      {!editing &&
+        canEdit &&
         (changes.length > 0 || applies.length > 0) &&
         (related.length > 0 ? (
           <Button
@@ -224,29 +240,59 @@ function EvaluationWorkspace({
           />
         ) : (
           <>
-            <label className="decision-search">
-              <Search size={16} />
-              <input
-                type="search"
-                aria-label={t('search')}
-                placeholder={t('search')}
-                value={words}
-                onChange={(e) => setWords(e.target.value)}
-              />
-            </label>
-            <label className="reference-checkbox">
-              <input
-                type="checkbox"
-                checked={archived}
-                onChange={(e) => setArchived(e.target.checked)}
-              />
-              {t('archived')}
-            </label>
+            {!empty && !cases.isPending && (
+              <div className="evaluation-list-tools">
+                <label className="evaluation-search">
+                  <Search size={16} />
+                  <input
+                    type="search"
+                    aria-label={t('search')}
+                    placeholder={t('search')}
+                    value={words}
+                    onChange={(e) => setWords(e.target.value)}
+                  />
+                </label>
+                {(cases.data?.cases ?? []).some((c) => c.archived) && (
+                  <label className="reference-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={archived}
+                      onChange={(e) => setArchived(e.target.checked)}
+                    />
+                    {t('archived')}
+                  </label>
+                )}
+              </div>
+            )}
             {cases.isError && (
               <LoadError error={cases.error} onRetry={() => void cases.refetch()} />
             )}
-            {!cases.isPending && !cases.isError && !items.length && (
-              <p className="evaluation-empty">{t('empty')}</p>
+            {cases.isPending && (
+              <p className="evaluation-empty" role="status">
+                {t('loading', { ns: 'common' })}
+              </p>
+            )}
+            {empty && (
+              <section className="evaluation-empty-state">
+                <div className="evaluation-empty-mark">
+                  <ListChecks size={27} aria-hidden="true" />
+                </div>
+                <h3>{t('editor.emptyTitle')}</h3>
+                <p>{t('editor.emptyHint')}</p>
+                <div className="evaluation-empty-steps" aria-hidden="true">
+                  <span>{t('editor.stepQuestion')}</span>
+                  <ArrowRight size={13} />
+                  <span>{t('editor.stepExpectation')}</span>
+                  <ArrowRight size={13} />
+                  <span>{t('editor.stepCompare')}</span>
+                </div>
+                {canEdit && (
+                  <Button onClick={() => setEditor('new')}>
+                    <Plus size={14} aria-hidden="true" />
+                    {t('editor.emptyAction')}
+                  </Button>
+                )}
+              </section>
             )}
             {canEdit && !!items.length && (
               <div className="evaluation-actions">
@@ -276,7 +322,7 @@ function EvaluationWorkspace({
                   )}
                   <div>
                     <strong>{c.title}</strong>
-                    <p>{c.question}</p>
+                    {c.question !== c.title && <p>{c.question}</p>}
                     <small>
                       {c.suite} · {t(`source.${c.reference_source ?? 'business'}`)} ·{' '}
                       {c.checks.map((v) => t(`types.${v.kind}`)).join(' · ')}
@@ -323,7 +369,7 @@ function EvaluationWorkspace({
                 </li>
               ))}
             </ul>
-            {!!items.length && !shown.length && <p>{t('noMatch')}</p>}
+            {!empty && !cases.isPending && !cases.isError && !shown.length && <p>{t('noMatch')}</p>}
             {canEdit && !!items.length && (
               <section className="evaluation-launch">
                 <div className="reference-ranges">

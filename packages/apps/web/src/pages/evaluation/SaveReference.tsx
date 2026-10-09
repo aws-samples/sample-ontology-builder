@@ -26,7 +26,6 @@ export function SaveReference({ projectId, question }: { projectId: string; ques
     ? question.status
     : 'answered';
   const seed: Partial<ReferenceInput> = {
-    title: question.question.slice(0, 160),
     question: question.question,
     origin_question: question.id,
     reference_source: 'existing_answer',
