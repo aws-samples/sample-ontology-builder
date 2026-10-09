@@ -57376,6 +57376,13 @@
       "text": "logs의 행은 질문 기간(2026-07-01~2026-07-31) 안의 것만 봤습니다."
      },
      {
+      "code": "period.lag_unmeasured",
+      "params": {
+       "table": "logs"
+      },
+      "text": "logs: 날짜가 적재된 파티션과 얼마나 떨어지는지 재지 않아 모든 파티션을 읽었습니다. 다시 분석하면 재어 필요한 파티션만 읽습니다."
+     },
+     {
       "code": "period.on",
       "params": {
        "column": "ordered_on"
