@@ -454,21 +454,6 @@ class IntentError(ValueError):
         self.raw = raw
 
 
-def placeholder_only(raw: str) -> bool:
-    """A tool input that is the call's template, not a spec: parameter-name keys and no
-    value ({"$PARAMETER_NAME": "answerable"}). Sent back, the model copies it again."""
-    try:
-        found = json.loads(raw)
-    except ValueError:
-        return False
-    return (
-        isinstance(found, dict)
-        and bool(found)
-        and all(str(key).startswith("$") for key in found)
-        and "$PARAMETER_VALUE" not in found
-    )
-
-
 def _unwrapped(found: Any, depth: int = 0) -> Any:
     """The QuerySpec in a tool input: as given, or wrapped in another object or written
     as JSON text inside one (a model sometimes nests it under a parameter name)."""
