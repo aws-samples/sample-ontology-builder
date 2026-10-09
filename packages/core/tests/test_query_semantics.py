@@ -1236,8 +1236,8 @@ def test_a_funnel_refuses_what_it_would_leave_out():
 
 def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     """A table's own rows of the month after (D8): its subject is itself, by its verified
-    key less its day. (Unkeyed and with no parent it has none: refused, rows_in.tie, as the
-    definition leaves it undefined; phase 1 tied it by the counted column.)"""
+    key less its day; unkeyed and with no parent, by the identifier its figures count
+    (정의 표 rows_in.own), as phase 1 tied it. Counting its rows, none: refused."""
     from core.query.spec import ColumnRef, RowsIn
 
     logins = table(
@@ -1277,8 +1277,10 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     said = [n.code for n in compiled(snapshot([logins]), spec).notes]
     assert "rows_in.partial" in said
     unkeyed = logins.model_copy(update={"key_columns": [], "key_verified": False})
+    assert compiled(snapshot([unkeyed]), spec).sql == compiled(snapshot([logins]), spec).sql
+    rows = [m.model_copy(update={"aggregation": "count", "column": None}) for m in spec.measures]
     with pytest.raises(PlanRefusal) as refused:
-        compiled(snapshot([unkeyed]), spec)
+        compiled(snapshot([unkeyed]), spec.model_copy(update={"measures": rows}))
     assert refused.value.code == "rows_in.tie"
 
 

@@ -17,6 +17,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan import compile_plan
 from core.query.plan.bound import TimedMeasure
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
+from core.query.subjects import own_key
 from oracle.engine import Refused, sensed
 from oracle.generator import (
     HAVING_AGGREGATIONS,
@@ -90,8 +91,9 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         "rows_in.choice": (("named", "tied"), ("filter",)),
         # Rows of the counted table itself, of its own subject (D8): dated, a retention;
         # undated, a question of nothing (refused by both) unless of its own days or of
-        # what its rows come to (D29, a population of its own rows).
-        "rows_in.own": (("dated", "undated"), ("filter",)),
+        # what its rows come to (D29, a population of its own rows); counted, a retention
+        # of a table of no own key, tied by the identifier its figure counts.
+        "rows_in.own": (("dated", "undated", "counted"), ("filter",)),
         # A population picked first (정의 표 rows_in.having, rows_in.period): what a
         # subject's rows there come to, and the days of their own they are read in.
         "rows_in.having": (HAVING_AGGREGATIONS, ("filter",)),
@@ -315,7 +317,9 @@ def _fields(
                 yield "rows_in.date", scope.kind(r.table, r.date), "filter"
             parents = [j for j in scope.snapshot.joins if j.child_table == table]
             if r.table == table and table is not None and not parents:
-                yield "rows_in.own", "dated" if r.date else "undated", "filter"
+                keyed = own_key(scope.snapshot.table(table)) is not None
+                kind = "undated" if not r.date else "dated" if keyed else "counted"
+                yield "rows_in.own", kind, "filter"
     raw = {(d.table, d.column) for d in dimensions if d.column and not d.time_grain and not d.bins}
     for d in dimensions:
         if d.time_grain and (d.table, d.column) in raw:

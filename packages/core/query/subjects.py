@@ -4,7 +4,7 @@ same graph-sharing as the rule graph, e5's ruling of 2026-10-02). The subject is
 one the question states, else the one the counted columns name, else the nearest by
 join path; two left equally near are not chosen between."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from typing import NamedTuple
 
 from core.knowledge.labels import table_label
@@ -116,6 +116,14 @@ def own_key(table: TableKnowledge) -> str | None:
     its day and its member). None: no such key."""
     left = [k for k in table.key_columns if k not in table.temporal_partition_keys]
     return left[0] if table.key_verified and len(left) == 1 else None
+
+
+def counted_identifier(table: TableKnowledge, counted: Set[str]) -> str | None:
+    """A table of no own key's subject, for its own rows of a later period: the one
+    identifier of it the question counts or breaks down by (`counted`, counted_columns:
+    those who paid in a month, by the guid counted). None: none, or two."""
+    found = sorted(_identifiers(table) & counted)
+    return found[0] if len(found) == 1 else None
 
 
 def own_rows_ask_nothing(counted: str, other: str, subject: str, dated: bool) -> bool:

@@ -2047,7 +2047,7 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
     if field == "rows_in.choice":
         return two_subjects_example(c, kind)
     if field == "rows_in.own":
-        return own_retention_example(c, kind == "dated")
+        return own_retention_example(c, kind != "undated", keyed=kind != "counted")
     if field == "rows_in.having":
         return population_example(c, agg=kind)
     if field == "rows_in.period":
@@ -2447,13 +2447,26 @@ def own_subject_world(c: Chooser) -> World:
     return w
 
 
-def own_retention_example(c: Chooser, dated: bool | None = None) -> Example:
+def _unkeyed_members(w: World) -> World:
+    """The members' table with its key not verified (a table of rows of who did what,
+    not keyed by its day and member): no own key, its subject the member a figure counts
+    (정의 표 rows_in.own, counted)."""
+    members = w.snapshot.table(MEMBERS)
+    unkeyed = members.model_copy(update={"key_verified": False})
+    tables = [unkeyed if t.id == MEMBERS else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.features.add("own_counted")
+    return w
+
+
+def own_retention_example(
+    c: Chooser, dated: bool | None = None, keyed: bool | None = None
+) -> Example:
     """Of a month's members (active, or all), how many have rows of the same table the
     next month (or not): rows_in on the counted table itself, its subject its own key less
-    its day. With no date to read the rows by (`dated` False), it asks nothing (refused by
-    both)."""
+    its day, or (`keyed` False: no key verified) the member it counts. With no date to
+    read the rows by (`dated` False), it asks nothing (refused by both)."""
     w = own_subject_world(c)
-    feats = set(w.features) | {"shape.rows_in", "rows_in.own_subject"}
     active = Condition(table=MEMBERS, column="active", op="=", value="1")
     dated = c.chance(0.85) if dated is None else dated
     ri = RowsIn(
@@ -2476,6 +2489,10 @@ def own_retention_example(c: Chooser, dated: bool | None = None) -> Example:
         spec["filters"] = [active]
     if len(spec["measures"]) == 2 and c.chance(0.5):
         spec["measures"].append(Measure(label="비율", derive=Derived(op="ratio", of=1, other=0)))
+    # Drawn last: the draws before it are those of the examples recorded before it.
+    if not (c.chance(0.7) if keyed is None else keyed):
+        w = _unkeyed_members(w)
+    feats = set(w.features) | {"shape.rows_in", "rows_in.own_subject"}
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
