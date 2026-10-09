@@ -5,6 +5,7 @@ import {
   CircleStop,
   ListTree,
   Loader2,
+  LockKeyhole,
   MessageSquareReply,
   PanelRightOpen,
   RotateCcw,
@@ -40,6 +41,7 @@ import './trend.css';
 import './answer-chat.css';
 import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
+import { withheldReason } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
 
 /** Rows few enough that the table is the answer even under a chart. */
@@ -626,8 +628,9 @@ export function AnswerCard({
       ? jobError(question.error) || t('answer.cannotAnswer')
       : t('answer.failed', { error: jobError(question.error) });
   // The words a reply in words alone says: what follows them comes in once they have.
-  const words =
-    question.status === 'chat'
+  const words = question.withheld
+    ? t(`answer.withheld.${withheldReason(question.withheld)}`)
+    : question.status === 'chat'
       ? (answer?.message ?? '')
       : question.status === 'cancelled'
         ? t('answer.stoppedNote')
@@ -679,6 +682,12 @@ export function AnswerCard({
             step={question.step}
             tried={question.tried}
           />
+        ) : question.withheld ? (
+          // What it read is beyond the reader's data access now: the question alone.
+          <p className="answer-withheld">
+            <LockKeyhole size={15} aria-hidden="true" />
+            <span>{t(`answer.withheld.${withheldReason(question.withheld)}`)}</span>
+          </p>
         ) : asking ? (
           <ClarifyCard
             question={question}
@@ -817,6 +826,7 @@ export function AnswerCard({
           </>
         )}
         {onDiscuss &&
+          !question.withheld &&
           question.status !== 'answered' &&
           question.status !== 'chat' &&
           question.status !== 'cancelled' &&

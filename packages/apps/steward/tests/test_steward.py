@@ -371,3 +371,51 @@ def test_what_a_turn_cost_is_said_as_a_question_s_is(services, monkeypatch):
     [(engine, tokens)] = said
     assert engine == "steward"
     assert set(tokens) == {"input", "cached", "written", "output"}
+
+
+def test_a_conversation_about_an_answer_its_asker_may_no_longer_read_opens_on_the_question(
+    services,
+):
+    """The steward is told of the answer as its asker may see it now (answer_scope): one
+    that read a table their scope no longer covers is the question alone, never its rows."""
+    from application.projects.access import Role
+    from application.questions.question_store import Question
+    from core.query.answer import Answer
+    from core.query.firewall import DataScope
+
+    services.projects.add_member("p", "vera", Role.VIEWER)
+    services.projects.set_scope("p", "vera", DataScope(tables=frozenset({"dw.sales"})))
+    services.questions.put(
+        Question(
+            id="question-1",
+            project_id="p",
+            question="매출 합계",
+            asked_by="vera",
+            asked_at=NOW,
+            status="answered",
+            answer=Answer(
+                question="매출 합계",
+                status="answered",
+                sql="SELECT sum(amount) AS n FROM dw.sales",
+                columns=["n"],
+                rows=[["424242"]],
+                knowledge_version=3,
+            ),
+        )
+    )
+
+    def opening():
+        services.model = Scripted("이 답을 봅시다.")
+        payload = {
+            "project_id": "p",
+            "message": "이 답",
+            "about": {"kind": "question", "id": "question-1"},
+        }
+        chat = talk(services, payload, user="vera")[-1]["chat"]
+        stored = services.chats.get("p", chat["id"])
+        return load_transcript(services.artifacts, stored)[0]["content"][0]["text"]
+
+    assert "424242" in opening()  # within the scope it was asked in
+    services.projects.set_scope("p", "vera", DataScope(tables=frozenset()))
+    said = opening()
+    assert "매출 합계" in said and "424242" not in said and "dw.sales" not in said

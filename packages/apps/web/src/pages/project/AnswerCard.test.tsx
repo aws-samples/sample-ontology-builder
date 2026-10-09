@@ -605,3 +605,24 @@ test('a table of two keys and three figures keeps its names whole, each figure w
   );
   expect(shares).toEqual(['1.0000', '1.0000', '0.0500', '0.0500']);
 });
+
+test('an answer withheld from its reader is the question and why, in the reader language', async () => {
+  const withheld = question({ answer: null, withheld: 'access.narrowed' });
+  const { rerender, container } = render(
+    <AnswerCard question={withheld} onDiscuss={() => undefined} onAsk={() => undefined} />,
+  );
+  expect(screen.getByText('대상별 소요일 중앙값')).toBeInTheDocument();
+  expect(screen.getByText(/볼 수 있는 데이터 범위가 바뀌어/)).toBeInTheDocument();
+  // Said as it is, not as a failure: nothing to ask again, nothing to discuss, no card.
+  expect(screen.queryByText(/답을 만들지 못했습니다/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(container.querySelector('.qa-card')).toBeNull();
+
+  await i18n.changeLanguage('en');
+  rerender(<AnswerCard question={withheld} />);
+  expect(screen.getByText(/The data you may see changed/)).toBeInTheDocument();
+  await i18n.changeLanguage('ja');
+  rerender(<AnswerCard question={{ ...withheld, withheld: 'access.unknown_later' }} />);
+  expect(screen.getByText('この回答は現在表示できません。')).toBeInTheDocument();
+  await i18n.changeLanguage('ko');
+});

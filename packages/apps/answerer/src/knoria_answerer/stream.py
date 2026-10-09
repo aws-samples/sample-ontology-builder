@@ -32,6 +32,7 @@ from pydantic import BaseModel, ValidationError, model_validator
 
 from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.repository import ProjectRepository
+from application.questions.answer_scope import within_scope
 from application.questions.question_intake import (
     ClarificationReply,
     ModelId,
@@ -132,6 +133,13 @@ def _taken_in(services: Services, request: AskInput, user: str, model_id: str) -
         ),
         model_id,
     )
+
+
+def _seen_now(services: Services, user: str, question: Question) -> Question:
+    """The question as stored now, as `user` may see it: held to their scope as it is
+    (answer_scope), as the API serves it."""
+    stored = services.questions.get(question.project_id, question.id) or question
+    return within_scope(stored, services.projects.scope_of(question.project_id, user))
 
 
 def _shown(question: Question) -> dict[str, Any]:
@@ -237,10 +245,7 @@ async def ask(
                 "question_id": question.id,
             }
             return
-    stored = (
-        await asyncio.to_thread(services.questions.get, question.project_id, question.id)
-        or question
-    )
+    stored = await asyncio.to_thread(_seen_now, services, user, question)
     found = stored.answer
     if found is not None and found.message:
         yield {"type": "text", "text": found.message}
@@ -280,5 +285,6 @@ async def _cancel(
             "status": error.status_code,
         }
         return
-    yield {"type": "cancelled", "question_id": question.id, "question": _shown(question)}
+    seen = within_scope(question, services.projects.scope_of(question.project_id, user))
+    yield {"type": "cancelled", "question_id": question.id, "question": _shown(seen)}
     yield {"type": "done", "question_id": question.id}

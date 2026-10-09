@@ -1722,6 +1722,20 @@
   font-weight: 600;
 }
 
+/* An answer its reader's data access no longer covers: the question alone, said quietly. */
+.answer-withheld {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.answer-withheld svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
 /* How an answer was read and counted, behind a button under it, in a window of its own
    (AnswerNotes.tsx). */
 /* How the question was read (AnswerReason): quiet, under the answer, never louder than it. */

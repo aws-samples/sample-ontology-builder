@@ -172,6 +172,10 @@ class Question(BaseModel):
     cancel_requested: bool = False
     # The run answering it while it runs (claim): stored with it, never served.
     lease: RunLease | None = Field(default=None, exclude=True)
+    # Served without its answer, and why: a code the screen says in its reader's words
+    # (answer_scope.NARROWED: their scope no longer covers what it read). "": served as
+    # it is. Set on what is served alone, never stored.
+    withheld: str = ""
     # How many times it was written, as the store holds it: the item's own attribute,
     # never in the stored body nor what makes two questions the same (one owner). A put
     # names the rev it read, and one read before the last write is refused
@@ -222,6 +226,7 @@ class InMemoryQuestionRepository:
         self._lock = threading.Lock()
 
     def put(self, question: Question) -> None:
+        unwithheld(question)
         key = (question.project_id, question.id)
         with self._lock:
             stored = self._questions.get(key)
@@ -352,10 +357,19 @@ def _pause(attempt: int) -> None:
     time.sleep(random.uniform(0, 0.05 * 2**attempt))
 
 
+def unwithheld(question: Question) -> None:
+    """Refused, a question as served withheld (answer_scope): it is not the question, only
+    what one reader may see of it, and written it would lose its answer."""
+    if question.withheld:
+        raise ValueError(f"question {question.id} as served withheld is not written")
+
+
 def stored_json(question: Question) -> str:
     """The question as it is stored: as served, its run's lease, and its answer's
     plan_crash record, which are never served (operators read the crash: knoria_ops
-    fallthroughs)."""
+    fallthroughs). A question withheld from its reader is never written: it is not the
+    question, only what one reader may see of it."""
+    unwithheld(question)
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None
     if crash is None and question.lease is None:

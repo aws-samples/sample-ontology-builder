@@ -496,3 +496,35 @@ def test_a_stop_is_refused_while_stopping_is_off_and_to_anyone_but_the_asker(
     assert kinds(ended) == ["cancelled", "done"]
     assert ended[0]["question"]["status"] == "answered"
     assert ended[0]["question"]["cancel_requested"] is False
+
+
+def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
+    app, client, services, connected, model, source_queries, as_user, monkeypatch
+):
+    """The stream's answer is the question as the API serves it: held to its asker's
+    scope as it is when it is read (answer_scope), not as it was when it was asked."""
+    from application.projects.access import Role
+    from core.analysis.athena import QueryResult
+
+    table = COUNTED["measures"][0]["metric"].rsplit(".", 1)[0]
+    app.state.projects.add_member(connected, "vera", Role.VIEWER)
+    scope = f"/projects/{connected}/members/vera/scope"
+    client.put(scope, json={"tables": [table]}, headers=as_user("alice"))
+    model.spec = COUNTED
+    source_queries.result = QueryResult(["n"], [["424242"]], 0)
+    run = services.runner.run
+
+    def narrowed_after(event, watch=None):
+        ran = run(event, watch)
+        client.put(scope, json={"tables": []}, headers=as_user("alice"))
+        return ran
+
+    monkeypatch.setattr(services.runner, "run", narrowed_after)
+    events = streamed(services, {"project_id": connected, "question": "결제 건수"}, user="vera")
+
+    said = next(e for e in events if e["type"] == "answer")
+    assert said["answer"] is None and said["question"]["withheld"] == "access.narrowed"
+    assert "424242" not in json.dumps(events) and "text" not in kinds(events)
+    assert said["question"] == stored(client, connected, said["question_id"], user="vera")
+    kept = services.questions.get(connected, said["question_id"])
+    assert kept.answer is not None and "424242" in kept.answer.model_dump_json()  # as stored

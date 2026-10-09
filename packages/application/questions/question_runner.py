@@ -17,6 +17,7 @@ from application.knowledge.change_store import ChangeRepository, InMemoryChangeR
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
 from application.projects.source_store import SourceRepository
 from application.questions import cost_metrics
+from application.questions.answer_scope import within_scope
 from application.questions.conversation_state import chosen_of, history_of
 from application.questions.evidence import Evidence
 from application.questions.local_time import LOCAL_ZONE
@@ -415,12 +416,17 @@ class QuestionRunner(TermLearning, NewestData):
                 added = self.learn(snapshot, found)
             else:
                 applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
-        turns = self.questions.in_conversation(question.project_id, question.conversation_id)
+        scope = self.scopes(question.project_id, question.asked_by)
+        # The turns before it as its person may see them now (answer_scope): an answer
+        # that read data their scope no longer covers says nothing to the model.
+        turns = [
+            within_scope(q, scope)
+            for q in self.questions.in_conversation(question.project_id, question.conversation_id)
+        ]
         earlier = history_of(turns, question)
         # A member of a family the person picked earlier in the conversation (a choice
         # asked back): kept for the questions after it that name none.
         chosen = chosen_of(turns, question)
-        scope = self.scopes(question.project_id, question.asked_by)
 
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.

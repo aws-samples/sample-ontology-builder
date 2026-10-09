@@ -74,6 +74,10 @@ def _answer(question: dict[str, Any]) -> dict[str, Any]:
         "status": question["status"],
         "message": answer.get("message") or question.get("error", ""),
     }
+    if question.get("withheld"):
+        # Its answer read data its asker's scope no longer covers: the question alone,
+        # and why (application.questions.answer_scope).
+        found["withheld"] = question["withheld"]
     if answer:
         rows = answer.get("rows", [])
         found |= {

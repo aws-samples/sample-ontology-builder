@@ -3,11 +3,12 @@
 Owners manage the project; editors change sources and knowledge; viewers read.
 """
 
+from collections.abc import Iterable
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from application.refusals import Refused
-from core.query.firewall import EVERYTHING
+from core.query.firewall import EVERYTHING, DataScope
 
 if TYPE_CHECKING:
     from application.projects.repository import Project, ProjectRepository
@@ -51,3 +52,25 @@ def require_whole_data(
     if repo.scope_of(project_id, sub) != EVERYTHING:
         raise Refused(403, "데이터 일부만 볼 수 있는 멤버는 원본 정보를 볼 수 없습니다.")
     return project, role
+
+
+def reads_within(scope: DataScope, tables: Iterable[str], columns: Iterable[str] = ()) -> bool:
+    """Whether `scope` lets its member read what a query read: each of `tables`
+    (database.table), and none of the columns it denies in them among `columns` (the
+    names the query reads them by, "*" for all of a table's). Names are compared as the
+    firewall compares them (core.query.firewall, the ask path's check): without regard
+    to case. What a member was shown is shown again only while their scope, as it is
+    now, still lets them read it (application.questions.answer_scope)."""
+    if scope == EVERYTHING:
+        return True
+    read = {t.lower() for t in tables}
+    if scope.tables is not None and not read <= {t.lower() for t in scope.tables}:
+        return False
+    named = {c.lower() for c in columns}
+    if "*" in named and read & {t.lower() for t in scope.no_star}:
+        return False
+    for denied in scope.denied_columns:
+        table, _, column = denied.lower().rpartition(".")
+        if table in read and ("*" in named or column in named):
+            return False
+    return True
