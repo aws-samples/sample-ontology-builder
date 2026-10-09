@@ -33,6 +33,7 @@ from application.knowledge.chat_store import (
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions import cost_metrics
+from application.questions.answer_scope import within_scope
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_store import Question, QuestionRepository
 from application.refusals import Refused
@@ -130,7 +131,12 @@ def _opening(services: Services, chat: KnowledgeChat) -> str:
         return ""
     if about.kind == "question":
         question = services.questions.get(chat.project_id, about.id)
-        return _question_context(question) if question else f"질문: {about.title}"
+        if question is None:
+            return f"질문: {about.title}"
+        # As its asker may see it now: an answer that read data their scope no longer
+        # covers is the question alone (answer_scope), its rows never in the prompt.
+        scope = services.projects.scope_of(chat.project_id, chat.started_by)
+        return _question_context(within_scope(question, scope))
     if about.kind == "concept":
         return (
             f"이 대화는 개념 '{about.title}'({about.id})에서 시작했습니다. 사람은 이 개념을 넓히려 "

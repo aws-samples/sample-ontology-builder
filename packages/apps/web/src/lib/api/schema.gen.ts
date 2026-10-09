@@ -7448,6 +7448,11 @@ export interface components {
              * @default false
              */
             cancel_requested: boolean;
+            /**
+             * Withheld
+             * @default
+             */
+            withheld: string;
         };
         /**
          * Question

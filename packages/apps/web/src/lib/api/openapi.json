@@ -18209,6 +18209,11 @@
       "type": "boolean",
       "title": "Cancel Requested",
       "default": false
+     },
+     "withheld": {
+      "type": "string",
+      "title": "Withheld",
+      "default": ""
      }
     },
     "type": "object",

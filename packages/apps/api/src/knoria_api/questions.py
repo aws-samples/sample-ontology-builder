@@ -18,6 +18,8 @@ from pydantic import BaseModel
 
 from application.analysis.deadlines import START_FAILED
 from application.projects.access import Role, require
+from application.projects.repository import ProjectRepository
+from application.questions.answer_scope import within_scope
 from application.questions.fallthroughs import FallthroughReport, report
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import (
@@ -86,6 +88,23 @@ Runner = Annotated[QuestionRunner, Depends(_runner)]
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 
+# What a member is told when what they ask of an answer reads data their scope no longer
+# covers (answer_scope): the answer itself is served withheld.
+_NARROWED = "이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다."
+
+
+def _seen(projects: ProjectRepository, user: str, question: Question) -> Question:
+    """The question as `user` may see it now: held to their scope as it is (answer_scope).
+    Every question a route here returns is."""
+    return within_scope(question, projects.scope_of(question.project_id, user))
+
+
+def _whole(projects: ProjectRepository, user: str, question: Question) -> Question:
+    """The question, when `user` may still see its answer; else refused (403)."""
+    if _seen(projects, user, question).withheld:
+        raise HTTPException(403, _NARROWED)
+    return question
+
 
 def _start(questions: QuestionRepository, starter: QuestionStarter, question: Question) -> Question:
     """The worker started on a question recorded running (question_intake)."""
@@ -125,7 +144,8 @@ def conversation_questions(
 ) -> QuestionList:
     require(projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(conversations, project_id, conversation_id, principal.sub)
-    return QuestionList(questions=questions.in_conversation(project_id, conversation_id))
+    held = questions.in_conversation(project_id, conversation_id)
+    return QuestionList(questions=[_seen(projects, principal.sub, q) for q in held])
 
 
 @router.post("/questions", status_code=202)
@@ -154,7 +174,7 @@ def ask(
     )
     if question.status != "running":
         return question  # a greeting or a thanks, replied to
-    return _start(questions, starter, question)
+    return _seen(projects, principal.sub, _start(questions, starter, question))
 
 
 @router.post("/questions/{question_id}/reply", status_code=202)
@@ -184,7 +204,7 @@ def reply(
         body,
         runner.pick(body.model_id).model_id if body.model_id else "",
     )
-    return _start(questions, starter, again)
+    return _seen(projects, principal.sub, _start(questions, starter, again))
 
 
 class QuestionOptions(BaseModel):
@@ -226,7 +246,8 @@ def cancel(
     Answered or ended already, it is returned as it is."""
     if not request.app.state.stop_questions:
         raise HTTPException(409, "질문 중지가 아직 켜지지 않았습니다.")
-    return cancel_question(projects, questions, project_id, question_id, principal.sub)
+    stopped = cancel_question(projects, questions, project_id, question_id, principal.sub)
+    return _seen(projects, principal.sub, stopped)
 
 
 class RememberInput(BaseModel):
@@ -248,12 +269,13 @@ def remember(
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    question = _whole(projects, principal.sub, question)
     spec = question.answer.spec if question.answer else None
     assumed = spec.assumed_terms if spec else []
     if not 0 <= body.assumption < len(assumed):
         raise HTTPException(422, "없는 판단입니다.")
     if body.assumption in question.remembered:
-        return question
+        return _seen(projects, principal.sub, question)
     snapshot = runner.snapshot(project_id)
     term = term_from_assumption(
         assumed[body.assumption],
@@ -277,7 +299,9 @@ def remember(
             )
         ),
     )
-    return remembered or questions.get(project_id, question_id) or question
+    return _seen(
+        projects, principal.sub, remembered or questions.get(project_id, question_id) or question
+    )
 
 
 @router.post("/questions/{question_id}/compare", status_code=202)
@@ -296,8 +320,9 @@ def compare(
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     if question.status != "answered":
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
+    question = _whole(projects, principal.sub, question)
     if comparing(question):
-        return question
+        return _seen(projects, principal.sub, question)
     asked = OntopRun(status="running", started_at=datetime.now(UTC))
     running = update(
         questions,
@@ -306,7 +331,7 @@ def compare(
         lambda q: None if comparing(q) else q.model_copy(update={"ontop": asked}),
     )
     if running is None:
-        return questions.get(project_id, question_id) or question
+        return _seen(projects, principal.sub, questions.get(project_id, question_id) or question)
     try:
         starter.compare(running)
     except Exception:
@@ -314,7 +339,7 @@ def compare(
         failed = OntopRun(status="failed", message=START_FAILED)
         update(questions, project_id, question_id, lambda q: q.model_copy(update={"ontop": failed}))
         raise
-    return questions.get(project_id, question_id) or running
+    return _seen(projects, principal.sub, questions.get(project_id, question_id) or running)
 
 
 @router.post("/questions/{question_id}/verify")
@@ -336,7 +361,7 @@ def verify(
     if question.status != "answered" or found is None or not found.sql:
         raise HTTPException(409, "SQL로 답한 질문만 예시로 남깁니다.")
     if question.verified_id:
-        return question
+        return _seen(projects, principal.sub, question)
     try:
         tables = sorted(read_only_tables(found.sql))
     except NotReadOnly as error:
@@ -360,7 +385,9 @@ def verify(
         question_id,
         lambda q: None if q.verified_id else q.model_copy(update={"verified_id": kept.id}),
     )
-    return confirmed or questions.get(project_id, question_id) or question
+    return _seen(
+        projects, principal.sub, confirmed or questions.get(project_id, question_id) or question
+    )
 
 
 class VerifiedList(BaseModel):
@@ -429,4 +456,4 @@ def get_question(
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
-    return question
+    return _seen(projects, principal.sub, question)

@@ -61,6 +61,12 @@ export default {
     failed: '回答を作成できませんでした。{{error}}',
     stopped: '中止しました',
     stoppedNote: 'この質問は回答の作成前に中止しました。',
+    // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).
+    withheld: {
+      narrowed:
+        '回答後に閲覧できるデータの範囲が変わったため、この回答は表示しません。必要な場合はプロジェクトのオーナーに依頼してください。',
+      other: 'この回答は現在表示できません。',
+    },
   },
   evidence: {
     button: '根拠',

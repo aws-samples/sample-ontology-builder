@@ -173,7 +173,20 @@ export type Question = {
   ontop?: OntopRun | null;
   /** Confirmed right by an editor: the example it became for questions alike. */
   verified_id?: string;
+  /**
+   * Served without its answer, and why (application/questions/answer_scope.py): its
+   * reader's data access no longer covers what it read. '' or absent: served whole.
+   */
+  withheld?: string;
 };
+
+/** The reasons an answer is withheld that this screen says in its own words. */
+const WITHHELD: Record<string, 'narrowed'> = { 'access.narrowed': 'narrowed' };
+
+/** Why a question is served without its answer, as the screen words it. */
+export function withheldReason(code: string): 'narrowed' | 'other' {
+  return WITHHELD[code] ?? 'other';
+}
 
 /** A path's step: reading the question (again, after a failed reading), querying, reviewing. */
 export type Step = 'interpret' | 'retry' | 'query' | 'review';

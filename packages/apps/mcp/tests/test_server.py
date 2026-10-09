@@ -153,3 +153,22 @@ def test_what_the_person_may_not_do_is_said_not_hidden():
     server, _ = serve([])
     with pytest.raises(Exception, match="403"):
         call(server, "list_projects")
+
+
+def test_an_answer_withheld_from_its_asker_comes_back_as_the_question_and_why():
+    withheld = {
+        "id": "q1",
+        "status": "answered",
+        "question": "7월 매출",
+        "answer": None,
+        "error": "",
+        "withheld": "access.narrowed",
+    }
+    server, _ = serve([withheld])
+    found = call(server, "ask", project_id="p1", question="7월 매출")
+    assert found == {
+        "question_id": "q1",
+        "status": "answered",
+        "message": "",
+        "withheld": "access.narrowed",
+    }

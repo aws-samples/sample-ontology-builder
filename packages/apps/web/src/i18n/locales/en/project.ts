@@ -63,6 +63,12 @@ export default {
     failed: 'Could not make an answer. {{error}}',
     stopped: 'Stopped',
     stoppedNote: 'This question was stopped before its answer was made.',
+    // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).
+    withheld: {
+      narrowed:
+        'The data you may see changed after this was answered, so its answer is not shown. Ask a project owner if you need it.',
+      other: 'This answer cannot be shown now.',
+    },
   },
   evidence: {
     button: 'Evidence',
