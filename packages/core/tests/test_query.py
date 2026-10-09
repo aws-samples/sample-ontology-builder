@@ -95,7 +95,15 @@ USERS = TableKnowledge(
 
 
 # Tests of what phase 1 answered that the plan does not yet, each with its unit.
-UNIT_J = "unit (j): rows elsewhere tied through a measured shared domain, no join (undefined yet)"
+# A new plan capability, not yet defined (c): today refused as rows_in.tie.
+UNIT_J = (
+    "unit (j), new capability: no definition row ties rows elsewhere through a measured "
+    "shared domain with no join (SharedAxis: values measured to be the same subject's). "
+    "Missing: the 정의 표 row (which axis is the subject's when several identifiers are "
+    "alike: the one keying an entity; its NULL and many-to-many reading), the "
+    "interpreter's Presence reading and an oracle world with shared axes, and a SemiJoin "
+    "keyed by the axis' column pair instead of a BoundJoin chain (resolve_fields._tied)"
+)
 
 
 def metric(name: str, aggregation: str, target: str | None, **extra) -> MetricKnowledge:
