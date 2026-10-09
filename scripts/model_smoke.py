@@ -36,7 +36,6 @@ from botocore.exceptions import ClientError
 from prompt_ab import unnamed
 from strands.models import BedrockModel
 
-import application.documents.document_pipeline as document_pipeline
 import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
 from core.analysis import interpret
@@ -294,7 +293,7 @@ def paths(model: str) -> list[Path]:
     asked = Clarification(term="큰손", question="큰손은 누구를 말하나요?")
 
     def read_page(client: Recorder, model_id: str) -> Any:
-        with mock.patch.object(document_pipeline, "_bedrock", lambda: client):
+        with mock.patch.object(model_reading, "document_client", lambda: client):
             return model_reading.read_with_bedrock(model_id)(png(), PAGE_TEXT)
 
     return [
