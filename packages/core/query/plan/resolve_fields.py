@@ -159,6 +159,26 @@ def _denominator(
     return metric.divide_by
 
 
+def incomplete(snapshot: KnowledgeSnapshot, spec: QuerySpec, m: Measure) -> ResolveError:
+    """measure.incomplete: a measure of no metric, and no table or aggregation. With no
+    table, which to write where one is plain: the tables of the question's breakdown that
+    hold the measure's column."""
+    held = sorted(
+        {
+            d.table
+            for d in spec.dimensions
+            if m.column
+            and not m.table
+            and any(
+                t.id == d.table and any(c.name == m.column for c in t.columns)
+                for t in snapshot.tables
+            )
+        }
+    )
+    hint = f" column {m.column}이(가) 있는 테이블: {', '.join(held)}." if held else ""
+    return ResolveError("measure.incomplete", measure=m.label, hint=hint)
+
+
 def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
     for metric in snapshot.metrics:
         if metric.id == metric_id:
@@ -279,7 +299,7 @@ def _measure(
         caveats = tuple(metric.unknowns)
     else:
         if not m.table or not m.aggregation:
-            raise ResolveError("measure.incomplete", measure=m.label, hint="")
+            raise incomplete(snapshot, spec, m)
         table = _table(snapshot, m.table)
         aggregation = m.aggregation
         agg, column, metric_time = aggregation, m.column, None
