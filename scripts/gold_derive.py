@@ -39,23 +39,15 @@ from typing import Any
 
 from snapshot_file import load_snapshot_file
 
+from core.bedrock import price_of, tokens_of, usd
+
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_A = "global.anthropic.claude-sonnet-5"
 MODEL_B = "global.anthropic.claude-opus-5-5"
 
 
-@dataclass(frozen=True)
-class Price:
-    """USD per million tokens. A cache write is 1.25 times an input token, a cache read
-    a tenth of one (Bedrock's prompt-cache pricing)."""
-
-    input: float
-    output: float
-
-
-# Assumed list prices: the Sonnet and Opus tiers' ($3/$15, $5/$25 per million). A model
-# not here is refused: its cost could not be kept under the ceiling.
-PRICES = {MODEL_A: Price(3.0, 15.0), MODEL_B: Price(5.0, 25.0)}
+# Prices are the one table's, by model (core.bedrock.PRICES: assumed list prices). A
+# model not there is refused: its cost could not be kept under the ceiling.
 MAX_TOKENS = 8000
 # The counts of Bedrock's usage a call is priced by (it reports other fields besides:
 # totals, cache details as a list).
@@ -63,14 +55,10 @@ USAGE = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInput
 
 
 def priced(model: str, usage: dict[str, int]) -> float:
-    price = PRICES[model]
-    tokens = (
-        usage.get("inputTokens", 0) * price.input
-        + usage.get("cacheWriteInputTokens", 0) * price.input * 1.25
-        + usage.get("cacheReadInputTokens", 0) * price.input * 0.1
-        + usage.get("outputTokens", 0) * price.output
-    )
-    return tokens / 1_000_000
+    cost = usd(tokens_of(usage), model)
+    if cost is None:
+        raise SystemExit(f"{model}: no price, so no ceiling can hold; add it to core.bedrock")
+    return cost
 
 
 @dataclass
@@ -84,8 +72,8 @@ class Meter:
     last: dict[str, float] = field(default_factory=dict)
 
     def estimate(self, model: str, prompt: str) -> float:
-        if model not in PRICES:
-            raise SystemExit(f"{model}: no price, so no ceiling can hold; add it to PRICES")
+        if price_of(model) is None:
+            raise SystemExit(f"{model}: no price, so no ceiling can hold; add it to core.bedrock")
         if model in self.last:
             return self.last[model]
         # A token is at least two characters of this text (Korean, JSON, SQL).
@@ -280,7 +268,7 @@ def derive(args: argparse.Namespace) -> int:
         cases = [c for c in cases if c["id"] in wanted]
     meter = Meter(args.max_usd)
     for model in (args.model_a, args.model_b):
-        price = PRICES.get(model)
+        price = price_of(model)
         if price is not None:
             # The ceiling means what these prices mean: assumed list prices, not billed ones.
             print(f"{model}: ${price.input}/${price.output} per MTok in/out (assumed)")

@@ -1,93 +1,100 @@
-"""What each question cost, as metrics of our own: one line in CloudWatch's embedded
-metric format on the worker's log, which CloudWatch reads as metrics in the Knoria
-namespace (no call, no permission). Its tokens by kind (the cache written included, a
-cold question's dearest part) and its dollars at core.bedrock.PRICES, by the path
-that answered. No alarm reads them; `knoria_ops cost` does, when asked."""
+"""What the model cost, as metrics of our own (emf.py): one line each time a use of it
+ends (a question, a steward or evaluator turn, a table interpreted, an evaluation's
+answer or grade). Its tokens by kind (the cache written included, a cold question's
+dearest part) and its dollars at the model's price (core.bedrock), by the path or use
+(Engine) and the model it called (Model); and its dollars by neither, for the alarm on
+what an hour costs. A model with no price is counted unpriced, its dollars not said.
+`knoria_ops cost` reads them back by day, path and model."""
 
-import json
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from application.questions.emf import NAMESPACE, say
 from core.bedrock import usd
 
-NAMESPACE = "Knoria"
 _TOKENS = {
     "input": "InputTokens",
     "cached": "CachedTokens",
     "written": "WrittenTokens",
     "output": "OutputTokens",
 }
+# By path and model, for the reports; and the whole, for the alarm (packages/infra).
+DIMENSIONS = (("Engine", "Model"), ())
 
 
-def question(tokens: dict[str, int], engine: str) -> None:
-    """One question's cost; `engine` the path that answered ('' none did)."""
+def spent(tokens: dict[str, int], model_id: str, engine: str) -> None:
+    """One use's cost: `tokens` (core.bedrock.tokens_of, or their sum) spent on `model_id`
+    by `engine` (the path that answered, '' none did; or the use: steward, analysis...)."""
     values: dict[str, float] = {name: tokens.get(kind, 0) for kind, name in _TOKENS.items()}
-    values["ModelUsd"] = usd(tokens)
-    line = {
-        "_aws": {
-            "Timestamp": int(time.time() * 1000),
-            "CloudWatchMetrics": [
-                {
-                    "Namespace": NAMESPACE,
-                    "Dimensions": [["Engine"]],
-                    "Metrics": [
-                        {"Name": name, "Unit": "Count" if name != "ModelUsd" else "None"}
-                        for name in values
-                    ],
-                }
-            ],
-        },
-        "Engine": engine or "none",
-        **values,
-    }
-    # Beside the JSON log lines, whole on a line of its own: CloudWatch reads it as is.
-    print(json.dumps(line), flush=True)
+    values["Uses"] = 1
+    dollars = usd(tokens, model_id)
+    if dollars is None:
+        values["UnpricedUses"] = 1  # its tokens are counted, its cost is not known
+    else:
+        values["ModelUsd"] = dollars
+    say(
+        values,
+        {"ModelUsd": "None"},
+        DIMENSIONS,
+        {"Engine": engine or "none", "Model": model_id or "unknown"},
+    )
 
 
 @dataclass(frozen=True)
 class Spent:
-    """A day's questions answered by one path (none: nothing answered), and their cost."""
+    """A day's uses of one model by one path (none: nothing answered), and their cost;
+    `usd` None when none of them was priced (`unpriced` of them were not)."""
 
     day: str
     engine: str
-    questions: int
-    usd: float
+    model: str
+    uses: int
+    usd: float | None
+    unpriced: int
     written: int
 
 
 def spend(days: int, cloudwatch: Any) -> list[Spent]:
-    """What questions cost each day of the last `days`, by the path that answered, read
-    back from the metrics `question` said (CloudWatch ListMetrics and GetMetricData)."""
+    """What the model cost each day of the last `days`, by path and model, read back from
+    the metrics `spent` said (CloudWatch ListMetrics and GetMetricData)."""
     listed = cloudwatch.get_paginator("list_metrics").paginate(
-        Namespace=NAMESPACE, MetricName="ModelUsd"
+        Namespace=NAMESPACE, MetricName="Uses"
     )
-    engines = sorted(
-        {d["Value"] for page in listed for m in page["Metrics"] for d in m["Dimensions"]}
+    pairs = sorted(
+        {
+            (named["Engine"], named["Model"])
+            for page in listed
+            for m in page["Metrics"]
+            if {"Engine", "Model"} == set(named := {d["Name"]: d["Value"] for d in m["Dimensions"]})
+        }
     )
     queries = []
-    for i, engine in enumerate(engines):
-        for key, name, stat in (
-            ("usd", "ModelUsd", "Sum"),
-            ("questions", "ModelUsd", "SampleCount"),
-            ("written", "WrittenTokens", "Sum"),
+    for i, (engine, model) in enumerate(pairs):
+        for key, name in (
+            ("usd", "ModelUsd"),
+            ("uses", "Uses"),
+            ("unpriced", "UnpricedUses"),
+            ("written", "WrittenTokens"),
         ):
             metric = {
                 "Namespace": NAMESPACE,
                 "MetricName": name,
-                "Dimensions": [{"Name": "Engine", "Value": engine}],
+                "Dimensions": [
+                    {"Name": "Engine", "Value": engine},
+                    {"Name": "Model", "Value": model},
+                ],
             }
             queries.append(
                 {
                     "Id": f"{key}_{i}",
-                    "MetricStat": {"Metric": metric, "Period": 86400, "Stat": stat},
+                    "MetricStat": {"Metric": metric, "Period": 86400, "Stat": "Sum"},
                 }
             )
     if not queries:
         return []
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    found: dict[tuple[str, str], dict[str, float]] = {}
+    found: dict[tuple[str, str, str], dict[str, float]] = {}
     for start in range(0, len(queries), 500):
         result = cloudwatch.get_metric_data(
             MetricDataQueries=queries[start : start + 500],
@@ -96,10 +103,19 @@ def spend(days: int, cloudwatch: Any) -> list[Spent]:
         )
         for series in result["MetricDataResults"]:
             key, index = series["Id"].split("_")
-            engine = engines[int(index)]
+            engine, model = pairs[int(index)]
             for at, value in zip(series["Timestamps"], series["Values"], strict=True):
-                found.setdefault((at.date().isoformat(), engine), {})[key] = value
+                found.setdefault((at.date().isoformat(), engine, model), {})[key] = value
     return [
-        Spent(day, engine, int(v.get("questions", 0)), v.get("usd", 0.0), int(v.get("written", 0)))
-        for (day, engine), v in sorted(found.items())
+        Spent(
+            day,
+            engine,
+            model,
+            int(v.get("uses", 0)),
+            v.get("usd"),
+            int(v.get("unpriced", 0)),
+            int(v.get("written", 0)),
+        )
+        for (day, engine, model), v in sorted(found.items())
+        if v.get("uses")
     ]

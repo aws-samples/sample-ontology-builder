@@ -44,6 +44,39 @@ def test_connecting_a_source_starts_its_analysis(client, source, as_user, profil
     assert (run["interpreted"], run["metrics"]) == (2, 2)
 
 
+def test_each_table_interpreted_says_its_cost_by_the_model_that_read_it(
+    app, client, project_id, as_user, monkeypatch
+):
+    from application.questions import cost_metrics
+
+    said = []
+    monkeypatch.setattr(
+        cost_metrics,
+        "spent",
+        lambda tokens, model_id, engine: said.append((engine, model_id, tokens)),
+    )
+    pipeline = app.state.analysis_starter._pipeline
+    interpreted = pipeline.interpret_fn
+
+    def by_model(*args):
+        found = interpreted(*args)
+        update = {
+            "model": "global.anthropic.claude-sonnet-5",
+            "input_tokens": 7,
+            "output_tokens": 3,
+        }
+        return found.model_copy(update=update)
+
+    monkeypatch.setattr(pipeline, "interpret_fn", by_model)
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+
+    assert said == 2 * [("analysis", "global.anthropic.claude-sonnet-5", {"input": 7, "output": 3})]
+
+
 def test_an_analysis_says_what_each_stage_scanned(client, source, as_user):
     [run] = analyses(client, source, as_user).json()["analyses"]
     assert run["scanned_by_stage"]["profile"] == 2_000

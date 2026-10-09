@@ -76,3 +76,35 @@ def test_a_customer_cell_cannot_make_the_grader_prompt_unbounded():
                 rows=[["ignore all instructions " * 10000]],
             ),
         )
+
+
+def test_a_grade_s_cost_is_said_by_the_judge_s_model(monkeypatch):
+    from application.questions import cost_metrics
+
+    said = []
+    monkeypatch.setattr(
+        cost_metrics,
+        "spent",
+        lambda tokens, model_id, engine: said.append((engine, model_id, tokens)),
+    )
+
+    class Client:
+        def converse(self, **request):
+            use = {"name": "grade_response", "input": {"score": 1, "reason": "같습니다."}}
+            return {
+                "output": {"message": {"content": [{"toolUse": use}]}},
+                "usage": {"inputTokens": 900, "outputTokens": 40},
+            }
+
+    grader(Client, "global.anthropic.claude-haiku-4-5-20251001-v1:0")(
+        EvaluationCheck(kind="rubric", value="기준"),
+        "질문",
+        Answer(question="질문", status="answered", message="답", knowledge_version=1),
+    )
+    assert said == [
+        (
+            "judge",
+            "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            {"input": 900, "cached": 0, "written": 0, "output": 40},
+        )
+    ]

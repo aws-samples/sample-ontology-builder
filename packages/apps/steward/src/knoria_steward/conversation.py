@@ -245,8 +245,10 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
                 shown += 1
         save_transcript(services.artifacts, chat, agent.messages)
         # What the turn cost, every model call of it: one line of the Knoria metrics.
-        cost_metrics.question(
-            tokens_of(dict(agent.event_loop_metrics.accumulated_usage)), engine="steward"
+        cost_metrics.spent(
+            tokens_of(dict(agent.event_loop_metrics.accumulated_usage)),
+            services.model_id,
+            engine="steward",
         )
         last = next((m for m in reversed(agent.messages) if m["role"] == "assistant"), {})
         proposal = desk.proposal

@@ -200,3 +200,39 @@ def test_served_agent_caches_its_prompt_and_keeps_its_token_and_call_budget(serv
     assert configured["max_tokens"] == 10000
     assert configured["boto_client_config"].read_timeout == 60
     assert configured["boto_client_config"].retries["total_max_attempts"] == 1
+
+
+def test_what_a_turn_cost_is_said_by_the_evaluator_s_model(services, monkeypatch):
+    """One line of the Knoria metrics a turn (cost_metrics), by Engine evaluator and the
+    model it was given: every model call of the turn, however the turn ended."""
+    from application.questions import cost_metrics
+
+    said = []
+    monkeypatch.setattr(
+        cost_metrics,
+        "spent",
+        lambda tokens, model_id, engine: said.append((engine, model_id, set(tokens))),
+    )
+    session = services.create("p", "alice")
+
+    async def collect():
+        return [
+            event
+            async for event in turn(
+                services,
+                "alice",
+                {
+                    "project_id": "p",
+                    "session_id": session.id,
+                    "revision": session.revision,
+                    "message": "안녕",
+                },
+                model_id="global.anthropic.claude-sonnet-5",
+                region="test",
+                model=Scripted("네"),
+            )
+        ]
+
+    asyncio.run(collect())
+    tokens = {"input", "cached", "written", "output"}
+    assert said == [("evaluator", "global.anthropic.claude-sonnet-5", tokens)]

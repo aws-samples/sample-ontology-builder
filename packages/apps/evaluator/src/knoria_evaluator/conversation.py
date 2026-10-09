@@ -15,7 +15,9 @@ from adapters.models.evaluation_sources import read_source
 from application.knowledge.evaluation_import_models import ImportMessage, ImportSource
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_store import EvaluationConflict
+from application.questions import cost_metrics
 from application.refusals import Refused
+from core.bedrock import tokens_of
 from knoria_api.streaming import HEARTBEAT, beating
 from knoria_evaluator.agent import Desk, build_agent
 
@@ -115,17 +117,25 @@ async def turn(
             },
             *native,
         ]
-        async with asyncio.timeout(180):
-            async for event in beating(agent.stream_async(prompt), HEARTBEAT):
-                services.held(session, task)
-                if event is None:
-                    yield {"type": "working"}
-                elif event.get("data"):
-                    piece = str(event["data"])
-                    text = (text + piece)[:16000]
-                    yield {"type": "text", "text": piece[:16000]}
-                elif event.get("current_tool_use"):
-                    yield {"type": "progress", "message": "drafts"}
+        try:
+            async with asyncio.timeout(180):
+                async for event in beating(agent.stream_async(prompt), HEARTBEAT):
+                    services.held(session, task)
+                    if event is None:
+                        yield {"type": "working"}
+                    elif event.get("data"):
+                        piece = str(event["data"])
+                        text = (text + piece)[:16000]
+                        yield {"type": "text", "text": piece[:16000]}
+                    elif event.get("current_tool_use"):
+                        yield {"type": "progress", "message": "drafts"}
+        finally:
+            # What the turn cost, every model call of it, however it ended.
+            cost_metrics.spent(
+                tokens_of(dict(agent.event_loop_metrics.accumulated_usage)),
+                model_id,
+                engine="evaluator",
+            )
         services.held(session, task)
         session.messages.append(
             ImportMessage(

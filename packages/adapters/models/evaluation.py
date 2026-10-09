@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from adapters.models.bedrock import model_client
 from application.knowledge.evaluation_checks import Judge, text_of
 from application.knowledge.evaluation_models import EvaluationCheck
+from application.questions import cost_metrics
+from core.bedrock import tokens_of
 from core.query.answer import Answer
 from core.query.context import converse_within
 from core.untrusted import BLOCK
@@ -74,6 +76,7 @@ def grader(client: Callable[[], Any], model_id: str) -> Judge:
             },
             inferenceConfig={"maxTokens": 768},
         )
+        cost_metrics.spent(tokens_of(response.get("usage", {})), model_id, engine="judge")
         blocks = response.get("output", {}).get("message", {}).get("content", [])
         use = next(
             (b["toolUse"] for b in blocks if b.get("toolUse", {}).get("name") == "grade_response"),

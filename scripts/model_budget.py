@@ -21,11 +21,12 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-# Dollars a million tokens: the one table (core.bedrock.PRICES).
-from core.bedrock import PRICES
 from core.query.context import estimated_tokens, prompt_text
+
+if TYPE_CHECKING:
+    from core.bedrock import Price
 
 # How long a written prefix is read from the cache (Bedrock's default).
 CACHE_S = 300
@@ -35,13 +36,24 @@ class BudgetSpent(Exception):
     """The next call would pass the ceiling: not made."""
 
 
-def cost(usage: dict[str, int]) -> float:
-    return (
-        usage.get("inputTokens", 0) * PRICES["input"]
-        + usage.get("cacheWriteInputTokens", 0) * PRICES["write"]
-        + usage.get("cacheReadInputTokens", 0) * PRICES["read"]
-        + usage.get("outputTokens", 0) * PRICES["output"]
-    ) / 1_000_000
+def priced(model_id: str) -> Price:
+    """`model_id`'s price; a model without one is refused: no ceiling could hold."""
+    # Dollars a million tokens: the one table, by model (core.bedrock.PRICES). Read when
+    # a call is priced, not when this is imported: prompt-ab's base worker imports this
+    # file over the base's core, which may predate the table by model.
+    from core.bedrock import price_of
+
+    price = price_of(model_id)
+    if price is None:
+        raise BudgetSpent(f"{model_id}: no price in core.bedrock.PRICES, so no ceiling holds")
+    return price
+
+
+def cost(usage: dict[str, int], model_id: str) -> float:
+    from core.bedrock import tokens_of, usd
+
+    priced(model_id)
+    return usd(tokens_of(usage), model_id) or 0.0
 
 
 class Budgeted:
@@ -59,16 +71,17 @@ class Budgeted:
         self._lock = threading.Lock()
 
     def bound(self, request: dict[str, Any]) -> float:
-        """The most the call can cost."""
+        """The most the call can cost (at its model's price)."""
+        price = priced(request.get("modelId", ""))
         system = request.get("system", [])
         cut = next((i for i, b in enumerate(system) if "cachePoint" in b), len(system))
         prefix = prompt_text({**request, "system": system[:cut], "messages": []})
         rest = prompt_text({"system": system[cut:], "messages": request.get("messages", [])})
         warm = time.monotonic() - self.sent.get(hash(prefix), -1e9) < CACHE_S
-        cached = estimated_tokens(prefix) * (PRICES["read"] if warm else PRICES["write"])
+        cached = estimated_tokens(prefix) * (price.read if warm else price.write)
         most = int(request.get("inferenceConfig", {}).get("maxTokens", 4000))
         bound: float = (
-            1.2 * (cached + estimated_tokens(rest) * PRICES["input"]) + most * PRICES["output"]
+            1.2 * (cached + estimated_tokens(rest) * price.input) + most * price.output
         ) / 1_000_000
         return bound
 
@@ -95,7 +108,7 @@ class Budgeted:
             with self._lock:
                 self.held -= most  # a call that failed is charged nothing here
             raise
-        spent = cost(response.get("usage", {}))
+        spent = cost(response.get("usage", {}), request.get("modelId", ""))
         with self._lock:
             self.held -= most
             self.spent += spent

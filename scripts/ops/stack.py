@@ -52,20 +52,37 @@ def live_env(args: argparse.Namespace) -> None:
 
 
 def question_cost(args: argparse.Namespace) -> None:
-    """What questions cost (the worker's Knoria metrics, cost_metrics.py): no alarm
-    reads them, this does. Dollars at core.bedrock.PRICES, list prices."""
+    """What the model cost (the Knoria metrics, cost_metrics.py) by day, path and model,
+    then by model: dollars at each model's price in core.bedrock; a model without one is
+    said unpriced, its uses counted, its dollars not."""
     from application.questions.cost_metrics import spend
 
-    cost_days = spend(args.days, boto3.client("cloudwatch"))
-    print(f"{'day':10}  {'path':10} {'questions':>9} {'usd':>9} {'cache written':>14}")
-    for spent in cost_days:
+    rows = spend(args.days, boto3.client("cloudwatch"))
+
+    def dollars(usd: float | None, unpriced: int) -> str:
+        said = f"${usd:.2f}" if usd is not None else "-"
+        return f"{said} (+{unpriced} unpriced)" if unpriced else said
+
+    print(f"{'day':10}  {'path':10} {'model':48} {'uses':>5} {'usd':>9} {'cache written':>14}")
+    for row in rows:
         print(
-            f"{spent.day:10}  {spent.engine:10} {spent.questions:>9}"
-            f" {spent.usd:>9.2f} {spent.written:>14,}"
+            f"{row.day:10}  {row.engine:10} {row.model:48} {row.uses:>5}"
+            f" {dollars(row.usd, row.unpriced):>9} {row.written:>14,}"
         )
-    cost_usd = sum(d.usd for d in cost_days)
-    cost_questions = sum(d.questions for d in cost_days)
-    print(f"{cost_questions} questions, ${cost_usd:.2f} in the last {args.days} days")
+    print(f"\nby model, the last {args.days} days:")
+    for name in sorted({r.model for r in rows}):
+        of = [r for r in rows if r.model == name]
+        priced = [r.usd for r in of if r.usd is not None]
+        total = sum(priced) if priced else None
+        uses, unpriced = sum(r.uses for r in of), sum(r.unpriced for r in of)
+        print(f"  {name:48} {uses:>5} uses  {dollars(total, unpriced)}")
+    known = [r.usd for r in rows if r.usd is not None]
+    unknown = sum(r.unpriced for r in rows)
+    print(
+        f"{sum(r.uses for r in rows)} uses, ${sum(known):.2f}"
+        + (f" and {unknown} unpriced" if unknown else "")
+        + f" in the last {args.days} days"
+    )
 
 
 def index_pending_changes(args: argparse.Namespace) -> None:

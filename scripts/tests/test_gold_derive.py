@@ -30,7 +30,8 @@ def usage(fresh=0, written=0, read=0, out=0):
 
 
 def test_a_call_is_priced_from_its_usage_cache_writes_and_reads_apart():
-    per_million = gold_derive.PRICES[SONNET]
+    per_million = gold_derive.price_of(SONNET)
+    assert per_million is not None
     cost = gold_derive.priced(SONNET, usage(fresh=1_000_000, out=1_000_000))
     assert cost == pytest.approx(per_million.input + per_million.output)
     written = gold_derive.priced(SONNET, usage(written=1_000_000))

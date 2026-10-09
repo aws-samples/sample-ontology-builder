@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from core.bedrock import price_of
+
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 try:
     import prompt_ab
@@ -554,10 +556,29 @@ def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatc
     inputs = prompt_ab.load_inputs(
         prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
     )
-    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=5)
+    sonnet = "global.anthropic.claude-sonnet-5"
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, sonnet, 1, max_usd=5)
     assert len(runs) == 2
-    # Two answers, each 1000 input, 2000 written to the cache and 100 output tokens.
-    assert spent == pytest.approx(2 * (1000 * 3.0 + 2000 * 3.75 + 100 * 15.0) / 1_000_000)
+    # Two answers, each 1000 input, 2000 written to the cache and 100 output tokens, at
+    # the model's price.
+    price = price_of(sonnet)
+    assert price is not None
+    each = 1000 * price.input + 2000 * price.write + 100 * price.output
+    assert spent == pytest.approx(2 * each / 1_000_000)
+
+
+def test_a_model_without_a_price_is_not_measured(monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        prompt_ab,
+        "_client",
+        lambda workers: type("M", (), {"converse": lambda *_, **__: called.append(1)})(),
+    )
+    inputs = prompt_ab.load_inputs(
+        prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
+    )
+    _, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=5)
+    assert (called, spent) == ([], 0)
 
 
 def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():

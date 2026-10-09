@@ -25,17 +25,31 @@ class Model:
         return {"usage": {kind: 100_000, "outputTokens": 500}}
 
 
+SONNET = "global.anthropic.claude-sonnet-5"
 # 100K tokens before the cache point: written the first time ($0.45 bound), read after.
 REQUEST = {
+    "modelId": SONNET,
     "system": [{"text": "x" * 318_000}, {"cachePoint": {"type": "default"}}],
     "messages": [],
     "inferenceConfig": {"maxTokens": 100},
 }
 
 
-def test_each_call_is_costed_from_its_usage_at_the_proxy_prices():
-    assert cost({"cacheWriteInputTokens": 100_000, "outputTokens": 500}) == pytest.approx(0.3825)
-    assert cost({"cacheReadInputTokens": 1_000_000}) == pytest.approx(0.30)
+def test_each_call_is_costed_from_its_usage_at_its_model_s_price():
+    written = {"cacheWriteInputTokens": 100_000, "outputTokens": 500}
+    assert cost(written, SONNET) == pytest.approx(0.3825)
+    assert cost({"cacheReadInputTokens": 1_000_000}, SONNET) == pytest.approx(0.30)
+    haiku = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+    assert cost({"inputTokens": 1_000_000}, haiku) == pytest.approx(1.0)
+
+
+def test_a_model_without_a_price_is_not_called():
+    model = Model()
+    budgeted = Budgeted(model, max_usd=100.0)
+
+    with pytest.raises(BudgetSpent, match="no price"):
+        budgeted.converse(**(REQUEST | {"modelId": "global.anthropic.claude-unknown-9"}))
+    assert model.calls == 0
 
 
 def test_the_call_that_could_pass_the_ceiling_is_not_made():
