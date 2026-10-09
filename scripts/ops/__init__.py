@@ -1,0 +1,18 @@
+"""knoria_ops's commands, a module for each group of them: each adds its subcommands to
+the parser (`add`), every one with the function that runs it (its `handler`). They reach
+the deployed stack through knoria_ops's helpers, imported where a command runs: run as a
+script, knoria_ops is that module, and a test's stand-in for one of them is the one used.
+
+    analysis    sources, analyze, run, republish, scope-probe, document
+    questions   ask, fallthroughs
+    evaluation  evaluate, probe, replay, gold-sheet, golden-capture
+    versions    versions, diff-versions, compare-versions, carried, promote, discard
+    knowledge   accept-proposal, apply-edits
+    copying     inventory, warehouse-copy
+    stack       live-env, cost, csp-reports, index-pending, hold-conversations
+    leftovers   leftovers, delete-leftovers
+"""
+
+import argparse
+
+type Commands = argparse._SubParsersAction[argparse.ArgumentParser]

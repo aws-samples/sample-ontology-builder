@@ -65,7 +65,12 @@ def test_every_event_the_api_sends_the_worker_names_its_keys_and_none_is_an_oper
 
 def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
     assert set(ACTIONS) >= OPERATOR
-    ops = (Path(__file__).parents[4] / "scripts" / "knoria_ops.py").read_text(encoding="utf-8")
+    # The ops script and its commands' modules (scripts/ops/).
+    scripts = Path(__file__).parents[4] / "scripts"
+    ops = "".join(
+        p.read_text(encoding="utf-8")
+        for p in [scripts / "knoria_ops.py", *scripts.glob("ops/*.py")]
+    )
     assert '"action": "evaluate"' in ops and 'event["split"]' in ops
     assert 'event["model_id"]' in ops
 
