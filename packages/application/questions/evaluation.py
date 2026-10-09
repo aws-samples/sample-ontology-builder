@@ -165,7 +165,7 @@ def billing_summary(cases: Sequence[dict[str, Any]]) -> dict[str, Any]:
     complete = []
     incomplete = 0
     for case in cases:
-        amounts = [case.get("billed_bytes")]
+        amounts: list[int | None] = [case.get("billed_bytes")]
         paths["queryspec"].append(amounts[0])
         for path in ("ontop", "direct"):
             found = case.get(path)
@@ -176,7 +176,9 @@ def billing_summary(cases: Sequence[dict[str, Any]]) -> dict[str, Any]:
         if any(n is None for n in amounts):
             incomplete += 1
         else:
-            complete.append({"id": case["id"], "billed_bytes": sum(amounts)})
+            complete.append(
+                {"id": case["id"], "billed_bytes": sum(n for n in amounts if n is not None)}
+            )
 
     def total(amounts: Sequence[int | None]) -> dict[str, int | None]:
         known = sum(n for n in amounts if n is not None)
@@ -1051,9 +1053,15 @@ def _judge(
     ends in ORDER BY and LIMIT, with its ranked rows when its last places can tie (one
     more gold query, run once for every path), and a gold column of the one day its own
     conditions fix left to the answer (fixed_days)."""
-    return result_judge(
-        gold_sql, gold, lambda sql: run_gold(runner, project_id, snapshot, sql), keys=keys
-    )
+
+    def ranked_reference(sql: str) -> QueryResult | None:
+        try:
+            return run_gold(runner, project_id, snapshot, sql)
+        except GoldFailed as error:
+            log.warning("evaluation.tie_query_failed %s", json.dumps(failure_of(error)))
+            return None
+
+    return result_judge(gold_sql, gold, ranked_reference, keys=keys)
 
 
 def _said(verdict: Verdict) -> str:

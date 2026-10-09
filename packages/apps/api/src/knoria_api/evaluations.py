@@ -1,4 +1,4 @@
-"""Project reference cases and evaluations, run by the existing question worker."""
+"""Project reference cases and evaluations, run by the dedicated evaluation worker."""
 
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -25,13 +25,11 @@ from application.knowledge.evaluation_models import (
     check_day,
     summary,
 )
-from application.knowledge.evaluation_results import preview
 from application.knowledge.evaluation_runner import execute
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.knowledge.evaluation_validation import validate_reference
 from application.projects.access import Role, require_whole_data
 from application.questions.local_time import today_here
-from core.analysis.athena import QueryResult
 from core.knowledge.edit import Change, EditError, apply_changes
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge_changes import impact_token, pending_set
@@ -131,37 +129,10 @@ def run_page(
         cases=[
             CaseLabel(id=c.id, title=c.title, question=c.question) for c in run.cases if c.id in ids
         ],
-        results=[bounded_result(r) for r in results],
+        results=results,
         next=offset + PAGE_SIZE if len(matching) > offset + PAGE_SIZE else None,
         matched=len(matching),
     )
-
-
-def bounded_result(result: ReferenceResult) -> ReferenceResult:
-    """Older saved reports also obey the response budget; clipping is only for display."""
-    safe = result.model_copy(deep=True)
-    safe.title, safe.intended_reason = safe.title[:160], safe.intended_reason[:2000]
-    safe.reviewed_by = safe.reviewed_by[:240]
-    answers = [safe.before, *([safe.after] if safe.after else [])]
-    for answer in answers:
-        answer.columns, answer.rows = preview(QueryResult(answer.columns, answer.rows, 0))
-        answer.sql, answer.message = answer.sql[:8000], answer.message[:2000]
-        answer.error = answer.error[:500]
-        for check in answer.checks:
-            check.reason = check.reason[:500]
-    for _ in range(8):
-        if len(safe.model_dump_json().encode()) <= 160_000:
-            break
-        for answer in answers:
-            answer.rows = answer.rows[: len(answer.rows) // 2]
-            answer.columns = [c[: len(c) // 2] for c in answer.columns]
-            answer.sql, answer.message = (
-                answer.sql[: len(answer.sql) // 2],
-                answer.message[: len(answer.message) // 2],
-            )
-            for check in answer.checks:
-                check.reason = check.reason[: len(check.reason) // 2]
-    return safe
 
 
 def _validate_case(body: ReferenceInput) -> None:

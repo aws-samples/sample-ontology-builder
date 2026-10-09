@@ -69,7 +69,7 @@ export const registrationApi = {
     reference: ReferenceInput,
     confirmed: boolean,
   ) =>
-    request<RegistrationSession>(`${root(p)}/${session.id}/drafts/${draft.id}`, {
+    request<Schemas['DraftEditView']>(`${root(p)}/${session.id}/drafts/${draft.id}`, {
       method: 'PUT',
       body: JSON.stringify({
         revision: session.revision,

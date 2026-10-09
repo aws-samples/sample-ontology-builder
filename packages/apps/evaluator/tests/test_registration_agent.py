@@ -177,3 +177,26 @@ def test_viewers_and_other_owners_cannot_invoke_a_registration_turn(services):
     assert asyncio.run(collect("viewer"))[0]["status"] == 403
     assert asyncio.run(collect("outsider"))[0]["status"] == 404
     assert services.sessions.get("p", session.id).status == "idle"
+
+
+def test_served_agent_caches_its_prompt_and_keeps_its_token_and_call_budget(services, monkeypatch):
+    from knoria_evaluator import agent
+
+    configured = {}
+
+    def model(**kwargs):
+        configured.update(kwargs)
+        return Scripted("ready")
+
+    monkeypatch.setattr(agent, "BedrockModel", model)
+    session = services.create("p", "alice")
+    task = services.begin(session, "thinking")
+    agent.build_agent(
+        Desk(services, session, task, {}),
+        "global.anthropic.claude-sonnet-5",
+        "ap-northeast-2",
+    )
+    assert configured["cache_config"].strategy == "auto"
+    assert configured["max_tokens"] == 10000
+    assert configured["boto_client_config"].read_timeout == 60
+    assert configured["boto_client_config"].retries["total_max_attempts"] == 1

@@ -2,8 +2,8 @@
 lazy one inside a function included. core imports none of application, adapters, an app
 or the AWS SDK; application imports neither adapters nor an app, nor the AWS SDK (their
 ports are Protocols, their AWS implementations adapters'); adapters import no app. An app
-(knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_mcp) may import
-anything."""
+(knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_evaluator, knoria_mcp)
+may import anything."""
 
 import ast
 from pathlib import Path
@@ -11,7 +11,14 @@ from pathlib import Path
 import pytest
 
 PACKAGES = Path(__file__).parents[2]
-APPS = ("knoria_api", "knoria_worker", "knoria_steward", "knoria_answerer", "knoria_mcp")
+APPS = (
+    "knoria_api",
+    "knoria_worker",
+    "knoria_steward",
+    "knoria_answerer",
+    "knoria_evaluator",
+    "knoria_mcp",
+)
 # The AWS SDK and what ships with it.
 AWS_SDK = ("boto3", "botocore", "s3transfer", "aiobotocore", "aioboto3")
 # What each layer may not import.

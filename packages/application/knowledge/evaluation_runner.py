@@ -27,7 +27,13 @@ from application.knowledge.evaluation_models import (
     ReferenceResult,
     ReferenceRows,
 )
-from application.knowledge.evaluation_results import answer_digest, full_sql, preview, result_of
+from application.knowledge.evaluation_results import (
+    answer_digest,
+    bounded_result,
+    full_sql,
+    preview,
+    result_of,
+)
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
@@ -355,6 +361,7 @@ def execute(
                 change=change,
                 observed_change=change,
             )
+            result = bounded_result(result)
             store.save_result(run, result)
             run.results.append(result)
             store.save_run(run)

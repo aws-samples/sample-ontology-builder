@@ -30,7 +30,7 @@ ROLES = {"worker", "api", "steward", "answerer", "evaluator", "customer", "opera
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
     "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),
-    "worker": ("knoria_worker/analysis_worker.py",),
+    "worker": ("knoria_worker/analysis_worker.py", "knoria_worker/evaluation_worker.py"),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
     "answerer": ("knoria_answerer/main.py",),
     "evaluator": ("knoria_evaluator/main.py",),

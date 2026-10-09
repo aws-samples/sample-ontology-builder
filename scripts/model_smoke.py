@@ -6,15 +6,17 @@ parameter it no longer takes, a token limit above its own, a tool schema it cann
 passes them. Each path that calls Converse runs here on small synthetic inputs with a
 client that only records the request; each recorded request is then sent to the model
 unchanged but for its model id, and the tool input it answers with is validated by the
-model the path validates it with. The steward is built as it is served and runs one turn,
-so its real tool specs are sent. A Converse or BedrockModel call site in the source that
-no path here reached fails the check.
+model the path validates it with. The steward and evaluator are built as served and run
+one turn with their actual tool specs. The evaluator reads a synthetic scanned PDF and
+prepares a private draft; it has no production stores. A Converse or BedrockModel call
+site in the source that no path here reached fails the full check.
 
-    mise exec -- uv run python scripts/model_smoke.py [--model MODEL_ID]
+    mise exec -- uv run python scripts/model_smoke.py [--model MODEL_ID] [--path NAME ...]
 """
 
 import argparse
 import ast
+import asyncio
 import contextlib
 import copy
 import os
@@ -27,6 +29,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from io import BytesIO
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
@@ -36,8 +39,18 @@ from botocore.exceptions import ClientError
 from prompt_ab import unnamed
 from strands.models import BedrockModel
 
+import knoria_evaluator.agent as evaluator
 import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
+from adapters.models import evaluation as grading
+from application.documents.document_store import InMemoryDocumentFiles
+from application.knowledge.evaluation_control import EvaluationControl
+from application.knowledge.evaluation_import_models import ImportSession
+from application.knowledge.evaluation_import_service import Registration
+from application.knowledge.evaluation_import_store import InMemoryImportRepository
+from application.knowledge.evaluation_models import EvaluationCheck, EvaluationRun
+from application.knowledge.evaluation_store import InMemoryEvaluationRepository
+from application.projects.repository import InMemoryProjectRepository, Project
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, pages
@@ -51,9 +64,11 @@ from core.knowledge.model import (
     TableKnowledge,
 )
 from core.query import direct, intent, linking, review, shapes, sparql, terms
+from core.query.answer import Answer
 from core.query.spec import Clarification, Dimension, Measure, QuerySpec
 from core.query.tooluse import decoded
 from core.sources.catalog import Column, Table
+from knoria_evaluator.conversation import turn as registration_turn
 from knoria_steward.desk import Desk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -61,7 +76,7 @@ SOURCES = [
     ROOT / "packages" / "core",  # the folder is the package; its tests/ are not sources
     ROOT / "packages" / "application",
     ROOT / "packages" / "adapters",
-    *(ROOT / "packages" / "apps" / p / "src" for p in ("api", "steward", "mcp")),
+    *(p / "src" for p in (ROOT / "packages" / "apps").iterdir() if (p / "src").is_dir()),
 ]
 MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with_response_stream"}
 TODAY = date(2026, 7, 31)
@@ -230,7 +245,7 @@ class Recorder:
 Check = Callable[[dict[str, Any]], str]
 
 
-def tool_input(validate: Callable[[Any], Any]) -> Check:
+def tool_input(validate: Callable[[Any], Any], *, name: str = "") -> Check:
     """The forced tool input validated as the path validates it: '' when it holds."""
 
     def check(response: dict[str, Any]) -> str:
@@ -238,6 +253,8 @@ def tool_input(validate: Callable[[Any], Any]) -> Check:
         tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
         if tool is None:
             return f"no toolUse (stopReason {response.get('stopReason')})"
+        if name and tool.get("name") != name:
+            return f"expected {name}, got {tool.get('name')}"
         try:
             validate(tool["input"])
         except Exception as error:
@@ -281,6 +298,38 @@ class Path:
     run: Callable[[Recorder, str], Any]
     check: Check
     tool: bool = True
+    retry: bool = True
+
+
+def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
+    """Include the registered runner's model deadline/cancellation wrapper."""
+    store = InMemoryEvaluationRepository()
+    run = EvaluationRun(
+        id="smoke-run",
+        project_id="smoke",
+        requested_by="smoke",
+        created_at=datetime.now(UTC),
+        base_version=1,
+        model_id=model,
+        candidate_model_id=model,
+        cases=[],
+        today=TODAY,
+    )
+    store.create_run(run)
+    store.claim_run(run.project_id, run.id)
+    claimed = store.get_run(run.project_id, run.id)
+    assert claimed is not None
+    control = EvaluationControl(store, claimed, lambda: 120, lambda _: True)
+    return grading.grader(control.client(lambda: client), model)(
+        EvaluationCheck(kind="rubric", value="환불 요청 기한이 7일이라고 설명한다."),
+        "환불은 언제까지 요청할 수 있나요?",
+        Answer(
+            question="환불은 언제까지 요청할 수 있나요?",
+            status="answered",
+            knowledge_version=1,
+            message="결제 후 7일 이내에 환불을 요청할 수 있습니다.",
+        ),
+    )
 
 
 def paths(model: str) -> list[Path]:
@@ -388,6 +437,12 @@ def paths(model: str) -> list[Path]:
             tool_input(extract.Extraction.model_validate),
         ),
         Path("document_pipeline.read", read_page, text, tool=False),
+        Path(
+            "evaluation.grader",
+            grade_reference,
+            tool_input(grading.Grade.model_validate, name="grade_response"),
+            retry=False,
+        ),
     ]
 
 
@@ -443,7 +498,7 @@ def replay(path: Path, model: str, client: Any) -> Row:
         return row
     row.request = "ok"
     invalid = path.check(response)
-    if invalid and path.tool:
+    if invalid and path.tool and path.retry:
         # The paths ask once more on an answer out of shape (with why): so does the smoke,
         # and says so; a gate failing on one sampled answer trains everyone to rerun it.
         retried, _ = send(client, kwargs)
@@ -500,6 +555,128 @@ def steward_turn(model: str, region: str) -> Row:
     return row
 
 
+def registration_example() -> tuple[Registration, ImportSession]:
+    """An image-only PDF exercises the production document content block, not OCR mocks."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGB", (800, 280), "white")
+    ImageDraw.Draw(image).multiline_text(
+        (30, 30),
+        "Evaluation example\nQuestion: How many orders?\n"
+        "Expected count: 12\nMaximum response time: 5000 ms",
+        font=ImageFont.load_default(size=24),
+        fill="black",
+        spacing=16,
+    )
+    pdf = BytesIO()
+    image.save(pdf, format="PDF", resolution=100)
+    data = pdf.getvalue()
+    now = datetime.now(UTC)
+    projects = InMemoryProjectRepository()
+    projects.create(Project("smoke", "Evaluation smoke", "", now, now), "smoke")
+    services = Registration(InMemoryImportRepository(), None, InMemoryDocumentFiles(), projects)
+    session = services.create("smoke", "smoke")
+    file = services.add_file(session, "reference.pdf", "application/pdf", len(data))
+    services.files.write(file.key, data, file.media_type)
+    services.finish_file(session, file.id)
+    return services, session
+
+
+def evaluator_turn(model: str, region: str) -> Row:
+    """The served registration turn, real PDF and tools, with only in-memory stores."""
+    built: list[str] = []
+    requests: list[dict[str, Any]] = []
+    row = Row("evaluator.agent", built)
+
+    class Recorded(BedrockModel):
+        def __init__(self, **kwargs: Any) -> None:
+            built.append(site(sys._getframe(1)))
+            super().__init__(**kwargs)
+
+        def format_request(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            request = super().format_request(*args, **kwargs)
+            requests.append(copy.deepcopy(request))
+            return request
+
+    services, session = registration_example()
+
+    async def run() -> None:
+        async for event in registration_turn(
+            services,
+            "smoke",
+            {
+                "project_id": session.project_id,
+                "session_id": session.id,
+                "revision": session.revision,
+                "message": (
+                    "Read the attached one-page evaluation example. Use read_source for its "
+                    "location, inspect the PDF, then call propose_cases once with its one "
+                    "question, exact expected count, and latency limit. Keep the original "
+                    "question text and source location. Leave visual confirmation to the "
+                    "person; do not ask another question or publish anything."
+                ),
+                "files_only": True,
+            },
+            model_id=model,
+            region=region,
+        ):
+            if event["type"] == "error":
+                raise ValueError(event.get("message", "registration turn failed"))
+
+    try:
+        with mock.patch.object(evaluator, "BedrockModel", Recorded):
+            asyncio.run(run())
+        saved = services.sessions.get(session.project_id, session.id)
+        if saved is None or saved.status != "idle":
+            raise ValueError(saved.error if saved else "registration session missing")
+        if len(saved.drafts) != 1:
+            raise ValueError(f"expected one private draft, found {len(saved.drafts)}")
+        draft = saved.drafts[0]
+        if (
+            draft.reference.question != "How many orders?"
+            or draft.source_file != session.files[0].id
+            or draft.source_location != "page 1"
+            or draft.registered_case_id
+            or not any(
+                c.kind == "number" and c.required and c.minimum == c.maximum == 12
+                for c in draft.reference.checks
+            )
+            or not any(
+                c.kind == "latency" and c.required and c.maximum == 5000
+                for c in draft.reference.checks
+            )
+        ):
+            raise ValueError("the PDF question, expected count, latency or provenance was lost")
+        if not requests:
+            raise ValueError("the registration turn sent no model request")
+        first = requests[0]
+        documents = [
+            b["document"]
+            for message in first["messages"]
+            for b in message["content"]
+            if "document" in b
+        ]
+        if len(documents) != 1 or documents[0]["format"] != "pdf":
+            raise ValueError("the served turn did not send the native PDF content block")
+        if first["inferenceConfig"]["maxTokens"] != 10000:
+            raise ValueError("the registration token configuration was not exercised")
+        tools = {t["toolSpec"]["name"] for t in first["toolConfig"]["tools"] if "toolSpec" in t}
+        if tools != {"read_source", "list_drafts", "get_draft", "propose_cases"}:
+            raise ValueError(f"unexpected registration tools: {sorted(tools)}")
+        if not any("cachePoint" in block for block in first.get("system", [])):
+            raise ValueError("the registration system prompt has no cache checkpoint")
+        row.request = row.answer = "ok"
+        row.notes.append(
+            "native PDF + 4 tools + maxTokens 10000 + prompt cache accepted; "
+            "one source-linked count/latency draft, nothing published"
+        )
+    except Exception as error:
+        row.request = "REFUSED"
+        row.notes.append(str(error)[:600])
+    row.calls = len(requests)
+    return row
+
+
 def call_sites() -> list[str]:
     """Every place the source asks the model: a Converse (or invoke) call, a BedrockModel."""
     found = []
@@ -523,7 +700,19 @@ def main() -> int:
         "--model",
         default=os.environ.get("KNORIA_LLM_MODEL_ID", "global.anthropic.claude-sonnet-5"),
     )
+    parser.add_argument(
+        "--path",
+        action="append",
+        default=[],
+        help="Run only this named path (repeatable); the deployment gate runs every path.",
+    )
     args = parser.parse_args()
+    candidates = paths(args.model)
+    agents = {"steward.agent": steward_turn, "evaluator.agent": evaluator_turn}
+    available = {p.name for p in candidates} | set(agents)
+    selected = set(args.path) or available
+    if unknown := selected - available:
+        parser.error(f"unknown paths: {sorted(unknown)}; choose from {sorted(available)}")
     from model_account import as_profile
 
     from adapters.models.bedrock import QUESTION_CONFIG, model_client
@@ -534,9 +723,15 @@ def main() -> int:
     # The question path's client as it is made (its timeouts and retries), asked for real.
     client = model_client(QUESTION_CONFIG, session=session)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        replays = [pool.submit(replay, p, args.model, client) for p in paths(args.model)]
-        turn = pool.submit(steward_turn, args.model, session.region_name)
-        rows = [f.result() for f in replays] + [turn.result()]
+        replays = [
+            pool.submit(replay, p, args.model, client) for p in candidates if p.name in selected
+        ]
+        turns = [
+            pool.submit(run, args.model, session.region_name)
+            for name, run in agents.items()
+            if name in selected
+        ]
+        rows = [f.result() for f in replays + turns]
 
     print(f"model {args.model}\n")
     print(f"{'path':24} {'request':8} {'answer':8} site")
@@ -549,7 +744,9 @@ def main() -> int:
             for note in row.notes:
                 print(f"  {note}")
     covered = {s for r in rows for s in r.sites}
-    uncovered = [s for s in call_sites() if s not in covered]
+    uncovered = [s for s in call_sites() if s not in covered] if not args.path else []
+    if args.path:
+        print("\nselected paths only; this does not stamp the full deployment model gate")
     if uncovered:
         print("\nmodel call sites no path reached:")
         for s in uncovered:

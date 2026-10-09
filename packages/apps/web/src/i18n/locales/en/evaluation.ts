@@ -161,6 +161,8 @@ export default {
     configured: '{{count}} criteria to check.',
     missing: 'Enter the expectation for {{name}}.',
     requiredHint: 'Choose at least one required criterion.',
+    correctnessHint:
+      'Status or response time alone cannot establish correctness. Add a required expectation for the content or result.',
     optional: 'Observation',
     emptyTitle: 'Save your first reference question',
     emptyHint:

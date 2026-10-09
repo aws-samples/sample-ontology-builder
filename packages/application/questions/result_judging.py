@@ -9,7 +9,7 @@ from core.query.evaluate import Verdict, compare_results, fixed_days, tie_query
 def result_judge(
     sql: str,
     expected: QueryResult,
-    reference: Callable[[str], QueryResult],
+    reference: Callable[[str], QueryResult | None],
     *,
     ordered: bool | None = None,
     keys: list[list[str]] | None = None,
@@ -23,14 +23,9 @@ def result_judge(
     days = fixed_days(sql)
     ties: QueryResult | None = None
     if in_order and ranked:
-        try:
-            ties = reference(ranked)
-            if ties.truncated:
-                raise ValueError("동점 비교에 필요한 기준 결과가 잘렸습니다.")
-        except Exception:
-            if strict_ties:
-                raise
-            ties = None
+        ties = reference(ranked)
+        if strict_ties and (ties is None or ties.truncated):
+            raise ValueError("동점 비교에 필요한 전체 기준 결과를 확인하지 못했습니다.")
     return lambda actual: compare_results(
         expected,
         actual,

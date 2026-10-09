@@ -29,6 +29,10 @@ CheckKind = Literal[
     "rubric",
     "semantic",
 ]
+# Status and performance describe an answer; they do not establish its correctness.
+POSITIVE_CHECK_KINDS: frozenset[CheckKind] = frozenset(
+    {"contains", "number", "row_count", "sql_result", "rubric", "semantic"}
+)
 Verdict = Literal["passed", "failed", "unverified"]
 RunStatus = Literal["queued", "running", "completed", "failed", "interrupted", "cancelled"]
 ChangeOutcome = Literal["improved", "regressed", "changed", "unchanged", "unverified", "intended"]

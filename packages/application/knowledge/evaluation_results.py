@@ -5,6 +5,7 @@ import json
 
 from sqlglot import parse_one
 
+from application.knowledge.evaluation_models import ReferenceResult
 from core.analysis.athena import QueryResult
 from core.query.answer import Answer
 from core.query.evaluate import result_digest
@@ -52,6 +53,34 @@ def preview(result: QueryResult) -> tuple[list[str], list[list[str | None]]]:
         rows.append(values)
         remaining -= size
     return columns, rows
+
+
+def bounded_result(result: ReferenceResult) -> ReferenceResult:
+    """Limit the report once, before saving; full values already decided the checks."""
+    safe = result.model_copy(deep=True)
+    safe.title, safe.intended_reason = safe.title[:160], safe.intended_reason[:2000]
+    safe.reviewed_by = safe.reviewed_by[:240]
+    answers = [safe.before, *([safe.after] if safe.after else [])]
+    for answer in answers:
+        answer.columns, answer.rows = preview(QueryResult(answer.columns, answer.rows, 0))
+        answer.sql, answer.message = answer.sql[:8000], answer.message[:2000]
+        answer.error = answer.error[:500]
+        for check in answer.checks:
+            check.reason = check.reason[:500]
+    # Twenty results, even with both answers and escaped cell values, fit one API page.
+    for _ in range(8):
+        if len(safe.model_dump_json().encode()) <= 160_000:
+            return safe
+        for answer in answers:
+            answer.rows = answer.rows[: len(answer.rows) // 2]
+            answer.columns = [c[: len(c) // 2] for c in answer.columns]
+            answer.sql, answer.message = (
+                answer.sql[: len(answer.sql) // 2],
+                answer.message[: len(answer.message) // 2],
+            )
+            for check in answer.checks:
+                check.reason = check.reason[: len(check.reason) // 2]
+    raise ValueError("평가 결과가 너무 큽니다. 기준 질문을 나누어 주세요.")
 
 
 def answer_digest(answer: Answer, result: QueryResult) -> str:

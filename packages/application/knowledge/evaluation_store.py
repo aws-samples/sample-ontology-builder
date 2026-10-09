@@ -202,7 +202,9 @@ class InMemoryEvaluationRepository:
                 run.lease_token = ""
             if run.status == "queued":
                 run.lease_until = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
-            self._runs[(run.project_id, run.id)] = run.model_copy(deep=True)
+            self._runs[(run.project_id, run.id)] = run.model_copy(
+                deep=True, update={"results": [r.model_copy(deep=True) for r in old.results]}
+            )
 
     def checkpoint(self, run: EvaluationRun, case_id: str) -> CaseProgress:
         return self._progress.get((run.project_id, run.id, case_id), CaseProgress()).model_copy(

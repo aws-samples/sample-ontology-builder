@@ -1,5 +1,6 @@
 from io import BytesIO
 
+import pytest
 from openpyxl import Workbook
 
 from adapters.models.evaluation_sources import read_source
@@ -154,6 +155,93 @@ def test_editing_invalidates_old_registration_selection(client, as_user, app):
         )
         assert result.status_code == 409
     assert app.state.evaluations.cases(p) == []
+
+
+def test_incomplete_drafts_on_later_pages_can_be_saved_twice_then_registered(client, as_user, app):
+    p = project(client, as_user, app)
+    root = f"/projects/{p}/evaluations/imports"
+    made = client.post(root, headers=as_user("alice")).json()
+    service = app.state.evaluation_registration
+    session = service.owned(p, made["id"], "alice")
+    session.drafts = [
+        ImportDraft(
+            id=f"d{i}",
+            reference=DraftReference(
+                question=f"Question {i}?",
+                checks=[{"kind": "status", "value": "answered"}],
+            ),
+        )
+        for i in range(26)
+    ]
+    service.write(session)
+    first_page = client.get(f"{root}/{session.id}", headers=as_user("alice")).json()
+    assert len(first_page["drafts"]) == 25 and first_page["selectable"] == {}
+    url = f"{root}/{session.id}/drafts/d25"
+    body = {
+        "revision": session.revision,
+        "draft_revision": 1,
+        "reference": {
+            "question": "Orders?",
+            "checks": [{"kind": "status", "value": "answered"}],
+        },
+    }
+    first = client.put(url, json=body, headers=as_user("alice"))
+    assert first.status_code == 200, first.text
+    first = first.json()
+    assert first["draft"]["id"] == "d25" and first["draft"]["revision"] == 2
+    assert not first["draft"]["ready"] and first["draft"]["issues"]
+    assert client.put(url, json=body, headers=as_user("alice")).status_code == 409
+    body.update(revision=first["revision"], draft_revision=first["draft"]["revision"])
+    body["reference"]["checks"].append({"kind": "number", "minimum": 12, "maximum": 12})
+    second = client.put(url, json=body, headers=as_user("alice"))
+    assert second.status_code == 200, second.text
+    second = second.json()
+    assert second["draft"]["id"] == "d25" and second["draft"]["revision"] == 3
+    assert second["draft"]["ready"] and second["draft"]["issues"] == []
+    assert (
+        client.post(
+            f"{root}/{session.id}/register",
+            json={
+                "revision": second["revision"],
+                "drafts": {"d25": second["draft"]["revision"]},
+                "reviewed": True,
+            },
+            headers=as_user("alice"),
+        ).status_code
+        == 200
+    )
+    [registered] = app.state.evaluations.cases(p)
+    assert registered.question == "Orders?"
+    assert registered.checks[-1].minimum == registered.checks[-1].maximum == 12
+
+
+@pytest.mark.parametrize("outcome", ["unknown", "correct", "incorrect", "not_applicable"])
+def test_imports_cannot_publish_status_only_expectations(client, as_user, app, outcome):
+    p = project(client, as_user, app)
+    root = f"/projects/{p}/evaluations/imports"
+    made = client.post(root, headers=as_user("alice")).json()
+    service = app.state.evaluation_registration
+    session = service.owned(p, made["id"], "alice")
+    session.drafts = [
+        ImportDraft(
+            id="status-only",
+            reviewed=True,
+            reference=DraftReference(
+                question="Count?",
+                observed_outcome=outcome,
+                checks=[{"kind": "status", "value": "answered"}],
+            ),
+        )
+    ]
+    service.write(session)
+    found = client.get(f"{root}/{session.id}", headers=as_user("alice")).json()
+    assert found["selectable"] == {} and not found["drafts"][0]["ready"]
+    response = client.post(
+        f"{root}/{session.id}/register",
+        json={"revision": session.revision, "drafts": {"status-only": 1}, "reviewed": True},
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 409 and app.state.evaluations.cases(p) == []
 
 
 def test_spreadsheets_keep_locations_and_formulas_are_never_executed():

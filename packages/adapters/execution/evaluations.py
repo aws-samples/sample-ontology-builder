@@ -1,4 +1,4 @@
-"""Start a registered evaluation on the existing worker; the event contains IDs only."""
+"""Start a registered evaluation on its dedicated worker; the event contains IDs only."""
 
 import hashlib
 import json

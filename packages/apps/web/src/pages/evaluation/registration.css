@@ -166,6 +166,7 @@
 }
 .registration-workbench {
   min-width: 0;
+  scroll-padding-block: 16px 96px;
 }
 .registration-counts {
   display: flex;

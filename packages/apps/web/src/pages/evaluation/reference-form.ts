@@ -14,6 +14,17 @@ export const CHECK_KINDS: EvaluationCheck['kind'][] = [
 ];
 export const PRIMARY_KINDS = ['status', 'rubric', 'number', 'sql_result'] as const;
 export const NUMERIC_KINDS = ['number', 'row_count', 'latency', 'scan_bytes'];
+const POSITIVE_KINDS: EvaluationCheck['kind'][] = [
+  'contains',
+  'number',
+  'row_count',
+  'sql_result',
+  'rubric',
+  'semantic',
+];
+
+export const hasRequiredExpectation = (checks: EvaluationCheck[]) =>
+  checks.some((check) => check.required && POSITIVE_KINDS.includes(check.kind));
 
 export function newCheck(kind: EvaluationCheck['kind']): EvaluationCheck {
   return {

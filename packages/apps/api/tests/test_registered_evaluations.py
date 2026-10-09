@@ -72,6 +72,38 @@ def test_cases_have_revisions_and_only_project_editors_can_change_them(client, a
     assert client.get(base, headers=as_user("viewer")).json()["cases"][0]["revision"] == 2
 
 
+@pytest.mark.parametrize("status", ["answered", "needs_clarification", "not_answerable"])
+def test_status_and_performance_need_a_required_correctness_criterion(
+    client, as_user, project, status
+):
+    base = f"/projects/{project}/evaluations/cases"
+    body = CASE | {
+        "checks": [
+            {"kind": "status", "value": status},
+            {"kind": "latency", "maximum": 5000},
+            {"kind": "not_contains", "value": "forbidden"},
+            {"kind": "contains", "value": "confirmed", "required": False},
+        ]
+    }
+    response = client.post(base, json=body, headers=as_user("alice"))
+    assert response.status_code == 422
+    assert "필수 기준" in response.json()["detail"]
+    assert client.get(base, headers=as_user("alice")).json()["total"] == 0
+    body["checks"][-1]["required"] = True
+    made = client.post(base, json=body, headers=as_user("alice"))
+    assert made.status_code == 201
+    case = made.json()
+    body["checks"][-1]["required"] = False
+    assert (
+        client.put(
+            f"{base}/{case['id']}",
+            json=body | {"revision": 1},
+            headers=as_user("alice"),
+        ).status_code
+        == 422
+    )
+
+
 def test_a_candidate_is_evaluated_without_changing_knowledge_or_conversations(
     client, as_user, project, app
 ):
@@ -320,6 +352,7 @@ def test_large_run_responses_are_paged_and_stay_below_the_lambda_payload_limit()
         ReferenceCase,
         ReferenceResult,
     )
+    from application.knowledge.evaluation_results import bounded_result
     from knoria_api.evaluations import run_page
 
     now = datetime.now(UTC)
@@ -352,7 +385,11 @@ def test_large_run_responses_are_paged_and_stay_below_the_lambda_payload_limit()
         today=now.date(),
         cases=[reference.model_copy(update={"id": str(i)}) for i in range(200)],
         results=[
-            ReferenceResult(case_id=str(i), revision=1, title="count", before=answer, after=answer)
+            bounded_result(
+                ReferenceResult(
+                    case_id=str(i), revision=1, title="count", before=answer, after=answer
+                )
+            )
             for i in range(200)
         ],
     )

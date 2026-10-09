@@ -9,7 +9,7 @@ from botocore.config import Config
 from pydantic import BaseModel, ConfigDict, Field
 from strands import Agent, tool
 from strands.hooks import BeforeModelCallEvent, HookProvider, HookRegistry
-from strands.models import BedrockModel
+from strands.models import BedrockModel, CacheConfig
 
 from adapters.models.bedrock import drop_foreign_key
 from application.knowledge.evaluation_import_models import (
@@ -33,7 +33,9 @@ been checked must not become a required sql_result check. Put them in observed_s
 an independently checked reference. O does not by itself approve a query as gold.
 Prepare clear expectations: status, contains, not_contains, number/range, row_count, sql_result,
 latency in milliseconds, scan_bytes, rubric or semantic meaning. At least one required positive
-expectation (including expected status) accompanies performance/negative checks.
+expectation about content or results accompanies status/performance/negative checks.
+Status=answered alone does not establish correctness. If only status or performance is known,
+keep the draft incomplete and ask which content or result would make the answer correct.
 Do not invent expected numerical values or a reference date. Ask about ambiguous dates,
 DB/table scope, and correctness criteria. Preserve N/A as not_applicable, not a failed answer.
 Do not change the user's question to fit an answer. Keep source_file and source_location exactly
@@ -255,6 +257,7 @@ def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Ag
             model_id=model_id,
             region_name=region,
             max_tokens=10000,
+            cache_config=CacheConfig(strategy="auto"),
             boto_client_config=Config(
                 connect_timeout=5,
                 read_timeout=60,

@@ -80,3 +80,17 @@ test('an edited range and date are kept without expanding every advanced field',
     ],
   });
 });
+
+test('a status-only reference asks for content or a result before saving', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  show({ question: '활성 사용자는?' });
+  await userEvent.click(screen.getByRole('button', { name: '저장' }));
+  expect(
+    screen.getByText(
+      '답변 상태나 응답 시간만으로 정답을 확인할 수 없습니다. 기대하는 내용이나 결과를 필수 기준으로 추가해 주세요.',
+    ),
+  ).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(screen.getByRole('group', { name: '함께 확인할 항목을 선택하세요.' })).toBeVisible();
+});

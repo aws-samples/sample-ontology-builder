@@ -32,11 +32,7 @@ const PAGE = 25;
 
 function deferredOn(projectId: string): Record<string, string> {
   try {
-    const found: unknown = JSON.parse(
-      localStorage.getItem(`knoria:review:${projectId}`) ??
-        localStorage.getItem(`knoria.review.${projectId}`) ??
-        '{}',
-    );
+    const found: unknown = JSON.parse(localStorage.getItem(`knoria:review:${projectId}`) ?? '{}');
     return found && typeof found === 'object' && !Array.isArray(found)
       ? Object.fromEntries(Object.entries(found).filter(([, v]) => typeof v === 'string'))
       : {};
@@ -96,7 +92,6 @@ export function ProposalWorkspace({
           Object.fromEntries(Object.entries(deferred).filter(([id]) => active.has(id))),
         ),
       );
-      localStorage.removeItem(`knoria.review.${projectId}`);
     } catch {
       // A reader who disallows storage can still review this session.
     }

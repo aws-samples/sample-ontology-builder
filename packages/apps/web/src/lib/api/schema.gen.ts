@@ -3304,6 +3304,12 @@ export interface components {
              */
             sql_confirmed: boolean;
         };
+        /** DraftEditView */
+        DraftEditView: {
+            /** Revision */
+            revision: number;
+            draft: components["schemas"]["DraftView"];
+        };
         /** DraftReference */
         DraftReference: {
             /**
@@ -9937,7 +9943,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ImportView"];
+                    "application/json": components["schemas"]["DraftEditView"];
                 };
             };
             /** @description Validation Error */

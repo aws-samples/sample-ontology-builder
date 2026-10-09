@@ -38,6 +38,7 @@ export function RegistrationDraftDetail({
   const { t } = useTranslation('evaluation');
   const [editing, setEditing] = useState(false);
   const [editingRevision, setEditingRevision] = useState(draft.revision);
+  const [editingSessionRevision, setEditingSessionRevision] = useState(session.revision);
   const [confirmed, setConfirmed] = useState(draft.sql_confirmed ?? false);
   const [notice, setNotice] = useState<string[]>([]);
   const source = useQuery({
@@ -49,15 +50,16 @@ export function RegistrationDraftDetail({
   const save = async (reference: ReferenceInput) => {
     const updated = await registrationApi.edit(
       projectId,
-      session,
+      { ...session, revision: editingSessionRevision },
       { ...draft, revision: editingRevision },
       reference,
       confirmed,
     );
-    const found = updated.drafts.find((d) => d.id === draft.id);
-    setNotice(found?.issues ?? []);
+    setEditingRevision(updated.draft.revision);
+    setEditingSessionRevision(updated.revision);
+    setNotice(updated.draft.issues);
     await onSaved();
-    if (!found || found.ready) {
+    if (updated.draft.ready) {
       setEditing(false);
       onEditingChange(false);
     }
@@ -170,6 +172,7 @@ export function RegistrationDraftDetail({
                 disabled={busy}
                 onClick={() => {
                   setEditingRevision(draft.revision);
+                  setEditingSessionRevision(session.revision);
                   setEditing(true);
                   onEditingChange(true);
                 }}

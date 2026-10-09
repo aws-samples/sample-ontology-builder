@@ -3,11 +3,14 @@
 import sys
 from pathlib import Path
 
+import pytest
+
+from adapters.models.evaluation_sources import read_source
 from core.analysis.interpret import ColumnMeaning, TableInterpretation
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 try:
-    from model_smoke import named
+    from model_smoke import Recorder, call_sites, named, paths, registration_example
 finally:
     sys.path.pop(0)
 
@@ -31,3 +34,48 @@ def test_an_interpretation_leaving_a_name_empty_or_its_description_fails_the_smo
     assert "unnamed ['table']" in named(_meaning("", "결제 금액(원)"))
     assert "named by the description ['table']" in named(_meaning("게임별 결제 거래 한 건씩.", "x"))
     assert "unnamed ['amt']" in named(_meaning("매출 거래", " "))
+
+
+def test_registration_smoke_reads_an_actual_scanned_pdf_in_private_memory():
+    services, session = registration_example()
+    assert services.references is None
+    [file] = session.files
+    assert file.ready and file.version and file.digest
+    source = read_source(file, services.files.read(file.key, file.version))
+    assert source.vision and source.pages == 1
+    assert source.rows[0].location == "page 1"
+    assert any("knoria_evaluator/agent.py:" in site for site in call_sites())
+
+
+def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
+    path = next(p for p in paths("test-model") if p.name == "evaluation.grader")
+    recorder = Recorder()
+    with pytest.raises(ValueError, match="판정 결과"):
+        path.run(recorder, "test-model")
+    assert len(recorder.calls) == 1 and not path.retry
+    assert "evaluation_control.py:" in recorder.calls[0][0]
+    request = recorder.calls[0][1]
+    assert request["toolConfig"]["toolChoice"] == {"tool": {"name": "grade_response"}}
+    assert request["inferenceConfig"]["maxTokens"] == 768
+
+    def reply(score):
+        return {
+            "output": {
+                "message": {
+                    "content": [
+                        {
+                            "toolUse": {
+                                "name": "grade_response",
+                                "input": {"score": score, "reason": "기준과 일치합니다."},
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+
+    assert path.check(reply(1)) == ""
+    assert path.check(reply(2))
+    wrong_tool = reply(1)
+    wrong_tool["output"]["message"]["content"][0]["toolUse"]["name"] = "not_the_grader"
+    assert path.check(wrong_tool)
