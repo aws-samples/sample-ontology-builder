@@ -14,7 +14,7 @@ from application.knowledge import change_store as change_rules
 from application.knowledge.change_store import ChangeBusy, ChangeSet, pending_key
 from core.knowledge.model import STORED
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoChangeRepository": ("answerer", "api", "steward", "worker"),
     "index_pending": ("operator",),

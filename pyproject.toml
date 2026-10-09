@@ -63,6 +63,8 @@ mypy_path = "packages,packages/apps/api/src,packages/apps/worker/src,packages/ap
 explicit_package_bases = true
 # Modules around it are read for their types, their own errors not reported.
 follow_imports = "silent"
+# scripts/tests are tests of the scripts, typed as the packages' tests are (not strictly).
+exclude = ["^scripts/tests/"]
 
 [[tool.mypy.overrides]]
 # No stubs installed for the AWS SDK.

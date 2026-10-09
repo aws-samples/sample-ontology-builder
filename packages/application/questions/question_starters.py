@@ -7,7 +7,7 @@ from typing import Protocol
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import OntopRun, Question, update
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 class QuestionStarter(Protocol):

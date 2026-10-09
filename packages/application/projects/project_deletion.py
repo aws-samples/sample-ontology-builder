@@ -33,7 +33,7 @@ from application.projects.repository import ProjectRepository
 from application.projects.source_store import SourceRepository
 from core.outside_errors import answered, error_code
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 log = logging.getLogger(__name__)

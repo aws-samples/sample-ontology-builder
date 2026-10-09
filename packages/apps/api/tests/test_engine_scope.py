@@ -396,7 +396,7 @@ def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reade
 def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypatch):
     from pathlib import Path
 
-    monkeypatch.syspath_prepend(str(Path(__file__).parent))
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[3] / "adapters/tests"))
     from code_paths import sources
 
     named = [

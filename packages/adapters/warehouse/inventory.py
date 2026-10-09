@@ -11,7 +11,7 @@ from core.analysis.inventory import WORKERS, PartCount, TableInventory
 from core.analysis.size import Unsized
 from core.sources.catalog import Table
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "_encryption": ("customer",),
     "_region": ("customer",),

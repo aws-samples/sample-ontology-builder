@@ -29,7 +29,7 @@ from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
 from core.knowledge.rdf import mapping_graph, ontology_graph
 from core.outside_errors import answered, error_code, sdk_failed
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 log = logging.getLogger(__name__)

@@ -15,7 +15,7 @@ from application.settings import Settings, get_settings
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from core.sources.catalog import Catalog
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "_current_catalog": ("worker",),
 }

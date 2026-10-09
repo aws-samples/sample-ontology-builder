@@ -9,7 +9,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from application.knowledge.chat_store import KnowledgeChat
 from core.knowledge.model import STORED
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoChatRepository": ("api", "steward"),
 }

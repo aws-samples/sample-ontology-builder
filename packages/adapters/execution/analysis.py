@@ -20,7 +20,7 @@ from core.analysis.athena import (
 )
 from core.stopping import Cancelled
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "StepFunctionsStarter": ("api",),
 }

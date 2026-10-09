@@ -8,7 +8,7 @@ from boto3.dynamodb.conditions import Key
 
 from application.projects.source_store import Source
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoSourceRepository": ("answerer", "api", "steward", "worker"),
 }

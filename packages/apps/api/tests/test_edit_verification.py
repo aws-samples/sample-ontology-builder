@@ -236,6 +236,7 @@ def test_only_a_verification_may_ask_for_a_plan_sql_a_model_writes_may_not(
     run("game_dw.sales_txn", planned, plan=True)
     assert source_queries.sql == [planned]
     # And the one caller that asks for one is the verification.
+    sys.path.insert(0, str(Path(__file__).parents[3] / "adapters/tests"))
     from code_paths import sources
 
     asking = [where for path, where in sources() if "plan=True" in path.read_text(encoding="utf-8")]

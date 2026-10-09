@@ -24,7 +24,7 @@ from core.analysis.athena import (
 )
 from core.stopping import Cancelled, Stopped
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "run_query": ("api", "customer", "worker"),
     "_billed_once_stopped": ("api", "customer", "worker"),

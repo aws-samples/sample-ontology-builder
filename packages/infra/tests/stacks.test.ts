@@ -1104,7 +1104,7 @@ describe('the worker and the API are granted every AWS call their code makes', (
 });
 
 // The roles narrower than their code's classes: granted docs/narrow-roles.json's actions
-// and CDK's own for the construct, and nothing else (packages/apps/api/tests/test_narrow_roles.py
+// and CDK's own for the construct, and nothing else (packages/adapters/tests/test_narrow_roles.py
 // keeps the file up with the code).
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
 test.each(['graph', 'steward', 'answerer'])(

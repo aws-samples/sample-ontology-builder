@@ -12,7 +12,7 @@ from application.projects.source_store import CsvConfig, Source, WarehouseCopyCo
 from application.settings import Settings
 from core.analysis.athena import AthenaTarget
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 def target_for(source: Source, settings: Settings) -> AthenaTarget:

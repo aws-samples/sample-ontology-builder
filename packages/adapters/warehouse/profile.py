@@ -31,7 +31,7 @@ from core.analysis.profile import (
 from core.analysis.size import file_layout
 from core.sources.catalog import Table
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "glue_partitions": ("api", "customer", "worker"),
 }

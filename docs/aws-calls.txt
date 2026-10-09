@@ -5,7 +5,7 @@
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).
-# Checked both ways: packages/apps/api/tests/test_aws_calls.py (every call the code makes is
+# Checked both ways: packages/adapters/tests/test_aws_calls.py (every call the code makes is
 # here, and each line's roles are what its callers' RUNS_AS declare) and
 # packages/infra/tests/aws-calls.test.ts (each worker/api line is granted by the
 # synthesized policies of that role, and nothing is granted that no line needs). A new

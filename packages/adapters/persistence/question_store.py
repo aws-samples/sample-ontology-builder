@@ -24,7 +24,7 @@ from application.questions.question_store import (
 )
 from core.knowledge.model import STORED
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoConversationRepository": ("answerer", "api"),
     "DynamoQuestionRepository": ("answerer", "api", "steward", "worker"),

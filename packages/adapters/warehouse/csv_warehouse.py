@@ -15,7 +15,7 @@ from application.projects.csv_warehouse import CHUNK_BYTES, project_output
 from core.analysis.athena import AthenaTarget, QueryResult
 from core.sources.catalog import Catalog
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "AwsCsvWarehouse": ("api", "worker"),
 }

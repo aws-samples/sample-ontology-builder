@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from core.knowledge.edit import Change
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 ChangeStatus = Literal["pending", "applied", "discarded"]

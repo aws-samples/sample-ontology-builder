@@ -354,6 +354,7 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
         tests = [
             *root.glob("packages/*/tests/**/test_*.py"),
             *root.glob(f"{APPS}/*/tests/**/test_*.py"),
+            *root.glob("scripts/tests/**/test_*.py"),
         ]
         for test in sorted(tests):
             text = test.read_text(encoding="utf-8")

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from core.analysis.athena import QueryResult
 from core.sources.catalog import Catalog
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 PREVIEW_BYTES = 1024 * 1024

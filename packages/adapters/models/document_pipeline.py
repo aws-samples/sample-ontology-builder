@@ -10,7 +10,7 @@ from adapters.models.bedrock import model_client
 from application.documents.document_pipeline import READ_PROMPT, ReadFn
 from core.untrusted import BLOCK
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "read_with_bedrock": ("api", "worker"),
 }
