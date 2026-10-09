@@ -1253,3 +1253,35 @@ def test_a_link_stage_says_what_each_kind_of_its_queries_scanned():
         return QueryResult(["k", "v"], [], 700)
 
     assert discover([profile], {}, query).scanned == {"sketch": 1400}  # read, then thin again
+
+
+def test_a_reference_crowding_the_newest_end_of_its_parents_sampled_range_still_names_it():
+    """A user master's ids are known from a sample: its end stops short of the newest id
+    by a few spacings of the sample. A child of the newest users' events (2026-10-09, a
+    warehouse copy: an eighth of its ids past the sampled end, 4.3 spacings at most) is
+    still a reference to it, in every run's sample."""
+    from core.analysis.link_keys import names_agree, row_numbers
+
+    start, spacing = 20_025_000_000, 100_000
+    sampled = [str(start + i * spacing) for i in range(500)]
+    # Its sample of 500 of 30,000,000 rows: as many ids as rows, half the range's numbers
+    # (a dense key, its name every such table's own: row_numbers).
+    sample = {"sample_rows": 500, "sample_percent": 0.0017}
+    users = table("users", [column("guid", sampled, complete=False)], rows=30_000_000)
+    users = users.model_copy(update=sample)
+    other = users.model_copy(update={"table": "profiles"})
+    high = start + 499 * spacing
+    older = [str(start + 13 + i * 2 * spacing) for i in range(220)]
+    newest = [str(high + 3 * spacing + i * 40_000) for i in range(30)]  # 3 to 4.2 spacings
+    events = table(
+        "events", [column("guid", older + newest, counts=[2] * 250, complete=False)], rows=10**6
+    )
+    columns = candidate_columns([users, other, events])
+    own = row_numbers(columns)
+    by = {str(c): c for c in columns}
+    assert "guid" in own
+    assert names_agree(by["db.events.guid"], by["db.users.guid"], own)
+    # Counts of a row's own, far from the range, are still no reference.
+    lines = table("lines", [column("guid", [str(i) for i in range(1, 8)], counts=[9] * 7)])
+    [line] = candidate_columns([lines])
+    assert not names_agree(line, by["db.users.guid"], own)
