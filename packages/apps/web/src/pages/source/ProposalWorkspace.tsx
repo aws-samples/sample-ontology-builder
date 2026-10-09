@@ -1,9 +1,11 @@
+import { ReviewWorkbench } from './ReviewWorkbench';
 import { ArrowUpRight, Clock3, Search, Undo2, MessageSquareText } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   proposalAnswer,
   proposalChoices,
+  decisionKey,
   proposalsOf,
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
@@ -30,7 +32,11 @@ const PAGE = 25;
 
 function deferredOn(projectId: string): Record<string, string> {
   try {
-    const found: unknown = JSON.parse(localStorage.getItem(`knoria.review.${projectId}`) ?? '{}');
+    const found: unknown = JSON.parse(
+      localStorage.getItem(`knoria:review:${projectId}`) ??
+        localStorage.getItem(`knoria.review.${projectId}`) ??
+        '{}',
+    );
     return found && typeof found === 'object' && !Array.isArray(found)
       ? Object.fromEntries(Object.entries(found).filter(([, v]) => typeof v === 'string'))
       : {};
@@ -45,11 +51,13 @@ export function ProposalWorkspace({
   snapshot,
   onFocus,
   sourceId,
+  tableIds,
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot;
   onFocus: Go;
   sourceId?: string;
+  tableIds?: string[];
 }) {
   const { t } = useTranslation('review');
   const draft = useDraft();
@@ -59,8 +67,10 @@ export function ProposalWorkspace({
       decisionsOf(
         proposalsOf(snapshot.tables, snapshot.metrics, snapshot.definition_pairs),
         snapshot,
-      ).filter((d) => !sourceId || d.source === sourceId),
-    [snapshot, sourceId],
+      ).filter(
+        (d) => (!sourceId || d.source === sourceId) && (!tableIds || tableIds.includes(d.table)),
+      ),
+    [snapshot, sourceId, tableIds],
   );
   const [words, setWords] = useState('');
   const [kind, setKind] = useState<DecisionKind | ''>('');
@@ -74,12 +84,29 @@ export function ProposalWorkspace({
   const [deferred, setDeferred] = useState(() => deferredOn(projectId));
   useEffect(() => {
     try {
-      localStorage.setItem(`knoria.review.${projectId}`, JSON.stringify(deferred));
+      const active = new Set(
+        decisionsOf(
+          proposalsOf(snapshot.tables, snapshot.metrics, snapshot.definition_pairs),
+          snapshot,
+        ).map((d) => d.id),
+      );
+      localStorage.setItem(
+        `knoria:review:${projectId}`,
+        JSON.stringify(
+          Object.fromEntries(Object.entries(deferred).filter(([id]) => active.has(id))),
+        ),
+      );
+      localStorage.removeItem(`knoria.review.${projectId}`);
     } catch {
       // A reader who disallows storage can still review this session.
     }
-  }, [deferred, projectId]);
-  const answered = (d: ReviewDecision) => proposalAnswer(d.proposal, draft?.changes ?? []);
+  }, [deferred, projectId, snapshot]);
+  const answered = (d: ReviewDecision) => {
+    const key = decisionKey(proposalChoices(d.proposal).accept);
+    const fingerprint = key && draft?.fingerprints?.[key];
+    if (fingerprint && fingerprint !== decisionFingerprint(d)) return null;
+    return proposalAnswer(d.proposal, draft?.changes ?? []);
+  };
   const isDeferred = (d: ReviewDecision) => deferred[d.id] === decisionFingerprint(d);
   const stateOf = (d: ReviewDecision): Exclude<Filter, 'all'> =>
     answered(d) ? 'selected' : isDeferred(d) ? 'deferred' : 'waiting';
@@ -99,6 +126,8 @@ export function ProposalWorkspace({
   }, [start, words, kind, table, filter]);
   useLayoutEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0;
+    if (reading && window.matchMedia?.('(max-width: 800px)').matches)
+      detailRef.current?.querySelector<HTMLElement>('h3')?.focus();
   }, [selected?.id, reading]);
   const reset = () => {
     setChosen(null);
@@ -106,13 +135,8 @@ export function ProposalWorkspace({
     setReading(false);
   };
   const undo = (decision: ReviewDecision) => {
-    const choices = proposalChoices(decision.proposal);
-    const at = draft?.changes.findIndex(
-      (c) =>
-        JSON.stringify(c) === JSON.stringify(choices.accept) ||
-        JSON.stringify(c) === JSON.stringify(choices.reject),
-    );
-    if (at !== undefined && at >= 0) draft?.remove(at);
+    const key = decisionKey(proposalChoices(decision.proposal).accept);
+    if (key) draft?.removeDecision(key);
   };
   const defer = (decision: ReviewDecision) => {
     undo(decision);
@@ -168,7 +192,7 @@ export function ProposalWorkspace({
           ))}
         </select>
       </div>
-      <div className="decision-states" aria-label={t('list')}>
+      <div className="decision-states" role="group" aria-label={t('filters')}>
         {(['waiting', 'selected', 'deferred', 'all'] as const).map((state) => (
           <button
             key={state}
@@ -186,182 +210,182 @@ export function ProposalWorkspace({
           </button>
         ))}
       </div>
-      <div className="decision-workbench">
-        <section className="decision-list" aria-label={t('list')}>
-          <p className="decision-count">{t('decisions', { count: visible.length })}</p>
-          {page.length === 0 && <p className="field-hint">{t('empty')}</p>}
-          <ul ref={listRef}>
-            {page.map((d, index) => (
-              <li key={d.id}>
-                {(index === 0 || page[index - 1].group !== d.group) && (
-                  <p className="decision-group">
-                    {t(`kinds.${d.kinds[0]}`)} · {d.tableLabel}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  aria-label={t('select', { title: d.title })}
-                  aria-current={selected?.id === d.id ? 'true' : undefined}
-                  onClick={() => {
-                    setChosen(d.id);
-                    setReading(true);
-                  }}
-                >
-                  <strong>{d.title}</strong>
-                  <span>{d.kinds.map((k) => t(`kinds.${k}`)).join(' · ')}</span>
-                  <small data-state={stateOf(d)}>{t(`status.${stateOf(d)}`)}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {visible.length > PAGE && (
-            <nav className="decision-pages" aria-label={t('list')}>
-              <button
-                type="button"
-                disabled={start === 0}
-                onClick={() => {
-                  setOffset(start - PAGE);
-                  setChosen(null);
-                }}
-              >
-                {t('previous')}
-              </button>
-              <span>
-                {t('page', { from: start + 1, to: start + page.length, count: visible.length })}
-              </span>
-              <button
-                type="button"
-                disabled={start + PAGE >= visible.length}
-                onClick={() => {
-                  setOffset(start + PAGE);
-                  setChosen(null);
-                }}
-              >
-                {t('next')}
-              </button>
-            </nav>
-          )}
-        </section>
-        <section className="decision-detail" aria-label={t('detail')} ref={detailRef}>
-          <button
-            type="button"
-            className="decision-mobile-back"
-            onClick={() => {
-              setReading(false);
-              requestAnimationFrame(() =>
-                listRef.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus(),
-              );
-            }}
-          >
-            {t('backToList')}
-          </button>
-          {selected ? (
-            <div key={selected.id}>
-              <header className="decision-detail-head">
-                <div>
-                  <small>{selected.tableLabel}</small>
-                  <h3>{selected.title}</h3>
-                </div>
-                <div className="decision-tools">
-                  {answered(selected) && (
-                    <button type="button" onClick={() => undo(selected)}>
-                      <Undo2 size={14} />
-                      {t('undo')}
-                    </button>
+      <ReviewWorkbench
+        listRef={listRef}
+        detailRef={detailRef}
+        onBack={() => setReading(false)}
+        list={
+          <>
+            <p className="decision-count">{t('decisions', { count: visible.length })}</p>
+            {page.length === 0 && <p className="field-hint">{t('empty')}</p>}
+            <ul ref={listRef}>
+              {page.map((d, index) => (
+                <li key={d.id}>
+                  {(index === 0 || page[index - 1].group !== d.group) && (
+                    <p className="decision-group">
+                      {t(`kinds.${d.kinds[0]}`)} · {d.tableLabel}
+                    </p>
                   )}
                   <button
                     type="button"
+                    aria-label={t('select', { title: d.title })}
+                    aria-current={selected?.id === d.id ? 'true' : undefined}
                     onClick={() => {
-                      if (isDeferred(selected))
-                        setDeferred((kept) => {
-                          const next = { ...kept };
-                          delete next[selected.id];
-                          return next;
-                        });
-                      else defer(selected);
+                      setChosen(d.id);
+                      setReading(true);
                     }}
                   >
-                    <Clock3 size={14} />
-                    {t(isDeferred(selected) ? 'resume' : 'defer')}
+                    <strong>{d.title}</strong>
+                    <span>{d.kinds.map((k) => t(`kinds.${k}`)).join(' · ')}</span>
+                    <small data-state={answered(d) || stateOf(d)}>
+                      {answered(d) ? t(`choice.${answered(d)!}`) : t(`status.${stateOf(d)}`)}
+                    </small>
                   </button>
+                </li>
+              ))}
+            </ul>
+            {visible.length > PAGE && (
+              <nav className="decision-pages" aria-label={t('pagination')}>
+                <button
+                  type="button"
+                  disabled={start === 0}
+                  onClick={() => {
+                    setOffset(start - PAGE);
+                    setChosen(null);
+                  }}
+                >
+                  {t('previous')}
+                </button>
+                <span>
+                  {t('page', { from: start + 1, to: start + page.length, count: visible.length })}
+                </span>
+                <button
+                  type="button"
+                  disabled={start + PAGE >= visible.length}
+                  onClick={() => {
+                    setOffset(start + PAGE);
+                    setChosen(null);
+                  }}
+                >
+                  {t('next')}
+                </button>
+              </nav>
+            )}
+          </>
+        }
+        detail={
+          <>
+            {selected ? (
+              <div key={selected.id}>
+                <header className="decision-detail-head">
+                  <div>
+                    <small>{selected.tableLabel}</small>
+                    <h3 tabIndex={-1}>{selected.title}</h3>
+                  </div>
+                  <div className="decision-tools">
+                    {answered(selected) && (
+                      <button type="button" onClick={() => undo(selected)}>
+                        <Undo2 size={14} />
+                        {t('undo')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isDeferred(selected))
+                          setDeferred((kept) => {
+                            const next = { ...kept };
+                            delete next[selected.id];
+                            return next;
+                          });
+                        else defer(selected);
+                      }}
+                    >
+                      <Clock3 size={14} />
+                      {t(isDeferred(selected) ? 'resume' : 'defer')}
+                    </button>
+                  </div>
+                </header>
+                <div className="decision-meaning">
+                  <strong>{t('decision')}</strong>
+                  {selected.kinds.map((k) => (
+                    <p key={k}>{t(`why.${k}`)}</p>
+                  ))}
                 </div>
-              </header>
-              <div className="decision-meaning">
-                <strong>{t('decision')}</strong>
-                {selected.kinds.map((k) => (
-                  <p key={k}>{t(`why.${k}`)}</p>
-                ))}
-              </div>
-              {deferred[selected.id] && !isDeferred(selected) && (
-                <p className="field-hint">{t('renewed')}</p>
-              )}
-              <Proposals
-                projectId={projectId}
-                proposals={[selected.proposal]}
-                metrics={snapshot.metrics}
-                onFocus={onFocus}
-                showIntro={false}
-              />
-              <div className="decision-links">
-                <button
-                  type="button"
-                  onClick={() =>
-                    discuss({
-                      seed: t('explainSeed', {
-                        title: selected.title,
-                        table: selected.tableLabel,
-                        meaning:
-                          selected.proposal.kind === 'metric'
-                            ? selected.proposal.metric.description
-                            : selected.title,
-                      }),
-                    })
-                  }
-                >
-                  <MessageSquareText size={14} />
-                  {t('explain')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onFocus({
-                      kind: 'table',
-                      id: selected.table,
-                      tab: 'metrics',
-                      ...(selected.proposal.kind === 'metric'
-                        ? { item: selected.proposal.metric.id }
-                        : {}),
-                    })
-                  }
-                >
-                  <ArrowUpRight size={14} />
-                  {t('graph')}
-                </button>
-                {selected.proposal.kind === 'metric' && selected.proposal.table && (
-                  <MetricEdit metric={selected.proposal.metric} table={selected.proposal.table} />
+                {deferred[selected.id] && !isDeferred(selected) && (
+                  <p className="field-hint">{t('renewed')}</p>
                 )}
+                <p className="field-hint">{t('modelEvidence')}</p>
+                <Proposals
+                  projectId={projectId}
+                  proposals={[selected.proposal]}
+                  metrics={snapshot.metrics}
+                  onFocus={onFocus}
+                  showIntro={false}
+                  beforeActions={
+                    <DecisionImpact
+                      key={decisionFingerprint(selected)}
+                      projectId={projectId}
+                      decision={selected}
+                      snapshot={snapshot}
+                    />
+                  }
+                />
+                <div className="decision-links">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      discuss({
+                        seed: t('explainSeed', {
+                          title: selected.title,
+                          table: selected.tableLabel,
+                          meaning:
+                            selected.proposal.kind === 'metric'
+                              ? selected.proposal.metric.description
+                              : selected.title,
+                        }),
+                      })
+                    }
+                  >
+                    <MessageSquareText size={14} />
+                    {t('explain')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onFocus({
+                        kind: 'table',
+                        id: selected.table,
+                        tab: 'metrics',
+                        ...(selected.proposal.kind === 'metric'
+                          ? { item: selected.proposal.metric.id }
+                          : {}),
+                      })
+                    }
+                  >
+                    <ArrowUpRight size={14} />
+                    {t('graph')}
+                  </button>
+                  {selected.proposal.kind === 'metric' && selected.proposal.table && (
+                    <MetricEdit metric={selected.proposal.metric} table={selected.proposal.table} />
+                  )}
+                </div>
+                <ReviewConnections
+                  snapshot={snapshot}
+                  tables={
+                    selected.proposal.kind === 'definition_pair'
+                      ? selected.proposal.metrics.map((m) => m.table)
+                      : [selected.table]
+                  }
+                  onFocus={onFocus}
+                />
               </div>
-              <DecisionImpact
-                key={decisionFingerprint(selected)}
-                projectId={projectId}
-                decision={selected}
-                snapshot={snapshot}
-              />
-              <ReviewConnections
-                snapshot={snapshot}
-                tables={
-                  selected.proposal.kind === 'definition_pair'
-                    ? selected.proposal.metrics.map((m) => m.table)
-                    : [selected.table]
-                }
-                onFocus={onFocus}
-              />
-            </div>
-          ) : (
-            <p className="field-hint">{t('pick')}</p>
-          )}
-        </section>
-      </div>
+            ) : (
+              <p className="field-hint">{t('pick')}</p>
+            )}
+          </>
+        }
+      />
       <ReviewDraft projectId={projectId} snapshot={snapshot} />
     </div>
   );
@@ -382,6 +406,7 @@ function DecisionImpact({
   return (
     <section className="decision-impact" aria-label={t('impact')}>
       <h4>{t('impact')}</h4>
+      <p className="field-hint">{t('singleScope')}</p>
       <p>{t('affected', { count: decision.affectedMetrics.length })}</p>
       <p className="field-hint">{t('indirect')}</p>
       <div className="decision-tools">

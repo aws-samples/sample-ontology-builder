@@ -80,6 +80,7 @@ export function ProjectPage() {
   const items = summaries(
     sources.data?.sources.length,
     documents.data ? currentDocuments(documents.data).length : undefined,
+    t,
   );
   return (
     <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>

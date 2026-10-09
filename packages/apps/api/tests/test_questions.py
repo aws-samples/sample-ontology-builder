@@ -2270,3 +2270,8 @@ def test_a_source_not_reached_is_said_in_its_own_words_and_no_later_path_tries(
     assert [(f.engine, f.kind) for f in got.fallthrough] == [("queryspec", "source.unreachable")]
     assert got.plan_crash is None
     assert tried == []
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

@@ -480,21 +480,38 @@ class DocumentPipeline:
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         terms = {t.term.casefold(): t for t in snapshot.terms} if snapshot else {}
         now = datetime.now(UTC)
-        changes: list[Any] = [
-            ConceptAdd(name=p.name, label=p.label, description=p.description, source=origin)
-            for p in analysis.class_proposals
-            if p.name not in known
-        ]
-        changes += [
-            RelationTypeAdd(
-                relation=RelationType(
-                    name=p.name, label=p.label, domain=p.domain, range=p.range, source=origin
+        changes: list[Any] = []
+        evidence_by_change: dict[int, list[str]] = {}
+
+        def add(change: Any, passages: list[str]) -> None:
+            evidence_by_change[len(changes)] = list(dict.fromkeys(passages))
+            changes.append(change)
+
+        for proposal in analysis.class_proposals:
+            if proposal.name not in known:
+                add(
+                    ConceptAdd(
+                        name=proposal.name,
+                        label=proposal.label,
+                        description=proposal.description,
+                        source=origin,
+                    ),
+                    [f"{origin}#segment-{e.segment}" for e in proposal.evidence],
                 )
+        for proposal in analysis.relation_proposals:
+            add(
+                RelationTypeAdd(
+                    relation=RelationType(
+                        name=proposal.name,
+                        label=proposal.label,
+                        domain=proposal.domain,
+                        range=proposal.range,
+                        source=origin,
+                    )
+                ),
+                [f"{origin}#segment-{e.segment}" for e in proposal.evidence],
             )
-            for p in analysis.relation_proposals
-        ]
         seen = set()
-        evidence: list[str] = []
         for statement in analysis.statements:
             word = statement.term.strip()
             # What a word means, as the document defines it.
@@ -506,11 +523,9 @@ class DocumentPipeline:
             if key in terms:
                 previous = terms[key]
                 if " ".join(previous.meaning.split()) != " ".join(statement.text.split()):
-                    changes.append(TermUpdate(term=previous.term, meaning=statement.text))
-                    evidence.append(passage)
+                    add(TermUpdate(term=previous.term, meaning=statement.text), [passage])
                 continue
-            evidence.append(passage)
-            changes.append(
+            add(
                 TermAdd(
                     term=TermKnowledge(
                         term=word,
@@ -519,7 +534,8 @@ class DocumentPipeline:
                         added_by=document.uploaded_by,
                         added_at=now,
                     )
-                )
+                ),
+                [passage],
             )
         if not changes:
             return None
@@ -530,7 +546,8 @@ class DocumentPipeline:
             author=document.uploaded_by,
             base_version=snapshot.version if snapshot else 0,
             origin=origin,
-            evidence=evidence,
+            evidence=list(dict.fromkeys(p for refs in evidence_by_change.values() for p in refs)),
+            evidence_by_change=evidence_by_change,
         )
         self.changes.put(change)
         return change.id

@@ -17,10 +17,10 @@ import logging
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from application.knowledge.change_review import conflicting_writes
 from application.knowledge.change_store import (
@@ -35,12 +35,13 @@ from core.knowledge.edit import Change, EditError, apply_changes, recorded
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.edit_verification import Verify, verifying
 from knoria_api.errors import coded
+from knoria_api.evaluation_review import ApplyReading, EvaluationReceipt, checked_evaluation
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
 
-class ChangeInput(BaseModel):
+class ChangeInput(EvaluationReceipt):
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
     changes: list[Change] = Field(min_length=1, max_length=100)
     # An editor's own edit, applied right away instead of waiting for review.
@@ -49,6 +50,12 @@ class ChangeInput(BaseModel):
     base_version: int | None = None
     # The token /knowledge/impact returned for these changes; refused if it no longer fits.
     impact_token: str | None = None
+
+    @model_validator(mode="after")
+    def reviewed_apply(self) -> Self:
+        if self.apply and (self.base_version is None or not self.impact_token):
+            raise ValueError("반영할 변경의 기준 버전과 확인한 영향이 필요합니다.")
+        return self
 
 
 class ChangeList(BaseModel):
@@ -146,7 +153,7 @@ def apply_sets(
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
     if expected_base is not None and snapshot.version != expected_base:
         raise coded(409, "knowledge.base_moved", "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
-    conflicts = conflicting_writes(snapshot, [c for s in sets for c in s.changes])
+    conflicts = conflicting_writes(snapshot, [], groups=[s.changes for s in sets])
     if conflicts:
         raise coded(
             409,
@@ -238,6 +245,9 @@ def propose(
         base_version=snapshot.version,
     )
     if body.apply:
+        checked_evaluation(
+            request, project_id, impact_token(project_id, snapshot.version, body.changes), body
+        )
         [change] = apply_sets(
             _graph(request),
             knowledge,
@@ -351,11 +361,18 @@ def apply(
     knowledge: Knowledge,
     artifacts: Artifacts,
     changes: Changes,
+    review: ApplyReading,
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = pending_set(changes, project_id, change_id)
     with decided(changes, [pending]) as claims:
         current = _active(knowledge, artifacts, project_id)
+        expected = impact_token(project_id, current.version, pending.changes, [pending.id])
+        if review.base_version != current.version or review.impact_token != expected:
+            raise coded(
+                409, "knowledge.impact_stale", "검토한 변경 내용이나 지식 버전이 바뀌었습니다."
+            )
+        checked_evaluation(request, project_id, expected, review)
         [change] = applied_once(
             _graph(request),
             knowledge,
@@ -363,16 +380,14 @@ def apply(
             [pending],
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
-            expected_base=current.version,
+            expected_base=review.base_version,
         )
         written(changes, change, claims.pop(change.id))
     return change
 
 
-class ApplyInput(BaseModel):
+class ApplyInput(ApplyReading):
     ids: list[str] = Field(min_length=1, max_length=100)
-    base_version: int | None = None
-    impact_token: str | None = None
 
 
 @router.post("/apply")
@@ -390,26 +405,27 @@ def apply_together(
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = sorted(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.ids)),
-        key=lambda c: c.created_at,
+        key=lambda c: (c.created_at, c.id),
     )
     with decided(changes, pending) as claims:
         # Bind the reviewed batch to both the base and the actual pending contents.
-        # Old clients may omit these fields; the review UI supplies both.
         current = _active(knowledge, artifacts, project_id)
-        if body.base_version is not None and body.base_version != current.version:
+        if body.base_version != current.version:
             raise coded(
                 409,
                 "knowledge.base_moved",
                 "검토한 뒤 지식이 바뀌었습니다. 현재 지식에서 다시 확인하세요.",
             )
-        if body.impact_token is not None and body.impact_token != impact_token(
+        expected = impact_token(
             project_id, current.version, [c for s in pending for c in s.changes], body.ids
-        ):
+        )
+        if body.impact_token != expected:
             raise coded(
                 409,
                 "knowledge.impact_stale",
                 "검토한 변경 내용이 달라졌습니다. 영향을 다시 확인하세요.",
             )
+        checked_evaluation(request, project_id, expected, body)
         applied = applied_once(
             _graph(request),
             knowledge,
@@ -417,7 +433,7 @@ def apply_together(
             pending,
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
-            expected_base=current.version,
+            expected_base=body.base_version,
         )
         for change in applied:
             written(changes, change, claims.pop(change.id))

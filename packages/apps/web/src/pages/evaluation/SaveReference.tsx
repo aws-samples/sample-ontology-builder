@@ -1,25 +1,35 @@
 import { ListChecks } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import type { ReferenceInput } from '../../lib/evaluations';
 import type { Question } from '../../lib/questions';
+import { questionsApi } from '../../lib/questions';
+import { keys } from '../../lib/query-keys';
+import { LoadError } from '../../components/LoadError';
 import { answerTables } from '../../lib/answer-basis';
 import { newCheck, ReferenceEditor } from './ReferenceEditor';
 
 export function SaveReference({ projectId, question }: { projectId: string; question: Question }) {
   const { t } = useTranslation('evaluation');
   const [open, setOpen] = useState(false);
+  const context = useQuery({
+    queryKey: keys.questionOptions(projectId),
+    queryFn: () => questionsApi.options(projectId),
+    enabled: open,
+  });
   const answer = question.answer;
   const asked = new Date(question.asked_at);
-  const asOf = Number.isNaN(asked.valueOf())
-    ? undefined
-    : new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Seoul',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(asked);
+  const asOf =
+    Number.isNaN(asked.valueOf()) || !context.data?.time_zone
+      ? undefined
+      : new Intl.DateTimeFormat('en-CA', {
+          timeZone: context.data.time_zone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(asked);
   const status = ['answered', 'needs_clarification', 'not_answerable', 'split'].includes(
     question.status,
   )
@@ -31,10 +41,8 @@ export function SaveReference({ projectId, question }: { projectId: string; ques
     reference_source: 'existing_answer',
     as_of: asOf,
     tables: answer ? answerTables(answer) : [],
-    checks: [
-      { ...newCheck('status'), value: status },
-      ...(answer?.sql ? [{ ...newCheck('sql_result'), value: answer.sql }] : []),
-    ],
+    observed_sql: answer?.sql && answer.sql.length <= 16000 ? answer.sql : '',
+    checks: [{ ...newCheck('status'), value: status }],
   };
   return (
     <>
@@ -50,12 +58,18 @@ export function SaveReference({ projectId, question }: { projectId: string; ques
       >
         {open && (
           <div className="evaluation-workspace">
-            <ReferenceEditor
-              projectId={projectId}
-              seed={seed}
-              onCancel={() => setOpen(false)}
-              onSaved={() => setOpen(false)}
-            />
+            {context.isError ? (
+              <LoadError error={context.error} onRetry={() => void context.refetch()} />
+            ) : context.isPending ? (
+              <p role="status">{t('starting')}</p>
+            ) : (
+              <ReferenceEditor
+                projectId={projectId}
+                seed={seed}
+                onCancel={() => setOpen(false)}
+                onSaved={() => setOpen(false)}
+              />
+            )}
           </div>
         )}
       </Dialog>

@@ -1,8 +1,8 @@
+import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { knowledgeApi, type Impact } from '../../lib/knowledge';
+import { useMemo, useState } from 'react';
+import { knowledgeApi, reviewReading, type Impact } from '../../lib/knowledge';
 import { keys } from '../../lib/query-keys';
-import { chosenOf, toggled } from './pending-changes';
 
 /** The change sets waiting for an editor. */
 export function usePendingChanges(projectId: string) {
@@ -20,43 +20,65 @@ export function usePendingChanges(projectId: string) {
  */
 export function usePendingReview(projectId: string, origin?: string) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation('review');
   const all = usePendingChanges(projectId);
-  const pending = origin ? all.data?.filter((c) => c.origin === origin) : all.data;
-  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const pending = useMemo(
+    () => (origin ? all.data?.filter((c) => c.origin === origin) : all.data),
+    [all.data, origin],
+  );
+  const fingerprints = useMemo(
+    () => new Map((pending ?? []).map((c) => [c.id, JSON.stringify(c)])),
+    [pending],
+  );
+  const [selection, setSelection] = useState<Map<string, string>>(new Map());
   const [allowedFor, setAllowedFor] = useState<string | null>(null);
   const [read, setRead] = useState<Impact | null>(null);
   const settle = () => {
     void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
   };
   const apply = useMutation({
-    mutationFn: (ids: string[]) =>
-      knowledgeApi.applyTogether(
-        projectId,
-        ids,
-        read
-          ? {
-              base_version: read.base_version,
-              impact_token: read.impact_token,
-            }
-          : undefined,
-      ),
+    mutationFn: (ids: string[]) => {
+      if (!read) throw new Error(t('needImpact'));
+      return knowledgeApi.applyTogether(projectId, ids, reviewReading(read));
+    },
     onSettled: settle,
   });
   const discard = useMutation({
     mutationFn: (id: string) => knowledgeApi.discardChange(projectId, id),
     onSettled: settle,
   });
-  const chosen = chosenOf(pending ?? [], selection);
-  const signature = JSON.stringify((pending ?? []).filter((c) => selection.has(c.id)));
-  const toggle = (id: string) => setSelection((current) => toggled(current, id));
+  const chosenSets = (pending ?? []).filter((c) => selection.get(c.id) === fingerprints.get(c.id));
+  const chosen = chosenSets.map((c) => c.id);
+  const signature = JSON.stringify(chosenSets);
+  const changed = (pending ?? []).filter(
+    (c) => selection.has(c.id) && selection.get(c.id) !== fingerprints.get(c.id),
+  ).length;
+  const toggle = (id: string) =>
+    setSelection((current) => {
+      const next = new Map(current);
+      const item = (pending ?? []).find((c) => c.id === id);
+      if (!item) return next;
+      const fingerprint = fingerprints.get(id)!;
+      if (next.get(id) === fingerprint) next.delete(id);
+      else next.set(id, fingerprint);
+      return next;
+    });
   return {
     pending: pending ?? [],
     loading: all.isPending,
     chosen,
-    isChosen: (id: string) => selection.has(id),
+    changed,
+    isChosen: (id: string) => chosen.includes(id),
     toggle,
-    chooseAll: () => setSelection(new Set((pending ?? []).map((c) => c.id))),
-    chooseNone: () => setSelection(new Set()),
+    chooseAll: (ids?: string[]) =>
+      setSelection(
+        new Map(
+          (pending ?? [])
+            .filter((c) => !ids || ids.includes(c.id))
+            .map((c) => [c.id, fingerprints.get(c.id)!]),
+        ),
+      ),
+    chooseNone: () => setSelection(new Map()),
     signature,
     allowed: allowedFor === signature,
     setAllowed: (allowed: boolean) => setAllowedFor(allowed ? signature : null),

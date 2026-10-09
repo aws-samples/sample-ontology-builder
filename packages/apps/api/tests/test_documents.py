@@ -144,7 +144,13 @@ def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
     proposed = next(s for s in waiting if s.origin == f"document:{document_id}")
     update = next(c for c in proposed.changes if c.kind == "term.update")
     assert update.term == "NPU" and update.meaning == EXTRACTION["statements"][0]["text"]
-    assert proposed.evidence == [f"document:{document_id}#segment-1"]
+    assert proposed.evidence_by_change[proposed.changes.index(update)] == [
+        f"document:{document_id}#segment-1"
+    ]
+    assert set(proposed.evidence) == {
+        f"document:{document_id}#segment-0",
+        f"document:{document_id}#segment-1",
+    }
     snapshot = app.state.question_runner.snapshot(project_id)
     assert next(t for t in snapshot.terms if t.term == "NPU").meaning == "이달 처음 결제한 유저"
 
@@ -562,3 +568,8 @@ def test_a_file_put_again_after_its_upload_completed_is_not_what_is_analysed(
     assert again["status"] == "analyzed" and "not the file uploaded" not in texts()
     link = client.get(f"{base}/file", headers=as_user("vera")).json()["url"]
     assert link.endswith(f"version={done['file_version']}")
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

@@ -78,3 +78,8 @@ def test_a_publish_that_keeps_losing_the_race_fails_after_its_tries(app, project
     run = reanalysed(app, project_id)
 
     assert app.state.analyses.get(project_id, run.id).status == "failed"
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

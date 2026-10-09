@@ -148,10 +148,10 @@ def impact(
     before = load_snapshot(artifacts, version)
     waiting = sorted(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.applies)),
-        key=lambda c: c.created_at,
+        key=lambda c: (c.created_at, c.id),
     )
     together = [c for s in waiting for c in s.changes]
-    conflicts = conflicting_writes(before, [*together, *body.changes])
+    conflicts = conflicting_writes(before, [], groups=[*[s.changes for s in waiting], body.changes])
     try:
         after = apply_changes(before, [*together, *body.changes])
     except EditError as error:

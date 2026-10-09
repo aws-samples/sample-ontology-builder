@@ -171,5 +171,59 @@
       "xray:PutTelemetryRecords",
       "xray:PutTraceSegments"
     ]
+  },
+  "evaluator": {
+    "role": "EvaluatorExecutionRole",
+    "entry": "knoria_evaluator/main.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "s3:GetObject",
+      "s3:GetObjectVersion",
+      "s3:ListBucket",
+      "s3:PutObject",
+      "bedrock:InvokeModel",
+      "bedrock:InvokeModelWithResponseStream"
+    ],
+    "not_made": {
+      "adapters.persistence.artifacts:S3ArtifactStore": [
+        "s3 DeleteObject"
+      ],
+      "adapters.persistence.document_store:S3DocumentFiles": [
+        "s3 PutObject"
+      ],
+      "adapters.persistence.project_deletion:S3Prefixes": [
+        "s3 DeleteObjects",
+        "s3 ListObjectVersions"
+      ],
+      "adapters.persistence.repository:DynamoProjectRepository": [
+        "dynamodb BatchGetItem",
+        "dynamodb DeleteItem",
+        "dynamodb PutItem",
+        "dynamodb Query",
+        "dynamodb TransactWriteItems",
+        "dynamodb UpdateItem"
+      ]
+    },
+    "own": [
+      "bedrock-agentcore:GetWorkloadAccessToken",
+      "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+      "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+      "cloudwatch:PutMetricData",
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:GetAuthorizationToken",
+      "ecr:GetDownloadUrlForLayer",
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:DescribeLogGroups",
+      "logs:DescribeLogStreams",
+      "logs:PutLogEvents",
+      "xray:GetSamplingRules",
+      "xray:GetSamplingTargets",
+      "xray:PutTelemetryRecords",
+      "xray:PutTraceSegments"
+    ]
   }
 }

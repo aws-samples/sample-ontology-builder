@@ -26,6 +26,10 @@ export default defineConfig({
         target: process.env.KNORIA_ANSWERER_URL ?? 'http://localhost:8081',
         rewrite: (path) => path.replace(/^\/answerer(\/runtimes\/[^/]+)?/, ''),
       },
+      '/evaluator': {
+        target: process.env.KNORIA_EVALUATOR_URL ?? 'http://localhost:8082',
+        rewrite: (path) => path.replace(/^\/evaluator(\/runtimes\/[^/]+)?/, ''),
+      },
     },
   },
   test: {

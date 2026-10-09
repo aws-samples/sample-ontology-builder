@@ -290,19 +290,22 @@ test("a steward's proposal the engine refuses says why, and stays to be applied"
   await page.route('**/api/projects/*/knowledge/chats/k1', (route) =>
     route.fulfill({ json: chat }),
   );
+  let impactBlocked = true;
   await page.route('**/api/projects/*/knowledge/impact', (route) =>
-    route.fulfill({
-      json: {
-        base_version: 3,
-        reached: [],
-        reached_total: 0,
-        questions_read: 0,
-        counts: {},
-        differing: [],
-        safe: true,
-        impact_token: 't',
-      },
-    }),
+    impactBlocked
+      ? route.fulfill({ status: 422, json: { detail: '이 제안의 영향을 계산할 수 없습니다.' } })
+      : route.fulfill({
+          json: {
+            base_version: 3,
+            reached: [],
+            reached_total: 0,
+            questions_read: 0,
+            counts: {},
+            differing: [],
+            safe: true,
+            impact_token: 't',
+          },
+        }),
   );
   await page.route('**/steward/invocations**', (route) =>
     route.fulfill({
@@ -334,6 +337,14 @@ test("a steward's proposal the engine refuses says why, and stays to be applied"
   await box.fill('add paid');
   await box.press('Enter');
   const apply = steward.getByRole('button', { name: '적용하기 (v4)' });
+  await expect(steward.getByRole('alert')).toContainText('이 제안의 영향을 계산할 수 없습니다.');
+  await expect(apply).toBeDisabled();
+  impactBlocked = false;
+  await steward.getByRole('button', { name: '영향 다시 확인' }).click();
+  await steward
+    .getByRole('checkbox', { name: '확인한 범위와 미검증 항목을 이해하고 이 변경을 반영합니다.' })
+    .check();
+  await expect(apply).toBeEnabled();
   await apply.click();
   await expect(steward.getByRole('alert')).toHaveText(
     "원천에서 확인되지 않는 지표가 있어 적용하지 않았습니다. db.items.paid: state에 없는 값 'paid'",

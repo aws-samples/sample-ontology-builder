@@ -732,3 +732,8 @@ def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_s
     assert same.condition["other_builds"] is False
     old = compare_reports(active, _typed_report(2, cases))
     assert old.condition["builds"] == ["a" * 40, ""]
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

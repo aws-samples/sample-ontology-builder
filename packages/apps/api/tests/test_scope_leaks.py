@@ -7,6 +7,8 @@ names another table, whether as an id, a name or inside a sentence.
 import json
 import re
 
+import pytest
+
 from application.projects.access import Role
 
 CONFIG = {
@@ -106,3 +108,8 @@ def test_how_a_source_is_reached_is_for_those_who_edit_it(app, client, as_user):
         assert (source["config"]["role_arn"] == CONFIG["role_arn"]) is sees
         assert (source["config"]["output_location"] == CONFIG["output_location"]) is sees
         assert source["config"]["databases"] == CONFIG["databases"]
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

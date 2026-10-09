@@ -7,7 +7,7 @@ from application.knowledge.evaluation_runner import EvaluationExamples
 from application.questions.verified_store import InMemoryVerifiedRepository, VerifiedQuery
 
 
-def test_regressions_keep_production_examples_and_generalization_holds_out_only_its_questions():
+def test_generalization_excludes_all_sql_examples_only_for_that_case():
     source = InMemoryVerifiedRepository()
     now = datetime.now(UTC)
     for id, question in [("a", "매출"), ("b", "사용자 수"), ("c", "결제 건수")]:
@@ -52,8 +52,10 @@ def test_regressions_keep_production_examples_and_generalization_holds_out_only_
         cases=cases,
         today=now.date(),
     )
-    examples = EvaluationExamples(source, run)
-    assert {q.id for q in examples.list("p")} == {"a", "c"}
+    regression = EvaluationExamples(source, run.cases[0])
+    examples = EvaluationExamples(source, run.cases[1])
+    assert {q.id for q in regression.list("p")} == {"a", "b", "c"}
+    assert examples.list("p") == []
     assert examples.get("p", "b") is None
     with pytest.raises(RuntimeError):
         examples.delete("p", "a")

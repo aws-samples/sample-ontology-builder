@@ -23,7 +23,7 @@ export function newCheck(kind: EvaluationCheck['kind']): EvaluationCheck {
     column: '',
     tolerance: 0,
     threshold: 0.8,
-    ordered: false,
+    ordered: null,
     minimum: null,
     maximum: null,
   };
@@ -43,13 +43,13 @@ export function checkReady(check: EvaluationCheck): boolean {
   return true;
 }
 
-export function referenceForSave(draft: ReferenceInput, defaultSuite: string): ReferenceInput {
+export function referenceForSave(draft: ReferenceInput): ReferenceInput {
   const question = draft.question.trim();
   return {
     ...draft,
     question,
     title: draft.title.trim() || question.slice(0, 160),
-    suite: draft.suite?.trim() || defaultSuite,
+    suite: draft.suite?.trim() || 'default',
     tables: draft.tables?.filter(Boolean),
     knowledge_refs: draft.knowledge_refs?.filter(Boolean),
     replies: draft.replies?.filter((r) => r.trim()),

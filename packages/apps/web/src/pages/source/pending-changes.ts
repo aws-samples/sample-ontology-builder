@@ -25,7 +25,7 @@ export const cameFrom = (origin: string | undefined) =>
 export const chosenOf = (pending: ChangeSet[], chosen: ReadonlySet<string>) =>
   pending.filter((c) => chosen.has(c.id)).map((c) => c.id);
 
-/** The ones left out, with one more left out or taken back in. */
+/** Toggle one explicit choice without including newly arrived change sets. */
 export function toggled(left: ReadonlySet<string>, id: string): Set<string> {
   const next = new Set(left);
   if (next.has(id)) next.delete(id);

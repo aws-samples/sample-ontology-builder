@@ -35,6 +35,7 @@ class ChangeSet(BaseModel):
     # Source passages behind a proposed definition (including a document contradicting
     # a term already in use). Kept with the decision rather than losing them in a diff.
     evidence: list[str] = []
+    evidence_by_change: dict[int, list[str]] = {}
 
 
 def new_change_set(
@@ -46,6 +47,7 @@ def new_change_set(
     base_version: int,
     origin: str = "",
     evidence: list[str] | None = None,
+    evidence_by_change: dict[int, list[str]] | None = None,
 ) -> ChangeSet:
     """A pending change set: it changes nothing until an editor applies it."""
     now = datetime.now(UTC)
@@ -60,6 +62,7 @@ def new_change_set(
         base_version=base_version,
         origin=origin,
         evidence=evidence or [],
+        evidence_by_change=evidence_by_change or {},
     )
 
 

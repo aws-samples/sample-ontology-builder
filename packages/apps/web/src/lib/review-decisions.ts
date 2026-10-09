@@ -1,6 +1,7 @@
 import {
   metricUses,
   proposalKey,
+  proposalFingerprint,
   proposalTable,
   tableTitle,
   type KnowledgeSnapshot,
@@ -70,7 +71,7 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
           : proposal.kind === 'definition_pair'
             ? proposal.metrics[0].label
             : proposal.column.label || proposal.column.name;
-      const affectedMetrics =
+      const direct =
         proposal.kind === 'metric'
           ? [proposal.metric.id]
           : proposal.kind === 'definition_pair'
@@ -78,6 +79,33 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
             : snapshot.metrics
                 .filter((m) => m.table === table && metricUses(m, proposal.column.name))
                 .map((m) => m.id);
+      const affected = new Set(direct);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const metric of snapshot.metrics) {
+          if (metric.divide_by && affected.has(metric.divide_by) && !affected.has(metric.id)) {
+            affected.add(metric.id);
+            grew = true;
+          }
+        }
+      }
+      const content =
+        proposal.kind === 'metric'
+          ? [
+              proposal.metric.description,
+              proposal.metric.proposed?.description,
+              proposal.metric.target_column,
+              proposal.metric.proposed?.target_column,
+            ]
+          : proposal.kind === 'definition_pair'
+            ? proposal.metrics.map((m) => `${m.label} ${m.description}`)
+            : [
+                proposal.column.name,
+                proposal.column.label,
+                proposal.column.description,
+                proposal.column.proposed_exclusion,
+                proposal.column.proposed_no_value_marker,
+              ];
       const tableLabel = proposal.table ? tableTitle(proposal.table) : table;
       return {
         id: proposalKey(proposal),
@@ -88,8 +116,8 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
         tableLabel,
         source: proposal.table?.source_id ?? '',
         group: `${table}:${kinds[0]}`,
-        affectedMetrics,
-        searchable: [title, tableLabel, table, JSON.stringify(proposal)].join(' ').toLowerCase(),
+        affectedMetrics: [...affected],
+        searchable: [title, tableLabel, table, ...content].filter(Boolean).join(' ').toLowerCase(),
       };
     })
     .sort(
@@ -102,9 +130,5 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
 
 /** A deferred decision is tied to its content. Fresh evidence/content makes it visible. */
 export function decisionFingerprint(decision: ReviewDecision): string {
-  const p = decision.proposal;
-  return JSON.stringify([
-    decision.id,
-    p.kind === 'metric' ? p.metric.proposed : p.kind === 'definition_pair' ? p.pair : p.column,
-  ]);
+  return proposalFingerprint(decision.proposal);
 }

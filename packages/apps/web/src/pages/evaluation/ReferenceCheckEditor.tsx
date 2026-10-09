@@ -102,13 +102,21 @@ export function ReferenceCheckEditor({
             {t('required')}
           </label>
           {check.kind === 'sql_result' && (
-            <label className="reference-checkbox">
-              <input
-                type="checkbox"
-                checked={check.ordered}
-                onChange={(e) => onChange({ ...check, ordered: e.target.checked })}
-              />
+            <label className="reference-field">
               {t('ordered')}
+              <select
+                value={check.ordered == null ? 'auto' : check.ordered ? 'ordered' : 'unordered'}
+                onChange={(e) =>
+                  onChange({
+                    ...check,
+                    ordered: e.target.value === 'auto' ? null : e.target.value === 'ordered',
+                  })
+                }
+              >
+                <option value="auto">{t('orderPolicy.auto')}</option>
+                <option value="ordered">{t('orderPolicy.ordered')}</option>
+                <option value="unordered">{t('orderPolicy.unordered')}</option>
+              </select>
             </label>
           )}
           {NUMERIC_KINDS.includes(check.kind) && (

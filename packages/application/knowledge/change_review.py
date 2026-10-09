@@ -79,22 +79,36 @@ def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, 
     return target, data
 
 
-def conflicting_writes(snapshot: KnowledgeSnapshot, changes: list[Change]) -> list[ReviewConflict]:
+def conflicting_writes(
+    snapshot: KnowledgeSnapshot, changes: list[Change], *, groups: list[list[Change]] | None = None
+) -> list[ReviewConflict]:
+    """Compare independently proposed sets; edits inside one set execute in sequence."""
     seen: dict[str, dict[str, str]] = {}
     conflicts: dict[str, set[str]] = {}
-    for change in changes:
-        target, fields = _write(change, snapshot)
-        previous = seen.setdefault(target, {})
-        if previous and (
-            ("$remove" in fields and "$remove" not in previous)
-            or ("$remove" in previous and "$remove" not in fields)
-        ):
-            conflicts.setdefault(target, set()).add("$remove")
-        for field, value in fields.items():
-            written = canonical(value, field)
-            if field in previous and previous[field] != written:
-                conflicts.setdefault(target, set()).add(field)
-            previous[field] = written
+    for group in groups if groups is not None else [[c] for c in changes]:
+        writes: dict[str, dict[str, Any]] = {}
+        for change in group:
+            target, fields = _write(change, snapshot)
+            own = writes.setdefault(target, {})
+            if (
+                "$decision" in own
+                and "$decision" in fields
+                and own["$decision"] != fields["$decision"]
+            ):
+                conflicts.setdefault(target, set()).add("$decision")
+            own.update(fields)
+        for target, fields in writes.items():
+            previous = seen.setdefault(target, {})
+            if previous and (
+                ("$remove" in fields and "$remove" not in previous)
+                or ("$remove" in previous and "$remove" not in fields)
+            ):
+                conflicts.setdefault(target, set()).add("$remove")
+            for field, value in fields.items():
+                written = canonical(value, field)
+                if field in previous and previous[field] != written:
+                    conflicts.setdefault(target, set()).add(field)
+                previous[field] = written
     return [
         ReviewConflict(target=target, fields=sorted(fields)) for target, fields in conflicts.items()
     ]

@@ -384,6 +384,13 @@ describe('app', () => {
         CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
         FunctionAssociations: [expect.objectContaining({ EventType: 'viewer-request' })],
       }),
+      expect.objectContaining({
+        PathPattern: '/evaluator/*',
+        AllowedMethods: expect.arrayContaining(['POST']),
+        ViewerProtocolPolicy: 'https-only',
+        CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
+        FunctionAssociations: [expect.objectContaining({ EventType: 'viewer-request' })],
+      }),
     ]);
   });
 
@@ -1107,7 +1114,7 @@ describe('the worker and the API are granted every AWS call their code makes', (
 // and CDK's own for the construct, and nothing else (packages/adapters/tests/test_narrow_roles.py
 // keeps the file up with the code).
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
-test.each(['graph', 'steward', 'answerer'])(
+test.each(['graph', 'steward', 'answerer', 'evaluator'])(
   'the %s role is granted what it does and nothing else',
   (who) => {
     const spec = narrow[who] as { role: string; actions: string[]; own: string[] };

@@ -6,6 +6,7 @@ import { AuthBoundary, clearKeptTokens } from './app/auth';
 import { loadConfig } from './lib/config';
 import { setAnswerer } from './lib/answerStream';
 import { setStewardRuntime } from './lib/knowledgeChat';
+import { setEvaluatorRuntime } from './lib/evaluation-imports';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/glass.css';
@@ -19,6 +20,7 @@ Promise.all([loadConfig(), ready]).then(
   ([config]) => {
     setStewardRuntime(config.auth === 'cognito' ? config.stewardRuntimeArn : undefined);
     setAnswerer(config.answererRuntimeArn, config.answerStream);
+    setEvaluatorRuntime(config.evaluatorRuntimeArn);
     root.render(
       <StrictMode>
         <AuthBoundary config={config}>

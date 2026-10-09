@@ -241,3 +241,8 @@ def test_only_a_verification_may_ask_for_a_plan_sql_a_model_writes_may_not(
 
     asking = [where for path, where in sources() if "plan=True" in path.read_text(encoding="utf-8")]
     assert asking == ["knoria_api/edit_verification.py"]
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

@@ -150,3 +150,8 @@ def test_a_conversation_is_its_starters_alone(client, project_id, as_user):
     assert [c["id"] for c in mine.json()["chats"]] == ["chat-1"]
     other = client.get(f"/projects/{project_id}/knowledge/chats/chat-1", headers=as_user("bob"))
     assert other.status_code == 404
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

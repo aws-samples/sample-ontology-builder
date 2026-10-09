@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { evaluationsApi, evaluationKeys, type ReferenceCase } from '../../lib/evaluations';
+import { locale } from '../../i18n';
 
 export function ReferenceHistory({
   projectId,
@@ -14,9 +15,11 @@ export function ReferenceHistory({
 }) {
   const { t } = useTranslation('evaluation');
   const [open, setOpen] = useState(false);
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: [...evaluationKeys.cases(projectId), reference.id, 'revisions', reference.revision],
-    queryFn: () => evaluationsApi.revisions(projectId, reference.id),
+    queryFn: ({ pageParam }) => evaluationsApi.revisions(projectId, reference.id, pageParam),
+    initialPageParam: '',
+    getNextPageParam: (page) => page.next ?? undefined,
     enabled: open,
   });
   return (
@@ -35,13 +38,13 @@ export function ReferenceHistory({
               {query.error.message}
             </p>
           )}
-          {(query.data?.cases ?? []).map((c) => (
+          {(query.data?.pages.flatMap((p) => p.cases) ?? []).map((c) => (
             <article key={c.revision}>
               <strong>
                 v{c.revision} · {c.title}
               </strong>
               <small>
-                {c.updated_by || c.created_by} · {new Date(c.updated_at).toLocaleString()}
+                {c.updated_by || c.created_by} · {new Date(c.updated_at).toLocaleString(locale())}
               </small>
               <p>{c.question}</p>
               <ul>
@@ -59,6 +62,15 @@ export function ReferenceHistory({
               )}
             </article>
           ))}
+          {query.hasNextPage && (
+            <button
+              type="button"
+              disabled={query.isFetchingNextPage}
+              onClick={() => void query.fetchNextPage()}
+            >
+              {t('moreHistory')}
+            </button>
+          )}
         </div>
       )}
     </details>

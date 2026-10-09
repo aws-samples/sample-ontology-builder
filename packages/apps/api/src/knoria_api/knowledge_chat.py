@@ -21,6 +21,7 @@ from application.knowledge.chat_store import (
 )
 from application.projects.access import Role, require
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.evaluation_review import ApplyReading, checked_evaluation
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_changes import (
     _active,
@@ -41,9 +42,8 @@ class ChatList(BaseModel):
     chats: list[KnowledgeChat]
 
 
-class ChatReview(BaseModel):
-    base_version: int | None = None
-    impact_token: str | None = None
+class ChatReview(ApplyReading):
+    pass
 
 
 def _chats(request: Request) -> ChatRepository:
@@ -179,7 +179,7 @@ def apply_proposal(
     artifacts: Artifacts,
     chats: Chats,
     changes: Changes,
-    review: ChatReview | None = None,
+    review: ChatReview,
 ) -> KnowledgeChat:
     """An editor applies the proposal as one new version: the waiting change sets it
     names, then its own changes; the ones it replaces are withdrawn."""
@@ -190,8 +190,8 @@ def apply_proposal(
         return chat
     withdrawn = _withdrawn(changes, chat, proposal, principal.sub, role)
     waiting = sorted(
-        (pending_set(changes, project_id, i) for i in proposal.applies),
-        key=lambda s: s.created_at,
+        (pending_set(changes, project_id, i) for i in dict.fromkeys(proposal.applies)),
+        key=lambda s: (s.created_at, s.id),
     )
     change = _new_set(chat, proposal, principal.sub)
     sets = [*waiting, *([change] if change else [])]
@@ -199,17 +199,17 @@ def apply_proposal(
     # as an apply or a discard holds them (knowledge_changes.decided).
     with decided(changes, [*waiting, *withdrawn]) as claims:
         current = _active(knowledge, artifacts, project_id)
-        if review is not None:
-            if review.base_version is not None and review.base_version != current.version:
-                raise HTTPException(409, "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
-            expected = impact_token(
-                project_id,
-                current.version,
-                [c for s in waiting for c in s.changes] + proposal.changes,
-                proposal.applies,
-            )
-            if review.impact_token is not None and review.impact_token != expected:
-                raise HTTPException(409, "검토한 변경 내용이 달라졌습니다. 다시 확인하세요.")
+        if review.base_version != current.version:
+            raise HTTPException(409, "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
+        expected = impact_token(
+            project_id,
+            current.version,
+            [c for s in waiting for c in s.changes] + proposal.changes,
+            proposal.applies,
+        )
+        if review.impact_token != expected:
+            raise HTTPException(409, "검토한 변경 내용이 달라졌습니다. 다시 확인하세요.")
+        checked_evaluation(request, project_id, expected, review)
         applied = (
             applied_once(
                 request.app.state.graph_loader,
@@ -218,7 +218,7 @@ def apply_proposal(
                 sets,
                 principal.sub,
                 _verify(request, projects, project_id, principal.sub),
-                expected_base=current.version,
+                expected_base=review.base_version,
             )
             if sets
             else []

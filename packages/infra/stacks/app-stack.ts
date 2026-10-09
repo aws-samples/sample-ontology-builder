@@ -237,6 +237,9 @@ export class AppStack extends Stack {
     const answererRewrite = new CloudFrontFunction(this, 'AnswererRewrite', {
       code: FunctionCode.fromInline(runtimeRewrite('answerer')),
     });
+    const evaluatorRewrite = new CloudFrontFunction(this, 'EvaluatorRewrite', {
+      code: FunctionCode.fromInline(runtimeRewrite('evaluator')),
+    });
 
     // The worker's role: the one customer accounts trust. Only the worker runs as it; the
     // internet-facing API asks the worker for what reaches a customer account.
@@ -299,6 +302,33 @@ export class AppStack extends Stack {
       // Questions arrive as async invocations; the worker records its own failures, and a
       // retry would run the question's query again.
       retryAttempts: 0,
+    });
+    const evaluationLogs = new LogGroup(this, 'EvaluationWorkerLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    evaluationLogs.grantWrite(workerRole);
+    // Registered evaluations cannot consume the interactive worker's concurrency.
+    const evaluationWorker = new PythonFunction(this, 'EvaluationWorker', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.analysis_worker.handler',
+      role: workerRole,
+      logGroup: evaluationLogs,
+      timeout: Duration.minutes(15),
+      memorySize: 2048,
+      retryAttempts: 0,
+      reservedConcurrentExecutions: 2,
+    });
+    new Policy(this, 'RunReferenceEvaluation', {
+      roles: [apiRole, workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [evaluationWorker.functionArn],
+        }),
+      ],
     });
     // Projects their owner deleted whose erasure did not end (its start lost, or it
     // stopped): erased again by the worker's sweep (project_deletion.redrive), which
@@ -1084,6 +1114,19 @@ export class AppStack extends Stack {
             { function: answererRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
           ],
         },
+        '/evaluator/*': {
+          origin: new HttpOrigin(`bedrock-agentcore.${this.region}.amazonaws.com`, {
+            readTimeout: Duration.seconds(60),
+          }),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
+          functionAssociations: [
+            { function: evaluatorRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
+          ],
+        },
       },
     });
     const appUrl = `https://${distribution.distributionDomainName}`;
@@ -1140,7 +1183,7 @@ export class AppStack extends Stack {
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
     };
-    for (const fn of [apiFunction, worker, graphLoader]) {
+    for (const fn of [apiFunction, worker, evaluationWorker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
     }
     // Only the API starts runs; the worker referring to its own state machine is a cycle.
@@ -1148,6 +1191,7 @@ export class AppStack extends Stack {
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
+    apiFunction.addEnvironment('KNORIA_EVALUATION_FUNCTION_NAME', evaluationWorker.functionName);
     // Connection tests, catalog captures and measured edits reach customer accounts
     // through the worker.
     apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);
@@ -1164,6 +1208,14 @@ export class AppStack extends Stack {
     // A term learned in a conversation is loaded into the graph as soon as it is published.
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     worker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
+    evaluationWorker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
+    apiFunction.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
+    evaluationWorker.addEnvironment(
+      'KNORIA_TRUSTED_ROLES',
+      Object.entries(props.trustedRoles ?? {})
+        .map(([role, project]) => `${role}=${project}`)
+        .join(','),
+    );
     new Policy(this, 'ReadDocumentEvidence', {
       roles: [workerRole],
       statements: [
@@ -1197,6 +1249,11 @@ export class AppStack extends Stack {
     });
     if (props.ontopTranslator) {
       worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
+      evaluationWorker.addEnvironment(
+        'KNORIA_ONTOP_FUNCTION_NAME',
+        props.ontopTranslator.functionName,
+      );
+      apiFunction.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
       new Policy(this, 'TranslateSparql', {
         roles: [workerRole],
         statements: [
@@ -1228,6 +1285,71 @@ export class AppStack extends Stack {
         KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
       },
     });
+    const evaluator = new Runtime(this, 'Evaluator', {
+      runtimeName: 'knoria_evaluator',
+      description: 'Knoria evaluation registration from files and conversation',
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
+        file: 'packages/apps/evaluator/Dockerfile',
+        platform: Platform.LINUX_ARM64,
+        exclude: evaluatorContext(props.repoRoot),
+      }),
+      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
+      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
+      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
+      environmentVariables: Object.fromEntries(
+        Object.entries(environment).filter(([name]) =>
+          [
+            'KNORIA_AUTH_MODE',
+            'KNORIA_COGNITO_REGION',
+            'KNORIA_COGNITO_USER_POOL_ID',
+            'KNORIA_COGNITO_CLIENT_ID',
+            'KNORIA_TABLE_NAME',
+            'KNORIA_ARTIFACT_BUCKET',
+            'KNORIA_DOCUMENT_BUCKET',
+            'KNORIA_LLM_MODEL_ID',
+            'KNORIA_COMMIT',
+          ].includes(name),
+        ),
+      ),
+    });
+    grantItems(props.table, evaluator.role, [
+      'dynamodb:GetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+    ]);
+    evaluator.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [
+          props.artifacts.arnForObjects('projects/*/evaluation-imports/*'),
+          props.documents.arnForObjects('projects/*/evaluation-imports/*'),
+        ],
+      }),
+    );
+    evaluator.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:ListBucket'],
+        resources: [props.artifacts.bucketArn, props.documents.bucketArn],
+      }),
+    );
+    evaluator.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:GetObjectVersion'],
+        resources: [props.documents.arnForObjects('projects/*/evaluation-imports/*')],
+      }),
+    );
+    evaluator.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.artifacts.arnForObjects('projects/*/evaluation-imports/*')],
+      }),
+    );
+    evaluator.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+        resources: this.modelArns([props.llmModelId]),
+      }),
+    );
     // Exactly what it does (docs/narrow-roles.json): the stores it reads and writes
     // through the API's code, knowledge it publishes, and document analyses it reads
     // (kept beside the documents); no deletion of files, no member changes.
@@ -1339,6 +1461,7 @@ export class AppStack extends Stack {
       clientId: client.userPoolClientId,
       cognitoDomain: domain.baseUrl(),
       stewardRuntimeArn: steward.agentRuntimeArn,
+      evaluatorRuntimeArn: evaluator.agentRuntimeArn,
       // The web streams questions from it only once answerStream is turned on (local.env
       // KNORIA_ANSWER_STREAM=1), the API's POST and poll until then.
       answererRuntimeArn: answerer.agentRuntimeArn,
@@ -1371,6 +1494,7 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });
     new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
+    new CfnOutput(this, 'EvaluatorRuntimeArn', { value: evaluator.agentRuntimeArn });
     new CfnOutput(this, 'AnswererRuntimeArn', { value: answerer.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
   }
@@ -1488,6 +1612,10 @@ export function stewardContext(root: string): string[] {
 
 export function answererContext(root: string): string[] {
   return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/answerer']);
+}
+
+export function evaluatorContext(root: string): string[] {
+  return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/evaluator']);
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */

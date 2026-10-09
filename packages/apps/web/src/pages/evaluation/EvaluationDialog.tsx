@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, FlaskConical, ListChecks, Plus, Search } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -21,8 +21,11 @@ import { questionsApi } from '../../lib/questions';
 import { keys } from '../../lib/query-keys';
 import { EvaluationResults } from './EvaluationResults';
 import { ReferenceEditor } from './ReferenceEditor';
-import { ReferenceHistory } from './ReferenceHistory';
+import { ReferenceCaseList } from './ReferenceCaseList';
+import { locale } from '../../i18n';
 import './evaluation.css';
+
+const EvaluationRegistration = lazy(() => import('./EvaluationRegistration'));
 
 export type EvaluationContext = {
   projectId: string;
@@ -30,6 +33,7 @@ export type EvaluationContext = {
   canEdit: boolean;
   changes?: Change[];
   applies?: string[];
+  initialRunId?: string;
 };
 
 export function EvaluationButton(props: EvaluationContext) {
@@ -68,21 +72,27 @@ function EvaluationWorkspace({
   canEdit,
   changes = [],
   applies = [],
+  initialRunId,
 }: EvaluationContext) {
   const { t } = useTranslation('evaluation');
   const cache = useQueryClient();
-  const [tab, setTab] = useState<'cases' | 'runs'>('cases');
+  const [tab, setTab] = useState<'cases' | 'runs' | 'register'>(initialRunId ? 'runs' : 'cases');
   const [words, setWords] = useState('');
   const [archived, setArchived] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<
+    Map<string, Pick<ReferenceCase, 'id' | 'revision' | 'title'>>
+  >(new Map());
+  const [cursors, setCursors] = useState(['']);
+  const cursor = cursors.at(-1) ?? '';
+  const [scanGiB, setScanGiB] = useState('10');
   const [editor, setEditor] = useState<ReferenceCase | 'new' | null>(null);
   const [model, setModel] = useState('');
   const [candidate, setCandidate] = useState('');
   const [compare, setCompare] = useState(false);
-  const [runId, setRunId] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(initialRunId ?? null);
   const cases = useQuery({
-    queryKey: evaluationKeys.cases(projectId),
-    queryFn: () => evaluationsApi.cases(projectId),
+    queryKey: [...evaluationKeys.cases(projectId), words, archived, cursor],
+    queryFn: () => evaluationsApi.cases(projectId, { words, archived, before: cursor }),
   });
   const runs = useQuery({
     queryKey: evaluationKeys.runs(projectId),
@@ -121,7 +131,11 @@ function EvaluationWorkspace({
   );
   const items = (cases.data?.cases ?? []).filter((c) => archived || !c.archived);
   const editing = tab === 'cases' && editor !== null;
-  const empty = !cases.isPending && !cases.isError && !(cases.data?.cases ?? []).length;
+  const empty =
+    !cases.isPending &&
+    !cases.isError &&
+    !(cases.data?.total ?? cases.data?.cases?.length ?? 0) &&
+    !words;
   const related = items.filter(
     (c) =>
       !c.archived &&
@@ -133,7 +147,7 @@ function EvaluationWorkspace({
       .toLowerCase()
       .includes(words.toLowerCase()),
   );
-  const chosen = items.filter((c) => !c.archived && selected.has(c.id));
+  const chosen = [...selected.values()];
   const start = useMutation({
     mutationFn: () =>
       evaluationsApi.start(projectId, {
@@ -145,11 +159,12 @@ function EvaluationWorkspace({
         changes,
         applies,
         base_version: snapshot?.version,
+        max_scan_bytes: Math.round(Number(scanGiB) * 1024 ** 3),
       }),
     onSuccess: (run) => {
       setRunId(run.id);
       setTab('runs');
-      void cache.invalidateQueries({ queryKey: evaluationKeys.runs(projectId) });
+      void cache.invalidateQueries({ queryKey: evaluationKeys.all(projectId) });
     },
   });
   const archive = useMutation({
@@ -157,15 +172,33 @@ function EvaluationWorkspace({
       const input = referenceInput(c);
       return evaluationsApi.save(projectId, { ...input, archived: !c.archived }, c);
     },
-    onSuccess: () => void cache.invalidateQueries({ queryKey: evaluationKeys.cases(projectId) }),
+    onSuccess: (saved) => {
+      if (saved.archived)
+        setSelected((old) => {
+          const next = new Map(old);
+          next.delete(saved.id);
+          return next;
+        });
+      void cache.invalidateQueries({ queryKey: evaluationKeys.cases(projectId) });
+    },
   });
-  const pick = (id: string) =>
+  const pick = (case_: ReferenceCase) =>
     setSelected((before) => {
-      const next = new Set(before);
-      if (next.has(id)) next.delete(id);
-      else if (next.size < 200) next.add(id);
+      const next = new Map(before);
+      if (next.has(case_.id)) next.delete(case_.id);
+      else if (next.size < 200)
+        next.set(case_.id, { id: case_.id, revision: case_.revision, title: case_.title });
       return next;
     });
+  const choose = (references: ReferenceCase[]) =>
+    setSelected(
+      new Map(
+        references
+          .filter((c) => !c.archived)
+          .slice(0, 200)
+          .map((c) => [c.id, c]),
+      ),
+    );
   return (
     <div className="evaluation-workspace" data-editing={editing || undefined}>
       {editing ? (
@@ -177,9 +210,9 @@ function EvaluationWorkspace({
           <h3>{t(editor === 'new' ? 'add' : 'editor.editTitle')}</h3>
           <p>{t('editor.intro')}</p>
         </header>
-      ) : (
+      ) : tab !== 'register' ? (
         <p className="field-hint">{t('intro')}</p>
-      )}
+      ) : null}
       {(changes.length > 0 || applies.length > 0) && (
         <p className="evaluation-draft">{t('draft', { count: allChanges.length })}</p>
       )}
@@ -191,7 +224,16 @@ function EvaluationWorkspace({
           <button type="button" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>
             {t('runs')}
           </button>
-          {canEdit && (!empty || tab === 'runs') && (
+          {canEdit && (
+            <button
+              type="button"
+              aria-pressed={tab === 'register'}
+              onClick={() => setTab('register')}
+            >
+              {t('registration.start')}
+            </button>
+          )}
+          {canEdit && tab !== 'register' && (!empty || tab === 'runs') && (
             <Button
               variant="secondary"
               onClick={() => {
@@ -206,13 +248,11 @@ function EvaluationWorkspace({
         </div>
       )}
       {!editing &&
+        tab === 'cases' &&
         canEdit &&
         (changes.length > 0 || applies.length > 0) &&
         (related.length > 0 ? (
-          <Button
-            variant="secondary"
-            onClick={() => setSelected(new Set(related.slice(0, 200).map((c) => c.id)))}
-          >
+          <Button variant="secondary" onClick={() => choose(related)}>
             {t('related', { count: related.length })}
           </Button>
         ) : (
@@ -235,7 +275,17 @@ function EvaluationWorkspace({
             onCancel={() => setEditor(null)}
             onSaved={(c) => {
               setEditor(null);
-              setSelected((s) => new Set([...s, c.id].slice(0, 200)));
+              setSelected(
+                (before) =>
+                  new Map(
+                    [
+                      ...before,
+                      [c.id, { id: c.id, revision: c.revision, title: c.title }] as const,
+                    ].slice(0, 200),
+                  ),
+              );
+              setWords('');
+              setCursors(['']);
             }}
           />
         ) : (
@@ -249,15 +299,21 @@ function EvaluationWorkspace({
                     aria-label={t('search')}
                     placeholder={t('search')}
                     value={words}
-                    onChange={(e) => setWords(e.target.value)}
+                    onChange={(e) => {
+                      setWords(e.target.value);
+                      setCursors(['']);
+                    }}
                   />
                 </label>
-                {(cases.data?.cases ?? []).some((c) => c.archived) && (
+                {(cases.data?.total ?? items.length) > 0 && (
                   <label className="reference-checkbox">
                     <input
                       type="checkbox"
                       checked={archived}
-                      onChange={(e) => setArchived(e.target.checked)}
+                      onChange={(e) => {
+                        setArchived(e.target.checked);
+                        setCursors(['']);
+                      }}
                     />
                     {t('archived')}
                   </label>
@@ -296,81 +352,46 @@ function EvaluationWorkspace({
             )}
             {canEdit && !!items.length && (
               <div className="evaluation-actions">
-                <button
-                  type="button"
-                  onClick={() => setSelected(new Set(shown.slice(0, 200).map((c) => c.id)))}
-                >
+                <button type="button" onClick={() => choose(shown)}>
                   {t('choose')}
                 </button>
-                <button type="button" onClick={() => setSelected(new Set())}>
+                <button type="button" onClick={() => setSelected(new Map())}>
                   {t('clear')}
                 </button>
                 <span>{t('selected', { count: chosen.length })}</span>
               </div>
             )}
-            <ul className="reference-list">
-              {shown.map((c) => (
-                <li key={c.id}>
-                  {canEdit && (
-                    <input
-                      type="checkbox"
-                      aria-label={t('select', { title: c.title })}
-                      checked={!c.archived && selected.has(c.id)}
-                      disabled={c.archived}
-                      onChange={() => pick(c.id)}
-                    />
-                  )}
-                  <div>
-                    <strong>{c.title}</strong>
-                    {c.question !== c.title && <p>{c.question}</p>}
-                    <small>
-                      {c.suite} · {t(`source.${c.reference_source ?? 'business'}`)} ·{' '}
-                      {c.checks.map((v) => t(`types.${v.kind}`)).join(' · ')}
-                    </small>
-                    <details className="reference-expectations">
-                      <summary>{t('checks')}</summary>
-                      <ul>
-                        {c.checks.map((check, i) => (
-                          <li key={i}>
-                            <strong>{t(`types.${check.kind}`)}</strong>
-                            {check.value && <pre>{check.value}</pre>}
-                            {(check.minimum != null || check.maximum != null) && (
-                              <p>
-                                {check.minimum ?? '−∞'} ≤ {check.column || '…'} ≤{' '}
-                                {check.maximum ?? '∞'}
-                              </p>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                    <ReferenceHistory
-                      projectId={projectId}
-                      reference={c}
-                      onRestore={
-                        canEdit ? (old) => setEditor({ ...old, revision: c.revision }) : undefined
-                      }
-                    />
-                  </div>
-                  {canEdit && (
-                    <div className="reference-row-actions">
-                      <button type="button" onClick={() => setEditor(c)}>
-                        {t('edit')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={archive.isPending}
-                        onClick={() => archive.mutate(c)}
-                      >
-                        {t(c.archived ? 'restore' : 'archive')}
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <ReferenceCaseList
+              projectId={projectId}
+              items={shown}
+              canEdit={canEdit}
+              selected={new Set(selected.keys())}
+              onPick={pick}
+              onEdit={setEditor}
+              onArchive={(c) => archive.mutate(c)}
+              busy={archive.isPending}
+            />
+            {(cursors.length > 1 || cases.data?.next) && (
+              <nav className="decision-pages" aria-label={t('casePages')}>
+                <button
+                  type="button"
+                  disabled={cursors.length === 1}
+                  onClick={() => setCursors((old) => old.slice(0, -1))}
+                >
+                  {t('previous')}
+                </button>
+                <span>{cursors.length}</span>
+                <button
+                  type="button"
+                  disabled={!cases.data?.next}
+                  onClick={() => setCursors((old) => [...old, cases.data!.next!])}
+                >
+                  {t('next')}
+                </button>
+              </nav>
+            )}
             {!empty && !cases.isPending && !cases.isError && !shown.length && <p>{t('noMatch')}</p>}
-            {canEdit && !!items.length && (
+            {canEdit && (!!items.length || chosen.length > 0) && (
               <section className="evaluation-launch">
                 <div className="reference-ranges">
                   <label>
@@ -404,9 +425,25 @@ function EvaluationWorkspace({
                   />
                   {t('compare')}
                 </label>
+                <label className="reference-field evaluation-budget">
+                  {t('scanBudget')}
+                  <input
+                    type="number"
+                    min={0.01}
+                    max={100}
+                    step={0.1}
+                    value={scanGiB}
+                    onChange={(e) => setScanGiB(e.target.value)}
+                  />
+                </label>
                 <p className="field-hint">{t('live')}</p>
                 <Button
-                  disabled={chosen.length === 0 || !snapshot || start.isPending}
+                  disabled={
+                    chosen.length === 0 ||
+                    !snapshot ||
+                    start.isPending ||
+                    !(Number(scanGiB) > 0 && Number(scanGiB) <= 100)
+                  }
                   onClick={() => start.mutate()}
                 >
                   {t(start.isPending ? 'starting' : 'run')}
@@ -434,8 +471,7 @@ function EvaluationWorkspace({
                 onClick={() => setRunId(run.id)}
               >
                 <strong>
-                  {new Date(run.created_at).toLocaleString()} ·{' '}
-                  {t(`status.${run.status as 'completed'}`)}
+                  {new Date(run.created_at).toLocaleString(locale())} · {t(`status.${run.status}`)}
                 </strong>
                 <span>{t('scope', { version: run.base_version, count: run.cases })}</span>
                 <span>{t('summary', run)}</span>
@@ -449,9 +485,15 @@ function EvaluationWorkspace({
               projectId={projectId}
               runId={runId}
               models={options.data?.models}
+              canEdit={canEdit}
             />
           )}
         </>
+      )}
+      {tab === 'register' && canEdit && (
+        <Suspense fallback={<p role="status">{t('starting')}</p>}>
+          <EvaluationRegistration key={projectId} projectId={projectId} />
+        </Suspense>
       )}
     </div>
   );

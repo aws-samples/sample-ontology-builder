@@ -218,3 +218,49 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
   await userEvent.click(within(dialog).getByRole('button', { name: /^검토하고 / }));
   expect(screen.getByText('이 프로젝트의 정의: 활동 플레이어 수 (Orders)')).toBeInTheDocument();
 });
+
+test('select this list includes only the filtered pending proposals', async () => {
+  const sent: { url: string; body: unknown }[] = [];
+  serve(sent);
+  inClient(<PendingReview projectId="p1" snapshot={snapshot} canApply open onClose={() => {}} />);
+  await screen.findByText('VIP includes silver');
+  await userEvent.type(screen.getByRole('searchbox', { name: '지표·용어·테이블 검색' }), 'VIP');
+  await userEvent.click(screen.getByRole('button', { name: '현재 목록 모두 선택' }));
+  expect(screen.getByRole('button', { name: '선택한 1건 적용 (v13)' })).toBeInTheDocument();
+  expect(sent.filter((s) => s.url.endsWith('/knowledge/impact')).at(-1)?.body).toMatchObject({
+    applies: ['cs2'],
+  });
+});
+
+test('new arrivals are unselected and a changed selected proposal needs selection again', async () => {
+  const { act } = await import('@testing-library/react');
+  const { keys } = await import('../../lib/query-keys');
+  serve([]);
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <PendingReview projectId="p1" snapshot={snapshot} canApply open onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  const check = await screen.findByRole('checkbox', { name: /VIP includes silver/ });
+  await userEvent.click(check);
+  const key = keys.knowledge.changes('p1');
+  const before = client.getQueryData<{ changes: ReturnType<typeof set>[] }>(key)!;
+  const arriving = set('cs3', 'New arrival', '', [
+    { kind: 'term.update', term: 'VIP', meaning: 'another' },
+  ]);
+  act(() => client.setQueryData(key, { changes: [...before.changes, arriving] }));
+  expect(await screen.findByRole('checkbox', { name: /New arrival/ })).not.toBeChecked();
+  expect(check).toBeChecked();
+  act(() =>
+    client.setQueryData(key, {
+      changes: before.changes.map((c) =>
+        c.id === 'cs2'
+          ? { ...c, changes: [{ kind: 'term.update', term: 'VIP', meaning: 'new definition' }] }
+          : c,
+      ),
+    }),
+  );
+  expect(await screen.findByText(/선택한 제안 1건의 내용이 바뀌어/)).toBeInTheDocument();
+  expect(check).not.toBeChecked();
+});

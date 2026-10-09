@@ -151,16 +151,19 @@ test('the change sets waiting open in their own window, where pointing at one li
   await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(4);
   const glance = dialog.locator('.graph-glance');
   // Pointed at, a set lights only the tables it reaches.
-  await dialog.getByText('Repeat buyer', { exact: true }).hover();
+  await dialog
+    .getByRole('region', { name: '검토할 결정' })
+    .getByRole('button', { name: /^Repeat buyer/ })
+    .hover();
   await expect(glance).toHaveAttribute('data-traced', /.+/);
-  await expect(dialog.getByText(/지금 1개 테이블/)).toBeVisible();
-  expect(await seriousIn(page, '.review-dialog')).toEqual([]);
+  await expect(dialog.getByText(/관련 테이블 .*선택한 지식의 주변/)).toBeVisible();
+  expect(await seriousIn(page, '.knowledge-review-dialog')).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(item).toBeFocused();
 });
 
-test('what the analysis proposes opens in its own window, whose map fills in as it is answered', async ({
+test('analysis proposals have a filtered decision list, explicit choices and contextual connections', async ({
   page,
 }) => {
   await showcase(page, id, { review: true });
@@ -170,17 +173,17 @@ test('what the analysis proposes opens in its own window, whose map fills in as 
     .getByRole('button', { name: /^분석이 제안한 변경/ })
     .click();
   const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
-  const map = dialog.getByRole('complementary', { name: '제안이 놓인 곳' });
-  await expect(map.getByText('답한 것 0 / 6')).toBeVisible();
-  // A row goes to its table's first card.
-  await map.getByRole('button', { name: /^Customers:/ }).click();
-  const card = dialog.locator('[data-table="shop.customers"]').first();
-  await expect(card).toBeFocused();
-  await card.getByRole('button', { name: '확인' }).click();
-  await expect(map.getByText('답한 것 1 / 6')).toBeVisible();
-  await expect(map.locator('.proposal-map-units i[data-answer="accept"]')).toHaveCount(1);
-  await expect(map.getByRole('status')).toContainText('변경 1개');
-  expect(await seriousIn(page, '.review-dialog')).toEqual([]);
+  await expect(dialog.getByRole('button', { name: /판단 필요.*6/ })).toBeVisible();
+  await dialog.getByRole('combobox', { name: '모든 테이블' }).selectOption('shop.customers');
+  await dialog.getByRole('region', { name: '검토할 결정' }).getByRole('button').first().click();
+  const detail = dialog.getByRole('region', { name: '선택한 결정' });
+  await expect(detail.locator('li.proposal')).toHaveCount(1);
+  await detail.getByRole('button', { name: '확인', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: /선택한 변경.*1/ })).toBeVisible();
+  await expect(dialog.getByRole('status')).toContainText('1건 선택');
+  await expect(detail.locator('li.proposal')).toHaveAttribute('data-answer', 'accept');
+  await expect(detail.getByRole('region', { name: '현재 지식과의 연결' })).toBeVisible();
+  expect(await seriousIn(page, '.knowledge-review-dialog')).toEqual([]);
 });
 
 test('what the QuerySpec passed on opens as where the questions went and what it should learn next', async ({

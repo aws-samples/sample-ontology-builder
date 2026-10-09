@@ -2,6 +2,27 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  needImpact: '反映する前に影響を確認してください。',
+  selectionChanged:
+    '選択した{{count}}件の提案が変更されたため選択を解除しました。現在の内容を確認してください。',
+  filters: '判断状態のフィルター',
+  pagination: 'レビューのページ',
+  choice: { accept: '提案を採用', reject: '現在の定義を維持', modified: '修正した定義' },
+  singleScope: 'この提案だけを適用した場合の範囲です。最終的な選択はまとめて再確認します。',
+  staleChoice: '選択した提案が変更されました。現在の内容を再選択するか下書きから外してください。',
+  withdraw: '提案を撤回',
+  withdrawConfirm:
+    '「{{title}}」を撤回しますか？待機中の提案から削除され、選択解除のようには元に戻せません。',
+  keepProposal: '提案を残す',
+  retryImpact: '影響を再確認',
+  impactFailed: '影響を確認できないため反映できません。',
+  recompile:
+    '保存された質問の計算式を再コンパイルした影響です。基準質問の評価では自然言語から再回答します。',
+  evaluationReview: 'この変更の基準質問評価',
+  evaluationPending: '評価が未完了、または確認できなかった項目があります。',
+  evaluationChanged: '回帰や値が変わった項目を評価結果で確認してください。',
+  evaluationOpen: '評価結果を確認',
+  evaluationLoadFailed: 'この変更の評価結果を読み込めませんでした。',
   title: '知識の変更を確認',
   note: '業務上の意味を確認して選択してください。選択した変更を検証し、まとめて反映します。',
   search: '指標・用語・テーブルを検索',

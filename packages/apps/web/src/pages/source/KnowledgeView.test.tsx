@@ -197,7 +197,7 @@ test('a measured no-value marker waits for a person: confirmed or declined as a 
   const review = screen.getByRole('dialog', { name: '지식 변경 검토' });
   const item = within(review).getByText('메모코드의 "_"는 값 없음').closest('li')!;
   expect(within(item as HTMLElement).getByText('표본 값의 25%')).toBeInTheDocument();
-  expect(within(item as HTMLElement).getByRole('button', { name: /확인/ })).toBeInTheDocument();
+  expect(within(item as HTMLElement).getByRole('button', { name: /^확인$/ })).toBeInTheDocument();
   expect(within(item as HTMLElement).getByRole('button', { name: /거절/ })).toBeInTheDocument();
 });
 
@@ -308,7 +308,7 @@ test('whom an exclusion is about, as the analysis proposed it, waits to be confi
     .getByText('표시코드 = X: 이 행에 대한 규칙 (이 테이블의 해당 행만 뺌)')
     .closest('li') as HTMLElement;
   expect(within(rule).getByText(/근거: 행마다 바뀌는 상태/)).toBeInTheDocument();
-  expect(within(rule).getByRole('button', { name: /확인/ })).toBeInTheDocument();
+  expect(within(rule).getByRole('button', { name: /^확인$/ })).toBeInTheDocument();
   expect(within(rule).getByRole('button', { name: /다르게: 대상 전체/ })).toBeInTheDocument();
   // A held-back exclusion says whom it would be about, applied with it.
   await user.click(within(review).getByRole('button', { name: '보류코드 검토' }));

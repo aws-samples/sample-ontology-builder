@@ -13,6 +13,7 @@ members = [
     "knoria-api",
     "knoria-application",
     "knoria-core",
+    "knoria-evaluator",
     "knoria-mcp",
     "knoria-steward",
     "knoria-worker",
@@ -944,6 +945,29 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "moto", extras = ["glue", "sts"], specifier = ">=5.2.3" }]
+
+[[package]]
+name = "knoria-evaluator"
+version = "0.1.0"
+source = { editable = "packages/apps/evaluator" }
+dependencies = [
+    { name = "bedrock-agentcore" },
+    { name = "knoria-adapters" },
+    { name = "knoria-api" },
+    { name = "knoria-application" },
+    { name = "knoria-core" },
+    { name = "strands-agents" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "bedrock-agentcore", specifier = ">=1.1.5,<1.2.0" },
+    { name = "knoria-adapters", editable = "packages/adapters" },
+    { name = "knoria-api", editable = "packages/apps/api" },
+    { name = "knoria-application", editable = "packages/application" },
+    { name = "knoria-core", editable = "packages/core" },
+    { name = "strands-agents", specifier = ">=1.50.2" },
+]
 
 [[package]]
 name = "knoria-mcp"

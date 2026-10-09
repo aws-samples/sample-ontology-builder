@@ -26,7 +26,7 @@ function renderEditor(canApply: boolean) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      const side = sideKnowledge(url);
+      const side = sideKnowledge(url, snapshot.version);
       if (side) return side;
       sent.push(JSON.parse(String(init?.body)));
       return Response.json(
@@ -116,7 +116,7 @@ test('words waiting for review are chosen and applied together as one version', 
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      const side = sideKnowledge(url);
+      const side = sideKnowledge(url, snapshot.version);
       if (side) return side;
       if (url.endsWith('/knowledge/changes/apply')) {
         sent.push(JSON.parse(String(init?.body)));
@@ -136,9 +136,15 @@ test('words waiting for review are chosen and applied together as one version', 
   );
   expect(await screen.findByText('검토 대기 제안 3')).toBeInTheDocument();
   expect(screen.getByText('용어 하늘별: 게임')).toBeInTheDocument();
-  await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 적용에 포함'));
-  await userEvent.click(screen.getByRole('button', { name: '선택한 2건 적용 (v8)' }));
-  await waitUntil(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));
+  expect(screen.getByLabelText('대화에서 배운 용어: 보류 적용에 포함')).not.toBeChecked();
+  await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 하늘별 적용에 포함'));
+  await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 아이언윙 적용에 포함'));
+  const apply = screen.getByRole('button', { name: '선택한 2건 적용 (v8)' });
+  await waitUntil(() => expect(apply).toBeEnabled());
+  await userEvent.click(apply);
+  await waitUntil(() =>
+    expect(sent).toEqual([{ ids: ['c-1', 'c-2'], base_version: 7, impact_token: 'impact-7-a' }]),
+  );
 });
 
 test('a concept is renamed, merged into another, or tied to the columns that name it', async () => {
@@ -206,6 +212,7 @@ test('applying waits for what the change would do, and a change that would break
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (url.includes('/evaluations/latest?')) return Response.json(null);
       if (url.endsWith('/knowledge/impact'))
         return new Promise<Response>((done) => (release = done));
       return Response.json({ id: 'change-1', status: 'applied' }, { status: 201 });
@@ -234,9 +241,10 @@ test('applying waits for what the change would do, and a change that would break
       counts: { same: 2, changes: 0, breaks: 1, mends: 0 },
       differing: [],
       safe: false,
+      impact_token: 'read-7',
     }),
   );
-  await screen.findByText(/질문/);
+  await screen.findByText(/지금까지의 질문 3개/);
   expect(apply).toBeDisabled();
 });
 
@@ -262,7 +270,7 @@ test('an apply refused because the knowledge moved on says so, and the knowledge
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      const side = sideKnowledge(url);
+      const side = sideKnowledge(url, snapshot.version);
       if (side) return side;
       reads.push(`${init?.method ?? 'GET'} ${url}`);
       return Response.json(

@@ -143,3 +143,8 @@ def test_a_version_says_what_it_changed_and_where_it_came_from_and_can_be_gone_b
         f"/projects/{project_id}/knowledge/versions/{back['version']}/changes", headers=headers
     ).json()
     assert [(r["id"], r["how"]) for r in undone["reached"]] == [("결제 건", "removed")]
+
+
+@pytest.fixture
+def client(reviewed_client):
+    return reviewed_client

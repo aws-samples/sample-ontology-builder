@@ -6,6 +6,7 @@ import { useDraft } from './DraftContext';
 import { ImpactView } from './ImpactView';
 import { cameFrom, waitedSince } from './pending-changes';
 import { usePendingReview } from './usePendingReview';
+import { WithdrawChange } from './WithdrawChange';
 
 const NO_CHANGES: Change[] = [];
 
@@ -27,6 +28,7 @@ export function PendingChanges({
   title?: string;
 }) {
   const { t } = useTranslation('knowledge');
+  const { t: tr } = useTranslation('review');
   const draft = useDraft();
   const review = usePendingReview(projectId, origin);
   const { pending, chosen, busy } = review;
@@ -37,6 +39,11 @@ export function PendingChanges({
         {title ?? t('pending.title')} {pending.length}
       </h4>
       <p className="inspector-note">{t('pending.note')}</p>
+      {review.changed > 0 && (
+        <p className="form-error" role="status">
+          {tr('selectionChanged', { count: review.changed })}
+        </p>
+      )}
       <ul className="item-list">
         {pending.map((change) => (
           <li key={change.id} className="item proposal">
@@ -61,14 +68,11 @@ export function PendingChanges({
                   ))}
                 </ul>
               </div>
-              <button
-                type="button"
-                className="draft-button reject"
-                disabled={busy}
-                onClick={() => review.withdraw(change.id)}
-              >
-                {t('pending.withdraw')}
-              </button>
+              <WithdrawChange
+                title={change.title}
+                busy={busy}
+                onConfirm={() => review.withdraw(change.id)}
+              />
             </div>
           </li>
         ))}

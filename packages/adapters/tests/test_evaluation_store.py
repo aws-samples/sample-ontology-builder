@@ -14,8 +14,13 @@ from application.knowledge.evaluation_models import (
 from application.knowledge.evaluation_store import EvaluationConflict
 
 
-@pytest.fixture
-def repository(monkeypatch):
+@pytest.fixture(params=["dynamo", "memory"])
+def repository(monkeypatch, request):
+    if request.param == "memory":
+        from application.knowledge.evaluation_store import InMemoryEvaluationRepository
+
+        yield InMemoryEvaluationRepository()
+        return
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     with mock_aws():
         boto3.client("dynamodb").create_table(
@@ -82,3 +87,128 @@ def test_run_is_claimed_once_and_captured_cases_are_not_reread(repository):
     captured.status = "completed"
     repository.save_run(captured)
     assert repository.runs("p")[0].status == "completed"
+
+
+def run(id="run1"):
+    return EvaluationRun(
+        id=id,
+        project_id="p",
+        requested_by="editor",
+        created_at=datetime.now(UTC),
+        base_version=1,
+        model_id="test",
+        candidate_model_id="test",
+        cases=[case()],
+        today=datetime.now(UTC).date(),
+        max_scan_bytes=100,
+    )
+
+
+def make_expired(repository, captured):
+    from datetime import timedelta
+
+    past = datetime.now(UTC) - timedelta(seconds=1)
+    if hasattr(repository, "_table"):
+        repository._table.update_item(
+            Key={"PK": "PROJECT#p", "SK": f"EVALRUN#{captured.id}"},
+            UpdateExpression="SET lease_until=:past",
+            ExpressionAttributeValues={":past": past.isoformat()},
+        )
+        repository._table.update_item(
+            Key={"PK": "PROJECT#p", "SK": "EVALACTIVE#run"},
+            UpdateExpression="SET #u=:past",
+            ExpressionAttributeNames={"#u": "until"},
+            ExpressionAttributeValues={":past": int(past.timestamp())},
+        )
+    else:
+        repository._runs[("p", captured.id)].lease_until = past
+
+
+def test_a_project_has_one_active_run_and_cancellation_releases_a_queued_slot(repository):
+    repository.create_run(run())
+    with pytest.raises(EvaluationConflict):
+        repository.create_run(run("second"))
+    repository.cancel("p", "run1")
+    assert repository.get_run("p", "run1").status == "cancelled"
+    repository.create_run(run("second"))
+    assert repository.claim_run("p", "second")
+
+
+def test_lost_workers_are_persistently_interrupted_and_old_owners_cannot_write(repository):
+    from application.knowledge.evaluation_models import CaseProgress
+
+    repository.create_run(run())
+    repository.claim_run("p", "run1")
+    old = repository.get_run("p", "run1")
+    old.reserved_bytes = 40
+    repository.budget(old)
+    make_expired(repository, old)
+    expired = repository.get_run("p", "run1")
+    assert expired.status == "interrupted" and expired.unknown_bytes == 40
+    assert repository.get_run("p", "run1").status == "interrupted"
+    repository.resume("p", "run1")
+    assert repository.claim_run("p", "run1")
+    with pytest.raises(EvaluationConflict):
+        repository.save_checkpoint(old, "case-1", CaseProgress())
+    assert repository.get_run("p", "run1").lease_token != old.lease_token
+
+
+def test_cancel_during_an_answer_cannot_be_overwritten_by_a_completed_worker(repository):
+    repository.create_run(run())
+    repository.claim_run("p", "run1")
+    old = repository.get_run("p", "run1")
+    repository.cancel("p", "run1")
+    assert repository.stopped(old)
+    old.status = "completed"
+    repository.save_run(old)
+    assert repository.get_run("p", "run1").status == "cancelled"
+
+
+def test_case_capacity_is_reserved_atomically(repository, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from adapters.persistence import evaluation_store as dynamo
+    from application.knowledge import evaluation_store as memory
+
+    monkeypatch.setattr(dynamo, "CASE_LIMIT", 1)
+    monkeypatch.setattr(memory, "CASE_LIMIT", 1)
+
+    def save(index):
+        try:
+            repository.save_case(case().model_copy(update={"id": f"case-{index}"}), 0)
+            return True
+        except EvaluationConflict:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(save, range(2)))
+    assert outcomes.count(True) == 1
+    assert repository.case_count("p") == 1
+
+
+def test_cancellation_winning_between_a_worker_read_and_write_stays_cancelled(
+    repository, monkeypatch
+):
+    repository.create_run(run())
+    repository.claim_run("p", "run1")
+    captured = repository.get_run("p", "run1")
+    captured.status = "completed"
+    if hasattr(repository, "_transaction"):
+        original = repository._transaction
+        raced = []
+
+        def transaction(actions):
+            if not raced and any(
+                "metadata=:metadata" in a.get("Update", {}).get("UpdateExpression", "")
+                for a in actions
+            ):
+                raced.append(True)
+                repository.cancel("p", "run1")
+            return original(actions)
+
+        monkeypatch.setattr(repository, "_transaction", transaction)
+    else:
+        # The in-memory implementation holds its lock through the read and write.
+        repository.cancel("p", "run1")
+    repository.save_run(captured)
+    assert repository.get_run("p", "run1").status == "cancelled"

@@ -24,12 +24,18 @@ export function ReferenceEditor({
   seed,
   onSaved,
   onCancel,
+  onDraftSave,
+  saveLabel,
+  disabled = false,
 }: {
   projectId: string;
   current?: ReferenceCase;
   seed?: Partial<ReferenceInput>;
-  onSaved: (saved: ReferenceCase) => void;
+  onSaved?: (saved: ReferenceCase) => void;
   onCancel: () => void;
+  onDraftSave?: (input: ReferenceInput) => Promise<void>;
+  saveLabel?: string;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation('evaluation');
   const client = useQueryClient();
@@ -38,7 +44,7 @@ export function ReferenceEditor({
   const [draft, setDraft] = useState<ReferenceInput>(() => ({
     title: '',
     question: '',
-    suite: t('cases'),
+    suite: 'default',
     checks: [newCheck('status')],
     reference_source: 'business',
     ...(current ? referenceInput(current) : {}),
@@ -74,10 +80,18 @@ export function ReferenceEditor({
     if (expanded === checkKeys[index]) setExpanded(checkKeys[index === 0 ? 1 : index - 1]);
   };
   const save = useMutation({
-    mutationFn: () => evaluationsApi.save(projectId, referenceForSave(draft, t('cases')), current),
+    mutationFn: async () => {
+      const input = referenceForSave(draft);
+      if (onDraftSave) {
+        await onDraftSave(input);
+        return;
+      }
+      return evaluationsApi.save(projectId, input, current);
+    },
     onSuccess: (saved) => {
+      if (!saved) return;
       void client.invalidateQueries({ queryKey: evaluationKeys.cases(projectId) });
-      onSaved(saved);
+      onSaved?.(saved);
     },
   });
   const submit = () => {
@@ -173,6 +187,22 @@ export function ReferenceEditor({
           </fieldset>
         ))}
         <div className="reference-add">
+          <div className="reference-performance-add">
+            <button
+              type="button"
+              disabled={draft.checks.length >= 12}
+              onClick={() => add('latency')}
+            >
+              {t('addLatency')}
+            </button>
+            <button
+              type="button"
+              disabled={draft.checks.length >= 12}
+              onClick={() => add('scan_bytes')}
+            >
+              {t('addScan')}
+            </button>
+          </div>
           <button
             type="button"
             className="reference-add-trigger"
@@ -197,6 +227,28 @@ export function ReferenceEditor({
           )}
         </div>
       </section>
+      {draft.observed_sql && (
+        <details className="reference-observed">
+          <summary>{t('observedSql')}</summary>
+          <p className="field-hint">{t('observedSqlHint')}</p>
+          <pre>{draft.observed_sql}</pre>
+          <Button
+            variant="secondary"
+            disabled={draft.checks.length >= 12 || draft.observed_outcome === 'incorrect'}
+            onClick={() => {
+              const id = `${prefix}-${counter.current++}`;
+              field('checks', [
+                ...draft.checks,
+                { ...newCheck('sql_result'), value: draft.observed_sql! },
+              ]);
+              setCheckKeys((keys) => [...keys, id]);
+              setExpanded(id);
+            }}
+          >
+            {t('useObservedSql')}
+          </Button>
+        </details>
+      )}
       <details className="reference-metadata">
         <summary>{t('editor.metadata')}</summary>
         <div className="reference-ranges">
@@ -213,7 +265,8 @@ export function ReferenceEditor({
           <label className="reference-field">
             {t('suite')}
             <input
-              value={draft.suite ?? ''}
+              value={draft.suite === 'default' ? '' : (draft.suite ?? '')}
+              placeholder={t('cases')}
               maxLength={120}
               onChange={(e) => field('suite', e.target.value)}
             />
@@ -304,8 +357,8 @@ export function ReferenceEditor({
           <Button variant="secondary" onClick={onCancel}>
             {t('cancel')}
           </Button>
-          <Button type="submit" disabled={save.isPending}>
-            {t(save.isPending ? 'saving' : 'save')}
+          <Button type="submit" disabled={save.isPending || disabled}>
+            {save.isPending ? t('saving') : (saveLabel ?? t('save'))}
           </Button>
         </div>
       </footer>

@@ -3,11 +3,12 @@
  * change would do), answered as for a project where nothing is new and nothing breaks.
  * Test fetch stubs call this first; it answers nothing else.
  */
-export function sideKnowledge(url: string): Response | null {
+export function sideKnowledge(url: string, version = 1): Response | null {
+  if (url.includes('/evaluations/latest?')) return Response.json(null);
   if (url.includes('/knowledge/recent')) return Response.json({ since: null, reached: [] });
   if (url.endsWith('/knowledge/impact')) {
     return Response.json({
-      base_version: 1,
+      base_version: version,
       reached: [],
       reached_total: 0,
       questions_read: 1,

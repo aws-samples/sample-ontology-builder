@@ -5,12 +5,18 @@ The selected case revisions, knowledge version and draft are captured when a run
 """
 
 from datetime import date, datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from application.questions.pins import Pins
 from core.knowledge.edit import Change
 
+DEFAULT_SCAN_BUDGET = 10 * 1024**3
+MAX_SCAN_BUDGET = 100 * 1024**3
+CASE_LIMIT = 1000
+PAGE_SIZE = 20
+Name = Annotated[str, StringConstraints(min_length=1, max_length=240)]
 CheckKind = Literal[
     "status",
     "contains",
@@ -24,8 +30,13 @@ CheckKind = Literal[
     "semantic",
 ]
 Verdict = Literal["passed", "failed", "unverified"]
-RunStatus = Literal["queued", "running", "completed", "failed"]
-ChangeOutcome = Literal["improved", "regressed", "unchanged", "unverified"]
+RunStatus = Literal["queued", "running", "completed", "failed", "interrupted", "cancelled"]
+ChangeOutcome = Literal["improved", "regressed", "changed", "unchanged", "unverified", "intended"]
+
+
+def check_day(day: date | None) -> None:
+    if day is not None and not date(1970, 1, 1) <= day <= date(2100, 12, 31):
+        raise ValueError("기준일은 1970년부터 2100년 사이로 지정하세요.")
 
 
 class EvaluationCheck(BaseModel):
@@ -39,7 +50,8 @@ class EvaluationCheck(BaseModel):
     tolerance: float = Field(default=0, ge=0, allow_inf_nan=False)
     threshold: float = Field(default=0.8, ge=0, le=1)
     required: bool = True
-    ordered: bool = False
+    # None follows the reference SQL's ORDER BY + LIMIT; False explicitly ignores order.
+    ordered: bool | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -71,16 +83,24 @@ class ReferenceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=160)
     question: str = Field(min_length=1, max_length=4000)
-    suite: str = Field(default="기준 질문", min_length=1, max_length=120)
+    suite: str = Field(default="default", min_length=1, max_length=120)
     checks: list[EvaluationCheck] = Field(min_length=1, max_length=12)
-    knowledge_refs: list[str] = Field(default=[], max_length=40)
-    tables: list[str] = Field(default=[], max_length=40)
+    knowledge_refs: list[Name] = Field(default=[], max_length=40)
+    tables: list[Name] = Field(default=[], max_length=40)
     as_of: date | None = None
     # Replies to successive clarifications; used only in this run's private knowledge.
     replies: list[str] = Field(default=[], max_length=4)
-    origin_question: str = ""
+    origin_question: str = Field(default="", max_length=240)
     reference_source: Literal["business", "existing_answer", "model_proposal"] = "business"
     purpose: Literal["regression", "generalization"] = "regression"
+    category: str = Field(default="", max_length=120)
+    subcategory: str = Field(default="", max_length=120)
+    difficulty: Literal["unspecified", "easy", "medium", "hard"] = "unspecified"
+    # Observations from a past run or imported sheet are never a gold SQL assertion.
+    observed_outcome: Literal["unknown", "correct", "incorrect", "not_applicable"] = "unknown"
+    observed_sql: str = Field(default="", max_length=16000)
+    origin_document: str = Field(default="", max_length=240)
+    source_location: str = Field(default="", max_length=500)
     notes: str = Field(default="", max_length=2000)
     archived: bool = False
 
@@ -92,6 +112,7 @@ class ReferenceInput(BaseModel):
             raise ValueError("필수 검사 하나 이상을 선택하세요.")
         if any(len(r) > 2000 for r in self.replies):
             raise ValueError("되묻기의 답변은 2,000자 이내로 입력하세요.")
+        check_day(self.as_of)
         if len(self.model_dump_json().encode()) > 240_000:
             raise ValueError("기준 질문의 설정이 너무 큽니다. 여러 사례로 나누어 주세요.")
         return self
@@ -122,7 +143,10 @@ class EvaluationAnswer(BaseModel):
     columns: list[str] = []
     # A preview; checks compare full results before this limit is applied.
     rows: list[list[str | None]] = []
-    total_rows: int = 0
+    # None means the result was cut: it is never presented as an exact total.
+    total_rows: int | None = None
+    row_lower_bound: int = 0
+    truncated: bool = False
     elapsed_ms: int = 0
     billed_bytes: int = 0
     reference_bytes: int = 0
@@ -130,6 +154,8 @@ class EvaluationAnswer(BaseModel):
     verdict: Verdict = "unverified"
     turns: int = 1
     error: str = ""
+    result_digest: str = ""
+    evidence_mode: Literal["base", "unavailable", "none"] = "none"
 
 
 class ReferenceResult(BaseModel):
@@ -139,6 +165,26 @@ class ReferenceResult(BaseModel):
     before: EvaluationAnswer
     after: EvaluationAnswer | None = None
     change: ChangeOutcome = "unverified"
+    observed_change: ChangeOutcome = "unverified"
+    intended_reason: str = ""
+    reviewed_by: str = ""
+    reviewed_at: datetime | None = None
+
+
+class ReferenceRows(BaseModel):
+    columns: list[str]
+    rows: list[list[str | None]]
+    types: list[str] = []
+    truncated: bool = False
+
+
+class CaseProgress(BaseModel):
+    """Private checkpoints; reference rows and pins never go to the answering model."""
+
+    pins: Pins | None = None
+    references: dict[str, ReferenceRows] = {}
+    reference_errors: dict[str, str] = {}
+    before: EvaluationAnswer | None = None
 
 
 class EvaluationRun(BaseModel):
@@ -164,6 +210,17 @@ class EvaluationRun(BaseModel):
     data_mode: Literal["live"] = "live"
     results: list[ReferenceResult] = []
     error: str = ""
+    fingerprint: str = ""
+    runtime: dict[str, str | int | bool] = {}
+    max_scan_bytes: int = Field(default=DEFAULT_SCAN_BUDGET, ge=1, le=MAX_SCAN_BUDGET)
+    scanned_bytes: int = 0
+    # A query's reservation survives a killed worker. Its unknown charge is not reclaimed.
+    reserved_bytes: int = 0
+    unknown_bytes: int = 0
+    cancel_requested: bool = False
+    lease_until: datetime | None = None
+    lease_token: str = Field(default="", exclude=True)
+    revision: int = 1
 
 
 class EvaluationSummary(BaseModel):
@@ -181,12 +238,29 @@ class EvaluationSummary(BaseModel):
     unverified: int
     improved: int
     regressed: int
+    changed: int = 0
+    intended: int = 0
+    needs_acknowledgement: int = 0
     billed_bytes: int
+    max_scan_bytes: int = DEFAULT_SCAN_BUDGET
+    unknown_bytes: int = 0
+    cancel_requested: bool = False
+    latency_p50_ms: int | None = None
+    latency_p95_ms: int | None = None
+    before_latency_p50_ms: int | None = None
+    revision: int = 1
     error: str = ""
 
 
 def summary(run: EvaluationRun) -> EvaluationSummary:
+    from math import ceil
+
     answers = [r.after or r.before for r in run.results]
+
+    def percentile(values: list[EvaluationAnswer], fraction: float) -> int | None:
+        times = sorted(a.elapsed_ms for a in values if a.status not in {"failed", "cancelled"})
+        return times[max(0, ceil(len(times) * fraction) - 1)] if times else None
+
     return EvaluationSummary(
         id=run.id,
         status=run.status,
@@ -204,10 +278,26 @@ def summary(run: EvaluationRun) -> EvaluationSummary:
         - len(run.results),
         improved=sum(r.change == "improved" for r in run.results),
         regressed=sum(r.change == "regressed" for r in run.results),
-        billed_bytes=sum(
+        changed=sum(r.change == "changed" for r in run.results),
+        intended=sum(r.change == "intended" for r in run.results),
+        needs_acknowledgement=sum(
+            (r.after or r.before).verdict != "passed" and r.change != "intended"
+            for r in run.results
+        )
+        + len(run.cases)
+        - len(run.results),
+        billed_bytes=run.scanned_bytes
+        or sum(
             a.billed_bytes + a.reference_bytes
             for r in run.results
             for a in [r.before, *([r.after] if r.after else [])]
         ),
+        max_scan_bytes=run.max_scan_bytes,
+        unknown_bytes=run.unknown_bytes + run.reserved_bytes,
+        cancel_requested=run.cancel_requested,
+        latency_p50_ms=percentile(answers, 0.5),
+        latency_p95_ms=percentile(answers, 0.95),
+        before_latency_p50_ms=percentile([r.before for r in run.results], 0.5),
+        revision=run.revision,
         error=run.error,
     )

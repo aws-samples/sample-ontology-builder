@@ -41,11 +41,7 @@ export function ReviewLauncher({ scope, onFocus }: { scope: KnowledgeScope; onFo
           <ProposalWorkspace
             projectId={scope.snapshot.project_id}
             snapshot={scope.snapshot}
-            sourceId={
-              scope.tables.length < scope.snapshot.tables.length
-                ? scope.tables[0]?.source_id
-                : undefined
-            }
+            tableIds={scope.tables.map((t) => t.id)}
             onFocus={(focus) => {
               setOpen(false);
               onFocus(focus);

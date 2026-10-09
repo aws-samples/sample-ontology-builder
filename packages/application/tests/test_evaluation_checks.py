@@ -109,3 +109,42 @@ def test_no_case_passes_with_observations_alone():
 def test_empty_expectations_are_rejected(kind):
     with pytest.raises(ValueError):
         EvaluationCheck(kind=kind)
+
+
+def test_a_refusal_cannot_pass_on_latency_scan_or_absent_words():
+    refused = Answer(question="count", status="not_answerable", knowledge_version=1)
+    checks = [
+        EvaluationCheck(kind="latency", maximum=5000),
+        EvaluationCheck(kind="scan_bytes", maximum=1000),
+        EvaluationCheck(kind="not_contains", value="forbidden"),
+    ]
+    results = [check_answer(c, "count", refused, 50, None) for c in checks]
+    assert overall(results, refused.status) != "passed"
+    status = check_answer(
+        EvaluationCheck(kind="status", value="not_answerable"), "", refused, 50, None
+    )
+    assert overall([status, results[0]], refused.status) == "passed"
+
+
+def test_excluded_text_is_checked_beyond_the_twentieth_preview_row():
+    found = answer([["ordinary"]] * 20 + [["forbidden value"]])
+    check = EvaluationCheck(kind="not_contains", value="forbidden")
+    assert check_answer(check, "", found, 0, None).verdict == "failed"
+
+
+def test_a_display_cap_is_unverified_until_full_rows_are_supplied():
+    from core.query.notes import note
+
+    found = answer([[str(i)] for i in range(1000)], notes=[note("answer.truncated", limit=1000)])
+    count = EvaluationCheck(kind="row_count", minimum=1005, maximum=1005)
+    assert check_answer(count, "", found, 0, None).verdict == "unverified"
+    full = QueryResult(["revenue"], [[str(i)] for i in range(1005)], 0)
+    assert check_answer(count, "", found, 0, None, actual=full).verdict == "passed"
+
+
+def test_sql_comparison_allows_a_fixed_date_column_omitted_from_the_answer():
+    check = EvaluationCheck(
+        kind="sql_result", value="SELECT day, revenue FROM shop.sales WHERE day = DATE '2026-08-01'"
+    )
+    expected = QueryResult(["day", "revenue"], [["2026-08-01", "12"]], 0, types=("date", "bigint"))
+    assert check_answer(check, "", answer(), 0, lambda _: expected).verdict == "passed"

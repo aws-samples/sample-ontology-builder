@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   tableTitle,
+  decisionKey,
   type Change,
   type ConceptKnowledge,
   type MetricKnowledge,
@@ -376,21 +377,25 @@ export function DraftButton({
   change,
   children,
   tone,
+  fingerprint,
 }: {
   change: Change;
   children: ReactNode;
   tone?: 'accept' | 'reject';
+  fingerprint?: string;
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
   if (!draft) return null;
-  const queued = isQueued(draft.changes, change);
+  const queued =
+    isQueued(draft.changes, change) &&
+    (!fingerprint || draft.fingerprints?.[decisionKey(change) ?? ''] === fingerprint);
   return (
     <button
       type="button"
       className={`draft-button${tone ? ` ${tone}` : ''}`}
       disabled={queued}
-      onClick={() => draft.add(change)}
+      onClick={() => draft.add(change, fingerprint)}
     >
       {queued ? <Check size={13} aria-hidden="true" /> : null}
       {queued ? t('editor.queued') : children}

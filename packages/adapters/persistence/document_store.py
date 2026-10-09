@@ -16,7 +16,7 @@ from core.documents.model import Document
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoDocumentRepository": ("answerer", "api", "steward", "worker"),
-    "S3DocumentFiles": ("api", "steward", "worker"),
+    "S3DocumentFiles": ("api", "evaluator", "steward", "worker"),
 }
 
 

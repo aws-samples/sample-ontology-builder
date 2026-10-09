@@ -2,6 +2,35 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  needImpact: 'Read the impact before applying.',
+  selectionChanged:
+    '{{count}} selected proposals changed and were unselected. Review their current contents.',
+  filters: 'Decision status filters',
+  pagination: 'Review pages',
+  choice: { accept: 'Use proposal', reject: 'Keep current', modified: 'Edited definition' },
+  singleScope: 'This covers this proposal alone. The final selected batch is checked again.',
+  staleChoice:
+    'A selected proposal changed. Select its current content again or remove it from the draft.',
+  withdraw: 'Withdraw proposal',
+  withdrawConfirm:
+    'Withdraw “{{title}}”? This removes the waiting proposal and cannot be undone like a selection.',
+  keepProposal: 'Keep proposal',
+  retryImpact: 'Check impact again',
+  impactFailed: 'Impact could not be checked, so this change cannot be applied.',
+  recompile:
+    'This recompiles saved question plans. A reference evaluation answers natural-language questions again.',
+  evaluationReview: 'Reference evaluation for these changes',
+  evaluationPending: 'The evaluation is incomplete or has cases that could not be verified.',
+  evaluationChanged: 'Review regressions and changed values in the evaluation results.',
+  evaluationOpen: 'Review evaluation results',
+  evaluationLoadFailed: 'The evaluation for these changes could not be read.',
+  selected_one: '{{count}} selected · not applied yet',
+  decisions_one: '{{count}} decision · ordered by meaning and table',
+  affected_one: '{{count}} affected metric, including dependent metrics',
+  preview_one: '{{count}} proposal. Review its meaning, evidence and effects together.',
+  unchecked_one: '{{count}} result unchecked',
+  more_one: 'Show {{count}} more',
+  connectedTables_one: '{{count}} related table around the selected knowledge.',
   title: 'Review knowledge changes',
   note: 'Decide what the change means for your work. Selected changes are checked and applied together.',
   search: 'Find a metric, term or table',
@@ -47,7 +76,7 @@ export default {
   evidence: 'Proposal and evidence',
   modelEvidence: 'This is a proposal from analysis, not a confirmed business definition.',
   impact: 'Effect on answers',
-  affected: '{{count}} directly connected metrics',
+  affected: '{{count}} affected metrics, including dependent metrics',
   indirect: 'The impact check below also examines indirect effects.',
   examine: 'Check this proposal’s impact',
   graph: 'Locate in the knowledge',

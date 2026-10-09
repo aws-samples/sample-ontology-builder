@@ -2422,6 +2422,16 @@
       }
      }
     ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApplyReading"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -2742,18 +2752,11 @@
      }
     ],
     "requestBody": {
+     "required": true,
      "content": {
       "application/json": {
        "schema": {
-        "anyOf": [
-         {
-          "$ref": "#/components/schemas/ChatReview"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "title": "Review"
+        "$ref": "#/components/schemas/ChatReview"
        }
       }
      }
@@ -2850,6 +2853,38 @@
        "type": "string",
        "title": "Project Id"
       }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 240,
+       "default": "",
+       "title": "Before"
+      }
+     },
+     {
+      "name": "words",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 4000,
+       "default": "",
+       "title": "Words"
+      }
+     },
+     {
+      "name": "archived",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Archived"
+      }
      }
     ],
     "responses": {
@@ -2927,6 +2962,55 @@
    }
   },
   "/projects/{project_id}/evaluations/cases/{case_id}": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Get Case",
+    "operationId": "get_case_projects__project_id__evaluations_cases__case_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReferenceCase"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
    "put": {
     "tags": [
      "evaluations"
@@ -3011,6 +3095,17 @@
       "schema": {
        "type": "string",
        "title": "Case Id"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Before"
       }
      }
     ],
@@ -3130,6 +3225,66 @@
     }
    }
   },
+  "/projects/{project_id}/evaluations/latest": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Latest Review",
+    "operationId": "latest_review_projects__project_id__evaluations_latest_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "token",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 128,
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/EvaluationRunPage"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Latest Review Projects  Project Id  Evaluations Latest Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/evaluations/runs/{run_id}": {
    "get": {
     "tags": [
@@ -3137,6 +3292,93 @@
     ],
     "summary": "Get Run",
     "operationId": "get_run_projects__project_id__evaluations_runs__run_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Run Id"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "outcome",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "improved",
+          "regressed",
+          "changed",
+          "unchanged",
+          "unverified",
+          "intended"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Outcome"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvaluationRunPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/runs/{run_id}/cancel": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Cancel Run",
+    "operationId": "cancel_run_projects__project_id__evaluations_runs__run_id__cancel_post",
     "parameters": [
      {
       "name": "project_id",
@@ -3163,7 +3405,782 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/EvaluationRun"
+         "$ref": "#/components/schemas/EvaluationSummary"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/runs/{run_id}/resume": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Resume Run",
+    "operationId": "resume_run_projects__project_id__evaluations_runs__run_id__resume_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Run Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvaluationSummary"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/runs/{run_id}/results/{case_id}/intended": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Intend Result",
+    "operationId": "intend_result_projects__project_id__evaluations_runs__run_id__results__case_id__intended_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Run Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IntendedResult"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvaluationSummary"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Create",
+    "operationId": "create_projects__project_id__evaluations_imports_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportView"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Sessions",
+    "operationId": "sessions_projects__project_id__evaluations_imports_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "additionalProperties": true
+          }
+         },
+         "title": "Response Sessions Projects  Project Id  Evaluations Imports Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Get",
+    "operationId": "get_projects__project_id__evaluations_imports__id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportView"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/files": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Upload",
+    "operationId": "upload_projects__project_id__evaluations_imports__id__files_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FileInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportUpload"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/files/{file_id}/content": {
+   "put": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Local Upload",
+    "operationId": "local_upload_projects__project_id__evaluations_imports__id__files__file_id__content_put",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Local Read",
+    "operationId": "local_read_projects__project_id__evaluations_imports__id__files__file_id__content_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/files/{file_id}/complete": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Complete",
+    "operationId": "complete_projects__project_id__evaluations_imports__id__files__file_id__complete_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "File Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Versioned"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportView"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/files/{file_id}/view": {
+   "get": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "File View",
+    "operationId": "file_view_projects__project_id__evaluations_imports__id__files__file_id__view_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         },
+         "title": "Response File View Projects  Project Id  Evaluations Imports  Id  Files  File Id  View Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/drafts/{draft_id}": {
+   "put": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Edit",
+    "operationId": "edit_projects__project_id__evaluations_imports__id__drafts__draft_id__put",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     },
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftEdit"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportView"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/register": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Register",
+    "operationId": "register_projects__project_id__evaluations_imports__id__register_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Register"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportView"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/evaluations/imports/{id}/cancel": {
+   "post": {
+    "tags": [
+     "evaluations"
+    ],
+    "summary": "Cancel",
+    "operationId": "cancel_projects__project_id__evaluations_imports__id__cancel_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CancelImport"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportView"
         }
        }
       }
@@ -4291,6 +5308,46 @@
    },
    "ApplyInput": {
     "properties": {
+     "evaluation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Impact Token"
+     },
      "ids": {
       "items": {
        "type": "string"
@@ -4299,35 +5356,67 @@
       "maxItems": 100,
       "minItems": 1,
       "title": "Ids"
-     },
-     "base_version": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Base Version"
-     },
-     "impact_token": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Impact Token"
      }
     },
+    "additionalProperties": false,
     "type": "object",
     "required": [
+     "base_version",
+     "impact_token",
      "ids"
     ],
     "title": "ApplyInput"
+   },
+   "ApplyReading": {
+    "properties": {
+     "evaluation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Impact Token"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "base_version",
+     "impact_token"
+    ],
+    "title": "ApplyReading"
    },
    "AssumedTerm": {
     "properties": {
@@ -4570,6 +5659,22 @@
     "title": "Box",
     "description": "A region of a page, as fractions of its width and height."
    },
+   "CancelImport": {
+    "properties": {
+     "task_id": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Task Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "task_id"
+    ],
+    "title": "CancelImport"
+   },
    "CaptureSummary": {
     "properties": {
      "captured_at": {
@@ -4594,6 +5699,29 @@
     ],
     "title": "CaptureSummary"
    },
+   "CaseLabel": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "title",
+     "question"
+    ],
+    "title": "CaseLabel"
+   },
    "Cases": {
     "properties": {
      "cases": {
@@ -4602,6 +5730,22 @@
       },
       "type": "array",
       "title": "Cases"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total",
+      "default": 0
      }
     },
     "type": "object",
@@ -4642,6 +5786,35 @@
    },
    "ChangeInput": {
     "properties": {
+     "evaluation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
      "title": {
       "type": "string",
       "maxLength": 120,
@@ -4799,6 +5972,7 @@
       "title": "Impact Token"
      }
     },
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "changes"
@@ -5035,6 +6209,17 @@
       "type": "array",
       "title": "Evidence",
       "default": []
+     },
+     "evidence_by_change": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "Evidence By Change",
+      "default": {}
      }
     },
     "type": "object",
@@ -5369,30 +6554,53 @@
    },
    "ChatReview": {
     "properties": {
-     "base_version": {
+     "evaluation_id": {
       "anyOf": [
        {
-        "type": "integer"
+        "type": "string",
+        "maxLength": 240
        },
        {
         "type": "null"
        }
       ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1.0,
       "title": "Base Version"
      },
      "impact_token": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
       "title": "Impact Token"
      }
     },
+    "additionalProperties": false,
     "type": "object",
+    "required": [
+     "base_version",
+     "impact_token"
+    ],
     "title": "ChatReview"
    },
    "Check": {
@@ -8026,6 +9234,276 @@
     ],
     "title": "DocumentUploads"
    },
+   "DraftEdit": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     },
+     "draft_revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Draft Revision"
+     },
+     "reference": {
+      "$ref": "#/components/schemas/DraftReference"
+     },
+     "sql_confirmed": {
+      "type": "boolean",
+      "title": "Sql Confirmed",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "revision",
+     "draft_revision",
+     "reference"
+    ],
+    "title": "DraftEdit"
+   },
+   "DraftReference": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 160,
+      "title": "Title",
+      "default": ""
+     },
+     "question": {
+      "type": "string",
+      "maxLength": 4000,
+      "title": "Question",
+      "default": ""
+     },
+     "suite": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Suite",
+      "default": "default"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/EvaluationCheck"
+      },
+      "type": "array",
+      "maxItems": 12,
+      "title": "Checks",
+      "default": []
+     },
+     "knowledge_refs": {
+      "items": {
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Knowledge Refs",
+      "default": []
+     },
+     "tables": {
+      "items": {
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 40,
+      "title": "Tables",
+      "default": []
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "replies": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "title": "Replies",
+      "default": []
+     },
+     "origin_question": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Origin Question",
+      "default": ""
+     },
+     "reference_source": {
+      "type": "string",
+      "enum": [
+       "business",
+       "existing_answer",
+       "model_proposal"
+      ],
+      "title": "Reference Source",
+      "default": "business"
+     },
+     "purpose": {
+      "type": "string",
+      "enum": [
+       "regression",
+       "generalization"
+      ],
+      "title": "Purpose",
+      "default": "regression"
+     },
+     "category": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Category",
+      "default": ""
+     },
+     "subcategory": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Subcategory",
+      "default": ""
+     },
+     "difficulty": {
+      "type": "string",
+      "enum": [
+       "unspecified",
+       "easy",
+       "medium",
+       "hard"
+      ],
+      "title": "Difficulty",
+      "default": "unspecified"
+     },
+     "observed_outcome": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "correct",
+       "incorrect",
+       "not_applicable"
+      ],
+      "title": "Observed Outcome",
+      "default": "unknown"
+     },
+     "observed_sql": {
+      "type": "string",
+      "maxLength": 16000,
+      "title": "Observed Sql",
+      "default": ""
+     },
+     "origin_document": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Origin Document",
+      "default": ""
+     },
+     "source_location": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Source Location",
+      "default": ""
+     },
+     "notes": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Notes",
+      "default": ""
+     },
+     "archived": {
+      "type": "boolean",
+      "title": "Archived",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "DraftReference"
+   },
+   "DraftView": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 1
+     },
+     "reference": {
+      "$ref": "#/components/schemas/DraftReference"
+     },
+     "source_file": {
+      "type": "string",
+      "title": "Source File",
+      "default": ""
+     },
+     "source_location": {
+      "type": "string",
+      "title": "Source Location",
+      "default": ""
+     },
+     "source_quote": {
+      "type": "string",
+      "title": "Source Quote",
+      "default": ""
+     },
+     "questions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Questions",
+      "default": []
+     },
+     "reviewed": {
+      "type": "boolean",
+      "title": "Reviewed",
+      "default": false
+     },
+     "sql_confirmed": {
+      "type": "boolean",
+      "title": "Sql Confirmed",
+      "default": false
+     },
+     "registered_case_id": {
+      "type": "string",
+      "title": "Registered Case Id",
+      "default": ""
+     },
+     "issues": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Issues"
+     },
+     "ready": {
+      "type": "boolean",
+      "title": "Ready"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "reference",
+     "issues",
+     "ready"
+    ],
+    "title": "DraftView"
+   },
    "During": {
     "properties": {
      "column": {
@@ -8175,9 +9653,25 @@
       "default": []
      },
      "total_rows": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Rows"
+     },
+     "row_lower_bound": {
       "type": "integer",
-      "title": "Total Rows",
+      "title": "Row Lower Bound",
       "default": 0
+     },
+     "truncated": {
+      "type": "boolean",
+      "title": "Truncated",
+      "default": false
      },
      "elapsed_ms": {
       "type": "integer",
@@ -8221,6 +9715,21 @@
       "type": "string",
       "title": "Error",
       "default": ""
+     },
+     "result_digest": {
+      "type": "string",
+      "title": "Result Digest",
+      "default": ""
+     },
+     "evidence_mode": {
+      "type": "string",
+      "enum": [
+       "base",
+       "unavailable",
+       "none"
+      ],
+      "title": "Evidence Mode",
+      "default": "none"
      }
     },
     "type": "object",
@@ -8300,9 +9809,15 @@
       "default": true
      },
      "ordered": {
-      "type": "boolean",
-      "title": "Ordered",
-      "default": false
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ordered"
      }
     },
     "additionalProperties": false,
@@ -8312,7 +9827,7 @@
     ],
     "title": "EvaluationCheck"
    },
-   "EvaluationRun": {
+   "EvaluationRunPage": {
     "properties": {
      "id": {
       "type": "string",
@@ -8328,43 +9843,11 @@
        "queued",
        "running",
        "completed",
-       "failed"
+       "failed",
+       "interrupted",
+       "cancelled"
       ],
-      "title": "Status",
-      "default": "queued"
-     },
-     "requested_by": {
-      "type": "string",
-      "title": "Requested By"
-     },
-     "created_at": {
-      "type": "string",
-      "format": "date-time",
-      "title": "Created At"
-     },
-     "started_at": {
-      "anyOf": [
-       {
-        "type": "string",
-        "format": "date-time"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Started At"
-     },
-     "finished_at": {
-      "anyOf": [
-       {
-        "type": "string",
-        "format": "date-time"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Finished At"
+      "title": "Status"
      },
      "base_version": {
       "type": "integer",
@@ -8378,201 +9861,113 @@
       "type": "string",
       "title": "Candidate Model Id"
      },
-     "judge_model_id": {
-      "type": "string",
-      "title": "Judge Model Id",
-      "default": ""
-     },
      "compare": {
       "type": "boolean",
-      "title": "Compare",
-      "default": false
-     },
-     "changes": {
-      "items": {
-       "oneOf": [
-        {
-         "$ref": "#/components/schemas/TableUpdate"
-        },
-        {
-         "$ref": "#/components/schemas/ColumnUpdate"
-        },
-        {
-         "$ref": "#/components/schemas/ExclusionSet"
-        },
-        {
-         "$ref": "#/components/schemas/ExclusionReject"
-        },
-        {
-         "$ref": "#/components/schemas/MetricUpdate"
-        },
-        {
-         "$ref": "#/components/schemas/MetricAdd"
-        },
-        {
-         "$ref": "#/components/schemas/MetricRemove"
-        },
-        {
-         "$ref": "#/components/schemas/ProposalAccept"
-        },
-        {
-         "$ref": "#/components/schemas/ProposalReject"
-        },
-        {
-         "$ref": "#/components/schemas/TermAdd"
-        },
-        {
-         "$ref": "#/components/schemas/TermUpdate"
-        },
-        {
-         "$ref": "#/components/schemas/TermRemove"
-        },
-        {
-         "$ref": "#/components/schemas/JoinRemove"
-        },
-        {
-         "$ref": "#/components/schemas/ConceptUpdate"
-        },
-        {
-         "$ref": "#/components/schemas/ConceptAdd"
-        },
-        {
-         "$ref": "#/components/schemas/ConceptRemove"
-        },
-        {
-         "$ref": "#/components/schemas/ConceptMerge"
-        },
-        {
-         "$ref": "#/components/schemas/ConceptBind"
-        },
-        {
-         "$ref": "#/components/schemas/ConceptUnbind"
-        },
-        {
-         "$ref": "#/components/schemas/RelationTypeAdd"
-        },
-        {
-         "$ref": "#/components/schemas/RelationTypeRemove"
-        },
-        {
-         "$ref": "#/components/schemas/CodeSetAttach"
-        },
-        {
-         "$ref": "#/components/schemas/CodeSetDetach"
-        },
-        {
-         "$ref": "#/components/schemas/RowIdentityAdd"
-        },
-        {
-         "$ref": "#/components/schemas/RowIdentityRemove"
-        },
-        {
-         "$ref": "#/components/schemas/DefinitionDecide"
-        },
-        {
-         "$ref": "#/components/schemas/DefinitionUndecide"
-        }
-       ],
-       "discriminator": {
-        "propertyName": "kind",
-        "mapping": {
-         "code_set.attach": "#/components/schemas/CodeSetAttach",
-         "code_set.detach": "#/components/schemas/CodeSetDetach",
-         "column.update": "#/components/schemas/ColumnUpdate",
-         "concept.add": "#/components/schemas/ConceptAdd",
-         "concept.bind": "#/components/schemas/ConceptBind",
-         "concept.merge": "#/components/schemas/ConceptMerge",
-         "concept.remove": "#/components/schemas/ConceptRemove",
-         "concept.unbind": "#/components/schemas/ConceptUnbind",
-         "concept.update": "#/components/schemas/ConceptUpdate",
-         "definition.decide": "#/components/schemas/DefinitionDecide",
-         "definition.undecide": "#/components/schemas/DefinitionUndecide",
-         "exclusion.reject": "#/components/schemas/ExclusionReject",
-         "exclusion.set": "#/components/schemas/ExclusionSet",
-         "join.remove": "#/components/schemas/JoinRemove",
-         "metric.add": "#/components/schemas/MetricAdd",
-         "metric.remove": "#/components/schemas/MetricRemove",
-         "metric.update": "#/components/schemas/MetricUpdate",
-         "proposal.accept": "#/components/schemas/ProposalAccept",
-         "proposal.reject": "#/components/schemas/ProposalReject",
-         "relation_type.add": "#/components/schemas/RelationTypeAdd",
-         "relation_type.remove": "#/components/schemas/RelationTypeRemove",
-         "row_identity.add": "#/components/schemas/RowIdentityAdd",
-         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
-         "table.update": "#/components/schemas/TableUpdate",
-         "term.add": "#/components/schemas/TermAdd",
-         "term.remove": "#/components/schemas/TermRemove",
-         "term.update": "#/components/schemas/TermUpdate"
-        }
-       }
-      },
-      "type": "array",
-      "title": "Changes",
-      "default": []
-     },
-     "applies": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "Applies",
-      "default": []
-     },
-     "impact_token": {
-      "type": "string",
-      "title": "Impact Token",
-      "default": ""
-     },
-     "cases": {
-      "items": {
-       "$ref": "#/components/schemas/ReferenceCase"
-      },
-      "type": "array",
-      "title": "Cases"
+      "title": "Compare"
      },
      "today": {
       "type": "string",
       "format": "date",
       "title": "Today"
      },
-     "commit": {
+     "created_at": {
       "type": "string",
-      "title": "Commit",
-      "default": ""
+      "format": "date-time",
+      "title": "Created At"
      },
-     "data_mode": {
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "impact_token": {
       "type": "string",
-      "const": "live",
-      "title": "Data Mode",
-      "default": "live"
+      "title": "Impact Token"
+     },
+     "fingerprint": {
+      "type": "string",
+      "title": "Fingerprint"
+     },
+     "runtime": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "boolean"
+        }
+       ]
+      },
+      "type": "object",
+      "title": "Runtime"
+     },
+     "cancel_requested": {
+      "type": "boolean",
+      "title": "Cancel Requested"
+     },
+     "summary": {
+      "$ref": "#/components/schemas/EvaluationSummary"
+     },
+     "cases": {
+      "items": {
+       "$ref": "#/components/schemas/CaseLabel"
+      },
+      "type": "array",
+      "title": "Cases"
      },
      "results": {
       "items": {
        "$ref": "#/components/schemas/ReferenceResult"
       },
       "type": "array",
-      "title": "Results",
-      "default": []
+      "title": "Results"
      },
      "error": {
       "type": "string",
-      "title": "Error",
-      "default": ""
+      "title": "Error"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "matched": {
+      "type": "integer",
+      "title": "Matched",
+      "default": 0
      }
     },
     "type": "object",
     "required": [
      "id",
      "project_id",
-     "requested_by",
-     "created_at",
+     "status",
      "base_version",
      "model_id",
      "candidate_model_id",
+     "compare",
+     "today",
+     "created_at",
+     "revision",
+     "impact_token",
+     "fingerprint",
+     "runtime",
+     "cancel_requested",
+     "summary",
      "cases",
-     "today"
+     "results",
+     "error"
     ],
-    "title": "EvaluationRun"
+    "title": "EvaluationRunPage"
    },
    "EvaluationSummary": {
     "properties": {
@@ -8586,7 +9981,9 @@
        "queued",
        "running",
        "completed",
-       "failed"
+       "failed",
+       "interrupted",
+       "cancelled"
       ],
       "title": "Status"
      },
@@ -8639,9 +10036,77 @@
       "type": "integer",
       "title": "Regressed"
      },
+     "changed": {
+      "type": "integer",
+      "title": "Changed",
+      "default": 0
+     },
+     "intended": {
+      "type": "integer",
+      "title": "Intended",
+      "default": 0
+     },
+     "needs_acknowledgement": {
+      "type": "integer",
+      "title": "Needs Acknowledgement",
+      "default": 0
+     },
      "billed_bytes": {
       "type": "integer",
       "title": "Billed Bytes"
+     },
+     "max_scan_bytes": {
+      "type": "integer",
+      "title": "Max Scan Bytes",
+      "default": 10737418240
+     },
+     "unknown_bytes": {
+      "type": "integer",
+      "title": "Unknown Bytes",
+      "default": 0
+     },
+     "cancel_requested": {
+      "type": "boolean",
+      "title": "Cancel Requested",
+      "default": false
+     },
+     "latency_p50_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency P50 Ms"
+     },
+     "latency_p95_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency P95 Ms"
+     },
+     "before_latency_p50_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Before Latency P50 Ms"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 1
      },
      "error": {
       "type": "string",
@@ -8936,6 +10401,35 @@
     "title": "Figure",
     "description": "A picture on the page, as the model reads it: what it shows and what it says."
    },
+   "FileInput": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "size": {
+      "type": "integer",
+      "maximum": 4194304.0,
+      "minimum": 1.0,
+      "title": "Size"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "revision",
+     "name",
+     "size"
+    ],
+    "title": "FileInput"
+   },
    "FileLink": {
     "properties": {
      "url": {
@@ -8953,6 +10447,39 @@
      "media_type"
     ],
     "title": "FileLink"
+   },
+   "FileView": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "format": {
+      "type": "string",
+      "title": "Format"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     },
+     "ready": {
+      "type": "boolean",
+      "title": "Ready"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "format",
+     "size",
+     "ready"
+    ],
+    "title": "FileView"
    },
    "Filter": {
     "properties": {
@@ -9402,6 +10929,168 @@
     "type": "object",
     "title": "ImpactInput"
    },
+   "ImportMessage": {
+    "properties": {
+     "role": {
+      "type": "string",
+      "enum": [
+       "user",
+       "assistant"
+      ],
+      "title": "Role"
+     },
+     "text": {
+      "type": "string",
+      "maxLength": 16000,
+      "title": "Text"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "role",
+     "text",
+     "at"
+    ],
+    "title": "ImportMessage"
+   },
+   "ImportUpload": {
+    "properties": {
+     "file": {
+      "$ref": "#/components/schemas/FileView"
+     },
+     "url": {
+      "type": "string",
+      "title": "Url"
+     },
+     "media_type": {
+      "type": "string",
+      "title": "Media Type"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file",
+     "url",
+     "media_type",
+     "revision"
+    ],
+    "title": "ImportUpload"
+   },
+   "ImportView": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/FileView"
+      },
+      "type": "array",
+      "title": "Files"
+     },
+     "drafts": {
+      "items": {
+       "$ref": "#/components/schemas/DraftView"
+      },
+      "type": "array",
+      "title": "Drafts"
+     },
+     "messages": {
+      "items": {
+       "$ref": "#/components/schemas/ImportMessage"
+      },
+      "type": "array",
+      "title": "Messages"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "ready": {
+      "type": "integer",
+      "title": "Ready"
+     },
+     "registered": {
+      "type": "integer",
+      "title": "Registered"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "selectable": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Selectable"
+     },
+     "task_id": {
+      "type": "string",
+      "title": "Task Id"
+     },
+     "warnings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Warnings",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "revision",
+     "status",
+     "created_at",
+     "files",
+     "drafts",
+     "messages",
+     "total",
+     "ready",
+     "registered",
+     "error",
+     "next",
+     "selectable",
+     "task_id"
+    ],
+    "title": "ImportView"
+   },
    "InnerQuery": {
     "properties": {
      "measures": {
@@ -9462,6 +11151,28 @@
     ],
     "title": "InnerQuery",
     "description": "A query computed first, per subject (each player's total), whose rows the outer\nquery aggregates again (the median of those totals by country)."
+   },
+   "IntendedResult": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 5,
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "revision",
+     "reason"
+    ],
+    "title": "IntendedResult"
    },
    "JoinKnowledge": {
     "properties": {
@@ -12013,6 +13724,11 @@
      "stop": {
       "type": "boolean",
       "title": "Stop"
+     },
+     "time_zone": {
+      "type": "string",
+      "title": "Time Zone",
+      "default": "Asia/Seoul"
      }
     },
     "type": "object",
@@ -12500,7 +14216,7 @@
       "maxLength": 120,
       "minLength": 1,
       "title": "Suite",
-      "default": "기준 질문"
+      "default": "default"
      },
      "checks": {
       "items": {
@@ -12513,7 +14229,9 @@
      },
      "knowledge_refs": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 40,
@@ -12522,7 +14240,9 @@
      },
      "tables": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 40,
@@ -12552,6 +14272,7 @@
      },
      "origin_question": {
       "type": "string",
+      "maxLength": 240,
       "title": "Origin Question",
       "default": ""
      },
@@ -12573,6 +14294,58 @@
       ],
       "title": "Purpose",
       "default": "regression"
+     },
+     "category": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Category",
+      "default": ""
+     },
+     "subcategory": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Subcategory",
+      "default": ""
+     },
+     "difficulty": {
+      "type": "string",
+      "enum": [
+       "unspecified",
+       "easy",
+       "medium",
+       "hard"
+      ],
+      "title": "Difficulty",
+      "default": "unspecified"
+     },
+     "observed_outcome": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "correct",
+       "incorrect",
+       "not_applicable"
+      ],
+      "title": "Observed Outcome",
+      "default": "unknown"
+     },
+     "observed_sql": {
+      "type": "string",
+      "maxLength": 16000,
+      "title": "Observed Sql",
+      "default": ""
+     },
+     "origin_document": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Origin Document",
+      "default": ""
+     },
+     "source_location": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Source Location",
+      "default": ""
      },
      "notes": {
       "type": "string",
@@ -12645,7 +14418,7 @@
       "maxLength": 120,
       "minLength": 1,
       "title": "Suite",
-      "default": "기준 질문"
+      "default": "default"
      },
      "checks": {
       "items": {
@@ -12658,7 +14431,9 @@
      },
      "knowledge_refs": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 40,
@@ -12667,7 +14442,9 @@
      },
      "tables": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 40,
@@ -12697,6 +14474,7 @@
      },
      "origin_question": {
       "type": "string",
+      "maxLength": 240,
       "title": "Origin Question",
       "default": ""
      },
@@ -12718,6 +14496,58 @@
       ],
       "title": "Purpose",
       "default": "regression"
+     },
+     "category": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Category",
+      "default": ""
+     },
+     "subcategory": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Subcategory",
+      "default": ""
+     },
+     "difficulty": {
+      "type": "string",
+      "enum": [
+       "unspecified",
+       "easy",
+       "medium",
+       "hard"
+      ],
+      "title": "Difficulty",
+      "default": "unspecified"
+     },
+     "observed_outcome": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "correct",
+       "incorrect",
+       "not_applicable"
+      ],
+      "title": "Observed Outcome",
+      "default": "unknown"
+     },
+     "observed_sql": {
+      "type": "string",
+      "maxLength": 16000,
+      "title": "Observed Sql",
+      "default": ""
+     },
+     "origin_document": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Origin Document",
+      "default": ""
+     },
+     "source_location": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Source Location",
+      "default": ""
      },
      "notes": {
       "type": "string",
@@ -12772,11 +14602,48 @@
       "enum": [
        "improved",
        "regressed",
+       "changed",
        "unchanged",
-       "unverified"
+       "unverified",
+       "intended"
       ],
       "title": "Change",
       "default": "unverified"
+     },
+     "observed_change": {
+      "type": "string",
+      "enum": [
+       "improved",
+       "regressed",
+       "changed",
+       "unchanged",
+       "unverified",
+       "intended"
+      ],
+      "title": "Observed Change",
+      "default": "unverified"
+     },
+     "intended_reason": {
+      "type": "string",
+      "title": "Intended Reason",
+      "default": ""
+     },
+     "reviewed_by": {
+      "type": "string",
+      "title": "Reviewed By",
+      "default": ""
+     },
+     "reviewed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reviewed At"
      }
     },
     "type": "object",
@@ -12819,6 +14686,37 @@
     ],
     "title": "Refusal",
     "description": "Why a spec was not answered: a code of query/refusals.py and its values, for the\nscreen to say in the person's language (the answer's `message` is its Korean words,\nwhat a release that does not know the code shows)."
+   },
+   "Register": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     },
+     "drafts": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "maxProperties": 100,
+      "minProperties": 1,
+      "title": "Drafts"
+     },
+     "reviewed": {
+      "type": "boolean",
+      "const": true,
+      "title": "Reviewed"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "revision",
+     "drafts",
+     "reviewed"
+    ],
+    "title": "Register"
    },
    "RelationProposal": {
     "properties": {
@@ -14196,7 +16094,9 @@
     "properties": {
      "case_ids": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 200,
@@ -14205,11 +16105,13 @@
      },
      "model_id": {
       "type": "string",
+      "maxLength": 256,
       "title": "Model Id",
       "default": ""
      },
      "candidate_model_id": {
       "type": "string",
+      "maxLength": 256,
       "title": "Candidate Model Id",
       "default": ""
      },
@@ -14343,7 +16245,9 @@
      },
      "applies": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 100,
@@ -14388,11 +16292,24 @@
       "additionalProperties": {
        "type": "integer"
       },
+      "propertyNames": {
+       "maxLength": 240,
+       "minLength": 1
+      },
       "type": "object",
+      "maxProperties": 200,
       "title": "Case Revisions",
       "default": {}
+     },
+     "max_scan_bytes": {
+      "type": "integer",
+      "maximum": 107374182400.0,
+      "minimum": 1.0,
+      "title": "Max Scan Bytes",
+      "default": 10737418240
      }
     },
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "case_ids"
@@ -15410,7 +17327,7 @@
       "maxLength": 120,
       "minLength": 1,
       "title": "Suite",
-      "default": "기준 질문"
+      "default": "default"
      },
      "checks": {
       "items": {
@@ -15423,7 +17340,9 @@
      },
      "knowledge_refs": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 40,
@@ -15432,7 +17351,9 @@
      },
      "tables": {
       "items": {
-       "type": "string"
+       "type": "string",
+       "maxLength": 240,
+       "minLength": 1
       },
       "type": "array",
       "maxItems": 40,
@@ -15462,6 +17383,7 @@
      },
      "origin_question": {
       "type": "string",
+      "maxLength": 240,
       "title": "Origin Question",
       "default": ""
      },
@@ -15483,6 +17405,58 @@
       ],
       "title": "Purpose",
       "default": "regression"
+     },
+     "category": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Category",
+      "default": ""
+     },
+     "subcategory": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Subcategory",
+      "default": ""
+     },
+     "difficulty": {
+      "type": "string",
+      "enum": [
+       "unspecified",
+       "easy",
+       "medium",
+       "hard"
+      ],
+      "title": "Difficulty",
+      "default": "unspecified"
+     },
+     "observed_outcome": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "correct",
+       "incorrect",
+       "not_applicable"
+      ],
+      "title": "Observed Outcome",
+      "default": "unknown"
+     },
+     "observed_sql": {
+      "type": "string",
+      "maxLength": 16000,
+      "title": "Observed Sql",
+      "default": ""
+     },
+     "origin_document": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Origin Document",
+      "default": ""
+     },
+     "source_location": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Source Location",
+      "default": ""
      },
      "notes": {
       "type": "string",
@@ -15870,6 +17844,21 @@
      "versions"
     ],
     "title": "VersionList"
+   },
+   "Versioned": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "revision"
+    ],
+    "title": "Versioned"
    },
    "WarehouseCopyConfig": {
     "properties": {

@@ -39,6 +39,10 @@ run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEAR
 description = "Run the answerer locally over the deployed data (http://localhost:8081); the web streams from it when config.json names a runtime and sets answerStream"
 run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK PORT=8081 uv run python -m knoria_answerer.main'
 
+[tasks.evaluator-live]
+description = "Run the evaluation registration agent locally (http://localhost:8082)"
+run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK PORT=8082 uv run python -m knoria_evaluator.main'
+
 [tasks.dev-live]
 description = "Run the web app with a local API and steward over the deployed data"
 depends = ["frontend", "backend-live", "steward-live"]

@@ -14,12 +14,14 @@ from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
 from adapters.models.document_pipeline import document_client, read_with_bedrock
+from adapters.models.evaluation import evaluation_client, grader
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
 from adapters.persistence.csv_import import DynamoUploadRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import (
@@ -41,6 +43,8 @@ from application.documents.document_pipeline import DocumentPipeline, InlineDocu
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.chat_store import InMemoryChatRepository
+from application.knowledge.evaluation_import_service import Registration
+from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
@@ -71,6 +75,7 @@ from knoria_api import (
     csp_reports,
     csv_sources,
     documents,
+    evaluation_imports,
     evaluations,
     knowledge,
     knowledge_changes,
@@ -111,8 +116,8 @@ def create_app(
         else InMemoryEvaluationRepository()
     )
     app.state.evaluation_start = (
-        evaluation_starter(settings.question_function_name)
-        if settings.question_function_name
+        evaluation_starter(settings.evaluation_function_name)
+        if settings.evaluation_function_name
         else None
     )
     if settings.table_name:
@@ -237,6 +242,8 @@ def create_app(
     runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
+    app.state.evaluation_model_client = model_client or evaluation_client
+    app.state.evaluation_grader = grader(app.state.evaluation_model_client, runner.model_id)
     # Whether a person may stop a question while it runs (Settings.stop_questions).
     app.state.stop_questions = settings.stop_questions
     app.state.question_starter = (
@@ -249,6 +256,17 @@ def create_app(
         S3DocumentFiles(settings.document_bucket)
         if settings.document_bucket
         else InMemoryDocumentFiles()
+    )
+    app.state.evaluation_imports = (
+        DynamoImportRepository(settings.table_name, app.state.artifacts)
+        if settings.table_name
+        else InMemoryImportRepository()
+    )
+    app.state.evaluation_registration = Registration(
+        app.state.evaluation_imports,
+        app.state.evaluations,
+        app.state.document_files,
+        app.state.projects,
     )
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
     if settings.document_state_machine_arn:
@@ -339,6 +357,7 @@ def create_app(
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)
     app.include_router(evaluations.router)
+    app.include_router(evaluation_imports.router)
     app.include_router(documents.router)
     app.include_router(csp_reports.router)
     return app
