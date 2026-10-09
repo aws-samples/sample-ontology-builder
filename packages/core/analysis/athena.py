@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 log = logging.getLogger(__name__)

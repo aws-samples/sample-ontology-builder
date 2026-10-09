@@ -34,7 +34,7 @@ from core.knowledge.steward import Check, MeasureInput
 from knoria_api.auth import Unauthenticated, build_authenticator
 from knoria_steward.conversation import Services, turn
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "_measurer": ("steward",),

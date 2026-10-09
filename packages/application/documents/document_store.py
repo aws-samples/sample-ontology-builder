@@ -12,7 +12,7 @@ from typing import Protocol
 from application.artifacts import ArtifactStore
 from core.documents.model import Document, DocumentAnalysis, Segment
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 def document_prefix(project_id: str, document_id: str) -> str:

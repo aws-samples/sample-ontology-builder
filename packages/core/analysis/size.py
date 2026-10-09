@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from core.sources.catalog import Table
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 if TYPE_CHECKING:

@@ -16,7 +16,7 @@ from application.artifacts import ArtifactStore
 from core.knowledge.edit import Change
 from core.knowledge.steward import Check, Question
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 class ChatProposal(BaseModel):

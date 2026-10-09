@@ -77,7 +77,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 ## 빌드 고정값 갱신 (supply-pins)
 
-빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `packages/apps/api/tests/test_supply_chain.py`가 이것을 지킨다.
+빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `scripts/tests/test_supply_chain.py`가 이것을 지킨다.
 
 1. **베이스 이미지:**
    - `docker buildx imagetools inspect <image:tag>`를 실행하고 `Digest:` 값을 각 Dockerfile의 `@sha256:`에 넣는다.
@@ -106,7 +106,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 - **어디서 돌리나:** GitLab(`origin`, `kr-prototyping/knoria`)의 `.gitlab-ci.yml`이 돈다.
 - **무엇을 돌리나:** `.gitlab-ci.yml`은 `mise.toml`의 작업만 부른다. 정의는 `mise.toml` 한 곳에 있다.
   - 작업들은 병렬 job으로 나뉜다: `lint`, `hooks`(push된 커밋의 훅 점검, `tree-check`, `rollback-ref-check`), `test-core-a`, `test-core-b`, `test-others`, `test-js`, `e2e`. 각 job은 필요한 `ci-setup-*`만 설치한다.
-  - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `packages/apps/api/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
+  - 셋으로 나눈 Python 테스트(`test-core-a`, `test-core-b`, `test-others`)를 합치면 루트 pytest 실행과 정확히 같다. `scripts/tests/test_ci_gate.py`가 이를 확인하고, job들이 `mise run ci`의 작업을 모두 부르는지도 확인한다.
   - 로컬의 `mise run ci`는 같은 작업을 한 번에 차례로 돈다.
   - main의 파이프라인은 뒤이은 push로 취소되지 않는다(`workflow:rules`의 `auto_cancel: on_new_commit: none`). 배포가 기다리는 것은 배포할 커밋 자신의 판정이기 때문이다. 머지 리퀘스트의 파이프라인은 새 push가 오면 취소된다.
   - 캐시: uv 캐시, pnpm store, Playwright 브라우저를 `.ci-cache/` 아래에 두고 lockfile과 `mise.toml`로 키를 잡는다. 셋을 모두 설치하는 `e2e`만 쓰고(`pull-push`) 나머지 job은 읽기만 한다(`pull`). mise 데이터는 이미지의 것을 그대로 쓴다. 이미지가 digest로 고정한 CPython과 Node가 거기 있기 때문이다.
@@ -195,5 +195,5 @@ GitLab CI(`.gitlab-ci.yml`, `mise run ci`의 작업을 병렬 job으로)가 전�
 인자다. 각 stem 뒤에 `-1..3`이 붙는다.
 실패는 한 번 재시도하고, 종료 코드와 새 보고서를 모두 확인한다. 자식 하나라도
 실패하면 전체 태스크도 실패한다. 실제 병합·배포·평가 없이 검증하려면
-`mise exec -- uv run pytest -q packages/apps/api/tests/test_release_scripts.py`를 실행한다.
+`mise exec -- uv run pytest -q scripts/tests/test_release_scripts.py`를 실행한다.
 이 검사는 PATH의 가짜 명령만 실행하며 합성 프로젝트를 사용한다.

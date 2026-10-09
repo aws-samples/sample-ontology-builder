@@ -94,7 +94,7 @@ workaround. No extra runtime wrapper was introduced.
 
 ## Verification
 
-`packages/apps/api/tests/test_release_scripts.py` supplies fake git, CI, mise, uv, pnpm and
+`scripts/tests/test_release_scripts.py` supplies fake git, CI, mise, uv, pnpm and
 lockf executables. Unknown fake invocations fail. It exercises refusal paths and successful
 command ordering, paths with spaces, report retries and failed background work. Tests for
 the existing queue and deploy helpers run beside it. No real release command is needed.

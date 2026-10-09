@@ -12,7 +12,7 @@ from application.projects.access import Role
 from application.projects.repository import Member, Project
 from core.query.firewall import EVERYTHING, DataScope
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoProjectRepository": ("answerer", "api", "steward", "worker"),
 }

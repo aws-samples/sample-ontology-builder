@@ -22,7 +22,7 @@ from core.analysis.size import (
 )
 from core.sources.catalog import Table
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 
 if TYPE_CHECKING:
     from core.analysis.profile import PartitionPin

@@ -43,8 +43,8 @@ scripts/, docs/
 | 2 | knoria_api의 공유 흐름을 `packages/application`으로. 모듈 단위 git mv와 import 재작성만 하고 동작은 바꾸지 않는다 | 298f28b7, b4e38cbe |
 | 3 | 흐름 모듈 안의 AWS 구현(아래 표의 "→ adapters")을 `packages/adapters`로 클래스·함수 단위로 옮긴다. application은 포트만 안다 | 1a8ba428 |
 | 4 | worker를 자기 앱으로: `packages/apps/worker` (uv 패키지 knoria-worker, import knoria_worker). knoria_api/workers/*가 옮겨 가고, 두 앱이 함께 쓰던 logs와 deployed_runner는 adapters/execution으로 간다 | 4d896633 |
-| 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | restructure-core-ports |
-| 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | |
+| 5 | core 안의 AWS 호출(athena.run_query, athena_glue, warehouse_copy, size의 S3 footer, bedrock 호출)을 core 포트 + adapters로 | f916efd0 |
+| 6 | apps/api/tests 중 application·adapters만 시험하는 테스트를 각 패키지의 tests/로 | restructure-tests |
 
 - 4단계는 Lambda 핸들러 문자열(`knoria_api.workers.analysis_worker.handler` → `knoria_worker...`)과 narrow-roles의 `entry`가 바뀐다. synth diff가 asset 말고도 바뀌므로 2·3단계와 섞지 않고 따로 배포한다.
 - 5단계는 core의 분석·질의 함수가 boto3 세션을 직접 받는 자리를 바꾸는 일이다. 순수 이동이 아니므로 2·3단계 밖에 둔다.
@@ -222,6 +222,18 @@ core는 이제 AWS SDK를 import하지 않는다. 경계 테스트가 core에 �
 - **client를 받아 부르는 모듈:** interpret.py, extract.py, review.py, shapes.py는 그대로 core에 있다. SDK를 import하지 않는다.
 - **adapters가 쓰는 core의 이름:** 공개 이름으로 바꿨다. `_BUSY` → BUSY, `_parse` → column_profile_of, `_profiled` → profiled_column, `_named` → by_column, `_apportioned` → apportioned.
 - **로그:** run_query의 로그는 core.analysis.athena의 logger로 남는다(adapter가 그 logger를 import한다). 모델 client의 `bedrock.key_dropped`는 adapters.models.bedrock의 logger가 된다.
+
+## 6단계: 테스트의 자리
+
+apps/api/tests에서 무엇을 시험하는지에 따라 각 패키지의 tests/로 옮겼다. 파일은 쪼개지 않았다.
+
+- **apps/api/tests에 남은 것:** API의 앱과 fixture(app, client, as_user 등)를 쓰는 테스트, knoria_api를 import하는 테스트. conftest.py도 여기 있다(answerer의 conftest가 이것을 읽는다).
+- **apps/worker/tests (knoria_worker를 API 없이 시험):** test_ontop_translator, test_operator_events, test_query_transient_boundary, test_warehouse_copy_steps
+- **adapters/tests (저장소, AWS 호출 목록과 역할, 저장된 읽기의 가드; aws_sites와 code_paths 헬퍼 포함):** aws_sites, code_paths, test_analysis_start_race, test_aws_calls, test_change_claims, test_consistent_reads, test_document_counts, test_document_versions, test_document_writes, test_dynamo_repository, test_knowledge_store, test_narrow_roles, test_question_store, test_store_annotations, test_store_contract, test_stored_reads, test_warehouse_copy_source
+- **application/tests (흐름의 규칙):** test_conversation_chosen, test_erase_boundary, test_eval_after_pick, test_question_history, test_question_models, test_settings, test_small_talk, test_sparql_shapes
+- **scripts/tests (scripts와 저장소 도구: precommit, rollback, release, CI, supply chain, ops):** test_api_types, test_ci_gate, test_ci_skips, test_data_diff_check, test_deploy_approval, test_deploy_env_check, test_deploy_lineage, test_deployed_commit, test_git_isolation, test_gold_derive, test_independence_report, test_merge_queue, test_model_account, test_model_budget, test_model_smoke, test_network_guard, test_ops_apply_edits, test_ops_fallthroughs, test_ops_reports, test_ops_results, test_ops_scan, test_precommit, test_precommit_cache, test_prompt_ab, test_release_scripts, test_rollback_check, test_rollback_to, test_scale_clone, test_supply_chain
+- **scripts/tests 설정:** mypy는 이 폴더를 strict로 보지 않는다(`exclude`). 다른 패키지의 테스트와 같은 대우다. precommit의 tests_for가 이 폴더도 읽는다. prompt_ab의 fixture는 scripts/tests/fixtures/prompt_ab로 옮겼다.
+- **증명:** 테스트 ID(파일 이름과 테스트 이름)의 집합이 옮기기 전과 같다. 바뀐 것은 경로뿐이다(6단계 보고).
 
 ## 남은 일 (이동과 별개)
 

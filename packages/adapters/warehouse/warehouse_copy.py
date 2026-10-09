@@ -18,7 +18,7 @@ from core.sources.warehouse_copy import (
     copy_location,
 )
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "_source_part": ("customer",),
     "_listed": ("customer",),

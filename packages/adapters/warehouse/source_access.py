@@ -9,7 +9,7 @@ from application.projects.source_store import CsvConfig, Source, WarehouseCopyCo
 from application.settings import get_settings
 from core.sources import athena_glue
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py).
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "_as_csv_reader": ("worker",),
     "_as_copy_reader": ("worker",),

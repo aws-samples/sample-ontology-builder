@@ -15,7 +15,7 @@ from pydantic import BaseModel, PrivateAttr, model_validator
 from core.query.answer import Answer
 from core.query.path import parallel_types
 
-# Who runs each AWS call made here (packages/apps/api/tests/test_aws_calls.py): worker, api,
+# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
 log = logging.getLogger(__name__)
