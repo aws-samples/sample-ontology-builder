@@ -23,12 +23,14 @@ from core.query.plan.bound import (
     BoundPredicate,
     BoundSpec,
     BoundTable,
+    BoundTopShare,
     OwnRule,
     ParentRule,
 )
 from core.query.plan.check import keeps_null
 from core.query.plan.nodes import (
     Aggregate,
+    AnyFigure,
     AnyInPeriod,
     Combine,
     Derive,
@@ -422,6 +424,36 @@ def _quiet(said: Said, other: Plan) -> None:
             said.noted.add(id(n))
 
 
+def _share_notes(
+    said: Said, n: InnerRows, shares: BoundTopShare, spec: BoundSpec, inner: BoundSpec
+) -> None:
+    """정의 표 over.top_share: whose rows each ranked figure counts, by which inner figure,
+    among which rows, cut where, ties broken how."""
+    labels = {f"d{d.index}": d.label for d in inner.dimensions}
+    labels |= {f"m{m.index}": m.label for m in inner.measures}
+    outer = {d.column.name: d.label for d in spec.dimensions}
+    within: Note | str = (
+        note("whose.each", subject=", ".join(outer[w] for w in shares.within))
+        if shares.within
+        else note("all")
+    )
+    percents = ", ".join(f"{p.normalize():f}" for p in shares.percents)
+    order = ", ".join(labels[d] for d in shares.order)
+    for r in shares.ranks:
+        measures = ", ".join(m.label for m in spec.measures if m.index in r.measures)
+        said.add(
+            n,
+            note(
+                "over.top_share",
+                measures=measures,
+                within=within,
+                by=labels[r.by],
+                percents=percents,
+                order=order,
+            ),
+        )
+
+
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
     table = (spec.inner or spec).tables[0]
@@ -487,7 +519,13 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             if inner.dimensions:
                 # Whom the statistic over the inner rows counts (prefilter_keeps_groups).
                 subjects = ", ".join(d.label for d in inner.dimensions)
-                said.add(n, note("over.population", by=subjects, measures=measures))
+                several = len(inner.measures) > 1 and all(
+                    m.filters or m.metric_filters for m in inner.measures
+                )
+                code = "over.population_any" if several else "over.population"
+                said.add(n, note(code, by=subjects, measures=measures))
+            if n.shares is not None:
+                _share_notes(said, n, n.shares, spec, inner)
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
             if n.predicate.inside is not None:
@@ -827,6 +865,10 @@ def _predicate(p: Any) -> str:
         return f"{_column(p.column)} in {p.start}~{p.end}"
     if isinstance(p, AnyInPeriod):
         return " or ".join(_predicate(x) for x in p.parts)
+    if isinstance(p, AnyFigure):
+        return " or ".join(
+            "(" + " and ".join(_predicate(x) for x in figure) + ")" for figure in p.figures
+        )
     if isinstance(p, Pin):
         return "newest " + ", ".join(f"{c.name}={v}" for c, v in p.values)
     if isinstance(p, EveryPartition):
@@ -1006,6 +1048,20 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Rank):
         out.update(by=f"{node.by} desc", per=node.per, n=node.n)
+    elif isinstance(node, InnerRows) and node.shares is not None:
+        # 정의 표 over.top_share: each percent's rows, and whose top share each is in.
+        shares = node.shares
+        within = f" within {', '.join(shares.within)}" if shares.within else ""
+        out.update(
+            percents=f"{shares.tier} in "
+            + ", ".join(f"{p.normalize():f}" for p in shares.percents),
+            ranks=[
+                f"{r.name}: {r.by} desc{within} of "
+                + " and ".join([*(_predicate(c) for c in r.conditions), f"{r.by} > 0"])
+                + f", ties {', '.join(shares.order)}, the first ceil(n * {shares.tier} / 100)"
+                for r in shares.ranks
+            ],
+        )
     elif isinstance(node, Keep):
         out.update(
             compared=[

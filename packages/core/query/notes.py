@@ -227,7 +227,13 @@ KO = {
     "compare.none_kept": "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.",
     "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
     "over.population": "대상은 {measures}이(가) 있는 {by}만입니다.",
+    "over.population_any": "대상은 {measures} 중 하나라도 있는 {by}만입니다.",
     "over.table_ignored": "{what}: 적힌 테이블 {table}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.",
+    "over.top_share": (
+        "{measures}: {within} 안쪽 행 중 {by}이(가) 0보다 큰 행을 큰 순으로 세워 상위 "
+        "{percents}%만 셌습니다. 커트라인은 행 수 * 퍼센트 / 100을 올린 수이고, 같은 값은 "
+        "{order} 순으로 끊었습니다."
+    ),
     "funnel.steps": (
         "{tables}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다."
     ),

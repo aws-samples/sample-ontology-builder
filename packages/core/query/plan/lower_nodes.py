@@ -54,6 +54,7 @@ from core.query.plan.lower_rows import (
     days_read,
     who,
 )
+from core.query.plan.lower_shares import ranked_rows
 from core.query.plan.lower_values import (
     _UNIT_SECONDS,
     _day_literal,
@@ -67,6 +68,7 @@ from core.query.plan.lower_values import (
 from core.query.plan.nodes import (
     AggMeasure,
     Aggregate,
+    AnyFigure,
     AnyInPeriod,
     Combine,
     Derive,
@@ -118,8 +120,9 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
         return exp.paren(
             any_of([in_period(x.column, q.ref(x.column), x.start, x.end) for x in p.parts])
         )
-    if isinstance(p, InRanges):
-        each = [all_of([condition(q, x) for x in r]) for r in p.ranges]
+    if isinstance(p, InRanges | AnyFigure):
+        groups = p.ranges if isinstance(p, InRanges) else p.figures
+        each = [all_of([condition(q, x) for x in r]) for r in groups]
         return exp.paren(any_of([e for e in each if e is not None]))
     if isinstance(p, Pin):
         return all_of([exp.EQ(this=q.ref(c), expression=typed(c.type, v)) for c, v in p.values])
@@ -430,6 +433,8 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
             calendared = _Lowering(q.names, q.drop_hidden)
             select = _shown(calendared, node.query)
             q.reads |= calendared.reads
+        if node.shares is not None:
+            select = ranked_rows(q.names, select, node, q.drop_hidden)
         q.base = q.names("q")
         q.aliases[()] = q.base
         source = subquery(select, q.base)

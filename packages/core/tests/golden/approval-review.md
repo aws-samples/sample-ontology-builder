@@ -369,3 +369,24 @@ characters' entity rule in three of them), read against the definition row:
   newest day, said (`join.newest_day`) and shown in the explain (`days: newest ...`).
 - a6937b4ddcc9a433: the same with the characters' rule: the rule's own note of the same
   table and day (`rows.inherited_day`) says it once; no `join.newest_day` beside it.
+
+## Added for the top percents of an inner query's rows (over.top_share, D31)
+
+Eleven cases over the synthetic world of test_plan_top_share.py (members with a test-member
+rule, their gains and uses as rows of one change table), read against the definition row:
+
+- 27b9afc17e14f6ca: each day's top 50% and 100% of members by what they gained and,
+  apart, by what they used (two rankings, each of its own condition on the kind), their
+  totals and numbers. Said: one `over.top_share` note a ranking, naming its measures, the
+  group it is ranked within (each day), the figure, the percents, the cut rounded up and
+  the ties' order; the explain's InnerRows says the percents and each ranking.
+- 822ed9e76df98da9: of all the inner rows (no outer breakdown), 0.5%, 25% and 30%, beside
+  a count of every row (unranked): the note says the ranking is over the whole (`전체`).
+- Nine refusals, one per code (top_share.percents twice: a percent of nothing, one
+  twice): top_share.no_inner, top_share.missing, top_share.unranked, top_share.ranked_by,
+  top_share.percents, top_share.bucketed, top_share.outer_filter, top_share.along; each
+  code's values were compared with its spec.
+- 6421c57c4a627937 (over.population): an inner query of two figures, each of a condition
+  of its own (aos, a platform no one paid on), over the 1단계 payments: its rows are the
+  payers either counts, said `over.population_any` ("…중 하나라도 있는…") where one figure
+  says `over.population`; was plan.unplanned.

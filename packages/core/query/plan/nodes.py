@@ -34,6 +34,7 @@ from core.query.plan.bound import (
     BoundRule,
     BoundSpan,
     BoundTable,
+    BoundTopShare,
     Grain,
     OwnRule,
     ParentRule,
@@ -133,6 +134,15 @@ class InRanges:
 
 
 @dataclass(frozen=True)
+class AnyFigure:
+    """정의 표 over.inner (over.population): the rows of an inner query of several figures,
+    each of conditions of its own, are those any of them counts (each figure's conditions,
+    all of them)."""
+
+    figures: tuple[tuple[BoundPredicate, ...], ...]
+
+
+@dataclass(frozen=True)
 class Pin:
     """The newest partition: every key at its newest value."""
 
@@ -182,6 +192,7 @@ _Predicates = (
     | InPeriod
     | AnyInPeriod
     | InRanges
+    | AnyFigure
     | Pin
     | EveryPartition
     | PartitionWindow
@@ -404,11 +415,17 @@ class InnerRows(Part):
 
     query: Project
     table: BoundTable
+    # 정의 표 over.top_share: each row read once for each percent, and in whose share.
+    shares: BoundTopShare | None = None
 
     def __post_init__(self) -> None:
         if not is_part(self.query):
             spine_of(self.query.input)  # else its rows over a calendar, refused otherwise
         names = {o.name for o in self.query.outputs}
+        if self.shares is not None:
+            names |= {self.shares.tier, *(r.name for r in self.shares.ranks)}
+            if not {r.by for r in self.shares.ranks} <= names:
+                _refuse(self, "a share is ranked by an inner figure")
         if not {c.name for c in self.table.knowledge.columns} <= names:
             _refuse(self, "the inner rows' columns are the inner query's outputs")
 

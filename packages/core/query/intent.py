@@ -125,6 +125,19 @@ Rules:
   (table "over"), with bins and filters on them as on any column. The share of subjects
   that pass a line is, on the outer query, a count with that line as its own `filters`,
   a count of all, and a ratio `derive` between them (by a group's dimension, within it).
+- The top percents of subjects by a figure (the top 1% and 5% of players by what they
+  spent each day, and what those spent) are a query `over` too: the inner query one row
+  per subject and per what the ranking is within (a day), its figures m0, m1…;
+  `top_share.percents` the percents asked, each a row of the answer; every outer measure
+  that counts only the top rows has `ranked_by` the inner figure they are ranked by (a
+  sum of m0, column "m0", ranked_by "m0"). Each figure asked of the top is ranked by
+  itself unless the question says by which (what was gained and what was used: two inner
+  figures of conditions of their own, each outer one ranked by its own); how many
+  subjects the top holds is a count ranked alike. The outer dimensions are inner columns
+  as they are (the day), conditions go in the inner query. Rows of 0 are not ranked, the
+  cut is rounded up and ties are broken by the inner breakdown in order: if the question
+  names another tie-break, say so in `reason` (a ranked figure's total and the count are
+  the same either way).
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
 """

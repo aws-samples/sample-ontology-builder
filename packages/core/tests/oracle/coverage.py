@@ -152,6 +152,10 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # its 60 draws at 2000 left 128 other cells under the floor).
     ("single", "join.day"): (("row_day", "newest"), ("outer",)),
     ("derived", "join.day"): (("row_day",), ("outer",)),
+    # The top percents of an inner query's rows (정의 표 over.top_share): ranked among all of
+    # them, within an outer breakdown, or two rankings each of its own conditions. Reached
+    # by the draws aimed at them.
+    ("over", "top_share"): (("all", "each", "own", "figures"), ("outer",)),
 }
 
 
@@ -348,6 +352,9 @@ def _fields(
     joined = _join_day_kind(scope.snapshot, spec)
     if joined:
         yield "join.day", joined, where
+    share = getattr(spec, "top_share", None)
+    if share is not None:
+        yield "top_share", _top_share_kind(spec), where
     for c in conditions:
         name, kind = _condition(scope, c)
         yield name, kind, "filter"
@@ -413,6 +420,18 @@ def _join_day_kind(snapshot: KnowledgeSnapshot, spec) -> str:
     if getattr(spec, "period", None) is None:
         return "newest"
     return "row_day" if all(j.aligned_on for j in joins) else "unmatched"
+
+
+def _top_share_kind(spec) -> str:
+    """How a top share ranks (generator.TOP_SHARE_KINDS): by two inner figures, two
+    rankings of conditions of their own, within an outer breakdown, or among all the
+    inner rows."""
+    ranked = [m for m in spec.measures if m.ranked_by]
+    if len({m.ranked_by for m in ranked}) > 1:
+        return "figures"
+    if len({tuple(c.model_dump_json() for c in m.filters) for m in ranked}) > 1:
+        return "own"
+    return "each" if spec.dimensions else "all"
 
 
 def _choice(snapshot: KnowledgeSnapshot, spec, r) -> str:

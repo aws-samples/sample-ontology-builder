@@ -304,3 +304,62 @@ def test_a_share_of_an_inner_column_s_distinct_subjects_reads_them_one_row_each(
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(PAYING, alone, today_is=date(2026, 9, 27))
     assert refused.value.code == "derive.not_additive"
+
+
+def test_the_inner_rows_are_the_subjects_its_figures_count_of_their_own_conditions():
+    """정의 표 over.inner (over.population): u1 paid on aos and ios, u2 on ios. An inner
+    figure of aos alone has u1 alone as its rows; two figures, of aos and of a platform no
+    one paid on, have the rows either counts (u1), each its own among them; of aos and of
+    ios, both payers (planned as the rows any figure counts, was plan.unplanned)."""
+    aos, ios, web = (
+        Condition(table="dw.pay", column="platform", op="=", value=v) for v in ("aos", "ios", "web")
+    )
+
+    def per_payer(*conditions):
+        return InnerQuery(
+            measures=[
+                Measure(table="dw.pay", column="amt", aggregation="sum", label=f"f{i}", filters=[c])
+                for i, c in enumerate(conditions)
+            ],
+            dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+            period=PAY_DAYS,
+        )
+
+    def counted(inner, *more):
+        return QuerySpec(
+            answerable=True,
+            over=inner,
+            measures=[Measure(table="over", aggregation="count", label="행"), *more],
+        )
+
+    rows, _ = answer(counted(per_payer(aos)))
+    assert rows == [(1,)]
+    second = Measure(table="over", column="m1", aggregation="sum", label="둘째")
+    rows, c = answer(counted(per_payer(aos, web), second))
+    assert rows == [(1, 0.0)]
+    assert "over.population_any" in [n.code for n in c.notes]
+    rows, _ = answer(counted(per_payer(aos, ios), second))
+    assert rows == [(2, 200.0)]
+
+
+def test_a_sense_of_time_asked_over_an_inner_query_is_read_on_its_figures():
+    """The figures a question over an inner one counts are the inner query's: a sense
+    stated (over the period) is read on them, as of a question of its own, and consumed
+    there; the outer figures have no time (was refused as sense.no_time). A day's state
+    asked of payments is refused as of the inner question alone."""
+    from core.query.settle import by_sense
+
+    def asked(sense):
+        return QuerySpec(
+            answerable=True,
+            over=PER_PAYER,
+            time_sense=sense,
+            measures=[Measure(table="over", column="m0", aggregation="avg", label="1인당")],
+        )
+
+    reading = by_sense(PAYING, asked("period"))
+    assert not reading.refused and reading.read == (0,)
+    c = compile_plan(PAYING, reading.spec, today_is=date(2026, 9, 27), sense_read=reading.read)
+    rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), c.sql)]
+    assert rows == [(100.0,)]  # u1 aos 100 and ios 100, u2 ios 100: three payer-platforms
+    assert by_sense(PAYING, asked("day_state")).code == "sense.event_period"

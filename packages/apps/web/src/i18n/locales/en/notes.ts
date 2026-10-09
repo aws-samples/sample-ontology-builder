@@ -191,8 +191,11 @@ export default {
   over: {
     twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
     population: 'Subjects: only the {{by}} with {{measures}}.',
+    population_any: 'Subjects: only the {{by}} with any of {{measures}}.',
     table_ignored:
       '{{what}}: the table written, {{table}}, is not read; the inner query’s rows are counted.',
+    top_share:
+      '{{measures}}: of the inner rows {{within}} whose {{by}} is above 0, ranked highest first, only the top {{percents}}% are counted. The cut-off is the row count * percent / 100 rounded up; ties are broken by {{order}}.',
   },
   funnel: {
     steps:

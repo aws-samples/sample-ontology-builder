@@ -791,6 +791,32 @@ def test_a_population_is_the_subjects_whose_rows_of_its_own_days_come_to_so_much
         interpret(RANGED, q(measures=[counted], rows_in=[mixed]), RANGED_ROWS)
 
 
+def test_the_top_percents_of_the_inner_rows_are_ranked_by_each_figure_of_its_own():
+    """정의 표 over.top_share (D31), on the plan test's rows (test_plan_top_share.py): by day,
+    GET ranked a 100, b 50, c 50 (d's 0 not), the top 50% two rows (b of the tie, by who it
+    is), USE a's 10 alone (the test member's no one's), and 6/19 b's 30 and no use."""
+    from core.query.spec import TopShare
+
+    top = importlib.util.spec_from_file_location(
+        "_top_share", Path(__file__).resolve().parent.parent / "test_plan_top_share.py"
+    )
+    T = importlib.util.module_from_spec(top)
+    top.loader.exec_module(T)
+    day1, day2 = date(2026, 6, 18), date(2026, 6, 19)
+    assert sorted(values(T.KNOWN, T.TOP_BY_DAY, T.ROWS)) == [
+        (day1, 50.0, 150.0, 10.0, 2, 1),
+        (day1, 100.0, 200.0, 10.0, 3, 1),
+        (day2, 50.0, 30.0, 0.0, 1, 0),
+        (day2, 100.0, 30.0, 0.0, 1, 0),
+    ]
+    with pytest.raises(Undefined, match=r"top_share\.percents"):
+        interpret(
+            T.KNOWN,
+            T.TOP_BY_DAY.model_copy(update={"top_share": TopShare(percents=[100.5])}),
+            T.ROWS,
+        )
+
+
 def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
     """정의 표 over.inner (D20): the 1단계 case, and a count of the inner rows kept."""
     from core.query.spec import InnerQuery

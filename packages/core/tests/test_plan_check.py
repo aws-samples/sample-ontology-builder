@@ -95,6 +95,9 @@ from test_plan_population import KNOWN as POPULATION
 from test_plan_population import QUESTION as POPULATION_ASKED
 from test_plan_population import REFUSED as POPULATION_REFUSED
 from test_plan_resolve import SHOP, T, _two_ways
+from test_plan_top_share import KNOWN as TOP_SHARE
+from test_plan_top_share import QUESTION as TOP_SHARE_ASKED
+from test_plan_top_share import REFUSED as TOP_SHARE_REFUSED
 from test_query_semantics import column, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
@@ -1343,6 +1346,8 @@ def plan_refusals() -> set[str]:
         # A population picked first, and a period said from a stated day
         # (test_plan_population.py).
         *(_refusal(s, POPULATION, question=POPULATION_ASKED) for s in POPULATION_REFUSED),
+        # The top percents of an inner query's rows (test_plan_top_share.py).
+        *(_refusal(s, TOP_SHARE, question=TOP_SHARE_ASKED) for s in TOP_SHARE_REFUSED),
     }
 
 

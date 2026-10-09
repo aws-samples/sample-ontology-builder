@@ -59,6 +59,7 @@ from core.query.plan.resolve_tables import (
     bound_table,
     table_rules,
 )
+from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
     Condition,
     Derived,
@@ -84,6 +85,7 @@ _NOT_DERIVED = (
     "window",
     "period_shift",
     "divide_by",
+    "ranked_by",
 )
 
 
@@ -165,6 +167,7 @@ def resolve(
         raise ResolveError("measure.duplicate")
     if (spec.top or spec.offset) and not spec.measures:
         raise ResolveError("top.no_measure")
+    check_asked(spec)
     if spec.over is not None:
         # 정의 표 over.inner: the inner rows are never shown, only counted again (a list of
         # them with no figure over them is no answer), and an outer figure is of the inner
@@ -406,6 +409,13 @@ def _over(
     ]
     # Every outer column is an inner position on "over" by now: misnamed_over_columns
     # refused any other name before planning, and as_inner_columns put them there.
+    columns = [_inner_column(snapshot, inner_spec, n) for n in names]
+    asked = spec
+    if spec.top_share is not None:
+        # 정의 표 over.top_share: the inner rows read for each percent, and in whose share.
+        types = {n: _inner_type(snapshot, inner_spec, n) for n in names}
+        asked, more = ranked_spec(spec, types)
+        columns += more
     rows = TableKnowledge(
         id="over",
         source_id="",
@@ -413,12 +423,14 @@ def _over(
         name="over",
         label="안쪽 결과",
         role="event",
-        columns=[_inner_column(snapshot, inner_spec, n) for n in names],
+        columns=columns,
     )
     known = snapshot.model_copy(update={"tables": [*snapshot.tables, rows], "joins": []})
     outer = _one(
-        known, spec.model_copy(update={"over": None, "period": None}), ["over"], today, None
+        known, asked.model_copy(update={"over": None, "period": None}), ["over"], today, None
     )
+    if spec.top_share is not None:
+        outer = bound_share(spec, outer)
     kept = {d.column.name for d in outer.dimensions}
     measures = tuple(_one_row_each(m, names, len(over.dimensions), kept) for m in outer.measures)
     return replace(outer, inner=inner, measures=measures, set_fields=set_fields(spec))

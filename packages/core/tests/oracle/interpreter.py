@@ -17,11 +17,13 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 """
 
 import itertools
+import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from typing import Any, NamedTuple
 
 import core.query.spec as contract
@@ -227,7 +229,9 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
 # these definitions (its rules, conditions and period: over.period, else the question's;
 # two different periods are refused), its rows a table of columns d0… (its dimensions)
-# and m0… (its measures) the outer question counts again, with no period of its own. An
+# and m0… (its measures) the outer question counts again, with no period of its own. Its
+# rows are the subjects its figures count (over.population): when each figure has
+# conditions of its own, of the rows any figure's conditions keep. An
 # inner cell of two readings (Loose) or an inner period the data does not cover is not
 # covered here.
 # D21 (정의 표 condition.entries, C1 ruled 2026-10-02) A condition on a value held day after
@@ -245,6 +249,16 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # rows of several days summed, counted or averaged per subject are its state once a day
 # (I8): refused. Neither with a period later or a range of days; its own period not with
 # within="ever".
+# D31 (정의 표 over.top_share) The top percents of an inner query's rows: each percent p a
+# row of the answer, beside the outer breakdown (its value p). An outer figure ranked by an
+# inner figure counts, of its outer group, only the inner rows in the top ⌈n·p/100⌉ by it,
+# highest first: n the group's rows its own conditions keep whose figure is above 0 (one of
+# 0 or none is no one's top), ties ordered by the inner dimensions in order, ascending,
+# NULL last. Figures not ranked count every row. An outer breakdown on an inner time bucket
+# by its own grain again is that bucket. Not defined, and refused: no inner query,
+# a ranking with no percents or percents with none, a ranking by no inner figure or by
+# one not a number, percents not in (0, 100] or twice, an outer breakdown bucketed, an
+# outer condition (it would be read after the ranking), a share or running total.
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -2147,6 +2161,10 @@ def _interpret(
             raise Undefined("period.order", "start after end")
         period = Range(spec.period.start, spec.period.end)
     ctx = Context(data, spec, period)
+    if spec.top_share is None and any(m.ranked_by for m in spec.measures):
+        raise Undefined("top_share.missing", "a figure ranked with no percents")
+    if spec.top_share is not None and spec.over is None:
+        raise Undefined("top_share.no_inner", "percents of no inner rows")
     if spec.over is not None:
         return over_answer(ctx)
     if any(m.period_shift for m in spec.measures):
@@ -2166,6 +2184,21 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     asked = spec.time_sense
     if asked == "unstated":
         return
+    if spec.over is not None:
+        # The figures counted of a question over an inner one are the inner query's (the
+        # outer ones have no time): its sense is read on them (D20).
+        over = spec.over
+        inner = QuerySpec(
+            answerable=True,
+            measures=over.measures,
+            dimensions=over.dimensions,
+            filters=over.filters,
+            period=over.period or spec.period,
+            windows=over.windows,
+            rows_in=over.rows_in,
+            time_sense=asked,
+        )
+        return _read_sense(snapshot, inner)
     tables = {t.id: t for t in snapshot.tables}
     metric_tables = {x.id: x.table for x in snapshot.metrics}
     figures = {m.table or metric_tables.get(m.metric or "") for m in spec.measures}
@@ -2504,7 +2537,9 @@ def over_answer(ctx: Context) -> Answer:
         windows=over.windows,
         rows_in=over.rows_in,
     )
-    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings, shown=False)
+    inner = interpret(
+        data.snapshot, inner_spec, _counted_rows(data, over), data.readings, shown=False
+    )
     if inner.truncated:
         # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
         # shown, which an inner query has none of). Not covered beyond (draw 4207: an
@@ -2558,7 +2593,161 @@ def over_answer(ctx: Context) -> Answer:
     known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
     outer = spec.model_copy(update={"over": None, "period": None})
+    if spec.top_share is not None:
+        known, rows, outer = _top_shares(
+            Data(known, rows, data.readings), outer, spec.top_share, list(over.dimensions)
+        )
     return aggregated_answer(Context(Data(known, rows, data.readings), outer, None))
+
+
+def _top_shares(
+    data: Data,
+    spec: QuerySpec,
+    share: contract.TopShare,
+    over_dimensions: list[Dimension],
+) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]], QuerySpec]:
+    """D31: the inner rows read once for each percent, a column of the percent and, for each
+    ranking (a figure ranked by and the ranked figure's own conditions), whether the row
+    is in its top share there; the outer question counting them so."""
+    over = data.table("over")
+    names = [c.name for c in over.columns]
+    percents = [Fraction(repr(p)) for p in share.percents]
+    if any(not 0 < p <= 100 for p in percents) or len(set(percents)) < len(percents):
+        raise Undefined("top_share.percents", str(share.percents))
+    ranked = [i for i, m in enumerate(spec.measures) if m.ranked_by and m.derive is None]
+    if not ranked:
+        raise Undefined("top_share.unranked", "percents and no figure ranked")
+    for i in ranked:
+        by = spec.measures[i].ranked_by or ""
+        if not by.startswith("m") or by not in names or not _numeric(data.column("over", by).type):
+            raise Undefined("top_share.ranked_by", by)
+    inner_grains = {f"d{i}": d.time_grain for i, d in enumerate(over_dimensions) if d.time_grain}
+    spec = spec.model_copy(
+        update={
+            "dimensions": [
+                d.model_copy(update={"time_grain": None})
+                if d.time_grain and inner_grains.get(d.column) == d.time_grain
+                else d
+                for d in spec.dimensions
+            ]
+        }
+    )
+    if any(d.time_grain or d.bins or d.rows_in for d in spec.dimensions):
+        raise Undefined("top_share.bucketed", "an outer breakdown bucketed")
+    if spec.filters:
+        raise Undefined("top_share.outer_filter", "an outer condition after the ranking")
+    if any(m.derive and m.derive.op in ("share", "running_total") for m in spec.measures):
+        raise Undefined("top_share.along", "a figure of the whole group")
+    columns: dict[str, str] = {}
+    for i in ranked:
+        m = spec.measures[i]
+        key = (m.ranked_by, tuple(sorted(c.model_dump_json() for c in m.filters)))
+        columns.setdefault(repr(key), f"s{i}")
+    rankings = {
+        columns[repr((m.ranked_by, tuple(sorted(c.model_dump_json() for c in m.filters))))]: m
+        for m in (spec.measures[i] for i in ranked)
+    }
+    inner = data.rows["over"]
+    within = [d.column for d in spec.dimensions]
+    order = [n for n in names if n.startswith("d")]
+    shares: dict[str, list[set[int]]] = {}
+    for column, m in rankings.items():
+        assert m.ranked_by is not None
+        figure = m.ranked_by
+        groups: dict[tuple, list[int]] = {}
+        for j, row in enumerate(inner):
+            value = number(row[figure], zero=False)
+            if value is None or value <= 0:
+                continue
+            if all(condition_holds(data, "over", row, c) for c in m.filters):
+                groups.setdefault(tuple(row[w] for w in within), []).append(j)
+        for kept in groups.values():
+            kept.sort(
+                key=lambda j: (
+                    -number(inner[j][figure]),  # type: ignore[operator]
+                    *((inner[j][d] is None, inner[j][d]) for d in order),
+                )
+            )
+        shares[column] = [
+            {j for kept in groups.values() for j in kept[: math.ceil(len(kept) * p / 100)]}
+            for p in percents
+        ]
+    read = [
+        (*row.values(), float(p), *(int(j in shares[c][k]) for c in rankings))
+        for k, p in enumerate(percents)
+        for j, row in enumerate(inner)
+    ]
+    more = [ColumnKnowledge(name="p", type="double", role="dimension")] + [
+        ColumnKnowledge(name=c, type="bigint", role="dimension") for c in rankings
+    ]
+    table = over.model_copy(update={"columns": [*over.columns, *more]})
+    known = data.snapshot.model_copy(
+        update={"tables": [t if t.id != "over" else table for t in data.snapshot.tables]}
+    )
+    measures = [
+        m.model_copy(
+            update={
+                "ranked_by": None,
+                "filters": [
+                    *m.filters,
+                    Condition(
+                        table="over",
+                        column=next(c for c, r in rankings.items() if _same_ranking(r, m)),
+                        op="=",
+                        value="1",
+                    ),
+                ],
+            }
+        )
+        if m.ranked_by and m.derive is None
+        else m.model_copy(update={"ranked_by": None})
+        for m in spec.measures
+    ]
+    tier = Dimension(table="over", column="p", label=share.label)
+    outer = spec.model_copy(
+        update={"measures": measures, "dimensions": [*spec.dimensions, tier], "top_share": None}
+    )
+    return known, {**_tuples(data), "over": read}, outer
+
+
+def _same_ranking(a: Measure, b: Measure) -> bool:
+    """D31: two figures ranked alike (by one inner figure, of the same own conditions)."""
+
+    def own(m: Measure) -> list[str]:
+        return sorted(c.model_dump_json() for c in m.filters)
+
+    return a.ranked_by == b.ranked_by and own(a) == own(b)
+
+
+def _counted_rows(data: Data, over: contract.InnerQuery) -> dict[str, list[tuple]]:
+    """D20: the inner query's rows are the subjects its figures count; when each figure
+    has conditions of its own (its filters, a metric's), the counted rows are those any
+    figure's conditions keep (each figure still counts its own among them). A figure of
+    none counts every row."""
+    own: list[list[Condition]] = []
+    tables = set()
+    for m in over.measures:
+        if m.metric:
+            metric = _metric(data.snapshot, m.metric)
+            tables.add(metric.table)
+            own.append([*_as_conditions(metric.table, metric.filters), *m.filters])
+        else:
+            tables.add(m.table)
+            own.append(list(m.filters))
+    rows = _tuples(data)
+    if not all(own):
+        return rows
+    if len(tables) != 1:
+        raise uncovered("over.figures_tables", str(sorted(t or "" for t in tables)))
+    [table] = tables
+    assert table is not None
+    names = [c.name for c in data.table(table).columns]
+    kept = [
+        tuple(r[n] for n in names)
+        for r in data.rows[table]
+        if any(all(condition_holds(data, table, r, c) for c in conditions) for conditions in own)
+    ]
+    return {**rows, table: kept}
 
 
 def of_two(d) -> bool:
@@ -2672,6 +2861,14 @@ def _refuse_derived_fields(spec: QuerySpec) -> None:
     for m in spec.measures:
         if m.derive is not None and (m.filters or m.rows_in or m.window):
             raise Undefined("derive.fields", f"{m.label}: filters/rows_in on a derived figure")
+        base = (
+            spec.measures[m.derive.of]
+            if m.derive and 0 <= m.derive.of < len(spec.measures)
+            else None
+        )
+        if m.derive is not None and m.ranked_by and (base is None or base.ranked_by != m.ranked_by):
+            # D31: a derived figure is ranked as its base is (the same words again, read once).
+            raise Undefined("derive.fields", f"{m.label}: ranked_by on a derived figure")
 
 
 def _refuse_windows_of_no_rows(spec: QuerySpec) -> None:
