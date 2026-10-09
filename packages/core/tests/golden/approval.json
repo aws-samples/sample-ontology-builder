@@ -45891,9 +45891,10 @@
      "code": "rows_in.subject",
      "params": {
       "table": "dw.guilds",
-      "candidates": "-"
+      "candidates": "-",
+      "hint": " 이을 수 있는 테이블: dw.users(조인)."
      },
-     "text": "dw.guilds의 행을 세는 행과 이을 대상이 하나로 정해지지 않습니다(-): rows_in.subject에 대상 테이블을 적어 주세요."
+     "text": "dw.guilds의 행을 세는 행과 이을 대상이 하나로 정해지지 않습니다(-): rows_in.subject에 대상 테이블을 적어 주세요. 이을 수 있는 테이블: dw.users(조인)."
     }
    },
    "features": [
@@ -46287,9 +46288,10 @@
      "code": "point.subject",
      "params": {
       "table": "dw.guilds",
-      "candidates": "-"
+      "candidates": "-",
+      "hint": " 이을 수 있는 테이블: dw.users(조인)."
      },
-     "text": "dw.guilds에서 날짜를 고를 대상이 하나로 정해지지 않습니다(-): per에 대상 테이블을 적어 주세요."
+     "text": "dw.guilds에서 날짜를 고를 대상이 하나로 정해지지 않습니다(-): per에 대상 테이블을 적어 주세요. 이을 수 있는 테이블: dw.users(조인)."
     }
    },
    "features": [

@@ -231,7 +231,7 @@ PLAN = {
     "point.filter_table": "{table}에서 고를 행의 조건은 {table}에서 닿는 컬럼에 겁니다: {other}.",
     "point.subject": (
         "{table}에서 날짜를 고를 대상이 하나로 정해지지 않습니다({candidates}): per에 대상 "
-        "테이블을 적어 주세요."
+        "테이블을 적어 주세요.{hint}"
     ),
     "point.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
     "rows_in.dimension_fields": (
@@ -278,7 +278,7 @@ PLAN = {
     ),
     "rows_in.subject": (
         "{table}의 행을 세는 행과 이을 대상이 하나로 정해지지 않습니다({candidates}): "
-        "rows_in.subject에 대상 테이블을 적어 주세요."
+        "rows_in.subject에 대상 테이블을 적어 주세요.{hint}"
     ),
     "rows_in.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
     # A figure over an inner query moved in time: the inner result has no period to move.
