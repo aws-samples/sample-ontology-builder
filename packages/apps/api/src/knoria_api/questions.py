@@ -62,15 +62,18 @@ class ConversationList(BaseModel):
 
 
 def _questions(request: Request) -> QuestionRepository:
-    return request.app.state.questions
+    kept: QuestionRepository = request.app.state.questions
+    return kept
 
 
 def _conversations(request: Request) -> ConversationRepository:
-    return request.app.state.conversations
+    kept: ConversationRepository = request.app.state.conversations
+    return kept
 
 
 def _starter(request: Request) -> QuestionStarter:
-    return request.app.state.question_starter
+    kept: QuestionStarter = request.app.state.question_starter
+    return kept
 
 
 Questions = Annotated[QuestionRepository, Depends(_questions)]
@@ -81,7 +84,8 @@ Starter = Annotated[QuestionStarter, Depends(_starter)]
 
 
 def _runner(request: Request) -> QuestionRunner:
-    return request.app.state.question_runner
+    kept: QuestionRunner = request.app.state.question_runner
+    return kept
 
 
 Runner = Annotated[QuestionRunner, Depends(_runner)]
