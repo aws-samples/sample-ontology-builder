@@ -10,6 +10,8 @@ import { currentDocuments } from '../documents/DocumentsView';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { Conversation } from './Conversation';
 import { CsvUploadDialog } from './CsvUploadDialog';
+import { FileUploadDialog } from './FileUploadDialog';
+import { fileUploadsEnabled } from '../../lib/sources';
 import { FallthroughDialog } from './FallthroughDialog';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
 import { OverlapReview } from './OverlapReview';
@@ -28,6 +30,7 @@ import './project.css';
  * conversation is Conversation.
  */
 export function ProjectPage() {
+  const UploadDialog = fileUploadsEnabled() ? FileUploadDialog : CsvUploadDialog;
   const { t } = useTranslation('project');
   const { projectId = '' } = useParams();
   const {
@@ -192,7 +195,7 @@ export function ProjectPage() {
           open={passedOnOpen}
           onClose={() => setPassedOnOpen(false)}
         />
-        <CsvUploadDialog
+        <UploadDialog
           projectId={projectId}
           open={uploading}
           onClose={() => setUploading(false)}

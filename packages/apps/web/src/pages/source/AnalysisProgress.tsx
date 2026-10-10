@@ -7,7 +7,7 @@ import i18n, { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
 import { estimatedUsd, formatBudget, formatUsd } from '../../lib/budget';
-import { sourcesApi, type AnalysisBudget, type Source } from '../../lib/sources';
+import { sourcesApi, importFiles, type AnalysisBudget, type Source } from '../../lib/sources';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { AnalysisFlow } from './AnalysisFlow';
@@ -157,7 +157,7 @@ export function AnalysisProgress({
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: keys.analyses(projectId, sourceId) }),
   });
-  const files = source?.kind === 'csv_upload' ? source.config.tables : undefined;
+  const files = importFiles(source);
   const importing = source?.status === 'importing';
   // While files are imported, the analysis to come has not started: the last one is not it.
   const run = importing ? undefined : latest.data;

@@ -264,6 +264,7 @@ export default {
       caption: 'Connect a database, a CSV or documents, and Knoria starts reading.',
       database: 'Connect a database',
       csv: 'Upload a CSV',
+      files: 'Upload files',
       documents: 'Upload documents',
       viewer: 'It starts when an editor of the project joins data to it.',
     },

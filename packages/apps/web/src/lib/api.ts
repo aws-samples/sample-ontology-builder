@@ -122,19 +122,38 @@ export function putFile(
   file: File,
   onProgress: (fraction: number) => void,
   contentType?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
     const xhr = new XMLHttpRequest();
+    const aborted = () => {
+      xhr.abort();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const clear = () => signal?.removeEventListener('abort', aborted);
+    signal?.addEventListener('abort', aborted, { once: true });
     xhr.open('PUT', url);
     if (contentType) xhr.setRequestHeader('content-type', contentType);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(i18n.t('common:upload.failed', { status: xhr.status })));
-    xhr.onerror = () => reject(new Error(i18n.t('common:upload.disconnected')));
+    xhr.onload = () => {
+      clear();
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(i18n.t('common:upload.failed', { status: xhr.status })));
+    };
+    xhr.onerror = () => {
+      clear();
+      reject(new Error(i18n.t('common:upload.disconnected')));
+    };
+    xhr.onabort = () => {
+      clear();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
     xhr.send(file);
   });
 }

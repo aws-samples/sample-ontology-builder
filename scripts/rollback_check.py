@@ -872,6 +872,85 @@ def _write() -> dict[str, Any]:
             updated_at=AT,
         )
     )
+    # Legacy CSVs must remain readable. New file records are written by this gate
+    # only when the deployment enables their writer, so the reader-first release can
+    # still roll back; enabling the writer requires a ref with the new reader.
+    from application.projects.source_store import CsvConfig, CsvTable
+    from core.sources.csv_files import CsvColumn, CsvTableSpec
+
+    csv_source = Source(
+        id=SOURCE + "-csv",
+        project_id=PROJECT,
+        kind="csv_upload",
+        name="CSV compatibility",
+        config=CsvConfig(
+            glue_database="knoria_compat_csv",
+            tables=[
+                CsvTable(
+                    table_name="rows",
+                    upload_id="upload-compat-csv",
+                    file_name="rows.csv",
+                    spec=CsvTableSpec(
+                        table_name="rows", columns=[CsvColumn(name="id", type="string")]
+                    ),
+                    encoding="utf-8",
+                    delimiter=",",
+                    status="ready",
+                )
+            ],
+        ),
+        created_at=AT,
+        updated_at=AT,
+    )
+    DynamoSourceRepository(TABLE).put(csv_source)
+    source_checks = [{"id": csv_source.id, "kind": csv_source.kind}]
+    if os.environ.get("KNORIA_FILE_UPLOADS") == "1":
+        import io
+
+        from application.projects.source_store import FileConfig
+        from core.sources.json_files import JsonImport, prepare_json
+
+        prepared = prepare_json(
+            io.BytesIO(b'[{"id":"one","items":[1]}]'),
+            "rows.json",
+            "compat",
+            lambda _key, _row: None,
+        )
+        manifest_key = f"projects/{PROJECT}/file-imports/compat.json"
+        artifacts.put_json(manifest_key, prepared.model_dump_json())
+        file_source = Source(
+            id=SOURCE + "-files",
+            project_id=PROJECT,
+            kind="file_upload",
+            name="File compatibility",
+            config=FileConfig(
+                format_version=1,
+                glue_database="knoria_compat_files",
+                import_id="compat",
+                tables=[
+                    CsvTable(
+                        table_name=t.spec.table_name,
+                        upload_id="upload-compat-json",
+                        file_name="rows.json",
+                        spec=t.spec,
+                        encoding="utf-8",
+                        delimiter="",
+                        status="ready",
+                        json_input=JsonImport(
+                            table_key=t.key,
+                            revision=prepared.revision(),
+                            manifest_key=manifest_key,
+                            prepared_prefix=f"json-prepared/{PROJECT}/compat/",
+                        ),
+                    )
+                    for t in prepared.tables
+                ],
+            ),
+            created_at=AT,
+            updated_at=AT,
+        )
+        DynamoSourceRepository(TABLE).put(file_source)
+        source_checks.append({"id": file_source.id, "kind": file_source.kind})
     run = AnalysisRun(
         id=RUN,
         project_id=PROJECT,
@@ -1073,6 +1152,7 @@ def _write() -> dict[str, Any]:
     newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
 
     return {
+        "source_checks": source_checks,
         "codes": sorted(KO),
         "notes": [n.text for n in notes],
         "note_codes": [n.code for n in notes],
@@ -1354,7 +1434,25 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     def source() -> str:
         repo = DynamoSourceRepository(TABLE)
         got = repo.get(PROJECT, SOURCE)
-        assert got is not None and [s.id for s in repo.list(PROJECT)] == [SOURCE]
+        checks = written.get("source_checks", [])
+        assert got is not None
+        assert {s.id for s in repo.list(PROJECT)} == {SOURCE, *(c["id"] for c in checks)}
+        for check in checks:
+            added = repo.get(PROJECT, check["id"])
+            assert added is not None and added.kind == check["kind"]
+            from application.projects.source_store import CsvConfig
+
+            assert isinstance(added.config, CsvConfig) and added.config.tables
+            if check["kind"] == "file_upload":
+                from core.sources.json_files import JsonManifest
+
+                selection = added.config.tables[0].json_input
+                assert selection is not None
+                manifest = JsonManifest.model_validate_json(
+                    artifacts.get_json(selection.manifest_key)
+                )
+                assert manifest.revision() == selection.revision
+                assert selection.table_key in {table.key for table in manifest.tables}
         return ""
 
     def catalog() -> str:

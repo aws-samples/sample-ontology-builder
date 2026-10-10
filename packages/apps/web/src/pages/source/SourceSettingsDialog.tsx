@@ -131,7 +131,7 @@ function ConnectionInfo({
     );
   }
 
-  if (source.kind === 'csv_upload') {
+  if (source.kind === 'csv_upload' || source.kind === 'file_upload') {
     const config = source.config;
     return (
       <>

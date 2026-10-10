@@ -103,7 +103,11 @@ class Settings(BaseSettings):
     # alone (to turn it off should the engine be found not to hold a scope).
     scope_engine: bool = True
     csv_import_state_machine_arn: str = ""
+    file_import_state_machine_arn: str = ""
     csv_max_file_bytes: int = 1024**3
+    # Enable after every deployed reader understands file_upload. Local dev is enabled
+    # by the API assembly so the feature can be exercised without a rollout.
+    file_uploads: bool = False
     # Empty means questions are answered inline in the API process (local development).
     question_function_name: str = ""
     # Registered evaluations have a separate concurrency pool from interactive questions.

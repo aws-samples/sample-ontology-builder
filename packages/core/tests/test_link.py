@@ -86,6 +86,33 @@ def test_widespread_values_are_ignored():
     assert offline(many) == []
 
 
+def test_structural_parent_candidate_with_one_key_is_still_measured():
+    parent = table("parent", [column("_record_id", ["opaque"])], rows=1)
+    child = table("child", [column("_parent_id", ["opaque"], counts=[3])], rows=3)
+    candidate = Relationship(
+        child_table="db.child",
+        parent_table="db.parent",
+        pairs=[Pair(child="_parent_id", parent="_record_id")],
+        evidence=[],
+    )
+    called = []
+
+    def query(sql):
+        called.append(sql)
+        return QueryResult([], [[3, 1, 3, 1, 3, 1, 3, 0, 1, 0]], 0)
+
+    [rel] = discover([parent, child], {}, query, provided=[candidate]).relationships
+    assert called and rel.status == "join" and rel.cardinality == "N:1"
+    assert candidate.status == "unmeasured"
+    [bad] = discover(
+        [parent, child],
+        {},
+        lambda _: QueryResult([], [[3, 2, 3, 2, 6, 2, 3, 0, 2, 1]], 0),
+        provided=[candidate],
+    ).relationships
+    assert bad.status != "join"
+
+
 def test_a_parent_must_be_unique():
     # Both sides repeat their values: neither is a key of its table.
     left = table("a", [column("code", ["x1", "x2", "x3"], counts=[5, 5, 5])], rows=15)

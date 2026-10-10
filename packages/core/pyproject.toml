@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.43.100",
     "cramjam>=2.13.0",
+    "ijson>=3.4",
     "openpyxl>=3.1.5",
     "pypdf>=6.19.0",
     "pypdfium2>=5.13.0",

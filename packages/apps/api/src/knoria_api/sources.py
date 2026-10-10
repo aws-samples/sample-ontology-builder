@@ -306,6 +306,13 @@ def _as_seen(source: Source, role: Role, seen: set[str] | None) -> Source:
                 ]
             }
         )
+    if isinstance(config, CsvConfig):
+        # Preview manifests describe the whole input, not a scoped viewer's tables.
+        config = config.model_copy(
+            update={
+                "tables": [t.model_copy(update={"json_input": None}) for t in config.tables],
+            }
+        )
     update: dict[str, Any] = {"config": config}
     if ours is not None:
         update["last_error"] = ""

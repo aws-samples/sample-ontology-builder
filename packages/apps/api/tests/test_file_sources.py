@@ -1,0 +1,372 @@
+import hashlib
+import io
+import json
+import re
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from application.projects.access import Role
+from application.projects.csv_warehouse import ObjectVersion
+from application.projects.source_store import FileConfig, Source, SourceChanged
+
+
+@pytest.fixture(autouse=True)
+def json_warehouse(warehouse, monkeypatch):
+    def version(key):
+        data = warehouse.objects[key]
+        return ObjectVersion(etag=hashlib.sha256(data).hexdigest(), size=len(data))
+
+    @contextmanager
+    def open_object(key, expected):
+        assert version(key) == expected
+        yield io.BytesIO(warehouse.objects[key])
+
+    def put_file(key, stream):
+        warehouse.objects[key] = stream.read()
+
+    query = warehouse.query
+
+    def query_with_locations(sql, project):
+        result = query(sql, project)
+        if sql.startswith("CREATE TABLE"):
+            database, table = [p.strip('"') for p in sql.split()[2].split(".")]
+            location = re.search(r"external_location = '([^']+)'", sql)
+            if location:
+                warehouse.tables[(database, table)].location = location[1]
+        return result
+
+    monkeypatch.setattr(warehouse, "object_version", version, raising=False)
+    monkeypatch.setattr(warehouse, "open_object", open_object, raising=False)
+    monkeypatch.setattr(warehouse, "put_file", put_file, raising=False)
+    monkeypatch.setattr(warehouse, "query", query_with_locations)
+
+
+@pytest.fixture
+def project_id(client, as_user):
+    return client.post("/projects", json={"name": "files"}, headers=as_user("alice")).json()["id"]
+
+
+def upload(client, warehouse, project, as_user, name, content):
+    response = client.post(
+        f"/projects/{project}/file-uploads", json={"files": [name]}, headers=as_user("alice")
+    )
+    assert response.status_code == 201, response.text
+    [ticket] = response.json()["uploads"]
+    key = ticket["url"].removeprefix("https://upload.test/")
+    warehouse.objects[key] = content if isinstance(content, bytes) else json.dumps(content).encode()
+    response = client.post(
+        f"/projects/{project}/file-uploads/{ticket['upload_id']}/preview",
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def inputs(*previews):
+    return deepcopy(
+        [
+            {
+                "upload_id": preview["upload_id"],
+                "spec": table["spec"],
+                "json_input": table["json_input"],
+            }
+            for preview in previews
+            for table in preview["tables"]
+        ]
+    )
+
+
+def create(client, project, as_user, *previews):
+    return client.post(
+        f"/projects/{project}/file-sources",
+        json={"name": "files", "tables": inputs(*previews)},
+        headers=as_user("alice"),
+    )
+
+
+def test_csv_and_json_arrays_create_one_source_and_related_tables(
+    client, warehouse, project_id, as_user, profiler
+):
+    csv = upload(client, warehouse, project_id, as_user, "accounts.csv", b"id,name\n1,A\n")
+    data = upload(
+        client,
+        warehouse,
+        project_id,
+        as_user,
+        "events.json",
+        [
+            {"id": "one", "items": [{"amount": 4}, {"amount": 8}], "tags": ["a", "b"]},
+            {"id": "two", "items": [], "tags": []},
+        ],
+    )
+    assert data["status"] == "ready" and len(data["tables"]) == 3
+    assert sorted(t["row_count"] for t in data["tables"]) == [2, 2, 2]
+    result = create(client, project_id, as_user, csv, data)
+    assert result.status_code == 201, result.text
+    source = result.json()
+    assert source["kind"] == "file_upload" and source["status"] == "ready"
+    assert source["capture"]["table_count"] == 4
+    assert source["config"]["format_version"] == 1
+    assert sorted(profiler.calls) == ["accounts", "events", "events_items", "events_tags"]
+    assert {t["status"] for t in source["config"]["tables"]} == {"ready"}
+    assert any("JsonSerDe" in sql for sql in warehouse.sql)
+    assert any("/original/input" in key for key in warehouse.objects)
+
+
+def test_json_preparation_is_queued_and_repeated_requests_do_not_start_twice(
+    app, client, warehouse, project_id, as_user
+):
+    calls = []
+
+    class Delayed:
+        def start(self, *args):
+            calls.append(args)
+
+    worker = app.state.json_preparer
+    app.state.json_preparer = Delayed()
+    found = upload(client, warehouse, project_id, as_user, "rows.jsonl", b'{"a":1}\n')
+    assert found["status"] == "queued"
+    path = f"/projects/{project_id}/file-uploads/{found['upload_id']}/preview"
+    assert client.post(path, headers=as_user("alice")).json()["status"] == "queued"
+    assert len(calls) == 1
+    worker.start(*calls[0])
+    worker.start(*calls[0])
+    assert client.get(path, headers=as_user("alice")).json()["status"] == "ready"
+
+
+def test_changed_preview_omitted_child_and_modified_structure_key_are_refused(
+    client, warehouse, project_id, as_user
+):
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"items": [1]}])
+    body = {"name": "files", "tables": inputs(found)}
+    body["tables"][0]["json_input"]["revision"] = "0" * 64
+    assert (
+        client.post(
+            f"/projects/{project_id}/file-sources", json=body, headers=as_user("alice")
+        ).status_code
+        == 409
+    )
+    body["tables"] = inputs(found)[:1]
+    assert (
+        client.post(
+            f"/projects/{project_id}/file-sources", json=body, headers=as_user("alice")
+        ).status_code
+        == 422
+    )
+    body["tables"] = inputs(found)
+    body["tables"][0]["spec"]["columns"][0]["type"] = "bigint"
+    assert (
+        client.post(
+            f"/projects/{project_id}/file-sources", json=body, headers=as_user("alice")
+        ).status_code
+        == 422
+    )
+
+
+def test_json_cannot_be_sent_through_the_legacy_csv_writer(client, warehouse, project_id, as_user):
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    result = client.post(
+        f"/projects/{project_id}/csv-sources",
+        json={
+            "name": "bad",
+            "tables": [{"upload_id": found["upload_id"], "spec": found["tables"][0]["spec"]}],
+        },
+        headers=as_user("alice"),
+    )
+    assert result.status_code == 409
+
+
+def test_json_can_be_added_to_a_legacy_csv_source_without_changing_its_id(
+    client, warehouse, project_id, as_user
+):
+    csv = upload(client, warehouse, project_id, as_user, "accounts.csv", b"id\n1\n")
+    legacy = client.post(
+        f"/projects/{project_id}/csv-sources",
+        json={
+            "name": "old",
+            "tables": [{"upload_id": csv["upload_id"], "spec": csv["tables"][0]["spec"]}],
+        },
+        headers=as_user("alice"),
+    ).json()
+    data = upload(client, warehouse, project_id, as_user, "events.json", [{"a": 1}])
+    result = client.post(
+        f"/projects/{project_id}/sources/{legacy['id']}/file-tables",
+        json={"tables": inputs(data)},
+        headers=as_user("alice"),
+    )
+    assert result.status_code == 202, result.text
+    assert result.json()["id"] == legacy["id"]
+    assert result.json()["config"]["glue_database"] == legacy["config"]["glue_database"]
+    assert result.json()["capture"]["table_count"] == 2
+
+
+def test_removing_json_removes_all_children_and_prepared_versions_only(
+    app, client, warehouse, project_id, as_user
+):
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"children": [1, 2]}])
+    other = upload(client, warehouse, project_id, as_user, "other.csv", b"id\n1\n")
+    created = create(client, project_id, as_user, found, other).json()
+    entry = app.state.csv_uploads.get(project_id, found["upload_id"])
+    assert entry.json_prefix
+    response = client.delete(
+        f"/projects/{project_id}/sources/{created['id']}/files/{found['upload_id']}",
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["capture"]["table_count"] == 1
+    assert not any(key.startswith(entry.json_prefix) for key in warehouse.objects)
+    assert any("other" in key for key in warehouse.objects)
+
+
+def test_previews_and_prepared_files_are_project_scoped_and_editors_only(
+    app, client, warehouse, project_id, as_user
+):
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    app.state.projects.add_member(project_id, "viewer", Role.VIEWER)
+    path = f"/projects/{project_id}/file-uploads/{found['upload_id']}/preview"
+    assert client.get(path, headers=as_user("viewer")).status_code == 403
+    other = client.post("/projects", json={"name": "other"}, headers=as_user("alice")).json()["id"]
+    assert create(client, other, as_user, found).status_code == 404
+
+
+def test_one_json_upload_has_one_owner_source(client, warehouse, project_id, as_user):
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    assert create(client, project_id, as_user, found).status_code == 201
+    assert create(client, project_id, as_user, found).status_code == 409
+
+
+def test_file_source_compare_and_put_refuses_stale_mutation(
+    app, client, warehouse, project_id, as_user
+):
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    source = create(client, project_id, as_user, found).json()
+    current = app.state.sources.get(project_id, source["id"])
+    stale = current.model_copy(deep=True)
+    app.state.sources.put(current.model_copy(update={"name": "changed"}))
+    with pytest.raises(SourceChanged):
+        app.state.sources.put(stale)
+    assert app.state.sources.get(project_id, source["id"]).name == "changed"
+
+
+def test_file_config_is_not_read_as_a_legacy_csv_config(client, warehouse, project_id, as_user):
+    data = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    created = create(client, project_id, as_user, data).json()
+    assert isinstance(Source.model_validate(created).config, FileConfig)
+    created["config"].pop("format_version")
+    with pytest.raises(ValueError):
+        Source.model_validate(created)
+
+
+def test_preparation_timeout_is_failed_and_a_late_worker_cannot_resurrect_it(
+    app, client, warehouse, project_id, as_user
+):
+    pending = []
+    worker = app.state.json_preparer
+
+    class Delayed:
+        def start(self, *args):
+            pending.append(args)
+
+    app.state.json_preparer = Delayed()
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    upload_record = app.state.csv_uploads.get(project_id, found["upload_id"])
+    app.state.csv_uploads.put(
+        upload_record.model_copy(
+            update={
+                "json_started_at": datetime.now(UTC) - timedelta(hours=1),
+            }
+        )
+    )
+    path = f"/projects/{project_id}/file-uploads/{found['upload_id']}/preview"
+    assert client.get(path, headers=as_user("alice")).json()["status"] == "failed"
+    worker.start(*pending[0])
+    assert client.get(path, headers=as_user("alice")).json()["status"] == "failed"
+
+
+def test_disabled_writer_does_not_start_preparation(app, client, project_id, as_user):
+    app.state.file_uploads = False
+    response = client.post(
+        f"/projects/{project_id}/file-uploads", json={"files": ["a.json"]}, headers=as_user("alice")
+    )
+    assert response.status_code == 409
+
+
+def test_one_failed_child_rolls_back_that_file_and_retry_keeps_other_files(
+    app, client, warehouse, project_id, as_user
+):
+    data = upload(
+        client, warehouse, project_id, as_user, "records.json", [{"items": [{"amount": 3}]}]
+    )
+    other = upload(client, warehouse, project_id, as_user, "other.csv", b"id\n1\n")
+    warehouse.lossy = {"amount": 1}
+    created = create(client, project_id, as_user, data, other)
+    assert created.status_code == 201, created.text
+    source = created.json()
+    assert source["capture"]["table_count"] == 1
+    assert {
+        t["status"] for t in source["config"]["tables"] if t["upload_id"] == data["upload_id"]
+    } == {"failed"}
+    previous_attempt = source["config"]["import_id"]
+    warehouse.lossy = {}
+    retried = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/file-tables/retry",
+        headers=as_user("alice"),
+    )
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["capture"]["table_count"] == 3
+    assert retried.json()["config"]["import_id"] != previous_attempt
+    with pytest.raises(SourceChanged):
+        app.state.csv_import_starter._pipeline.finalize(
+            {
+                "project_id": project_id,
+                "source_id": source["id"],
+                "import_id": previous_attempt,
+                "results": [],
+            }
+        )
+
+
+def test_a_duplicate_finalize_does_not_start_a_second_analysis(
+    app, client, warehouse, project_id, as_user
+):
+    data = upload(client, warehouse, project_id, as_user, "records.json", [{"a": 1}])
+    source = create(client, project_id, as_user, data).json()
+    result = app.state.csv_import_starter._pipeline.finalize(
+        {
+            "project_id": project_id,
+            "source_id": source["id"],
+            "import_id": source["config"]["import_id"],
+            "results": [],
+        }
+    )
+    assert result == {"analysis": None}
+
+
+def test_file_cleanup_failure_keeps_references_for_a_second_delete(
+    app, client, warehouse, project_id, as_user, monkeypatch
+):
+    data = upload(client, warehouse, project_id, as_user, "records.json", [{"items": [1]}])
+    source = create(client, project_id, as_user, data).json()
+    original = warehouse.delete_prefix
+    refused = False
+
+    def delete(prefix):
+        nonlocal refused
+        if prefix.startswith("json-prepared/") and not refused:
+            refused = True
+            raise OSError("temporary failure")
+        original(prefix)
+
+    monkeypatch.setattr(warehouse, "delete_prefix", delete)
+    path = f"/projects/{project_id}/sources/{source['id']}/files/{data['upload_id']}"
+    first = client.delete(path, headers=as_user("alice"))
+    assert first.status_code == 503
+    failed = app.state.sources.get(project_id, source["id"])
+    assert failed.status == "failed"
+    assert len(failed.config.tables) == 2
+    second = client.delete(path, headers=as_user("alice"))
+    assert second.status_code == 200, second.text
+    assert second.json()["config"]["tables"] == []

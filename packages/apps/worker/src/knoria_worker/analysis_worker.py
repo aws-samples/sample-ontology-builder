@@ -51,6 +51,7 @@ from application.documents.document_pipeline import DocumentPipeline
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
+from application.projects.json_import import JsonPreparation
 from application.projects.project_deletion import (
     Place,
     ProjectEraser,
@@ -161,6 +162,23 @@ def _csv_import() -> CsvImportPipeline:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         runs=DynamoAnalysisRepository(settings.table_name),
         default_budget_bytes=settings.analysis_budget_bytes,
+    )
+
+
+@cache
+def _json_preparation() -> JsonPreparation:
+    settings = get_settings()
+    return JsonPreparation(
+        uploads=DynamoUploadRepository(settings.table_name),
+        warehouse=AwsCsvWarehouse(
+            settings.datalake_bucket,
+            AthenaTarget(
+                workgroup=settings.csv_workgroup, output_location=settings.csv_query_output
+            ),
+        ),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        project_open=project_open,
+        delete_manifest=S3Prefixes(settings.artifact_bucket).delete_prefix,
     )
 
 
@@ -948,6 +966,7 @@ ACTIONS = {
     "csv_import_table": lambda: _csv_import().import_table,
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
+    "json_prepare": lambda: _json_preparation().run,
     "document_prepare": lambda: _documents().prepare,
     "document_read_page": lambda: _documents().read_page,
     "document_batches": lambda: _documents().batches,

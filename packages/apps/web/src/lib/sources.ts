@@ -12,7 +12,7 @@ export type AthenaGlueAccess = {
 };
 
 export type AthenaGlueConfig = AthenaGlueAccess & {
-  connection?: Exclude<Connection, 'csv' | 'copy'> | null;
+  connection?: Exclude<Connection, 'csv' | 'file' | 'copy'> | null;
   databases: string[];
   workgroup: string;
   output_location: string;
@@ -35,9 +35,16 @@ export type CsvTable = {
   lossy_rows: Record<string, number>;
   error: string;
   imported_at: string | null;
+  json_input?: {
+    table_key: string;
+    revision: string;
+    manifest_key: string;
+    prepared_prefix: string;
+  } | null;
 };
 
 export type CsvConfig = { glue_database: string; tables: CsvTable[] };
+export type FileConfig = CsvConfig & { format_version: 1; revision: number; import_id: string };
 
 /** A customer's warehouse copied once into our account: its Glue database of our own. */
 export type WarehouseCopyConfig = { import_id: string; glue_database: string };
@@ -71,6 +78,7 @@ export type AnalysisBudget = {
 export type Source =
   | (SourceBase & { kind: 'athena_glue'; config: AthenaGlueConfig })
   | (SourceBase & { kind: 'csv_upload'; config: CsvConfig })
+  | (SourceBase & { kind: 'file_upload'; config: FileConfig })
   | (SourceBase & { kind: 'warehouse_copy'; config: WarehouseCopyConfig });
 
 /** A source as the API reads it out (one, or the list): with its analysis budget. */
@@ -83,10 +91,37 @@ export type SourceSettings = {
 };
 
 /** How a source is connected: the way chosen in the connect dialog, or a copy made for it. */
-export type Connection = 'glue' | 's3tables' | 'jdbc' | 'connector' | 'csv' | 'copy';
+export type Connection = 'glue' | 's3tables' | 'jdbc' | 'connector' | 'csv' | 'file' | 'copy';
+
+let fileUploads = false;
+export function setFileUploads(enabled: boolean) {
+  fileUploads = enabled;
+}
+export function fileUploadsEnabled() {
+  return fileUploads;
+}
+
+/** Progress counts input files even when a JSON file becomes several tables. */
+export function importFiles(source?: Source): CsvTable[] | undefined {
+  if (source?.kind === 'csv_upload') return source.config.tables;
+  if (source?.kind !== 'file_upload') return undefined;
+  return [...new Set(source.config.tables.map((table) => table.upload_id))].map((uploadId) => {
+    const tables = source.config.tables.filter((table) => table.upload_id === uploadId);
+    return {
+      ...tables[0],
+      table_name: uploadId,
+      status: tables.some((table) => table.status === 'importing')
+        ? 'importing'
+        : tables.some((table) => table.status === 'failed')
+          ? 'failed'
+          : 'ready',
+    };
+  });
+}
 
 export function connectionOf(source: Source): Connection {
   if (source.kind === 'csv_upload') return 'csv';
+  if (source.kind === 'file_upload') return 'file';
   if (source.kind === 'warehouse_copy') return 'copy';
   const { connection, table_bucket, catalog } = source.config;
   return connection ?? (table_bucket ? 's3tables' : catalog ? 'jdbc' : 'glue');
@@ -104,6 +139,8 @@ export function sourceSummary(source: Source): string {
   switch (source.kind) {
     case 'csv_upload':
       return `${i18n.t('sources:summary.csvFiles', { count: source.config.tables.length })} · ${tables}`;
+    case 'file_upload':
+      return `${i18n.t('sources:summary.uploadFiles', { count: new Set(source.config.tables.map((t) => t.upload_id)).size })} · ${tables}`;
     case 'warehouse_copy':
       return `${source.config.glue_database} · ${tables}`;
     case 'athena_glue':
@@ -223,6 +260,94 @@ export const csvApi = {
   deleteTable: (projectId: string, sourceId: string, table: string) =>
     request<Source>(
       `${project(projectId)}/sources/${encodeURIComponent(sourceId)}/csv-tables/${encodeURIComponent(table)}`,
+      { method: 'DELETE' },
+    ),
+};
+
+export type JsonSelection = { table_key: string; revision: string };
+export type FileTablePreview = {
+  spec: CsvTableSpec;
+  rows: (string | null)[][];
+  row_count: number | null;
+  parent_key: string | null;
+  json_input: JsonSelection | null;
+};
+export type FilePreview = {
+  upload_id: string;
+  file_name: string;
+  status: 'queued' | 'preparing' | 'ready' | 'failed';
+  format: 'csv' | 'json';
+  size: number;
+  tables: FileTablePreview[];
+  encoding: string;
+  delimiter: string;
+  error: string;
+};
+export type FileTableInput = CsvTableInput & { json_input?: JsonSelection | null };
+
+function waitForPreview(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, 1000);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export const fileApi = {
+  async upload(
+    projectId: string,
+    file: File,
+    onProgress: (fraction: number) => void,
+    onStage: (stage: FilePreview['status']) => void,
+    signal: AbortSignal,
+  ): Promise<FilePreview> {
+    const {
+      uploads: [ticket],
+    } = await request<{
+      uploads: { upload_id: string; url: string }[];
+    }>(`${project(projectId)}/file-uploads`, {
+      method: 'POST',
+      body: JSON.stringify({ files: [file.name] }),
+      signal,
+    });
+    await putFile(ticket.url, file, onProgress, undefined, signal);
+    const path = `${project(projectId)}/file-uploads/${encodeURIComponent(ticket.upload_id)}/preview`;
+    let preview = await request<FilePreview>(path, { method: 'POST', signal });
+    while (preview.status === 'queued' || preview.status === 'preparing') {
+      onStage(preview.status);
+      await waitForPreview(signal);
+      preview = await request<FilePreview>(path, { signal });
+    }
+    if (preview.status === 'failed') throw new Error(preview.error);
+    return preview;
+  },
+  createSource: (projectId: string, name: string, tables: FileTableInput[]) =>
+    request<Source>(`${project(projectId)}/file-sources`, {
+      method: 'POST',
+      body: JSON.stringify({ name, tables }),
+    }),
+  addTables: (projectId: string, sourceId: string, tables: FileTableInput[]) =>
+    request<Source>(`${base(projectId)}/${encodeURIComponent(sourceId)}/file-tables`, {
+      method: 'POST',
+      body: JSON.stringify({ tables }),
+    }),
+  retry: (projectId: string, sourceId: string) =>
+    request<Source>(`${base(projectId)}/${encodeURIComponent(sourceId)}/file-tables/retry`, {
+      method: 'POST',
+    }),
+  deleteFile: (projectId: string, sourceId: string, uploadId: string) =>
+    request<Source>(
+      `${base(projectId)}/${encodeURIComponent(sourceId)}/files/${encodeURIComponent(uploadId)}`,
       { method: 'DELETE' },
     ),
 };

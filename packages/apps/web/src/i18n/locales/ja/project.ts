@@ -252,6 +252,7 @@ export default {
       caption: 'データベース、CSV、文書をつなぐと Knoria が読み始めます。',
       database: 'データベースを接続',
       csv: 'CSV をアップロード',
+      files: 'ファイルをアップロード',
       documents: '文書をアップロード',
       viewer: 'プロジェクトの編集者がデータをつなぐと始まります。',
     },

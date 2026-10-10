@@ -4,15 +4,17 @@ A capture never overwrites an earlier one; the source points at its latest catal
 """
 
 import builtins
+import threading
 from datetime import datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from application.artifacts import ArtifactStore
 from core.sources.athena_glue import AthenaGlueConfig
 from core.sources.catalog import Catalog
 from core.sources.csv_files import CsvTableSpec
+from core.sources.json_files import JsonImport
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -37,6 +39,8 @@ class CsvTable(BaseModel):
     lossy_rows: dict[str, int] = {}
     error: str = ""
     imported_at: datetime | None = None
+    # Set only by the file API from a completed, immutable preparation manifest.
+    json_input: JsonImport | None = None
 
 
 class CsvConfig(BaseModel):
@@ -44,6 +48,22 @@ class CsvConfig(BaseModel):
 
     glue_database: str
     tables: list[CsvTable]
+
+
+class FileConfig(CsvConfig):
+    """CSV and JSON share their owned Parquet tables and reader permissions.
+
+    The required marker distinguishes this config from legacy CSV on stored reads.
+    One upload may now have several tables; upload_id groups them.
+    """
+
+    format_version: Literal[1]
+    revision: int = 0
+    import_id: str = ""
+
+
+class SourceChanged(Exception):
+    """A file import or setting was changed after it was read."""
 
 
 class WarehouseCopyConfig(BaseModel):
@@ -66,10 +86,10 @@ class WarehouseCopyConfig(BaseModel):
 class Source(BaseModel):
     id: str
     project_id: str
-    kind: Literal["athena_glue", "csv_upload", "warehouse_copy"]
+    kind: Literal["athena_glue", "csv_upload", "warehouse_copy", "file_upload"]
     name: str
     # A plain union: each config has fields the others lack, so validation picks the right one.
-    config: AthenaGlueConfig | CsvConfig | WarehouseCopyConfig
+    config: AthenaGlueConfig | FileConfig | CsvConfig | WarehouseCopyConfig
     status: Literal["ready", "importing", "failed"] = "ready"
     created_at: datetime
     updated_at: datetime
@@ -85,6 +105,18 @@ class Source(BaseModel):
     # Who last changed its settings (their username), and when.
     settings_changed_by: str = ""
     settings_changed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _file_kind(self) -> Source:
+        if (self.kind == "file_upload") != isinstance(self.config, FileConfig):
+            raise ValueError("파일 소스 종류와 설정이 맞지 않습니다.")
+        if (
+            self.kind == "csv_upload"
+            and isinstance(self.config, CsvConfig)
+            and any(t.json_input is not None for t in self.config.tables)
+        ):
+            raise ValueError("JSON 테이블은 파일 소스로 저장해야 합니다.")
+        return self
 
     def analysis_budget_or(self, default_bytes: int) -> int:
         """What an analysis of it started now may scan."""
@@ -116,12 +148,26 @@ class InMemorySourceRepository:
 
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Source] = {}
+        self._lock = threading.RLock()
 
     def put(self, source: Source) -> None:
-        self._items[(source.project_id, source.id)] = source
+        with self._lock:
+            key = (source.project_id, source.id)
+            old = self._items.get(key)
+            before = old.config.revision if old and isinstance(old.config, FileConfig) else 0
+            if isinstance(source.config, FileConfig):
+                if source.config.revision != before:
+                    raise SourceChanged()
+                source.config = source.config.model_copy(update={"revision": before + 1})
+            elif before:
+                raise SourceChanged()
+            self._items[key] = source.model_copy(deep=True)
 
     def get(self, project_id: str, source_id: str) -> Source | None:
-        return self._items.get((project_id, source_id))
+        with self._lock:
+            found = self._items.get((project_id, source_id))
+            return found.model_copy(deep=True) if found else None
 
     def list(self, project_id: str) -> builtins.list[Source]:
-        return [s for (p, _), s in self._items.items() if p == project_id]
+        with self._lock:
+            return [s.model_copy(deep=True) for (p, _), s in self._items.items() if p == project_id]

@@ -38,6 +38,7 @@ from application.knowledge.knowledge_store import (
     publish_version,
 )
 from application.knowledge.translation import TranslationStarter
+from application.projects.json_links import structural_links
 from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_store import Source, SourceRepository, load_catalog
 from application.questions import cost_metrics
@@ -301,6 +302,7 @@ class Pipeline:
             # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
             every_row(self.query_factory(source, consume)),
             markers=self._markers(run.project_id, run.source_id),
+            provided=structural_links(source, self.artifacts, profiles),
         )
         self.artifacts.put_json(
             relationships_key(run),

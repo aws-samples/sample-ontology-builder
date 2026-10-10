@@ -17,12 +17,14 @@ from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
     CsvTable,
+    FileConfig,
     Source,
     SourceRepository,
     catalog_key,
     save_catalog,
 )
 from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
+from core.sources.json_files import is_json
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources, source_or_404
@@ -159,7 +161,10 @@ def preview_upload(
             413, f"파일이 너무 큽니다. 최대 {limit // 1024**2}MB까지 올릴 수 있습니다."
         )
     try:
-        result = preview(warehouse.head_bytes(upload.key, PREVIEW_BYTES), upload.file_name)
+        sample = warehouse.head_bytes(upload.key, PREVIEW_BYTES)
+        if upload.json_status or is_json(upload.file_name, sample):
+            raise HTTPException(422, "JSON 파일은 파일 업로드에서 가져오세요.")
+        result = preview(sample, upload.file_name)
     except CsvFormatError as error:
         raise HTTPException(422, str(error)) from error
     uploads.put(
@@ -178,6 +183,8 @@ def _tables(
     tables: list[CsvTable] = []
     for item in inputs:
         upload = _upload_or_404(uploads, project_id, item.upload_id)
+        if upload.json_status:
+            raise HTTPException(409, "JSON 파일에는 확인한 변환 계획이 필요합니다.")
         if not upload.encoding:
             raise HTTPException(409, f"{upload.file_name}: 미리보기를 먼저 확인해 주세요.")
         name = item.spec.table_name
@@ -277,6 +284,8 @@ def add_tables(
             "updated_at": datetime.now(UTC),
         }
     )
+    if isinstance(updated.config, FileConfig):
+        updated.config = updated.config.model_copy(update={"import_id": uuid.uuid4().hex})
     return _start(sources, starter, updated)
 
 
@@ -311,6 +320,8 @@ def retry_tables(
             "updated_at": datetime.now(UTC),
         }
     )
+    if isinstance(updated.config, FileConfig):
+        updated.config = updated.config.model_copy(update={"import_id": uuid.uuid4().hex})
     return _start(sources, starter, updated)
 
 
@@ -331,6 +342,8 @@ def delete_table(
         raise HTTPException(409, "이 소스의 파일을 가져오는 중입니다. 끝난 뒤 다시 시도해 주세요.")
     if not any(t.table_name == table_name for t in config.tables):
         raise HTTPException(404, "테이블을 찾을 수 없습니다.")
+    if any(t.table_name == table_name and t.json_input for t in config.tables):
+        raise HTTPException(409, "JSON 하위 테이블은 원본 파일과 함께 삭제하세요.")
     warehouse.drop_table(config.glue_database, table_name)
     warehouse.delete_prefix(f"csv/{project_id}/{source_id}/tables/{table_name}/")
     catalog = warehouse.capture(config.glue_database)

@@ -1,6 +1,7 @@
 import { Database, FileText, MessageSquareText, Sheet, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { runProgress, type AnalysisRun } from '../../lib/analyses';
+import { fileUploadsEnabled } from '../../lib/sources';
 import './start-path.css';
 
 export type StartWith = 'database' | 'csv' | 'documents' | 'sources';
@@ -53,7 +54,7 @@ export function StartPath({
                       </button>
                       <button type="button" className="glass" onClick={() => onStart('csv')}>
                         <Sheet size={14} aria-hidden="true" />
-                        {t('start.connect.csv')}
+                        {t(fileUploadsEnabled() ? 'start.connect.files' : 'start.connect.csv')}
                       </button>
                       <button type="button" className="glass" onClick={() => onStart('documents')}>
                         <FileText size={14} aria-hidden="true" />

@@ -15,6 +15,8 @@ export default {
     tables: '{{count}} tables',
     tables_one: '{{count}} table',
     csvFiles: '{{count}} CSV files',
+    uploadFiles: '{{count}} files',
+    uploadFiles_one: '{{count}} file',
     csvFiles_one: '{{count}} CSV file',
   },
   status: {
@@ -317,6 +319,17 @@ export default {
       saved: 'Saved',
     },
   },
+  files: {
+    title: 'Upload files',
+    intro: 'Import CSV and JSON files as tables. Nested JSON arrays become related child tables.',
+    choose: 'Drop or choose CSV, JSON, JSONL, or gzip files',
+    preparing: 'Checking the complete JSON structure and column types…',
+    rows: '{{count}} rows',
+    rows_one: '{{count}} row',
+    childOf: 'Child table of {{table}}',
+    remove: 'Delete file {{file}}',
+    confirmRemove: 'Delete {{file}} and the {{count}} tables created from it?',
+  },
   csv: {
     files: '{{count}} files · {{ready}} ready to import',
     files_one: '{{count}} file · {{ready}} ready to import',
@@ -437,6 +450,10 @@ export default {
       connector: {
         title: 'Custom connector',
         caption: 'Databricks and more, through an Athena federated connector',
+      },
+      file: {
+        title: 'Upload files',
+        caption: 'CSV · JSON · JSONL · gzip',
       },
       csv: {
         title: 'CSV files',
