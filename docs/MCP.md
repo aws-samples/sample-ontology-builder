@@ -191,7 +191,6 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 | `list_projects` | 접근 가능한 프로젝트와 역할 |
 | `list_conversations` | 선택 프로젝트에서 자신이 만든 대화 목록 |
 | `get_question_options` | 모델 목록·기본 모델·중지 가능 여부·기준 시간대 |
-| `read_project_data` | 권한이 적용된 원본 질문·이력·지식·문서·진행 기록, 큰 값은 페이지로 |
 | `list_knowledge_versions` | 프로젝트 지식 버전 |
 | `describe_knowledge` | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼 |
 | `list_metrics` | 사용 가능한 지표와 배운 용어 검색 |
@@ -201,7 +200,7 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 | `get_document_knowledge` | 문서에서 추출한 규칙·사실·개체·관계 |
 | `get_document_evidence` | 원본 페이지·시트·구간의 텍스트 |
 | `ask` | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음 |
-| `get_question` | 진행 상태, 되묻기, 분할 질문 ID, 결과·SQL·근거 읽기 |
+| `get_question` | 진행 상태, 되묻기, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다 |
 | `reply` | 되묻기에 응답. `model_id`로 모델 변경 가능. `remember=true`는 사용자 요청 시에만 |
 | `cancel_question` | 배포에서 중지가 켜져 있을 때 자신의 질문 중지 |
 
@@ -233,47 +232,53 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 - 검색 결과의 `source_revision`, `start`, `end`, 페이지·시트·시간 위치와 URI로
   출처를 표시한다. 문서를 다시 분석하거나 바꾸면 이전 revision의 근거 요청은 거절된다.
   offset은 Unicode codepoint 단위다.
-- 질문과 문서 근거는 `resources/read`로도 읽을 수 있다.
-  `knoria://projects/.../questions/...`,
+- 문서 근거는 `resources/read`로도 읽을 수 있다.
   `knoria://projects/.../documents/.../revisions/.../segments/...` 형태다.
+  질문 등 원본 데이터 리소스는 아래에 있다.
 - `next_offset`은 다음 목록·결과 행, `next_start`는 다음 원문 구간을 가리킨다.
   질문 행은 한 번에 최대 200개, 긴 셀·넓은 행은 표시용으로 줄이고 이를 명시한다.
 - `data_truncated=true`이면 Knoria가 저장한 조회 결과 자체가 잘린 것이다.
   MCP의 행 페이지를 끝까지 읽어도 전체 데이터셋을 복원하는 것은 아니다.
 - 모델용 도구 응답은 96 KB, API에서 받는 본문은 16 MiB, 도구 시간은 20초로 제한한다.
-  `get_question`의 행·셀·SQL은 작은 미리보기다. 원본은 아래 상세 조회로 읽는다.
+  `get_question`의 행·셀·SQL은 모델용 크기다. 답에 필요한 행 페이지(`row_offset`)와
+  part만 읽는다. 원본은 아래 리소스로, 화면이나 프로그램이 읽는다.
 
-### 화면·에이전트용 원본 데이터
+### 화면·프로그램용 원본 데이터 (리소스)
 
-`read_project_data(project_id, kind, object_id="", version=None, offset=0, revision="")`:
+원본 데이터는 **도구가 아니라 리소스**(`resources/read`)로만 제공한다. 모델이 부르는 도구는
+요약과 범위가 정해진 읽기만 반환한다. 원본 전체를 모델 문맥에 넣지 않는다. 리소스를
+그대로 모델에 붙이는 클라이언트도 같은 문제가 생기므로, 원본은 화면 표시나 프로그램이
+쓰고 모델은 `get_question`과 범위 읽기로 답한다. 기본 챗봇(`ProjectClient.data()`)도
+이 리소스를 읽는다. 원격·stdio·기본 챗봇이 같은 서버(`build_server`)를 쓴다.
 
-| kind | object_id | 내용 |
-|---|---|---|
-| `question` | 질문 ID | API의 전체 공개 Question. spec/read, SQL, 모든 저장된 행·열·타입, 근거, 학습·비교 결과 |
-| `conversation` | 대화 ID | 자신의 대화에 들어 있는 전체 공개 질문 |
-| `conversations` | 생략 | 자신의 대화 목록 |
-| `knowledge` | 생략 | 전체 scoped snapshot과 버전 정보, 표시 언어. version 생략 시 적용 지식 |
-| `question_options` | 생략 | 모델·중지·시간대 |
-| `question_progress` | 질문 ID | 상태, 순서가 있는 단계 기록과 first_sequence |
-| `document` | 문서 ID | 문서 정보 |
-| `document_segments` | 문서 ID | 원문 구간과 blocks·좌표 |
-| `document_analysis` | 문서 ID | 전체 문서 분석 결과 |
+| 리소스 | 내용 |
+|---|---|
+| `knoria://projects/{project_id}/questions/{question_id}` | API의 전체 공개 Question. spec/read, SQL, 모든 저장된 행·열·타입, 근거, 학습·비교 결과 |
+| `…/questions/{question_id}/progress` | 상태, 순서가 있는 단계 기록과 first_sequence |
+| `…/conversations` | 자신의 대화 목록 |
+| `…/conversations/{conversation_id}/questions` | 자신의 대화에 들어 있는 전체 공개 질문 |
+| `…/knowledge{?version}` | 전체 scoped snapshot과 버전 정보, 표시 언어. version 생략 시 적용 지식 |
+| `…/question-options` | 모델·중지·시간대 |
+| `…/documents/{document_id}` | 문서 정보 |
+| `…/documents/{document_id}/segments` | 원문 구간과 blocks·좌표 |
+| `…/documents/{document_id}/analysis` | 전체 문서 분석 결과 |
+
+모든 리소스는 `{?offset,revision}`으로 다음 페이지를 읽는다(`data.TEMPLATES`).
 
 작은 응답은 `encoding="json", data={...}`다. 큰 응답은 `encoding="base64-json"`이며,
 `chunk`를 base64로 풀어 byte `offset` 순서대로 이어 붙인다. `next_offset`이 있으면
-첫 페이지의 `revision`과 함께 다음 페이지를 요청한다. 마지막에는 `total_bytes`와
+첫 페이지의 `revision`과 함께 다음 페이지를 요청한다
+(`…/questions/q?offset=1000000&revision=…`). 마지막에는 `total_bytes`와
 SHA-256인 `revision`을 확인한 뒤 UTF-8 JSON으로 읽는다. 페이지는 원본 최대 1 MB,
-응답은 최대 1.4 MB로 MCP의 text/structuredContent 중복을 포함해 Lambda 한도에 맞춘다.
+응답은 최대 1.4 MB로 Lambda 한도에 맞춘다.
 
 각 페이지에서 현재 권한과 원본을 다시 읽는다. 권한이나 데이터가 달라지면 409이며
 앞서 받은 조각을 버리고 처음부터 읽는다. revision은 접근 권한이나 과거 버전 보존 수단이
 아니다. `ProjectClient.data()`가 이 조립·무결성 확인을 구현하며 읽기만 최대 두 번
 다시 시작한다. 제출 POST는 자동 재시도하지 않는다.
 
-질문 리소스 `knoria://projects/{project_id}/questions/{question_id}`는 이제 이 원본
-envelope의 첫 페이지를 반환한다. 적용 지식은 `knoria://projects/{project_id}/knowledge`다.
-후속 페이지는 `read_project_data`로 읽는다. 임의의 저장 필드를 공개하지 않고 기존
-API의 JSON만 사용하므로 lease, answered_within, plan_crash 같은 비공개 기록은 포함하지 않는다.
+`get_question`의 `uri`(`detail_resource`)가 그 질문의 원본 리소스다. 임의의 저장 필드를
+공개하지 않고 기존 API의 JSON만 사용하므로 lease, answered_within, plan_crash 같은 비공개 기록은 포함하지 않는다.
 저장된 결과 자체의 잘림 표시는 보존하며, 페이지 연결로 조회하지 않은 행을 복구하지 않는다.
 
 ## 권한과 배포 경계

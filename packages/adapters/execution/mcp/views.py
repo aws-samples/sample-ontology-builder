@@ -41,8 +41,9 @@ def answer_view(
         "status": question["status"],
         "message": str(answer.get("message") or question.get("error", ""))[:8000],
         "uri": f"knoria://projects/{segment(project_id)}/questions/{segment(question['id'])}",
-        "detail_tool": "read_project_data",
     }
+    # The complete question is that resource (data.TEMPLATES), for display or programs.
+    found["detail_resource"] = found["uri"]
     if question.get("withheld"):
         # The API rechecks current scope. A stale answer must not survive in MCP either.
         found["withheld"] = question["withheld"]

@@ -9,9 +9,12 @@ from typing import Any
 
 from mcp.client import Client
 from mcp.shared.exceptions import MCPError
+from mcp.types import TextResourceContents
 
 from adapters.execution.mcp.api import MAX_API_BYTES
-from adapters.execution.mcp.data import DataKind
+from adapters.execution.mcp.data import DataKind, data_uri
+
+STATUS = re.compile(r"Knoria (\d{3}): (.*)", re.DOTALL)
 
 
 class McpCallError(Exception):
@@ -20,6 +23,13 @@ class McpCallError(Exception):
     def __init__(self, status: int, detail: str) -> None:
         super().__init__(detail)
         self.status, self.detail = status, detail
+
+
+def refused(text: str) -> McpCallError:
+    match = STATUS.search(text)
+    if match is None:
+        return McpCallError(502, "MCP 요청을 처리하지 못했습니다.")
+    return McpCallError(int(match[1]), match[2][:800])
 
 
 class ProjectClient:
@@ -36,14 +46,28 @@ class ProjectClient:
                 502, "MCP 응답을 받지 못했습니다. 대화 이력을 확인해 주세요."
             ) from error
         if result.is_error:
-            text = " ".join(getattr(item, "text", "") for item in result.content)
-            match = re.search(r"Knoria (\d{3}): (.*)", text, re.DOTALL)
-            status = int(match[1]) if match else 502
-            detail = match[2][:800] if match else "MCP 요청을 처리하지 못했습니다."
-            raise McpCallError(status, detail)
+            raise refused(" ".join(getattr(item, "text", "") for item in result.content))
         if not isinstance(result.structured_content, dict):
             raise McpCallError(502, "MCP 응답 형식이 올바르지 않습니다.")
         return result.structured_content
+
+    async def page(self, uri: str) -> dict[str, Any]:
+        """One page of a data resource: the UI's complete data is read as resources."""
+        try:
+            result = await self._client.read_resource(uri)
+        except MCPError as error:
+            # A refusal (403, 404, 409, 429) arrives as the resource's error message.
+            raise refused(error.error.message) from error
+        try:
+            [content] = result.contents
+            if not isinstance(content, TextResourceContents):
+                raise ValueError("content")
+            found = json.loads(content.text)
+        except ValueError as error:
+            raise McpCallError(502, "MCP 응답 형식이 올바르지 않습니다.") from error
+        if not isinstance(found, dict):
+            raise McpCallError(502, "MCP 응답 형식이 올바르지 않습니다.")
+        return found
 
     async def data(
         self, kind: DataKind, object_id: str = "", *, version: int | None = None
@@ -61,13 +85,15 @@ class ProjectClient:
         offset, revision, total = 0, "", 0
         assembled = bytearray()
         while True:
-            page = await self.call(
-                "read_project_data",
-                kind=kind,
-                object_id=object_id,
-                version=version,
-                offset=offset,
-                revision=revision,
+            page = await self.page(
+                data_uri(
+                    self.project_id,
+                    kind,
+                    object_id,
+                    version=version,
+                    offset=offset,
+                    revision=revision,
+                )
             )
             try:
                 if not revision:
