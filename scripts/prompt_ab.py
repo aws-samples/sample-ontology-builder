@@ -853,12 +853,23 @@ def _interpreted(case: dict[str, Any]) -> tuple[Any, Any]:
     return Table.model_validate(case["table"]), TableProfile.model_validate(case["profile"])
 
 
+def as_asked(snapshot: Any, question: str) -> Any:
+    """The knowledge as the answer path reads it for `question` (core.query.answer.answer):
+    a question in another of its languages reads each item's form in it beside the base
+    words (core.knowledge.forms.asked_in). A tree from before the forms reads it as it is."""
+    try:
+        from core.knowledge.forms import asked_in
+    except ImportError:
+        return snapshot
+    return asked_in(snapshot, question)
+
+
 def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str) -> Any:
     """The path's own call for one case, with `client` as its model."""
     from core.analysis import interpret
     from core.query import direct, intent, review, sparql
 
-    snapshot, today = inputs.snapshot, inputs.today
+    snapshot, today = as_asked(inputs.snapshot, case.get("question", "")), inputs.today
     if path == "intent":
         return intent.to_spec(case["question"], snapshot, client, model, today)
     if path == "direct":
@@ -938,7 +949,7 @@ def rewrite_request(case: dict[str, Any], inputs: Inputs, sql: str, refusal: str
     with contextlib.suppress(Exception):
         direct.write_sql(
             case["question"],
-            inputs.snapshot,
+            as_asked(inputs.snapshot, case["question"]),
             recorder,
             "prompt-ab",
             inputs.today,
@@ -972,7 +983,11 @@ def _read_intent(
 
     try:
         spec, _ = intent.to_spec(
-            case["question"], inputs.snapshot, Replay(response), model, inputs.today
+            case["question"],
+            as_asked(inputs.snapshot, case["question"]),
+            Replay(response),
+            model,
+            inputs.today,
         )
     except intent.IntentError as error:
         out["invalid"] = 1
@@ -1078,7 +1093,11 @@ def _read_direct(
 
     try:
         written, _ = direct.write_sql(
-            case["question"], inputs.snapshot, Replay(response), model, inputs.today
+            case["question"],
+            as_asked(inputs.snapshot, case["question"]),
+            Replay(response),
+            model,
+            inputs.today,
         )
     except direct.DirectError as error:
         out["invalid"] = 1

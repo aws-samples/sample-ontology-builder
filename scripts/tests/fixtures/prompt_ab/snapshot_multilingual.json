@@ -1,0 +1,2530 @@
+{
+ "schema_version": 1,
+ "project_id": "prompt-ab",
+ "base_language": "ko",
+ "version": 1,
+ "created_at": "2026-07-31T00:00:00Z",
+ "analysis_runs": [],
+ "tables": [
+  {
+   "id": "shop.orders",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "orders",
+   "label": "주문 내역",
+   "description": "주문 한 건마다 한 행. 매일 적재되어 기준일자 파티션으로 나뉜다.",
+   "role": "event",
+   "grain": "주문 한 건",
+   "grain_columns": [
+    "order_id"
+   ],
+   "temporal_partition_keys": [
+    "load_dt"
+   ],
+   "latest_partition": {
+    "load_dt": "2026-07-29"
+   },
+   "earliest_partition": {
+    "load_dt": "2025-01-01"
+   },
+   "rows": null,
+   "partition_bytes": null,
+   "storage_format": null,
+   "column_bytes": {},
+   "scan_floor": null,
+   "scan_floor_proposal": null,
+   "scan_floor_samples": [],
+   "file_layout": null,
+   "newest_date": null,
+   "earliest_date": null,
+   "columns": [
+    {
+     "name": "load_dt",
+     "type": "string",
+     "label": "기준일자",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": true,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "2026-07-29"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Load Date",
+       "description": "The reference date on which the data was loaded, used as the partition key",
+       "synonyms": [
+        "partition date",
+        "snapshot date"
+       ],
+       "origin": "generated",
+       "basis": "2fd9a2af53321e98",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "基準日付",
+       "description": "データがロードされた基準日で、パーティションキーとして使われる",
+       "synonyms": [
+        "パーティション日付",
+        "スナップショット日付"
+       ],
+       "origin": "generated",
+       "basis": "2fd9a2af53321e98",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "order_id",
+     "type": "string",
+     "label": "주문 번호",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Order ID",
+       "description": "The unique identifier of an order",
+       "synonyms": [
+        "order number"
+       ],
+       "origin": "generated",
+       "basis": "59c65c3a0b4e18c6",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "注文番号",
+       "description": "注文を一意に識別するID",
+       "synonyms": [
+        "注文ID"
+       ],
+       "origin": "generated",
+       "basis": "59c65c3a0b4e18c6",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "order_dtm",
+     "type": "string",
+     "label": "주문일시",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Order Datetime",
+       "description": "The date and time when the order was placed",
+       "synonyms": [
+        "order time",
+        "order timestamp"
+       ],
+       "origin": "generated",
+       "basis": "28dc6123d8e9bf27",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "注文日時",
+       "description": "注文が行われた日時",
+       "synonyms": [
+        "注文時刻"
+       ],
+       "origin": "generated",
+       "basis": "28dc6123d8e9bf27",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Customer ID",
+       "description": "The unique identifier of the customer who placed the order",
+       "synonyms": [
+        "customer number"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "顧客ID",
+       "description": "注文した顧客を一意に識別するID",
+       "synonyms": [
+        "顧客番号"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "store_cd",
+     "type": "string",
+     "label": "매장 코드",
+     "description": "",
+     "source_description": "",
+     "role": "code",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": "shop.store_codes.store_cd",
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Store Code",
+       "description": "The code of the store where the order was placed",
+       "synonyms": [
+        "store ID"
+       ],
+       "origin": "generated",
+       "basis": "6ee98066b22fc9a3",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "店舗コード",
+       "description": "注文が行われた店舗のコード",
+       "synonyms": [
+        "店舗ID"
+       ],
+       "origin": "generated",
+       "basis": "6ee98066b22fc9a3",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "channel_cd",
+     "type": "string",
+     "label": "주문 채널",
+     "description": "",
+     "source_description": "",
+     "role": "code",
+     "synonyms": [
+      "채널"
+     ],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "APP",
+      "WEB",
+      "STORE"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Order Channel",
+       "description": "The channel through which the order was placed",
+       "synonyms": [
+        "channel"
+       ],
+       "origin": "generated",
+       "basis": "49e4ecba344eb120",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "注文チャネル",
+       "description": "注文が行われたチャネル",
+       "synonyms": [
+        "チャネル"
+       ],
+       "origin": "generated",
+       "basis": "49e4ecba344eb120",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "currency_cd",
+     "type": "string",
+     "label": "결제 통화",
+     "description": "",
+     "source_description": "",
+     "role": "code",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "KRW",
+      "USD",
+      "JPY"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Payment Currency",
+       "description": "The currency in which the order was paid",
+       "synonyms": [
+        "currency"
+       ],
+       "origin": "generated",
+       "basis": "6963778d60b719b3",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "決済通貨",
+       "description": "注文の決済に使われた通貨",
+       "synonyms": [
+        "通貨"
+       ],
+       "origin": "generated",
+       "basis": "6963778d60b719b3",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "amount",
+     "type": "double",
+     "label": "주문 금액",
+     "description": "",
+     "source_description": "",
+     "role": "measure",
+     "synonyms": [],
+     "unit": "원",
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Order Amount",
+       "description": "The monetary amount of the order",
+       "synonyms": [
+        "order value"
+       ],
+       "origin": "generated",
+       "basis": "c9b529b439c1197d",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "注文金額",
+       "description": "注文の金額",
+       "synonyms": [
+        "注文額"
+       ],
+       "origin": "generated",
+       "basis": "c9b529b439c1197d",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "quantity",
+     "type": "bigint",
+     "label": "수량",
+     "description": "",
+     "source_description": "",
+     "role": "measure",
+     "synonyms": [
+      "판매 수량"
+     ],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Quantity",
+       "description": "The number of items in the order",
+       "synonyms": [
+        "sales quantity",
+        "units"
+       ],
+       "origin": "generated",
+       "basis": "36ad38845568e574",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "数量",
+       "description": "注文された商品の数",
+       "synonyms": [
+        "販売数量"
+       ],
+       "origin": "generated",
+       "basis": "36ad38845568e574",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "test_yn",
+     "type": "string",
+     "label": "테스트 주문 여부",
+     "description": "",
+     "source_description": "",
+     "role": "attribute",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": "Y",
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": "row",
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "N",
+      "Y"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Test Order Flag",
+       "description": "Whether the order is a test order",
+       "synonyms": [
+        "is test order"
+       ],
+       "origin": "generated",
+       "basis": "2030e8f6b054723d",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "テスト注文フラグ",
+       "description": "テスト注文かどうかを示すフラグ",
+       "synonyms": [
+        "テスト注文かどうか"
+       ],
+       "origin": "generated",
+       "basis": "2030e8f6b054723d",
+       "needs_review": false
+      }
+     }
+    }
+   ],
+   "key_columns": [
+    "load_dt",
+    "order_id"
+   ],
+   "key_verified": true,
+   "unique_sets": [],
+   "names": {},
+   "partition_lag": {
+    "order_dtm": {
+     "min_days": 0,
+     "max_days": 0,
+     "first": "2026-07-16",
+     "last": "2026-07-29",
+     "rows": 50000
+    }
+   },
+   "scope_values": [],
+   "row_identities": [],
+   "unverified": {},
+   "i18n": {
+    "en": {
+     "label": "Orders",
+     "description": "One row per order. Loaded daily and partitioned by load date.",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "413bd28c3cde156a",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "注文内訳",
+     "description": "注文1件ごとに1行。毎日ロードされ、基準日付でパーティション分割される。",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "413bd28c3cde156a",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.refunds",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "refunds",
+   "label": "환불 내역",
+   "description": "환불 한 건마다 한 행. 매일 적재되어 기준일자 파티션으로 나뉜다.",
+   "role": "event",
+   "grain": "환불 한 건",
+   "grain_columns": [
+    "refund_id"
+   ],
+   "temporal_partition_keys": [
+    "load_dt"
+   ],
+   "latest_partition": {
+    "load_dt": "2026-07-29"
+   },
+   "earliest_partition": {
+    "load_dt": "2025-01-01"
+   },
+   "rows": null,
+   "partition_bytes": null,
+   "storage_format": null,
+   "column_bytes": {},
+   "scan_floor": null,
+   "scan_floor_proposal": null,
+   "scan_floor_samples": [],
+   "file_layout": null,
+   "newest_date": null,
+   "earliest_date": null,
+   "columns": [
+    {
+     "name": "load_dt",
+     "type": "string",
+     "label": "기준일자",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": true,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "2026-07-29"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Load Date",
+       "description": "The reference date on which the data was loaded, used as the partition key",
+       "synonyms": [
+        "partition date",
+        "snapshot date"
+       ],
+       "origin": "generated",
+       "basis": "2fd9a2af53321e98",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "基準日付",
+       "description": "データがロードされた基準日で、パーティションキーとして使われる",
+       "synonyms": [
+        "パーティション日付",
+        "スナップショット日付"
+       ],
+       "origin": "generated",
+       "basis": "2fd9a2af53321e98",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "refund_id",
+     "type": "string",
+     "label": "환불 번호",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Refund ID",
+       "description": "The unique identifier of a refund",
+       "synonyms": [
+        "refund number"
+       ],
+       "origin": "generated",
+       "basis": "9a3c2e6a17106424",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "返金番号",
+       "description": "返金を一意に識別するID",
+       "synonyms": [
+        "返金ID"
+       ],
+       "origin": "generated",
+       "basis": "9a3c2e6a17106424",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "order_id",
+     "type": "string",
+     "label": "주문 번호",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Order ID",
+       "description": "The identifier of the order that was refunded",
+       "synonyms": [
+        "order number"
+       ],
+       "origin": "generated",
+       "basis": "59c65c3a0b4e18c6",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "注文番号",
+       "description": "返金対象となった注文のID",
+       "synonyms": [
+        "注文ID"
+       ],
+       "origin": "generated",
+       "basis": "59c65c3a0b4e18c6",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "refund_dtm",
+     "type": "string",
+     "label": "환불일시",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Refund Datetime",
+       "description": "The date and time when the refund was made",
+       "synonyms": [
+        "refund time",
+        "refund timestamp"
+       ],
+       "origin": "generated",
+       "basis": "31a73afbd2d3f8f3",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "返金日時",
+       "description": "返金が行われた日時",
+       "synonyms": [
+        "返金時刻"
+       ],
+       "origin": "generated",
+       "basis": "31a73afbd2d3f8f3",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "order_dtm",
+     "type": "string",
+     "label": "주문일시",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Order Datetime",
+       "description": "The date and time when the original order was placed",
+       "synonyms": [
+        "order time",
+        "order timestamp"
+       ],
+       "origin": "generated",
+       "basis": "28dc6123d8e9bf27",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "注文日時",
+       "description": "元の注文が行われた日時",
+       "synonyms": [
+        "注文時刻"
+       ],
+       "origin": "generated",
+       "basis": "28dc6123d8e9bf27",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Customer ID",
+       "description": "The unique identifier of the customer who received the refund",
+       "synonyms": [
+        "customer number"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "顧客ID",
+       "description": "返金を受けた顧客を一意に識別するID",
+       "synonyms": [
+        "顧客番号"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "refund_amount",
+     "type": "double",
+     "label": "환불 금액",
+     "description": "",
+     "source_description": "",
+     "role": "measure",
+     "synonyms": [],
+     "unit": "원",
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Refund Amount",
+       "description": "The monetary amount refunded",
+       "synonyms": [
+        "refunded amount"
+       ],
+       "origin": "generated",
+       "basis": "212cba66135afa17",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "返金金額",
+       "description": "返金された金額",
+       "synonyms": [
+        "返金額"
+       ],
+       "origin": "generated",
+       "basis": "212cba66135afa17",
+       "needs_review": false
+      }
+     }
+    }
+   ],
+   "key_columns": [
+    "load_dt",
+    "refund_id"
+   ],
+   "key_verified": true,
+   "unique_sets": [],
+   "names": {},
+   "partition_lag": {
+    "refund_dtm": {
+     "min_days": 0,
+     "max_days": 0,
+     "first": "2026-07-16",
+     "last": "2026-07-29",
+     "rows": 900
+    },
+    "order_dtm": {
+     "min_days": -202,
+     "max_days": 0,
+     "first": "2026-07-16",
+     "last": "2026-07-29",
+     "rows": 900
+    }
+   },
+   "scope_values": [],
+   "row_identities": [],
+   "unverified": {},
+   "i18n": {
+    "en": {
+     "label": "Refunds",
+     "description": "One row per refund. Loaded daily and partitioned by load date.",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "4682ab05795eed0e",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "返金内訳",
+     "description": "返金1件ごとに1行。毎日ロードされ、基準日付でパーティション分割される。",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "4682ab05795eed0e",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.customer_daily",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "customer_daily",
+   "label": "일별 고객 상태",
+   "description": "기준일자마다 고객 한 명의 상태 한 행.",
+   "role": "snapshot",
+   "grain": "기준일자별 고객",
+   "grain_columns": [
+    "customer_id"
+   ],
+   "temporal_partition_keys": [
+    "load_dt"
+   ],
+   "latest_partition": {
+    "load_dt": "2026-07-29"
+   },
+   "earliest_partition": {
+    "load_dt": "2025-01-01"
+   },
+   "rows": null,
+   "partition_bytes": null,
+   "storage_format": null,
+   "column_bytes": {},
+   "scan_floor": null,
+   "scan_floor_proposal": null,
+   "scan_floor_samples": [],
+   "file_layout": null,
+   "newest_date": null,
+   "earliest_date": null,
+   "columns": [
+    {
+     "name": "load_dt",
+     "type": "string",
+     "label": "기준일자",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": true,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "2026-07-29"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Load Date",
+       "description": "The reference date on which the data was loaded, used as the partition key",
+       "synonyms": [
+        "partition date",
+        "snapshot date"
+       ],
+       "origin": "generated",
+       "basis": "2fd9a2af53321e98",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "基準日付",
+       "description": "データがロードされた基準日で、パーティションキーとして使われる",
+       "synonyms": [
+        "パーティション日付",
+        "スナップショット日付"
+       ],
+       "origin": "generated",
+       "basis": "2fd9a2af53321e98",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Customer ID",
+       "description": "The unique identifier of the customer",
+       "synonyms": [
+        "customer number"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "顧客ID",
+       "description": "顧客を一意に識別するID",
+       "synonyms": [
+        "顧客番号"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "grade_cd",
+     "type": "string",
+     "label": "고객 등급",
+     "description": "",
+     "source_description": "",
+     "role": "code",
+     "synonyms": [
+      "등급"
+     ],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "GOLD",
+      "SILVER",
+      "BRONZE"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Customer Grade",
+       "description": "The grade or tier assigned to the customer",
+       "synonyms": [
+        "grade",
+        "tier"
+       ],
+       "origin": "generated",
+       "basis": "90e19821e8aa45e7",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "顧客等級",
+       "description": "顧客に割り当てられた等級やランク",
+       "synonyms": [
+        "等級",
+        "ランク"
+       ],
+       "origin": "generated",
+       "basis": "90e19821e8aa45e7",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "active_yn",
+     "type": "string",
+     "label": "활성 여부",
+     "description": "",
+     "source_description": "",
+     "role": "attribute",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "Y",
+      "N"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Active Flag",
+       "description": "Whether the customer is active on this date",
+       "synonyms": [
+        "is active"
+       ],
+       "origin": "generated",
+       "basis": "13672b080dda6f63",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "活性フラグ",
+       "description": "この日付で顧客がアクティブかどうかを示すフラグ",
+       "synonyms": [
+        "アクティブかどうか"
+       ],
+       "origin": "generated",
+       "basis": "13672b080dda6f63",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "points",
+     "type": "bigint",
+     "label": "보유 포인트",
+     "description": "",
+     "source_description": "",
+     "role": "measure",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Points Balance",
+       "description": "The number of points the customer holds",
+       "synonyms": [
+        "point balance"
+       ],
+       "origin": "generated",
+       "basis": "d58297b308451fd4",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "保有ポイント",
+       "description": "顧客が保有しているポイント数",
+       "synonyms": [
+        "ポイント残高"
+       ],
+       "origin": "generated",
+       "basis": "d58297b308451fd4",
+       "needs_review": false
+      }
+     }
+    }
+   ],
+   "key_columns": [
+    "load_dt",
+    "customer_id"
+   ],
+   "key_verified": true,
+   "unique_sets": [],
+   "names": {},
+   "partition_lag": {},
+   "scope_values": [],
+   "row_identities": [],
+   "unverified": {},
+   "i18n": {
+    "en": {
+     "label": "Daily Customer Status",
+     "description": "One row per customer per load date, representing the customer's status on that date.",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "1f2beff164e7f864",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "日別顧客状態",
+     "description": "基準日付ごとに顧客1人の状態を表す1行。",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "1f2beff164e7f864",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.customers",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "customers",
+   "label": "고객 기본",
+   "description": "고객 한 명마다 한 행.",
+   "role": "dimension",
+   "grain": "고객 한 명",
+   "grain_columns": [
+    "customer_id"
+   ],
+   "temporal_partition_keys": [],
+   "latest_partition": {},
+   "earliest_partition": {},
+   "rows": null,
+   "partition_bytes": null,
+   "storage_format": null,
+   "column_bytes": {},
+   "scan_floor": null,
+   "scan_floor_proposal": null,
+   "scan_floor_samples": [],
+   "file_layout": null,
+   "newest_date": "2026-07-29",
+   "earliest_date": null,
+   "columns": [
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Customer ID",
+       "description": "The unique identifier of the customer",
+       "synonyms": [
+        "customer number"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "顧客ID",
+       "description": "顧客を一意に識別するID",
+       "synonyms": [
+        "顧客番号"
+       ],
+       "origin": "generated",
+       "basis": "1f8a3b67585e2df5",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "region_nm",
+     "type": "string",
+     "label": "지역",
+     "description": "",
+     "source_description": "",
+     "role": "dimension",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "서울",
+      "부산",
+      "대구",
+      "광주"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Region",
+       "description": "The region where the customer resides",
+       "synonyms": [
+        "area"
+       ],
+       "origin": "generated",
+       "basis": "82bcda9ec99b2ffa",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "地域",
+       "description": "顧客が居住している地域",
+       "synonyms": [
+        "エリア"
+       ],
+       "origin": "generated",
+       "basis": "82bcda9ec99b2ffa",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "join_dt",
+     "type": "string",
+     "label": "가입일자",
+     "description": "",
+     "source_description": "",
+     "role": "time",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Join Date",
+       "description": "The date on which the customer joined",
+       "synonyms": [
+        "registration date"
+       ],
+       "origin": "generated",
+       "basis": "bf214e6e5dc861e0",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "加入日",
+       "description": "顧客が加入した日付",
+       "synonyms": [
+        "登録日"
+       ],
+       "origin": "generated",
+       "basis": "bf214e6e5dc861e0",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "internal_yn",
+     "type": "string",
+     "label": "내부 계정 여부",
+     "description": "",
+     "source_description": "",
+     "role": "other",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": "Y",
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": "entity",
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [
+      "N",
+      "Y"
+     ],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Internal Account Flag",
+       "description": "Whether the account is an internal account",
+       "synonyms": [
+        "is internal account"
+       ],
+       "origin": "generated",
+       "basis": "f825ce902a05920b",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "内部アカウントフラグ",
+       "description": "内部アカウントかどうかを示すフラグ",
+       "synonyms": [
+        "内部アカウントかどうか"
+       ],
+       "origin": "generated",
+       "basis": "f825ce902a05920b",
+       "needs_review": false
+      }
+     }
+    }
+   ],
+   "key_columns": [
+    "customer_id"
+   ],
+   "key_verified": true,
+   "unique_sets": [],
+   "names": {},
+   "partition_lag": {},
+   "scope_values": [],
+   "row_identities": [],
+   "unverified": {},
+   "i18n": {
+    "en": {
+     "label": "Customers",
+     "description": "One row per customer.",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "54358acd61e4ccbd",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "顧客基本",
+     "description": "顧客1人ごとに1行。",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "54358acd61e4ccbd",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.store_codes",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "store_codes",
+   "label": "매장 코드",
+   "description": "매장 코드와 매장 이름.",
+   "role": "dictionary",
+   "grain": "매장 하나",
+   "grain_columns": [
+    "store_cd"
+   ],
+   "temporal_partition_keys": [],
+   "latest_partition": {},
+   "earliest_partition": {},
+   "rows": null,
+   "partition_bytes": null,
+   "storage_format": null,
+   "column_bytes": {},
+   "scan_floor": null,
+   "scan_floor_proposal": null,
+   "scan_floor_samples": [],
+   "file_layout": null,
+   "newest_date": null,
+   "earliest_date": null,
+   "columns": [
+    {
+     "name": "store_cd",
+     "type": "string",
+     "label": "매장 코드",
+     "description": "",
+     "source_description": "",
+     "role": "identifier",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Store Code",
+       "description": "The unique code of the store",
+       "synonyms": [
+        "store ID"
+       ],
+       "origin": "generated",
+       "basis": "6ee98066b22fc9a3",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "店舗コード",
+       "description": "店舗を一意に識別するコード",
+       "synonyms": [
+        "店舗ID"
+       ],
+       "origin": "generated",
+       "basis": "6ee98066b22fc9a3",
+       "needs_review": false
+      }
+     }
+    },
+    {
+     "name": "store_nm",
+     "type": "string",
+     "label": "매장명",
+     "description": "",
+     "source_description": "",
+     "role": "attribute",
+     "synonyms": [],
+     "unit": null,
+     "no_value_marker": null,
+     "proposed_no_value_marker": null,
+     "proposed_no_value_share": null,
+     "proposed_no_value_marker_by": null,
+     "declined_no_value_markers": [],
+     "no_value_groups": {},
+     "partition_key": false,
+     "code_domain": null,
+     "excludes_rows_when": null,
+     "excluded_rows": null,
+     "proposed_exclusion": null,
+     "proposed_exclusion_by": null,
+     "declined_exclusions": [],
+     "exclusion_scope": null,
+     "proposed_exclusion_scope": null,
+     "proposed_exclusion_scope_reason": null,
+     "proposed_exclusion_scope_by": null,
+     "values": [],
+     "value_dynamics": {},
+     "lifecycle": null,
+     "i18n": {
+      "en": {
+       "label": "Store Name",
+       "description": "The name of the store",
+       "synonyms": [
+        "store title"
+       ],
+       "origin": "generated",
+       "basis": "f2feb82d3f570825",
+       "needs_review": false
+      },
+      "ja": {
+       "label": "店舗名",
+       "description": "店舗の名称",
+       "synonyms": [
+        "ストア名"
+       ],
+       "origin": "generated",
+       "basis": "f2feb82d3f570825",
+       "needs_review": false
+      }
+     }
+    }
+   ],
+   "key_columns": [
+    "store_cd"
+   ],
+   "key_verified": true,
+   "unique_sets": [],
+   "names": {
+    "store_cd": "store_nm"
+   },
+   "partition_lag": {},
+   "scope_values": [],
+   "row_identities": [],
+   "unverified": {},
+   "i18n": {
+    "en": {
+     "label": "Store Codes",
+     "description": "Store codes and store names.",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "0af7c50b201853d7",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "店舗コード",
+     "description": "店舗コードと店舗名。",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "0af7c50b201853d7",
+     "needs_review": false
+    }
+   }
+  }
+ ],
+ "joins": [
+  {
+   "id": "j_orders_customers",
+   "child_table": "shop.orders",
+   "parent_table": "shop.customers",
+   "pairs": [
+    [
+     "customer_id",
+     "customer_id"
+    ]
+   ],
+   "parent_conditions": [],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true,
+   "aligned_on": null,
+   "aligned_coverage": null
+  },
+  {
+   "id": "j_orders_stores",
+   "child_table": "shop.orders",
+   "parent_table": "shop.store_codes",
+   "pairs": [
+    [
+     "store_cd",
+     "store_cd"
+    ]
+   ],
+   "parent_conditions": [],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true,
+   "aligned_on": null,
+   "aligned_coverage": null
+  },
+  {
+   "id": "j_refunds_customers",
+   "child_table": "shop.refunds",
+   "parent_table": "shop.customers",
+   "pairs": [
+    [
+     "customer_id",
+     "customer_id"
+    ]
+   ],
+   "parent_conditions": [],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true,
+   "aligned_on": null,
+   "aligned_coverage": null
+  },
+  {
+   "id": "j_daily_customers",
+   "child_table": "shop.customer_daily",
+   "parent_table": "shop.customers",
+   "pairs": [
+    [
+     "customer_id",
+     "customer_id"
+    ]
+   ],
+   "parent_conditions": [],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true,
+   "aligned_on": null,
+   "aligned_coverage": null
+  }
+ ],
+ "shared_axes": [],
+ "shared_domains": [],
+ "unconfirmed_pairs": [],
+ "code_domains": [
+  {
+   "id": "shop.store_codes.store_cd",
+   "table": "shop.store_codes",
+   "code_column": "store_cd",
+   "label_column": "store_nm",
+   "conditions": [],
+   "values": {
+    "S01": "강남점",
+    "S02": "홍대점",
+    "S03": "해운대점",
+    "S04": "동성로점",
+    "S05": "충장로점"
+   }
+  }
+ ],
+ "code_sets": [],
+ "concepts": [
+  {
+   "name": "customer",
+   "label": "고객",
+   "synonyms": [],
+   "description": "",
+   "source": "",
+   "identifiers": [
+    "shop.orders.customer_id",
+    "shop.refunds.customer_id",
+    "shop.customer_daily.customer_id",
+    "shop.customers.customer_id"
+   ],
+   "bindings": [
+    {
+     "table": "shop.customer_daily",
+     "columns": [
+      "customer_id"
+     ],
+     "identity": true,
+     "join": null,
+     "coverage": null,
+     "aligned": true
+    },
+    {
+     "table": "shop.customers",
+     "columns": [
+      "customer_id"
+     ],
+     "identity": true,
+     "join": null,
+     "coverage": null,
+     "aligned": true
+    },
+    {
+     "table": "shop.orders",
+     "columns": [
+      "customer_id"
+     ],
+     "identity": false,
+     "join": "j_orders_customers",
+     "coverage": 1.0,
+     "aligned": true
+    },
+    {
+     "table": "shop.refunds",
+     "columns": [
+      "customer_id"
+     ],
+     "identity": false,
+     "join": "j_refunds_customers",
+     "coverage": 1.0,
+     "aligned": true
+    }
+   ],
+   "key_size": 1,
+   "problems": [],
+   "i18n": {
+    "en": {
+     "label": "Customer",
+     "description": "",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "e8e0fd30ec897d98",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "顧客",
+     "description": "",
+     "synonyms": [],
+     "origin": "generated",
+     "basis": "e8e0fd30ec897d98",
+     "needs_review": false
+    }
+   }
+  }
+ ],
+ "concept_relations": [],
+ "relation_types": [],
+ "metrics": [
+  {
+   "id": "shop.orders.revenue",
+   "name": "revenue",
+   "label": "매출",
+   "description": "",
+   "synonyms": [
+    "주문 금액 합계",
+    "판매액"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "filters": [],
+   "time_column": "order_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Revenue",
+     "description": "The total amount of orders",
+     "synonyms": [
+      "total order amount",
+      "sales"
+     ],
+     "origin": "generated",
+     "basis": "ab0e34d6170b49b1",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "売上",
+     "description": "注文金額の合計",
+     "synonyms": [
+      "注文金額合計",
+      "販売額"
+     ],
+     "origin": "generated",
+     "basis": "ab0e34d6170b49b1",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.orders.order_count",
+   "name": "order_count",
+   "label": "주문 건수",
+   "description": "",
+   "synonyms": [
+    "주문 수"
+   ],
+   "table": "shop.orders",
+   "aggregation": "count",
+   "target_column": null,
+   "filters": [],
+   "time_column": "order_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Order Count",
+     "description": "The number of orders",
+     "synonyms": [
+      "number of orders"
+     ],
+     "origin": "generated",
+     "basis": "ad49efc54599e7fa",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "注文件数",
+     "description": "注文の件数",
+     "synonyms": [
+      "注文数"
+     ],
+     "origin": "generated",
+     "basis": "ad49efc54599e7fa",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.orders.buyer_count",
+   "name": "buyer_count",
+   "label": "구매 고객 수",
+   "description": "",
+   "synonyms": [
+    "구매자 수"
+   ],
+   "table": "shop.orders",
+   "aggregation": "count_distinct",
+   "target_column": "customer_id",
+   "filters": [],
+   "time_column": "order_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Buyer Count",
+     "description": "The number of distinct customers who made a purchase",
+     "synonyms": [
+      "number of buyers"
+     ],
+     "origin": "generated",
+     "basis": "c9433f584d044bfd",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "購入顧客数",
+     "description": "購入した顧客の数",
+     "synonyms": [
+      "購入者数"
+     ],
+     "origin": "generated",
+     "basis": "c9433f584d044bfd",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.orders.arppu",
+   "name": "arppu",
+   "label": "구매 고객당 매출",
+   "description": "",
+   "synonyms": [
+    "ARPPU"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "filters": [],
+   "time_column": "order_dtm",
+   "divide_by": "shop.orders.buyer_count",
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "ARPPU",
+     "description": "The average revenue per paying customer",
+     "synonyms": [
+      "average revenue per paying user"
+     ],
+     "origin": "generated",
+     "basis": "c5f9679e6db93d25",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "購入顧客あたり売上",
+     "description": "購入顧客1人当たりの売上",
+     "synonyms": [
+      "ARPPU"
+     ],
+     "origin": "generated",
+     "basis": "c5f9679e6db93d25",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.orders.app_revenue",
+   "name": "app_revenue",
+   "label": "앱 매출",
+   "description": "",
+   "synonyms": [
+    "앱 채널 매출"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "filters": [
+    {
+     "column": "channel_cd",
+     "op": "=",
+     "value": "APP"
+    }
+   ],
+   "time_column": "order_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "App Revenue",
+     "description": "The revenue from orders placed through the app channel",
+     "synonyms": [
+      "app channel revenue"
+     ],
+     "origin": "generated",
+     "basis": "cd3a569e985b07af",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "アプリ売上",
+     "description": "アプリチャネルからの注文による売上",
+     "synonyms": [
+      "アプリチャネル売上"
+     ],
+     "origin": "generated",
+     "basis": "cd3a569e985b07af",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.orders.units_sold",
+   "name": "units_sold",
+   "label": "판매 수량",
+   "description": "",
+   "synonyms": [
+    "판매량"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "quantity",
+   "filters": [],
+   "time_column": "order_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Units Sold",
+     "description": "The total quantity of items sold",
+     "synonyms": [
+      "sales volume"
+     ],
+     "origin": "generated",
+     "basis": "58e947543dae9b5c",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "販売数量",
+     "description": "販売された商品の総数",
+     "synonyms": [
+      "販売量"
+     ],
+     "origin": "generated",
+     "basis": "58e947543dae9b5c",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.orders.avg_order_value",
+   "name": "avg_order_value",
+   "label": "주문당 평균 금액",
+   "description": "",
+   "synonyms": [
+    "객단가"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "filters": [],
+   "time_column": "order_dtm",
+   "divide_by": "shop.orders.order_count",
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Average Order Value",
+     "description": "The average amount per order",
+     "synonyms": [
+      "AOV"
+     ],
+     "origin": "generated",
+     "basis": "e02186c68d60a51e",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "注文単価",
+     "description": "注文1件当たりの平均金額",
+     "synonyms": [
+      "客単価"
+     ],
+     "origin": "generated",
+     "basis": "e02186c68d60a51e",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.refunds.refund_amount",
+   "name": "refund_amount",
+   "label": "환불 금액",
+   "description": "",
+   "synonyms": [
+    "환불액"
+   ],
+   "table": "shop.refunds",
+   "aggregation": "sum",
+   "target_column": "refund_amount",
+   "filters": [],
+   "time_column": "refund_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Refund Amount",
+     "description": "",
+     "synonyms": [
+      "Refund Total"
+     ],
+     "origin": "generated",
+     "basis": "752923f9e7d0dae1",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "返金額",
+     "description": "",
+     "synonyms": [
+      "返金金額"
+     ],
+     "origin": "generated",
+     "basis": "752923f9e7d0dae1",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.refunds.refund_count",
+   "name": "refund_count",
+   "label": "환불 건수",
+   "description": "",
+   "synonyms": [
+    "환불 수"
+   ],
+   "table": "shop.refunds",
+   "aggregation": "count",
+   "target_column": null,
+   "filters": [],
+   "time_column": "refund_dtm",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Refund Count",
+     "description": "",
+     "synonyms": [
+      "Number of Refunds"
+     ],
+     "origin": "generated",
+     "basis": "212a51292c61fc8a",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "返金件数",
+     "description": "",
+     "synonyms": [
+      "返金数"
+     ],
+     "origin": "generated",
+     "basis": "212a51292c61fc8a",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.customer_daily.active_customers",
+   "name": "active_customers",
+   "label": "활성 고객 수",
+   "description": "",
+   "synonyms": [
+    "활성 고객"
+   ],
+   "table": "shop.customer_daily",
+   "aggregation": "count_distinct",
+   "target_column": "customer_id",
+   "filters": [
+    {
+     "column": "active_yn",
+     "op": "=",
+     "value": "Y"
+    }
+   ],
+   "time_column": "load_dt",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Active Customers",
+     "description": "",
+     "synonyms": [
+      "Active Customer Count"
+     ],
+     "origin": "generated",
+     "basis": "cbe6eeb47aeda183",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "アクティブ顧客数",
+     "description": "",
+     "synonyms": [
+      "アクティブ顧客"
+     ],
+     "origin": "generated",
+     "basis": "cbe6eeb47aeda183",
+     "needs_review": false
+    }
+   }
+  },
+  {
+   "id": "shop.customer_daily.total_points",
+   "name": "total_points",
+   "label": "보유 포인트 합계",
+   "description": "",
+   "synonyms": [
+    "포인트 합계"
+   ],
+   "table": "shop.customer_daily",
+   "aggregation": "sum",
+   "target_column": "points",
+   "filters": [],
+   "time_column": "load_dt",
+   "divide_by": null,
+   "time_semantics": null,
+   "unknowns": [],
+   "status": "valid",
+   "problems": [],
+   "unverified": null,
+   "proposed": null,
+   "proposed_by": null,
+   "declined": [],
+   "i18n": {
+    "en": {
+     "label": "Total Points Balance",
+     "description": "",
+     "synonyms": [
+      "Total Points"
+     ],
+     "origin": "generated",
+     "basis": "d882dccc73fce8b8",
+     "needs_review": false
+    },
+    "ja": {
+     "label": "保有ポイント合計",
+     "description": "",
+     "synonyms": [
+      "ポイント合計"
+     ],
+     "origin": "generated",
+     "basis": "d882dccc73fce8b8",
+     "needs_review": false
+    }
+   }
+  }
+ ],
+ "definition_pairs": [],
+ "terms": [],
+ "edits": []
+}

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
+from core.knowledge.forms import asked_in
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_choice, family_gate
@@ -1079,7 +1080,13 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     whichever path gave it, the path's answer kept as a fall-through; one read from the
     default says so. The QuerySpec path decided it before compiling (family_choice): for
     its answers this is the backstop. A figure with another definition says which
-    (definition_notes), whichever path counted it."""
+    (definition_notes), whichever path counted it.
+
+    A question in another of the knowledge's languages reads each item's form in it beside
+    its base words (forms.asked_in: its label and synonyms as more synonyms), so a
+    question in Korean, English or Japanese meets the same metric, column and term; one
+    in the base language reads the knowledge as it is."""
+    snapshot = asked_in(snapshot, question)
     given = _cascade(question, snapshot, **options)
     if given.status != "answered" or not given.sql:
         return given
