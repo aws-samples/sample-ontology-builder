@@ -17,6 +17,7 @@ from adapters.execution.mcp.data import (
     read,
 )
 from adapters.execution.mcp.server import INSTRUCTIONS, build_server
+from application.questions.question_intake import ClarificationReply, QuestionInput
 
 
 class DataApi:
@@ -238,8 +239,12 @@ def test_model_selection_goes_to_shared_intake_once_and_a_lost_post_is_not_retri
         api = DataApi({"id": "q", "status": "running", "answer": None})
         async with Client(build_server(api, wait_s=0), cache=None) as sdk:
             client = ProjectClient(sdk, "p")
-            await client.ask("sales", "c", "chosen-model")
-            await client.reply("q", {"text": "yes", "remember": True, "model_id": "chosen-model"})
+            await client.ask(
+                QuestionInput(question="sales", conversation_id="c", model_id="chosen-model")
+            )
+            await client.reply(
+                "q", ClarificationReply(text="yes", remember=True, model_id="chosen-model")
+            )
         assert api.posts == [
             (
                 "/projects/p/questions",
@@ -263,7 +268,44 @@ def test_model_selection_goes_to_shared_intake_once_and_a_lost_post_is_not_retri
             Client(build_server(KnoriaApi(http)), cache=None) as sdk,
         ):
             with pytest.raises(McpCallError):
-                await ProjectClient(sdk, "p").ask("sales")
+                await ProjectClient(sdk, "p").ask(QuestionInput(question="sales"))
         assert len(requests) == 1
+
+    asyncio.run(scenario())
+
+
+def test_ask_and_reply_take_exactly_intakes_fields_and_pass_every_one():
+    """A field intake's QuestionInput or ClarificationReply gains is an argument of the MCP
+    tool and reaches the API's route; none is copied, so none is dropped."""
+    asked = QuestionInput(question="sales", conversation_id="c", model_id="chosen-model")
+    replied = ClarificationReply(option=1, text="mine", remember=True, model_id="other")
+    # Every field set: a field added to intake without a value here fails this test.
+    for value in (asked, replied):
+        assert value.model_fields_set == set(type(value).model_fields), type(value)
+
+    async def scenario():
+        api = DataApi({"id": "q", "status": "running", "answer": None})
+        async with Client(build_server(api, wait_s=0), cache=None) as sdk:
+            tools = {tool.name: tool for tool in (await sdk.list_tools()).tools}
+            ask, reply = tools["ask"].input_schema, tools["reply"].input_schema
+            assert set(ask["properties"]) == {"project_id", *QuestionInput.model_fields}
+            assert set(reply["properties"]) == {
+                "project_id",
+                "question_id",
+                *ClarificationReply.model_fields,
+            }
+            # Intake's own limits, not a copy: the question's 1000 characters, the model's 200.
+            question = ask["properties"]["question"]
+            assert (question["minLength"], question["maxLength"]) == (1, 1000)
+            assert set(ask["required"]) == {"project_id", "question"}
+            client = ProjectClient(sdk, "p")
+            await client.ask(asked)
+            await client.reply("q", replied)
+            too_long = await sdk.call_tool("ask", {"project_id": "p", "question": "x" * 1001})
+            assert too_long.is_error
+        assert api.posts == [
+            ("/projects/p/questions", asked.model_dump(mode="json")),
+            ("/projects/p/questions/q/reply", replied.model_dump(mode="json")),
+        ]
 
     asyncio.run(scenario())

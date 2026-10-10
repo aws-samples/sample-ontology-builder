@@ -204,6 +204,11 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 | `reply` | 되묻기에 응답. `model_id`로 모델 변경 가능. `remember=true`는 사용자 요청 시에만 |
 | `cancel_question` | 배포에서 중지가 켜져 있을 때 자신의 질문 중지 |
 
+`ask`와 `reply`의 인자는 질문 접수 모델(`QuestionInput`, `ClarificationReply`,
+`application/questions/question_intake.py`)의 필드·타입·기본값·길이 제한에서 만든다(`server.intake`).
+MCP는 전송 형식만 바꾸며, 접수 모델에 필드가 생기면 도구 인자도 같이 생긴다.
+선택지·직접 입력의 판단(둘 다 없으면 422)도 접수가 한다.
+
 `version`이 있는 지식 도구는 버전을 지정할 수 있다. 지정하지 않으면 현재 적용 지식을
 읽는다. 명시한 버전이 후보이면 `knowledge_status=candidate`로 표시하며 운영 정의로
 간주하지 않는다. `ask`는 현재 질문 API와 동일하게 현재 지식으로 답한다. 지표의 `valid` 상태는
