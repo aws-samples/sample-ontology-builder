@@ -350,7 +350,11 @@ def create_app(
     @app.exception_handler(Refused)
     def _refused(_request: Request, error: Refused) -> JSONResponse:
         # A flow's refusal (application.refusals), answered as an HTTPException is.
-        return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+        return JSONResponse(
+            {"detail": error.detail},
+            status_code=error.status_code,
+            headers={"Retry-After": "5"} if error.status_code == 429 else None,
+        )
 
     # Browsers report CSP violations without signing in; each address is rate limited.
     app.state.csp_reports = csp_reports.TokenBucket()

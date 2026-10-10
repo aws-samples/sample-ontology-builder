@@ -56,6 +56,7 @@ files = [
     "packages/core/analysis/link_sketches.py",
     "packages/apps/answerer/src/knoria_answerer",
     "packages/application/questions/question_intake.py",
+    "packages/application/questions/admission.py",
     "packages/adapters/execution/deployed_runner.py",
     "packages/apps/api/src/knoria_api",
     "packages/apps/mcp/src/knoria_mcp",

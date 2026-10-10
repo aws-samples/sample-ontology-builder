@@ -1,0 +1,82 @@
+"""Only the stores and question intake used by MCP, with no local model/query fallback."""
+
+from typing import Any, NoReturn
+
+from fastapi import FastAPI, Request
+from starlette.responses import JSONResponse
+
+from adapters.execution.question_starters import LambdaQuestionStarter
+from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.question_store import (
+    DynamoConversationRepository,
+    DynamoQuestionRepository,
+)
+from adapters.persistence.repository import DynamoProjectRepository
+from application.analysis import deadlines
+from application.projects.source_store import InMemorySourceRepository
+from application.questions.question_runner import QuestionRunner
+from application.refusals import Refused
+from application.settings import Settings, get_settings
+from knoria_api.auth import Principal, Unauthenticated
+
+
+class NoBearerAuthenticator:
+    def authenticate(self, authorization: str) -> Principal:
+        raise Unauthenticated("MCP requires a verified request principal")
+
+
+def unavailable(*args: Any, **kwargs: Any) -> NoReturn:
+    raise RuntimeError("MCP delegates answering to the question worker.")
+
+
+def backend(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    if not all(
+        (
+            settings.table_name,
+            settings.artifact_bucket,
+            settings.document_bucket,
+            settings.question_function_name,
+        )
+    ):
+        raise ValueError("Remote MCP requires deployed stores and the question worker.")
+    app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    app.state.authenticator = NoBearerAuthenticator()
+    app.state.projects = DynamoProjectRepository(settings.table_name)
+    app.state.artifacts = S3ArtifactStore(settings.artifact_bucket)
+    app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
+    app.state.questions = deadlines.Overdue(
+        DynamoQuestionRepository(settings.table_name, app.state.artifacts),
+        deadlines.question,
+        keep=True,
+    )
+    app.state.conversations = DynamoConversationRepository(settings.table_name)
+    app.state.documents = deadlines.Overdue(
+        DynamoDocumentRepository(settings.table_name), deadlines.document
+    )
+    app.state.document_files = S3DocumentFiles(settings.document_bucket)
+    app.state.stop_questions = settings.stop_questions
+    app.state.question_starter = LambdaQuestionStarter(settings.question_function_name)
+    # The shared intake routes use only the runner's model selection. Every answer is
+    # a durable worker job; accidental local answering must fail before doing work.
+    app.state.question_runner = QuestionRunner(
+        questions=app.state.questions,
+        knowledge=app.state.knowledge,
+        artifacts=app.state.artifacts,
+        sources=InMemorySourceRepository(),
+        model_id=settings.llm_model_id,
+        models=settings.model_choices,
+        query_factory=unavailable,
+        model_client=unavailable,
+    )
+
+    @app.exception_handler(Refused)
+    async def refused(request: Request, error: Refused) -> JSONResponse:
+        headers = {"Retry-After": "5"} if error.status_code == 429 else None
+        return JSONResponse(
+            {"detail": error.detail}, status_code=error.status_code, headers=headers
+        )
+
+    return app

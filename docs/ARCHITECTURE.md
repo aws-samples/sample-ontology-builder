@@ -80,6 +80,7 @@ scripts/, docs/
 | lambdas.py | application/lambdas.py (2단계 임시) | 흐름의 Lambda 호출 | 모듈 전체 → adapters/execution |
 | question_runner.py | application/questions | 질문 하나의 답: 지식, 경로(QuerySpec, Ontop, LLM SQL), 기록. answerer·steward·worker·API가 함께 쓴다 | - |
 | question_intake.py | application/questions | 질문 받기(대화 기록, 인사 답). API와 answerer가 함께 쓴다. HTTPException으로 거절한다(후속: application 에러) | - |
+| admission.py | application/questions | 사용자별 접수 자리, 동시 접수·분할 작업·만료의 규칙. API·answerer·MCP가 함께 사용한다 | persistence/question_admission.py: DynamoBookStore. 질문 최초 저장과 자리 확인도 같은 트랜잭션에 들어간다 |
 | conversation_state.py, question_terms.py, question_models.py, small_talk.py, pins.py, cost_metrics.py, answer_metrics.py, emf.py, local_time.py, fallthroughs.py | application/questions | 질문 흐름의 규칙과 기록. emf.py는 Knoria 지표 한 줄(EMF), cost_metrics.py는 모델 비용(경로·모델별), answer_metrics.py는 질문 실행의 끝(실패, 시간)이다 | - |
 | paths.py | application/questions | QuerySpec 다음 경로(Ontop, LLM SQL)의 흐름 | `lambda_translator` → adapters/execution |
 | newest_data.py, scoped_sql.py | application/questions | 질문의 SQL이 어디서, 무엇을 읽는가(범위 규칙) | - |
@@ -116,7 +117,7 @@ scripts/, docs/
 | knoria_steward.main, agent, conversation, desk | stays | steward 한 앱만 쓴다. conversation은 지식 학습 흐름이므로 API가 steward 턴을 직접 돌리게 되면 application/knowledge로 |
 | knoria_answerer.main, stream | stays | 전송(AgentCore 스트림)과 조립. 흐름은 application/questions의 intake·runner다 |
 | knoria_mcp.server, knowledge, documents, views | stays | MCP 도구·리소스, 크기 제한·페이지·근거 형식. 업무 판단은 API가 한다 |
-| knoria_mcp.auth, remote, lambda_handler | stays | 원격 OAuth 인증, 요청별 Principal을 쓰는 내부 API 조립, Lambda 전송. stdio는 cli에서 사용자 토큰으로 HTTP API를 부른다 |
+| knoria_mcp.auth, backend, remote, lambda_handler | stays | 원격 OAuth 인증, 최소 저장소와 필요한 API 라우트만 조립, 요청별 Principal, Lambda 전송. stdio는 cli에서 사용자 토큰으로 HTTP API를 부른다 |
 
 ## 포트와 구현
 

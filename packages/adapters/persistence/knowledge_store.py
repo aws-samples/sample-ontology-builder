@@ -12,7 +12,7 @@ from application.knowledge.knowledge_store import KnowledgeVersion, VersionConfl
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "DynamoKnowledgeRepository": ("answerer", "api", "steward", "worker"),
+    "DynamoKnowledgeRepository": ("answerer", "api", "steward", "worker", "mcp"),
 }
 
 

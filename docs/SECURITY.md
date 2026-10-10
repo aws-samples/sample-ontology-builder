@@ -39,9 +39,20 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
 - MCP는 지식·문서 조회와 질문·되묻기·중지만 제공한다. 공개 API 라우트를 다시 노출하거나
   지식 승인·멤버 변경·파일 업로드·임의 SQL 실행 도구를 만들지 않는다.
   `reply(remember=true)`는 기존 검토 대기 학습 흐름에만 들어간다.
-- MCP Lambda는 API 역할을 공유하며, 고객 계정 신뢰 역할을 직접 가정하지 않는다.
-  CloudFront 원점 비밀·호스트 검증·명시한 CORS origin을 적용한다.
-  별도 예약 동시성 5와 28초 제한, 도구 20초·96 KB 응답 한도를 둔다.
+- MCP Lambda는 전용 역할을 사용한다(`docs/narrow-roles.json`의 `mcp`).
+  Glue·Step Functions·Bedrock·STS 권한이 없고 S3 쓰기·삭제는 질문 본문 접두사에 한정한다.
+  내부 API에는 필요한 조회·접수 라우트만 연결하고 로컬 모델·SQL 실행은 막는다.
+  호출 가능한 worker도 저장된 질문 ID와 `ask`만 받는 진입점이다
+  (`knoria_worker.question_worker`). 일반 worker의 삭제·분석 동작을 직접 부를 수 없다.
+- callback과 CORS 목록은 배포 때 각각 명시한다. Knoria origin이나 localhost를
+  자동 추가하지 않으며, 빈 CORS 목록은 브라우저 origin을 모두 거절한다.
+  CloudFront 원점 비밀과 호스트 검증도 적용한다.
+  MCP는 예약 동시성 5·28초, 질문 worker는 4·900초, 도구는 20초·96 KB로 제한한다.
+- 사용자당 최상위 실행 질문은 2개까지다. API·answerer·MCP·프로젝트가 자리를 공유하며
+  DynamoDB의 조건부 쓰기로 확보한다. 질문 최초 저장도 같은 자리의 소유를 트랜잭션에서
+  확인한다. 한꺼번에 온 요청이나 뒤늦은 접수가 상한을 넘길 수 없고, 거절은 429다.
+  분할 작업이 모두 끝나야 자리를 회수한다. 만료 처리와 worker 시작도 질문 revision으로
+  경합을 판정한다(`application/questions/admission.py`, `test_question_admission.py`).
 - 질문을 읽을 때 권한이 좁아졌으면 이전 행·SQL·근거를 다시 내보내지 않는다.
   이미 외부 클라이언트가 받은 데이터까지 회수할 수는 없다. 클라이언트에도
   `withheld` 응답 뒤 이전 내용을 재사용하지 말도록 알린다.
@@ -88,7 +99,7 @@ owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨�
 
 ## 우리 계정의 권한
 
-- **최소 권한:** API, steward, answerer, evaluator, 그래프 로더는 각자 역할이 있다. MCP는 API 역할을 공유한다. 분석 worker와 평가 전용 worker는 고객 계정이 신뢰하는 worker 역할을 공유한다. 평가 전용 진입점(`knoria_worker.evaluation_worker.handler`)은 `evaluate_registered`와 프로젝트·실행 ID만 받으며, 다른 작업이나 추가 필드를 거절한다. answerer는 고객 데이터를 읽는 모든 질의를 분석 worker에 맡긴다.
+- **최소 권한:** API, MCP, steward, answerer, evaluator, 그래프 로더는 각자 역할이 있다. 분석 worker·평가 전용 worker·질문 전용 worker는 고객 계정이 신뢰하는 worker 역할을 공유한다. 평가 전용 진입점(`knoria_worker.evaluation_worker.handler`)은 `evaluate_registered`와 프로젝트·실행 ID만 받고, 질문 전용 진입점(`knoria_worker.question_worker.handler`)은 `ask`와 프로젝트·질문 ID만 받으며 다른 작업이나 추가 필드를 거절한다. answerer는 고객 데이터를 읽는 모든 질의를 분석 worker에 맡긴다.
   - 모든 AWS 호출은 그 호출을 하는 코드 옆에 `RUNS_AS`로 누가 부르는지 적는다.
   - `docs/aws-calls.txt`는 호출마다 IAM 액션과 역할을 적는다.
   - steward, answerer, evaluator, 그래프 로더처럼 코드의 클래스보다 좁은 역할은 `docs/narrow-roles.json`에 손으로 적은 집합을 둔다. 그 역할이 닿지만 하지 않는 호출은 `not_made`로 둔다. evaluator는 등록 파일 접두사의 객체만 읽고 초안만 쓰며, 버킷 나열·SQL 실행·지식 반영 권한은 없다.

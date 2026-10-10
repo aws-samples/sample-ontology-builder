@@ -162,8 +162,9 @@ export interface AppStackProps extends StackProps {
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
   localOrigins: string[];
-  /** Registered callbacks for remote MCP clients; defaults to the local example client. */
-  mcpCallbackUrls?: string[];
+  /** Explicit callback and browser-origin allowlists; no implicit local or app origins. */
+  mcpCallbackUrls: string[];
+  mcpAllowedOrigins: string[];
 }
 
 /** How many rounds an analysis's publish runs in at most (application/analysis/deadlines.py). */
@@ -1452,26 +1453,70 @@ export class AppStack extends Stack {
       }),
     );
 
-    // MCP reuses the API's access checks and role; data questions still run in the worker.
-    // A separate function gives bounded tool calls their own concurrency and OAuth audience.
+    // MCP cannot invoke the general analysis worker's erase/import/analysis actions.
+    // This entry point accepts only stored question IDs; parts use the existing bounded
+    // question scheduler in the analysis worker.
+    const mcpQuestionLogs = new LogGroup(this, 'McpQuestionLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    mcpQuestionLogs.grantWrite(workerRole);
+    const mcpQuestionWorker = new PythonFunction(this, 'McpQuestionWorker', {
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.question_worker.handler',
+      role: workerRole,
+      logGroup: mcpQuestionLogs,
+      tracing: Tracing.ACTIVE,
+      timeout: Duration.minutes(15),
+      memorySize: 2048,
+      reservedConcurrentExecutions: 4,
+      retryAttempts: 0,
+      maxEventAge: Duration.minutes(15),
+      environment: {
+        ...environment,
+        KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
+        KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
+        KNORIA_TRUSTED_ROLES: Object.entries(props.trustedRoles ?? {})
+          .map(([role, project]) => `${role}=${project}`)
+          .join(','),
+        ...(props.ontopTranslator
+          ? { KNORIA_ONTOP_FUNCTION_NAME: props.ontopTranslator.functionName }
+          : {}),
+      },
+    });
+
+    // The remote surface has its own role: no Glue, Step Functions, direct model call,
+    // customer-role assumption, or writes to document/knowledge objects.
     const mcp = new McpEndpoint(this, 'Mcp', {
       repoRoot: props.repoRoot,
       httpApi,
       apiOrigin,
       distribution,
       userPool,
-      apiRole,
+      table: props.table,
+      artifacts: props.artifacts,
+      documents: props.documents,
+      questionWorker: mcpQuestionWorker,
       appUrl,
       originSecret: originValue,
       originCheck: props.originCheck ?? 'enforce',
       responseHeadersPolicy,
       loginBrandingSettings,
       callbackUrls: props.mcpCallbackUrls,
+      allowedOrigins: props.mcpAllowedOrigins,
       environment: {
-        ...environment,
-        KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
-        KNORIA_SOURCE_FUNCTION_NAME: worker.functionName,
-        KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
+        KNORIA_AUTH_MODE: environment.KNORIA_AUTH_MODE,
+        KNORIA_COGNITO_REGION: environment.KNORIA_COGNITO_REGION,
+        KNORIA_COGNITO_USER_POOL_ID: environment.KNORIA_COGNITO_USER_POOL_ID,
+        KNORIA_COGNITO_CLIENT_ID: environment.KNORIA_COGNITO_CLIENT_ID,
+        KNORIA_TABLE_NAME: environment.KNORIA_TABLE_NAME,
+        KNORIA_ARTIFACT_BUCKET: environment.KNORIA_ARTIFACT_BUCKET,
+        KNORIA_DOCUMENT_BUCKET: environment.KNORIA_DOCUMENT_BUCKET,
+        KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
+        KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
+        KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
+        KNORIA_COMMIT: environment.KNORIA_COMMIT,
       },
     });
 
@@ -1502,6 +1547,7 @@ export class AppStack extends Stack {
     const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
     monitoring.watchFunction('Api', apiFunction);
     monitoring.watchFunction('Mcp', mcp.function);
+    monitoring.watchFunction('McpQuestions', mcpQuestionWorker);
     monitoring.watchFunction('Worker', worker);
     monitoring.watchFunction('GraphLoader', graphLoader);
     monitoring.watchFunction('GraphReader', graphReader);

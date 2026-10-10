@@ -69,6 +69,8 @@ beforeAll(() => {
     },
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
+    mcpCallbackUrls: ['https://agent.example/oauth/callback'],
+    mcpAllowedOrigins: ['https://browser.example'],
     webAclArn: edgeStack.webAclArn,
   };
   const appStack = new AppStack(cdk, 'App', props);
@@ -334,11 +336,12 @@ describe('app', () => {
     );
   });
 
-  test('MCP shares the API permissions and worker, with a separate OAuth client and endpoint', () => {
+  test('MCP has its own narrow role and invokes only the question-only worker', () => {
     const [apiId, api] = lambdaNamed('ApiFunction');
     const [mcpId, mcp] = lambdaNamed('McpFunction');
     const variables = mcp.Properties.Environment.Variables;
-    expect(mcp.Properties.Role).toEqual(api.Properties.Role);
+    expect(mcp.Properties.Role).not.toEqual(api.Properties.Role);
+    expect(JSON.stringify(mcp.Properties.Role)).toContain('McpExecutionRole');
     expect(mcp.Properties.Handler).toBe('knoria_mcp.lambda_handler.handler');
     expect(mcp.Properties.Timeout).toBe(28);
     expect(mcp.Properties.ReservedConcurrentExecutions).toBe(5);
@@ -347,11 +350,7 @@ describe('app', () => {
       'KNORIA_TABLE_NAME',
       'KNORIA_ARTIFACT_BUCKET',
       'KNORIA_DOCUMENT_BUCKET',
-      'KNORIA_QUESTION_FUNCTION_NAME',
-      'KNORIA_SOURCE_FUNCTION_NAME',
-      'KNORIA_GRAPH_READER_FUNCTION_NAME',
       'KNORIA_STOP_QUESTIONS',
-      'KNORIA_SPLIT_QUESTIONS',
       'KNORIA_ORIGIN_SECRET',
       'KNORIA_ORIGIN_CHECK',
     ]) {
@@ -367,7 +366,20 @@ describe('app', () => {
     const client = clients[mcpClientId].Properties;
     expect(client.AllowedOAuthFlows).toEqual(['code']);
     expect(client.GenerateSecret).toBe(false);
-    expect(client.CallbackURLs).toEqual(['http://localhost:8765/callback']);
+    expect(client.CallbackURLs).toEqual(['https://agent.example/oauth/callback']);
+    expect(variables.KNORIA_MCP_ALLOWED_ORIGINS).toBe('https://browser.example');
+    expect(variables.KNORIA_SOURCE_FUNCTION_NAME).toBeUndefined();
+    expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toBeUndefined();
+    const [questionWorkerId, questionWorker] = lambdaNamed('McpQuestionWorker');
+    const [mainWorkerId, mainWorker] = lambdaNamed('AnalysisWorker');
+    expect(variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: questionWorkerId });
+    expect(questionWorker.Properties.Role).toEqual(mainWorker.Properties.Role);
+    expect(questionWorker.Properties.Handler).toBe('knoria_worker.question_worker.handler');
+    expect(questionWorker.Properties.Timeout).toBe(900);
+    expect(questionWorker.Properties.ReservedConcurrentExecutions).toBe(4);
+    expect(questionWorker.Properties.Environment.Variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({
+      Ref: mainWorkerId,
+    });
     const integrations = Object.values(app.findResources('AWS::ApiGatewayV2::Integration'));
     expect(
       integrations.some((i) => JSON.stringify(i.Properties.IntegrationUri).includes(mcpId)),
@@ -635,13 +647,17 @@ describe('app', () => {
     expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
-  test('only the analysis and evaluation workers share the customer-trusted role', () => {
+  test('only the analysis, evaluation-only and question-only workers share the customer-trusted role', () => {
     const trusted = Object.entries(app.findResources('AWS::Lambda::Function'))
       .filter(([, fn]) => JSON.stringify(fn.Properties.Role).includes('role/text2sql-api-role'))
       .map(([id]) => id)
       .sort();
     expect(trusted).toEqual(
-      [lambdaNamed('AnalysisWorker')[0], lambdaNamed('EvaluationWorker')[0]].sort(),
+      [
+        lambdaNamed('AnalysisWorker')[0],
+        lambdaNamed('EvaluationWorker')[0],
+        lambdaNamed('McpQuestionWorker')[0],
+      ].sort(),
     );
     const roles = Object.values(app.findResources('AWS::IAM::Role'));
     expect(roles.some((r) => r.Properties.RoleName === 'text2sql-api-role')).toBe(false);
@@ -980,9 +996,9 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of six functions, three kinds of run, the API's 5xx, and the
+    // Errors and throttles of seven functions, three kinds of run, the API's 5xx, and the
     // answers' failed share, latency and model cost.
-    expect(alarms).toHaveLength(6 * 2 + 3 + 1 + 3);
+    expect(alarms).toHaveLength(7 * 2 + 3 + 1 + 3);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -1281,7 +1297,7 @@ describe('the worker and the API are granted every AWS call their code makes', (
 // and CDK's own for the construct, and nothing else (packages/adapters/tests/test_narrow_roles.py
 // keeps the file up with the code).
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
-test.each(['graph', 'steward', 'answerer', 'evaluator'])(
+test.each(['graph', 'steward', 'answerer', 'evaluator', 'mcp'])(
   'the %s role is granted what it does and nothing else',
   (who) => {
     const spec = narrow[who] as { role: string; actions: string[]; own: string[] };

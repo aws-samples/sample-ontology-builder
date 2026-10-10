@@ -66,6 +66,45 @@ def test_remote_discovery_authentication_and_no_public_api_routes(api_app, auth_
     asyncio.run(scenario())
 
 
+def test_browser_origins_must_be_explicit_even_for_localhost_or_the_server_itself(
+    api_app, auth_config
+):
+    from dataclasses import replace
+
+    config = replace(auth_config, allowed_origins=("https://browser.example",))
+
+    async def scenario():
+        app = create_app(api=api_app, config=config, token_verifier=Tokens(config))
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://knoria.example"
+            ) as client,
+        ):
+            for origin in (
+                "http://localhost:8765",
+                "https://knoria.example",
+                "https://callback.example",
+            ):
+                denied = await client.options(
+                    "/api/mcp",
+                    headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+                )
+                assert denied.status_code == 400
+                assert "access-control-allow-origin" not in denied.headers
+            allowed = await client.options(
+                "/api/mcp",
+                headers={
+                    "Origin": "https://browser.example",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            assert allowed.status_code == 200
+            assert allowed.headers["access-control-allow-origin"] == "https://browser.example"
+
+    asyncio.run(scenario())
+
+
 def test_internal_api_failure_does_not_expose_provider_diagnostics(
     api_app, auth_config, monkeypatch
 ):

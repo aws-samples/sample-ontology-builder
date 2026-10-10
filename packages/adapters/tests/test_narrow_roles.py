@@ -36,7 +36,11 @@ def test_every_call_a_narrow_role_reaches_is_granted_or_said_not_made(monkeypatc
                 continue
             said = set(spec["not_made"].get(f"{site[0]}:{site[1]}", []))
             for call in sorted(made - said):
-                needs = calls.get(call, ("?", ""))[0].split()
+                needs = (
+                    spec.get("call_actions", {})
+                    .get(f"{site[0]}:{site[1]}", {})
+                    .get(call, calls.get(call, ("?", ""))[0].split())
+                )
                 lacking = [a for a in needs if not any(matches(g, a) for g in spec["actions"])]
                 if lacking:
                     missing.setdefault(role, []).append(f"{site[0]}:{site[1]} {call}: {lacking}")
@@ -49,3 +53,16 @@ def test_what_is_said_not_made_is_made_there_at_all():
         for where, calls in spec["not_made"].items():
             module, name = where.split(":")
             assert set(calls) <= sites.get((module, name), set()), f"{role}: {where}"
+
+
+def test_role_specific_transaction_permissions_are_a_subset_of_the_recorded_operation():
+    sites = aws_sites.sites(aws_sites.modules())
+    calls = listed()
+    for role, spec in NARROW.items():
+        for where, overrides in spec.get("call_actions", {}).items():
+            module, name = where.split(":")
+            for call, needs in overrides.items():
+                assert call == "dynamodb TransactWriteItems", (role, where, call)
+                assert call in sites[(module, name)]
+                assert set(needs) <= set(calls[call][0].split())
+                assert call not in spec["not_made"].get(where, [])

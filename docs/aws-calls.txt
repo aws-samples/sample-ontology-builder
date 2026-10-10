@@ -1,13 +1,17 @@
 # Every AWS operation the code makes, the IAM actions it needs, and who makes it.
-# roles: worker (text2sql-api-role, shared by the analysis worker and evaluation-only
-#   worker; evaluation_worker.handler accepts only evaluate_registered with stored IDs),
-#   api (the API and remote MCP functions' shared role),
+# roles: worker (text2sql-api-role, shared by analysis, evaluation-only and question-only
+#   workers; the latter entry points accept only their action and server-stored IDs),
+#   api (the API function's role), mcp (a separate role with narrower actions/resources,
+#   including only the question-only worker as an invocation target),
 #   steward (the knowledge steward's AgentCore role), answerer (the answerer's AgentCore
 #   role: data questions answered and streamed, their queries run in the worker),
 #   evaluator (the registration AgentCore role: private reference files and drafts only),
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).
+# A shared class may contain operations a narrow role never calls: docs/narrow-roles.json
+# records those as not_made and its actual grants as actions. call_actions refines the
+# union on a transaction's line to the operations that role's transaction really uses.
 # Checked both ways: packages/adapters/tests/test_aws_calls.py (every call the code makes is
 # here, and each line's roles are what its callers' RUNS_AS declare) and
 # packages/infra/tests/aws-calls.test.ts (each worker/api line is granted by the
@@ -33,17 +37,17 @@ athena ListTableMetadata | athena:ListTableMetadata | customer worker
 athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartition glue:GetPartitions glue:CreateTable glue:BatchCreatePartition s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
-dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator
+dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator
+dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator
-dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator
+dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp
+dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp
 dynamodb Scan | dynamodb:Scan | worker operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator mcp
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator mcp
 glue BatchCreatePartition | glue:BatchCreatePartition | worker
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker
@@ -54,16 +58,16 @@ glue GetDatabases | glue:GetDatabases | customer operator
 glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
-lambda Invoke | lambda:InvokeFunction | worker api steward answerer
-s3 DeleteObject | s3:DeleteObject | worker api steward answerer evaluator
-s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward evaluator
+lambda Invoke | lambda:InvokeFunction | worker api steward answerer mcp
+s3 DeleteObject | s3:DeleteObject | worker api steward answerer evaluator mcp
+s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward evaluator mcp
 s3 GetBucketLocation | s3:GetBucketLocation | customer
-s3 GetObject | s3:GetObject | worker api steward answerer customer evaluator
-s3 GetObjectVersion | s3:GetObjectVersion | worker api steward evaluator
-s3 HeadObject | s3:GetObject | worker api steward customer evaluator
-s3 ListObjectVersions | s3:ListBucketVersions | worker api steward evaluator
+s3 GetObject | s3:GetObject | worker api steward answerer customer evaluator mcp
+s3 GetObjectVersion | s3:GetObjectVersion | worker api steward evaluator mcp
+s3 HeadObject | s3:GetObject | worker api steward customer evaluator mcp
+s3 ListObjectVersions | s3:ListBucketVersions | worker api steward evaluator mcp
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
-s3 PutObject | s3:PutObject | worker api steward answerer evaluator
+s3 PutObject | s3:PutObject | worker api steward answerer evaluator mcp
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker

@@ -18,9 +18,11 @@ import {
   ResourceServerScope,
   type IUserPool,
 } from 'aws-cdk-lib/aws-cognito';
-import type { IRole } from 'aws-cdk-lib/aws-iam';
+import { PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
-import { Tracing } from 'aws-cdk-lib/aws-lambda';
+import { Tracing, type IFunction } from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
 import { PythonFunction } from './python-function.js';
 
@@ -30,23 +32,34 @@ export interface McpEndpointProps {
   apiOrigin: IOrigin;
   distribution: Distribution;
   userPool: IUserPool;
-  /** Same role as the API whose routes and per-user access checks MCP reuses. */
-  apiRole: IRole;
+  table: ITableV2;
+  artifacts: IBucket;
+  documents: IBucket;
+  /** An entry point that accepts only stored question IDs, not the general worker. */
+  questionWorker: IFunction;
   environment: Record<string, string>;
   appUrl: string;
   originSecret: string;
   originCheck: 'off' | 'report' | 'enforce';
   responseHeadersPolicy: IResponseHeadersPolicy;
-  callbackUrls?: string[];
+  callbackUrls: string[];
+  allowedOrigins: string[];
   loginBrandingSettings?: unknown;
 }
 
-function callbacks(given?: string[]): string[] {
-  const urls = given ?? ['http://localhost:8765/callback'];
-  if (!urls.length || urls.length > 20)
-    throw new Error('MCP needs 1–20 registered OAuth callbacks');
+function configuredUrl(value: string): URL {
+  try {
+    return new URL(value);
+  } catch {
+    throw new Error('MCP callback and CORS entries must be valid absolute URLs');
+  }
+}
+
+function callbacks(urls: string[]): string[] {
+  if (!urls?.length || urls.length > 20)
+    throw new Error('MCP needs an explicit list of 1–20 OAuth callbacks');
   for (const value of urls) {
-    const url = new URL(value);
+    const url = configuredUrl(value);
     if (
       url.username ||
       url.password ||
@@ -59,6 +72,21 @@ function callbacks(given?: string[]): string[] {
   return [...new Set(urls)];
 }
 
+function origins(values: string[]): string[] {
+  if (!Array.isArray(values))
+    throw new Error('MCP needs an explicit CORS origin list (empty denies browser origins)');
+  for (const value of values) {
+    const url = configuredUrl(value);
+    if (
+      url.origin !== value ||
+      value.includes('*') ||
+      (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === 'localhost'))
+    )
+      throw new Error('MCP CORS entries must be exact HTTPS origins, or explicit localhost HTTP');
+  }
+  return [...new Set(values)];
+}
+
 /** Stateless JSON Streamable HTTP: data questions are durable jobs polled by get_question. */
 export class McpEndpoint extends Construct {
   readonly function: PythonFunction;
@@ -66,6 +94,7 @@ export class McpEndpoint extends Construct {
   readonly resourceUrl: string;
   readonly issuerUrl: string;
   readonly scope: string;
+  readonly role: Role;
 
   constructor(scope: Construct, id: string, props: McpEndpointProps) {
     super(scope, id);
@@ -84,6 +113,7 @@ export class McpEndpoint extends Construct {
     });
     this.scope = `${this.resourceUrl}/access`;
     const redirects = callbacks(props.callbackUrls);
+    const allowedOrigins = origins(props.allowedOrigins);
     this.client = new UserPoolClient(this, 'Client', {
       userPool: props.userPool,
       generateSecret: false,
@@ -108,14 +138,61 @@ export class McpEndpoint extends Construct {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    logs.grantWrite(props.apiRole);
+    this.role = new Role(this, 'ExecutionRole', {
+      assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+      description: 'Knoria MCP: scoped knowledge reads and question intake only',
+    });
+    logs.grantWrite(this.role);
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'],
+        resources: [props.table.tableArn, `${props.table.tableArn}/index/GSI1`],
+      }),
+    );
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        resources: [props.table.tableArn],
+      }),
+    );
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [
+          props.artifacts.arnForObjects('projects/*/knowledge/*'),
+          props.artifacts.arnForObjects('projects/*/questions/*'),
+          props.documents.arnForObjects('projects/*/documents/*'),
+        ],
+      }),
+    );
+    // Missing optional objects need a 404, not S3's permission-dependent 403.
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:ListBucket'],
+        resources: [props.artifacts.bucketArn, props.documents.bucketArn],
+      }),
+    );
+    // Cancellation, expiry and clarification update question bodies; only replaced
+    // question bodies may be removed. Documents and knowledge are read-only in S3.
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject', 's3:DeleteObject'],
+        resources: [props.artifacts.arnForObjects('projects/*/questions/*')],
+      }),
+    );
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['lambda:InvokeFunction'],
+        resources: [props.questionWorker.functionArn],
+      }),
+    );
     const apiHost = `${props.httpApi.apiId}.execute-api.${stack.region}.${stack.urlSuffix}`;
     this.function = new PythonFunction(this, 'Function', {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-mcp',
       workspacePackages: ['knoria-api'],
       handler: 'knoria_mcp.lambda_handler.handler',
-      role: props.apiRole,
+      role: this.role,
       logGroup: logs,
       tracing: Tracing.ACTIVE,
       timeout: Duration.seconds(28),
@@ -124,6 +201,7 @@ export class McpEndpoint extends Construct {
       retryAttempts: 0,
       environment: {
         ...props.environment,
+        KNORIA_QUESTION_FUNCTION_NAME: props.questionWorker.functionName,
         KNORIA_ORIGIN_SECRET: props.originSecret,
         KNORIA_ORIGIN_CHECK: props.originCheck,
         KNORIA_MCP_ISSUER: this.issuerUrl,
@@ -131,9 +209,7 @@ export class McpEndpoint extends Construct {
         KNORIA_MCP_CLIENT_ID: this.client.userPoolClientId,
         KNORIA_MCP_SCOPE: this.scope,
         KNORIA_MCP_ALLOWED_HOSTS: apiHost,
-        KNORIA_MCP_ALLOWED_ORIGINS: [
-          ...new Set(redirects.map((value) => new URL(value).origin)),
-        ].join(','),
+        KNORIA_MCP_ALLOWED_ORIGINS: allowedOrigins.join(','),
       },
     });
     const integration = new HttpLambdaIntegration('Mcp', this.function);

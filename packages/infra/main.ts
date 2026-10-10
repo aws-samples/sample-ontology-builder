@@ -83,8 +83,16 @@ new AppStack(app, 'Knoria-App', {
   webAclArn: edge.webAclArn,
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
-  mcpCallbackUrls: process.env.KNORIA_MCP_CALLBACK_URLS?.split(',').map((url) => url.trim()),
+  mcpCallbackUrls: explicitList('KNORIA_MCP_CALLBACK_URLS'),
+  mcpAllowedOrigins: explicitList('KNORIA_MCP_ALLOWED_ORIGINS'),
 });
+
+function explicitList(name: string): string[] {
+  const value = process.env[name];
+  if (value === undefined)
+    throw new Error(`${name} must be set explicitly for MCP (no default callback or CORS origin)`);
+  return value.trim() ? value.split(',').map((entry) => entry.trim()) : [];
+}
 
 function trustedRoles(value: string): Record<string, string> {
   if (process.env.KNORIA_TRUSTED_ROLE_ARNS) {

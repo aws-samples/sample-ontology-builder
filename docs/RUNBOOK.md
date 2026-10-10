@@ -2,6 +2,27 @@
 
 운영자가 손으로 하는 절차. 명령은 모두 `mise exec --` 아래에서 돈다(프로필은 `~/.config/knoria/aws.env`).
 
+## MCP의 질문 상한·전용 역할 배포
+
+- `KNORIA_MCP_CALLBACK_URLS`와 `KNORIA_MCP_ALLOWED_ORIGINS`를 각각 명시한다.
+  callback은 한 개 이상이고, CORS는 브라우저가 직접 호출하지 않으면 빈 문자열로 설정한다.
+  변수가 없으면 합성이 실패한다. localhost와 Knoria origin은 자동 허용하지 않는다.
+  실제 URL은 배포 기기의 설정에만 둔다(`docs/MCP.md`).
+- 이 변경은 MCP의 API 역할 공유를 제거하고 전용 역할, 질문 전용 Lambda, 오류·throttle 알람을
+  추가한다. MCP 역할은 일반 분석 worker 대신 질문 ID와 `ask`만 받는 진입점을 호출한다.
+  배포 전 실제 설정의 IAM/Cognito diff에서 기존 사용자 풀·웹 client 교체가 없는지 확인한다.
+- API·answerer·MCP가 사용자별 최상위 질문 2개 상한을 공유한다. 기존 질문의 저장 형식은
+  유지하며 새 접수부터 기존 테이블의 `QUESTION_USER#<sub>` / `ADMISSION` 항목을 사용한다.
+  이 항목은 한 사용자당 작은 자리 기록 하나로, 다음 접수에서 완료·만료 항목을 정리한다.
+- 외부 에이전트를 연결하기 전에 API·answerer·MCP 업데이트가 모두 끝났는지 확인하고,
+  배포 전 버전이 이미 시작했던 질문이 끝나기를 기다린다. 그 질문들은 새 접수 기록이 없다.
+  이후 동일 사용자로 두 질문을 진행 상태에 두고 세 번째가 429인지 확인한다.
+  하나가 실제 종료된 뒤에는 새 질문이 접수되어야 한다. 중지 요청만 보낸 상태에서는
+  자리를 돌려주지 않으며 분할 질문은 하위 작업 전체가 종료되어야 한다.
+- callback 로그인, 명시한 브라우저 origin의 허용, 미등록 origin 거절을 확인한다.
+  MCP·질문 전용 Lambda의 AccessDenied와 오류도 확인한다. 되돌릴 때는 원격 MCP 연결을
+  중지한다. 이전 릴리스는 질문 상한·전용 역할을 제공하지 않는다.
+
 ## API 원점 비밀 (OriginVerify)
 
 CloudFront는 `/api/*` 원점 요청에 `x-knoria-origin` 헤더를 붙인다. API Lambda 진입점(`packages/apps/api/src/knoria_api/lambda_handler.py`)은 이 헤더가 없거나 다른 요청을 403으로 거절한다. 두 쪽 모두 배포할 때 Secrets Manager의 `OriginVerify`를 동적 참조로 받는다.

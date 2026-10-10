@@ -1,0 +1,35 @@
+import pytest
+
+from knoria_worker import question_worker
+
+
+def test_only_server_stored_question_ids_are_forwarded(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        question_worker, "run", lambda event, context: calls.append(event) or {"status": "answered"}
+    )
+    payload = {"action": "ask", "project_id": "p", "question_id": "q"}
+    assert question_worker.handler(payload, None) == {"status": "answered"}
+    assert calls == [payload]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"action": "erase", "project_id": "p", "question_id": "q"},
+        {"action": "compare", "project_id": "p", "question_id": "q"},
+        {"action": "ask", "project_id": "p", "question_id": "q", "sql": "SELECT 1"},
+        {"action": "ask", "project_id": "p", "question_id": "q", "model_id": "other"},
+        {"action": "ask", "project_id": "p", "question_id": ""},
+        {"action": "ask", "project_id": [], "question_id": "q"},
+        {"action": "ask", "project_id": "p"},
+        None,
+    ],
+)
+def test_other_worker_actions_and_payload_overrides_are_refused(monkeypatch, payload):
+    def forbidden(*args):
+        raise AssertionError("No worker call for a refused payload")
+
+    monkeypatch.setattr(question_worker, "run", forbidden)
+    with pytest.raises(ValueError, match="only stored question IDs"):
+        question_worker.handler(payload, None)

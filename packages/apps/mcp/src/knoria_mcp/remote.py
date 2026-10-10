@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.routing import APIRoute
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -15,34 +16,27 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 
-from application.settings import Settings, get_settings
 from knoria_api import documents, knowledge, projects, questions
-from knoria_api.app import create_app as create_api
-from knoria_api.auth import Principal, Unauthenticated, current_principal
+from knoria_api.auth import Principal, current_principal
 from knoria_mcp.api import KnoriaApi
 from knoria_mcp.auth import AuthConfig, CognitoTokenVerifier
+from knoria_mcp.backend import backend
 from knoria_mcp.server import build_server
 
-
-class NoBearerAuthenticator:
-    """The private API gets an already-verified principal, never a static/user bearer."""
-
-    def authenticate(self, authorization: str) -> Principal:
-        raise Unauthenticated("MCP requires a verified request principal")
-
-
-def backend(settings: Settings | None = None) -> FastAPI:
-    settings = settings or get_settings()
-    if not all(
-        (
-            settings.table_name,
-            settings.artifact_bucket,
-            settings.document_bucket,
-            settings.question_function_name,
-        )
-    ):
-        raise ValueError("Remote MCP requires deployed stores and the question worker.")
-    return create_api(settings, authenticator=NoBearerAuthenticator())
+ENDPOINTS = (
+    projects.list_projects,
+    knowledge.active_knowledge,
+    knowledge.list_versions,
+    knowledge.knowledge_version,
+    documents.list_documents,
+    documents.get_document,
+    documents.list_segments,
+    documents.get_analysis,
+    questions.ask,
+    questions.reply,
+    questions.get_question,
+    questions.cancel,
+)
 
 
 def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
@@ -72,7 +66,15 @@ def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
     # Static override, request-local value. Never set an identity on app.state.
     private.dependency_overrides[current_principal] = principal
     for router in (projects.router, knowledge.router, documents.router, questions.router):
-        private.include_router(router)
+        private.include_router(
+            APIRouter(
+                routes=[
+                    route
+                    for route in router.routes
+                    if isinstance(route, APIRoute) and route.endpoint in ENDPOINTS
+                ]
+            )
+        )
     return private
 
 
