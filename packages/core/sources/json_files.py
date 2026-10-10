@@ -32,7 +32,10 @@ SYSTEM = {ROW_ID, PARENT_ID, POSITION, VALUE_KIND}
 @dataclass(frozen=True)
 class JsonLimits:
     bytes: int = 1024**3
-    record_bytes: int = 16 * 1024**2
+    # A record is built whole before its rows are written: these two bound its memory
+    # (2026-10-10: 15 MB of `{},` took 1 GiB RSS in Python objects).
+    record_bytes: int = 4 * 1024**2
+    record_values: int = 200_000
     output_bytes: int = 2 * 1024**3
     rows: int = 10_000_000
     columns: int = 512
@@ -79,16 +82,6 @@ class JsonManifest(BaseModel):
 
     def revision(self) -> str:
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
-
-
-class _Unique(dict):
-    duplicate = False
-
-    def __setitem__(self, key, value):
-        if key in self:
-            # C parser callbacks must not raise: some backends leave an exception set.
-            self.duplicate = True
-        super().__setitem__(key, value)
 
 
 class _Prefix(io.RawIOBase):
@@ -156,6 +149,45 @@ def is_json(name: str, first: bytes) -> bool:
     )
 
 
+def _bounded(
+    events: Iterator[tuple[str, str, Any]], limits: JsonLimits, level: int
+) -> Iterator[tuple[str, str, Any]]:
+    """The parser's events, refused at the first that crosses a record's depth, value
+    count, field name or duplicate field: before the record is built in memory. A record
+    starts at nesting `level` (1 inside a top-level array, 0 for JSON Lines)."""
+    depth = values = 0
+    # The field names seen in each open object (None for an array), innermost last.
+    open_keys: list[set[str] | None] = []
+    for event in events:
+        kind = event[1]
+        if kind == "map_key":
+            key = event[2]
+            if len(key.encode("utf-8")) > limits.field_name_bytes:
+                raise JsonFormatError("JSON 필드 이름이 길이 상한을 넘었습니다.")
+            seen = open_keys[-1]
+            assert seen is not None  # the parser gives a key inside an object alone
+            if key in seen:
+                raise JsonFormatError("같은 JSON 객체에 중복된 필드 이름이 있습니다.")
+            seen.add(key)
+        elif kind in ("end_map", "end_array"):
+            depth -= 1
+            open_keys.pop()
+        else:
+            if depth == level:
+                values = 0  # a new record
+            if depth >= level:
+                values += 1
+                if values > limits.record_values:
+                    raise JsonFormatError("JSON 레코드 하나의 값 개수가 상한을 넘었습니다.")
+            if kind in ("start_map", "start_array"):
+                depth += 1
+                # The record itself is depth 0, as the rows' walk counts it.
+                if depth - level - 1 > limits.depth:
+                    raise JsonFormatError("JSON 중첩 깊이가 상한을 넘었습니다.")
+                open_keys.append(set() if kind == "start_map" else None)
+        yield event
+
+
 def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limited]:
     raw = io.BufferedReader(_Prefix(b"", stream))
     prefix = raw.peek(2)[:2]
@@ -173,9 +205,8 @@ def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limi
             raise JsonFormatError("JSON 레코드 앞의 공백이 너무 깁니다.")
     array = beginning.lstrip().startswith(b"[")
     reader = _Prefix(beginning, limited)
-    items = ijson.items(
-        reader, "item" if array else "", multiple_values=not array, map_type=_Unique
-    )
+    events = _bounded(ijson.parse(reader, multiple_values=not array), limits, 1 if array else 0)
+    items = ijson.items(events, "item" if array else "")
 
     def records():
         try:
@@ -183,21 +214,6 @@ def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limi
                 limited.record = 0
                 if not isinstance(record, dict):
                     raise JsonFormatError("JSON의 각 레코드는 객체여야 합니다.")
-                pending = [(record, 0)]
-                while pending:
-                    value, depth = pending.pop()
-                    if depth > limits.depth:
-                        raise JsonFormatError("JSON 중첩 깊이가 상한을 넘었습니다.")
-                    if isinstance(value, dict):
-                        if getattr(value, "duplicate", False):
-                            raise JsonFormatError("같은 JSON 객체에 중복된 필드 이름이 있습니다.")
-                        if any(len(key.encode("utf-8")) > limits.field_name_bytes for key in value):
-                            raise JsonFormatError("JSON 필드 이름이 길이 상한을 넘었습니다.")
-                        pending.extend(
-                            (v, depth + 1) for v in value.values() if isinstance(v, (dict, list))
-                        )
-                    elif isinstance(value, list):
-                        pending.extend((v, depth + 1) for v in value if isinstance(v, (dict, list)))
                 yield record
         except JsonFormatError:
             raise
