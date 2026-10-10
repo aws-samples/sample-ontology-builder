@@ -58,7 +58,14 @@ pnpm --filter @knoria/web build >"$logs/web.log" 2>&1
 if grep -q 'IAM Statement Changes\|IAM Policy Changes' "$logs/cdkdiff.log" && [ "${KNORIA_APPROVAL:-}" != never ]; then
   echo 'IAM CHANGE in the diff: write its security-diff row, then KNORIA_APPROVAL=never'; exit 3
 fi
-if grep -q 'KNORIA_SPLIT_QUESTIONS' "$logs/cdkdiff.log"; then
+# A function that answers questions keeps the split flag it runs with: its value changed,
+# added or removed is refused. One that also drops its question engine (KNORIA_SPEC_ENGINE)
+# no longer answers (2026-10-10: the MCP function handing its questions to a worker of its
+# own), and its flag goes with it.
+if awk '/^\[.\] /{if (s && !e) f=1; s=0; e=0}
+         /\.KNORIA_SPLIT_QUESTIONS/{s=1}
+         /Removed: \.KNORIA_SPEC_ENGINE/{e=1}
+         END{if (s && !e) f=1; exit !f}' "$logs/cdkdiff.log"; then
   echo 'SPLIT FLAG WOULD CHANGE: not deploying'; exit 4
 fi
 if awk '/^\[.\] /{c=($2 ~ /^AWS::Cognito::/)} c && (/^\[-\]/ || /replace/){print; f=1} END{exit !f}' "$logs/cdkdiff.log"; then

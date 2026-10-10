@@ -324,7 +324,24 @@ def test_ci_of_record_must_be_a_merge_on_main_with_candidate_as_parent(world, pa
         ({"dirty": True}, 9),
         ({"cdk_diff": "IAM Statement Changes"}, 3),
         ({"cdk_diff": "IAM Policy Changes"}, 3),
-        ({"cdk_diff": "KNORIA_SPLIT_QUESTIONS"}, 4),
+        ({"cdk_diff": "[~] AWS::Lambda::Function Worker W\n ├─ [~] .KNORIA_SPLIT_QUESTIONS:"}, 4),
+        (
+            {
+                "cdk_diff": "[~] AWS::Lambda::Function Worker W\n"
+                " └─ [-] Removed: .KNORIA_SPLIT_QUESTIONS"
+            },
+            4,
+        ),
+        (
+            {
+                "cdk_diff": "[~] AWS::Lambda::Function Mcp M\n"
+                " ├─ [-] Removed: .KNORIA_SPEC_ENGINE\n"
+                " └─ [-] Removed: .KNORIA_SPLIT_QUESTIONS\n"
+                "[~] AWS::Lambda::Function Worker W\n"
+                " └─ [~] .KNORIA_SPLIT_QUESTIONS:"
+            },
+            4,
+        ),
         ({"cdk_diff": "[-] AWS::Cognito::UserPool Pool"}, 5),
         ({"cdk_diff": "[~] AWS::Cognito::UserPool Pool replace"}, 5),
         ({"cdk_diff": "[~] AWS::Cognito::UserPool Pool"}, 5),
@@ -335,6 +352,21 @@ def test_deploy_gates_stop_before_deploy_app(world, settings, code):
     done = world.run("deploy-release.sh", "candidate", settings=settings)
     assert done.returncode == code, done.stdout + done.stderr
     assert ["run", "deploy-app"] not in world.calls("mise")
+
+
+def test_a_function_that_stops_answering_takes_its_split_flag_with_it(world):
+    # 2026-10-10: the MCP function handed its questions to a worker of its own, dropping
+    # the question engine and the split flag together; the answering functions kept theirs.
+    diff = (
+        "[~] AWS::Lambda::Function Mcp M\n"
+        " ├─ [-] Removed: .KNORIA_SPEC_ENGINE\n"
+        " └─ [-] Removed: .KNORIA_SPLIT_QUESTIONS\n"
+        "[~] AWS::Lambda::Function Worker W\n"
+        " └─ [~] .KNORIA_COMMIT:"
+    )
+    done = world.run("deploy-release.sh", "candidate", settings={"cdk_diff": diff})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert world.calls("mise")[-1] == ["run", "deploy-app"]
 
 
 def test_deploy_checks_record_then_locks_checkout_and_preserves_context(world):
