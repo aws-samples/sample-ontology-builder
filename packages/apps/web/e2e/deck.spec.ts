@@ -280,8 +280,9 @@ test("a source's tables are explored and asked from, the question going to the c
   await ask.getByRole('button', { name: '지난달', exact: true }).click();
   await expect(ask.getByLabel('물어볼 질문')).toHaveValue('지난달 Channel별 Revenue');
   expect(await seriousIn(page, '.sources-modal')).toEqual([]);
+  // Asked through the first-party chatbot's MCP route, as every question is.
   const sent = page.waitForRequest(
-    (r) => r.method() === 'POST' && r.url().endsWith(`/projects/${id}/questions`),
+    (r) => r.method() === 'POST' && r.url().endsWith(`/projects/${id}/chat/questions`),
   );
   await ask.getByRole('button', { name: '대화에서 묻기' }).click();
   expect((await sent).postDataJSON().question).toBe('지난달 Channel별 Revenue');
