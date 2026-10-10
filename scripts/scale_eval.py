@@ -75,7 +75,7 @@ def main() -> None:
     )
     stored = runner.snapshot(args.project)
     synthetic = clone(stored.model_dump_json(), args.groups, args.shape, shuffled=args.shuffled)
-    runner.snapshot = lambda project_id, user=None: synthetic  # type: ignore[method-assign]
+    runner.snapshot = lambda project_id, user=None, scope=None: synthetic  # type: ignore[method-assign]
     made = runner.query_factory
 
     def factory(source: Any, consume: Any, *asked: Any, **stop: Any) -> Any:

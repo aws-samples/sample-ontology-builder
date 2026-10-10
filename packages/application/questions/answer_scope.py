@@ -112,13 +112,20 @@ def _readable(question: Question, scope: DataScope) -> bool:
 def _unsaid(answer: Answer) -> Answer:
     """`answer` without what it says beside its rows: its message, its reading of the
     question (reason_shown, its spec's reason and chat), its refusal, the reasons of the
-    paths passed on. Its rows, SQL and notes (what was computed) stay."""
-    spec = answer.spec.model_copy(update={"reason": "", "chat": ""}) if answer.spec else None
+    paths passed on. Its rows, SQL and notes (what was computed) stay. Its spec stays only
+    as the SQL's own (compiled from it), whose reads the scope was checked against: a later
+    path's answer carries the QuerySpec's reading, which may name a metric, table or column
+    its SQL never read, as may the estimate of what the spec's SQL would have scanned."""
+    own = answer.engine == "queryspec" and bool(answer.sql)
+    spec = (
+        answer.spec.model_copy(update={"reason": "", "chat": ""}) if answer.spec and own else None
+    )
     return answer.model_copy(
         update={
             "message": "",
             "reason_shown": "",
             "spec": spec,
+            "estimate": answer.estimate if own else None,
             "refusal": None,
             "fallthrough": [],
             "evidence": [],

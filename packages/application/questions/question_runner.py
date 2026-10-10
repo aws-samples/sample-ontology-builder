@@ -210,19 +210,23 @@ class QuestionRunner(TermLearning, NewestData):
         # The run's start, as the claim wrote it: what answer_metrics times it from.
         begun = claimed.started_at or datetime.now(UTC)
         crashed = False
+        # The scope it is answered within, read once before anything else: its knowledge,
+        # its queries and all it says (an answer, or an error) are held to this one. One
+        # read again for the error would be a narrower scope's, not what the run read.
+        scope: DataScope | None = None
         try:
-            finished = self._answer(question, watch)
+            scope = self.scopes(question.project_id, question.asked_by)
+            finished = self._answer(question, scope, watch)
         except Exception as error:
             log.exception("run failed")
             crashed = True
             # Recorded, not raised: a retried question would run its query twice.
             finished = {"status": "failed", "error": str(error)[:1000]}
-            # The error may name what its asker could read then: held to that scope.
-            try:
-                within = self.scopes(question.project_id, question.asked_by)
-                finished["answered_within"] = AnsweredScope.of(within)
-            except Exception:
-                log.exception("question.scope_unread")  # unheld: withheld from a part reader
+        # Held to that scope, failed or not (the answer's own may be narrower: cancelled,
+        # of no data). Unread (its read failed), it is unheld: withheld from a member kept
+        # to part of the data.
+        within = {"answered_within": AnsweredScope.of(scope)} if scope is not None else {}
+        finished = within | finished
         # What the answer's step owns, and nothing else: what the person did meanwhile
         # (remembered, confirmed, compared) is theirs, read again as it is.
         finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
@@ -274,6 +278,7 @@ class QuestionRunner(TermLearning, NewestData):
                 "stage": "",
                 "step": "",
                 "tried": [],
+                **within,
             }
             kept = self._finish(question, finished)
             self._drop_parts(parts, finished["error"])
@@ -404,7 +409,9 @@ class QuestionRunner(TermLearning, NewestData):
         )
         return current.model_copy(update=wrote | {"lease": None})
 
-    def _answer(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
+    def _answer(
+        self, question: Question, scope: DataScope, watch: Watch | None = None
+    ) -> dict[str, Any]:
         """The fields the answer sets, computed for `question`, with the model it names
         (one of the choices; else the default). Stopped by its asker, it is cancelled:
         what its queries were billed so far is kept on its answer."""
@@ -413,7 +420,7 @@ class QuestionRunner(TermLearning, NewestData):
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
-            return runner._answered(question, watch, stop, billed)
+            return runner._answered(question, scope, watch, stop, billed)
         except Cancelled:
             # What a query it stopped scanned is billed already (sql_runner).
             log.info("question.cancelled question=%s", question.id)
@@ -433,10 +440,15 @@ class QuestionRunner(TermLearning, NewestData):
             }
 
     def _answered(
-        self, question: Question, watch: Watch | None, stop: Stop, billed: Billed
+        self,
+        question: Question,
+        scope: DataScope,
+        watch: Watch | None,
+        stop: Stop,
+        billed: Billed,
     ) -> dict[str, Any]:
         check_stopped(stop.requested)  # stopped before it began (waiting in the queue)
-        snapshot = self.snapshot(question.project_id, question.asked_by)
+        snapshot = self.snapshot(question.project_id, question.asked_by, scope)
         added = applied = None
         answered: list[TermKnowledge] = []
         if question.term_answer:
@@ -445,7 +457,6 @@ class QuestionRunner(TermLearning, NewestData):
                 added = self.learn(snapshot, found)
             else:
                 applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
-        scope = self.scopes(question.project_id, question.asked_by)
         # The turns before it as its person may see them now (answer_scope): an answer
         # that read data their scope no longer covers says nothing to the model.
         turns = [
@@ -533,9 +544,12 @@ class QuestionRunner(TermLearning, NewestData):
             "answered_within": AnsweredScope.of(scope),
         }
 
-    def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:
-        """The active knowledge; for `user`, as their scope lets them see it, with the
-        words they taught that wait for review."""
+    def snapshot(
+        self, project_id: str, user: str | None = None, scope: DataScope | None = None
+    ) -> KnowledgeSnapshot:
+        """The active knowledge; for `user`, as their scope (`scope`, read once by the run
+        asking; else read now) lets them see it, with the words they taught that wait for
+        review."""
         version = (
             self.knowledge.active(project_id)
             if self.version is None
@@ -550,7 +564,7 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot = load_snapshot(self.artifacts, version)
         if user is None:
             return snapshot
-        snapshot = visible(snapshot, self.scopes(project_id, user))
+        snapshot = visible(snapshot, scope if scope is not None else self.scopes(project_id, user))
         taught = [
             change
             for pending in reversed(self.changes.pending_by(project_id, user))

@@ -195,3 +195,31 @@ def test_a_greeting_a_narrowed_viewer_was_replied_is_shown_again(client, as_user
     assert said.status_code == 202 and said.json()["status"] == "chat"
     again = client.get(f"/projects/{project_id}/questions/{said.json()['id']}", headers=vera)
     assert again.json()["withheld"] == "" and again.json()["answer"]["message"]
+
+
+def test_a_run_that_fails_is_held_to_the_scope_it_ran_within_not_one_narrowed_since(
+    app, client, as_user, asked, monkeypatch
+):
+    """Asked with two tables, narrowed to one while it ran, failed naming the other's
+    column: the error is what the wider scope read. The run keeps the scope it read once,
+    as it keeps it answered, so the narrowed member is not shown the column (before, the
+    error was held to the scope read again when it failed: the narrower, covering it)."""
+    project_id, _, _ = asked
+    alice, vera = as_user("alice"), as_user("vera")
+    runner = app.state.question_runner
+    other = next(t.id for t in runner.snapshot(project_id).tables if t.id != TABLE)
+    scope(client, project_id, alice, [TABLE, other])
+    hidden = f"{other}.price"
+
+    def narrowed_then_failed(*_args, **_kwargs):
+        scope(client, project_id, alice, [TABLE])
+        raise RuntimeError(f"{hidden} 를 읽지 못했습니다")
+
+    monkeypatch.setattr(runner, "ask", narrowed_then_failed)
+    failed = ask(client, project_id, vera)
+    assert failed["status"] == "failed"
+    kept = app.state.questions.get(project_id, failed["id"])
+    assert kept.answered_within is not None
+    assert set(kept.answered_within.tables or []) == {TABLE, other}
+    again = client.get(f"/projects/{project_id}/questions/{failed['id']}", headers=vera)
+    assert again.json()["withheld"] == "access.narrowed" and hidden not in again.text
