@@ -113,7 +113,8 @@ def test_csv_and_json_arrays_create_one_source_and_related_tables(
     assert sorted(profiler.calls) == ["accounts", "events", "events_items", "events_tags"]
     assert {t["status"] for t in source["config"]["tables"]} == {"ready"}
     assert any("JsonSerDe" in sql for sql in warehouse.sql)
-    assert any("/original/input" in key for key in warehouse.objects)
+    # The prepared tables alone: no copy of the original, which nothing reads.
+    assert not any("/original/" in key for key in warehouse.objects)
 
 
 def test_json_preparation_is_queued_and_repeated_requests_do_not_start_twice(
@@ -370,3 +371,42 @@ def test_file_cleanup_failure_keeps_references_for_a_second_delete(
     second = client.delete(path, headers=as_user("alice"))
     assert second.status_code == 200, second.text
     assert second.json()["config"]["tables"] == []
+
+
+def _age_preparation(app, project_id, upload_id, days):
+    entry = app.state.csv_uploads.get(project_id, upload_id)
+    app.state.csv_uploads.put(
+        entry.model_copy(update={"json_started_at": entry.json_started_at - timedelta(days=days)})
+    )
+
+
+def test_prepared_json_past_its_days_is_not_imported(app, client, warehouse, project_id, as_user):
+    """json-prepared/ expires after 7 days; an import never starts after 6 (an empty
+    location would read as an empty table)."""
+    found = upload(client, warehouse, project_id, as_user, "rows.json", [{"a": 1}])
+    _age_preparation(app, project_id, found["upload_id"], 6.1)
+    refused = create(client, project_id, as_user, found)
+    assert refused.status_code == 409
+    assert "보존 기간" in refused.json()["detail"]
+
+
+def test_a_retry_past_the_prepared_days_fails_the_table_instead_of_an_empty_one(
+    app, client, warehouse, project_id, as_user
+):
+    data = upload(client, warehouse, project_id, as_user, "records.json", [{"items": [1]}])
+    warehouse.lossy = {"value": 1}
+    source = create(client, project_id, as_user, data).json()
+    assert {t["status"] for t in source["config"]["tables"]} == {"failed"}
+    warehouse.lossy = {}
+    _age_preparation(app, project_id, data["upload_id"], 6.1)
+    path = f"/projects/{project_id}/sources/{source['id']}/file-tables/retry"
+    retried = client.post(path, headers=as_user("alice")).json()
+    assert {t["status"] for t in retried["config"]["tables"]} == {"failed"}
+    assert all("보존 기간" in t["error"] for t in retried["config"]["tables"])
+    # Within its days but with the data gone (taken by anything): failed alike.
+    _age_preparation(app, project_id, data["upload_id"], -6.1)
+    entry = app.state.csv_uploads.get(project_id, data["upload_id"])
+    for key in [k for k in warehouse.objects if k.startswith(entry.json_prefix)]:
+        del warehouse.objects[key]
+    retried = client.post(path, headers=as_user("alice")).json()
+    assert all("보존 기간" in t["error"] for t in retried["config"]["tables"])

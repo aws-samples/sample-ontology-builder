@@ -10,7 +10,7 @@ import logging
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from pydantic import BaseModel
@@ -38,6 +38,17 @@ from core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
 from core.sources.json_files import JsonManifest
 
 log = logging.getLogger(__name__)
+# json-prepared/ expires 7 days after it is written (data-stack.ts), as uploads/ does. An
+# import or retry reads it; neither starts after 6 days, so the lifecycle cannot take
+# the data from under one (an empty location would read as an empty table).
+PREPARED_USABLE = timedelta(days=6)
+PREPARED_GONE = "준비한 JSON 데이터의 보존 기간이 지났습니다. 파일을 삭제하고 새로 업로드하세요."
+
+
+def prepared_gone(upload: Upload, now: datetime) -> bool:
+    """Whether a ready JSON upload's prepared data is past the days an import may read it,
+    measured from when its preparation was queued (before any of it was written)."""
+    return upload.json_started_at is None or now - upload.json_started_at > PREPARED_USABLE
 
 
 def glue_database_for(source_id: str) -> str:
@@ -259,6 +270,12 @@ class CsvImportPipeline:
         # A repeated delivery after a successful CTAS adopts only its own completed table.
         if self._existing_file_table(source, table, output):
             return ImportResult(table_name=table.table_name, status="ready")
+        upload = self.uploads.get(source.project_id, table.upload_id)
+        if upload is None:
+            raise LookupError("업로드한 파일을 찾을 수 없습니다.")
+        data = f"{table.json_input.prepared_prefix}{prepared.key}/data.jsonl"
+        if prepared_gone(upload, datetime.now(UTC)) or self.warehouse.size_of(data) is None:
+            raise ValueError(PREPARED_GONE)
         self.warehouse.query(
             json_sql.raw_ddl(database, raw_table, prepared, location), source.project_id
         )
