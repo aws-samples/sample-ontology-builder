@@ -110,14 +110,8 @@ def _json_preview(upload: Upload, artifacts: Artifacts) -> FilePreview:
         revision = manifest.revision()
         preview.tables = [
             FileTablePreview(
-                spec=t.spec.model_copy(
-                    update={
-                        "columns": [
-                            c.model_copy(update={"source_name": c.source_name[:512]})
-                            for c in t.spec.columns
-                        ],
-                    }
-                ),
+                # Its columns' JSON paths cut to SOURCE_NAME_CHARS in the manifest already.
+                spec=t.spec,
                 rows=t.samples,
                 row_count=t.rows,
                 parent_key=t.parent,

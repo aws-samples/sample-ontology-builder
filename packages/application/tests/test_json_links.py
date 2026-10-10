@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import UTC, datetime
 
 from application.artifacts import InMemoryArtifactStore
@@ -93,3 +94,47 @@ def test_structural_candidates_and_descriptions_use_the_right_file_after_table_r
     columns = {c.name: c.description for c in catalog.tables[0].columns}
     assert "not a business identifier" in columns["_record_id"]
     assert columns["name"] == 'JSON path ["name"]'
+
+
+def test_a_long_json_path_is_cut_in_the_catalog_description():
+    artifacts = InMemoryArtifactStore()
+    deep: dict = {"leaf": 1}
+    for level in range(8):
+        deep = {f"{level}" + "k" * 900: deep}
+    manifest = prepare_json(
+        io.BytesIO(json.dumps([deep]).encode()), "deep.json", "upload-deep", lambda *_: None
+    )
+    artifacts.put_json("manifest-deep", manifest.model_dump_json())
+    [prepared] = manifest.tables
+    table = CsvTable(
+        table_name="deep",
+        upload_id="upload-deep",
+        file_name="deep.json",
+        spec=prepared.spec,
+        encoding="utf-8",
+        delimiter="",
+        status="ready",
+        json_input=JsonImport(
+            table_key=prepared.key,
+            revision=manifest.revision(),
+            manifest_key="manifest-deep",
+            prepared_prefix="json-prepared/project/deep/",
+        ),
+    )
+    catalog = annotated_catalog(
+        Catalog(
+            captured_at=datetime.now(UTC),
+            databases=["db"],
+            tables=[
+                Table(
+                    database="db",
+                    name="deep",
+                    columns=[Column(name=c.name, type=c.type) for c in prepared.spec.columns],
+                )
+            ],
+        ),
+        [table],
+        artifacts,
+    )
+    [description] = [c.description for c in catalog.tables[0].columns if c.name != "_record_id"]
+    assert len(description) == 512 and description.startswith('JSON path ["7kkk')
