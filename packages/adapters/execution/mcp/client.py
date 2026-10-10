@@ -13,6 +13,7 @@ from mcp.types import TextResourceContents
 
 from adapters.execution.mcp.api import MAX_API_BYTES
 from adapters.execution.mcp.data import DataKind, data_uri
+from application.questions.question_intake import ClarificationReply, QuestionInput
 
 STATUS = re.compile(r"Knoria (\d{3}): (.*)", re.DOTALL)
 
@@ -142,19 +143,13 @@ class ProjectClient:
             except (KeyError, TypeError, ValueError, binascii.Error) as error:
                 raise McpCallError(502, "MCP 원본 데이터가 온전하지 않습니다.") from error
 
-    async def ask(
-        self,
-        question: str,
-        conversation_id: str | None = None,
-        model_id: str | None = None,
-    ) -> dict[str, Any]:
-        result = await self.call(
-            "ask", question=question, conversation_id=conversation_id, model_id=model_id
-        )
+    # Every field of intake's model is passed: the tools take exactly those (server.intake).
+    async def ask(self, body: QuestionInput) -> dict[str, Any]:
+        result = await self.call("ask", **body.model_dump(mode="json"))
         return await self.data("question", result["question_id"])
 
-    async def reply(self, question_id: str, reply: dict[str, Any]) -> dict[str, Any]:
-        result = await self.call("reply", question_id=question_id, **reply)
+    async def reply(self, question_id: str, body: ClarificationReply) -> dict[str, Any]:
+        result = await self.call("reply", question_id=question_id, **body.model_dump(mode="json"))
         return await self.data("question", result["question_id"])
 
     async def cancel(self, question_id: str) -> dict[str, Any]:

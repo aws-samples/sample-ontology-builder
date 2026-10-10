@@ -1,6 +1,7 @@
 """Knoria MCP tools and resources. Both transports use the same scoped API contracts."""
 
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -11,7 +12,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from adapters.execution.mcp import data, documents, knowledge
 from adapters.execution.mcp.api import (
@@ -24,6 +25,7 @@ from adapters.execution.mcp.api import (
 )
 from adapters.execution.mcp.data import DataKind
 from adapters.execution.mcp.views import MAX_ROWS, answer_view
+from application.questions.question_intake import ClarificationReply, QuestionInput
 
 # A long data question is a durable job, not a long-lived MCP connection.
 ANSWER_WAIT_S = 3.0
@@ -100,6 +102,41 @@ def complete[**P](
     fn: Callable[P, Awaitable[dict[str, Any]]],
 ) -> Callable[P, Awaitable[dict[str, Any]]]:
     return limited(fn, budget=data.MAX_DATA_TOOL_BYTES)
+
+
+def intake[**P](
+    model: type[BaseModel],
+) -> Callable[[Callable[P, Awaitable[dict[str, Any]]]], Callable[P, Awaitable[dict[str, Any]]]]:
+    """A tool whose arguments past its own (project and question IDs) are exactly intake's
+    model's fields, with their types, defaults and limits: MCP converts transport alone.
+    A field intake gains is a tool argument at once; none is copied here by hand."""
+
+    def taking(
+        fn: Callable[P, Awaitable[dict[str, Any]]],
+    ) -> Callable[P, Awaitable[dict[str, Any]]]:
+        signature = inspect.signature(fn)
+        own = [p for p in signature.parameters.values() if p.kind is not p.VAR_KEYWORD]
+        fields = [
+            inspect.Parameter(
+                name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=inspect.Parameter.empty if field.is_required() else field.default,
+                annotation=Annotated[field.annotation, *field.metadata]
+                if field.metadata
+                else field.annotation,
+            )
+            for name, field in model.model_fields.items()
+        ]
+        # inspect.signature (the SDK's argument model) reads __signature__ first.
+        fn.__signature__ = signature.replace(parameters=[*own, *fields])  # type: ignore[attr-defined]
+        return fn
+
+    return taking
+
+
+def body(model: type[BaseModel], fields: dict[str, Any]) -> dict[str, Any]:
+    """The intake model's JSON, as the API's route reads it; an unset field is left out."""
+    return model.model_validate(fields).model_dump(mode="json", exclude_none=True)
 
 
 JSON = "application/json"
@@ -259,20 +296,16 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
 
     @server.tool(annotations=ASK)
     @limited
-    async def ask(
-        project_id: Id,
-        question: Annotated[str, Field(min_length=1, max_length=1000)],
-        conversation_id: Id | None = None,
-        model_id: Annotated[str, Field(max_length=200)] | None = None,
-    ) -> dict[str, Any]:
+    @intake(QuestionInput)
+    async def ask(project_id: Id, **fields: Any) -> dict[str, Any]:
         """Submit one natural-language data question. This creates a question and may scan data.
-        A running result is a durable job: continue with get_question, not another ask."""
-        body: dict[str, Any] = {"question": question}
-        if conversation_id:
-            body["conversation_id"] = conversation_id
-        if model_id is not None:
-            body["model_id"] = model_id
-        return await wait(project_id, await api.post(project_path(project_id) + "/questions", body))
+        A running result is a durable job: continue with get_question, not another ask.
+        conversation_id continues one of this person's conversations; model_id picks one of
+        get_question_options' models."""
+        asked = body(QuestionInput, fields)
+        return await wait(
+            project_id, await api.post(project_path(project_id) + "/questions", asked)
+        )
 
     @server.tool(annotations=READ)
     @limited
@@ -291,27 +324,15 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
 
     @server.tool(annotations=ASK)
     @limited
-    async def reply(
-        project_id: Id,
-        question_id: Id,
-        option: Annotated[int, Field(ge=0)] | None = None,
-        text: Annotated[str, Field(min_length=1, max_length=1000)] | None = None,
-        remember: bool = False,
-        model_id: Annotated[str, Field(max_length=200)] | None = None,
-    ) -> dict[str, Any]:
+    @intake(ClarificationReply)
+    async def reply(project_id: Id, question_id: Id, **fields: Any) -> dict[str, Any]:
         """Answer a clarification by option number or the person's own text, then resume answering.
         Set remember only at the person's request: the learned meaning waits for Knoria review."""
-        if (option is None) == (text is None):
-            raise ToolError("Give exactly one of option or text.")
-        body: dict[str, Any] = {"option": option} if option is not None else {"text": text}
-        body["remember"] = remember
-        if model_id is not None:
-            body["model_id"] = model_id
         return await wait(
             project_id,
             await api.post(
                 project_path(project_id) + f"/questions/{segment(question_id)}/reply",
-                body,
+                body(ClarificationReply, fields),
             ),
         )
 

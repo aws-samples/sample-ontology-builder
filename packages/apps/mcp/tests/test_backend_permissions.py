@@ -13,6 +13,7 @@ from moto import mock_aws
 from adapters.execution.mcp.client import McpCallError
 from application.knowledge.knowledge_store import KnowledgeVersion
 from application.projects.repository import Project
+from application.questions.question_intake import QuestionInput
 from application.settings import Settings
 from knoria_api.auth import Principal
 from knoria_api.mcp_backend import backend
@@ -104,10 +105,12 @@ def test_deployed_mcp_intake_uses_only_its_narrow_operations(monkeypatch, auth_c
                 async with project_client(api, Principal("alice", "alice"), "alpha") as client:
                     for index in range(3):
                         if index < 2:
-                            assert (await client.ask("Amount?"))["status"] == "running"
+                            assert (await client.ask(QuestionInput(question="Amount?")))[
+                                "status"
+                            ] == "running"
                         else:
                             with pytest.raises(McpCallError) as refused:
-                                await client.ask("Amount?")
+                                await client.ask(QuestionInput(question="Amount?"))
                             assert refused.value.status == 429
                 return
             app = create_app(api=api, config=auth_config, token_verifier=Tokens(auth_config))

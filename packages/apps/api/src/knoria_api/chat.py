@@ -51,14 +51,12 @@ async def question(question_id: str, client: Chat) -> Question:
 
 @router.post("/questions", status_code=202)
 async def ask(body: QuestionInput, client: Chat) -> Question:
-    return Question.model_validate(
-        await client.ask(body.question, body.conversation_id, body.model_id)
-    )
+    return Question.model_validate(await client.ask(body))
 
 
 @router.post("/questions/{question_id}/reply", status_code=202)
 async def reply(question_id: str, body: ClarificationReply, client: Chat) -> Question:
-    return Question.model_validate(await client.reply(question_id, body.model_dump(mode="json")))
+    return Question.model_validate(await client.reply(question_id, body))
 
 
 @router.post("/questions/{question_id}/cancel")

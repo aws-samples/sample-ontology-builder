@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from application.questions.question_intake import ClarificationReply, QuestionInput
 from application.questions.question_store import Question
-from knoria_answerer.stream import INVALID, REFUSED, ask
+from knoria_answerer.stream import INVALID, REFUSED, AskInput, ask
 
 COUNTED = {
     "answerable": True,
@@ -494,3 +495,12 @@ def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
     assert said["question"] == stored(client, connected, said["question_id"], user="vera")
     kept = services.api.state.questions.get(connected, said["question_id"])
     assert kept.answer is not None and "424242" in kept.answer.model_dump_json()  # as stored
+
+
+def test_the_stream_takes_every_field_of_intakes_question_and_passes_it_on():
+    # A field QuestionInput gains is one the stream's payload must carry, or it is dropped.
+    assert set(QuestionInput.model_fields) <= set(AskInput.model_fields)
+    request = AskInput(project_id="p", question=" sales ", conversation_id="c", model_id="m")
+    assert request.asked() == QuestionInput(question="sales", conversation_id="c", model_id="m")
+    reply = AskInput(project_id="p", reply_to="q", reply=ClarificationReply(option=0), model_id="m")
+    assert reply.replied() == ClarificationReply(option=0, model_id="m")

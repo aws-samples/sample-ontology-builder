@@ -40,6 +40,8 @@ class Services:
 
 
 class AskInput(BaseModel):
+    """A question (every field of intake's QuestionInput) or a reply (ClarificationReply)."""
+
     project_id: str
     question: str | None = None
     conversation_id: str | None = None
@@ -54,11 +56,19 @@ class AskInput(BaseModel):
         if self.reply_to is not None and self.reply is None:
             raise ValueError("reply_to needs its reply")
         if self.reply_to is None:
-            body = QuestionInput.model_validate(
-                {"question": self.question, "conversation_id": self.conversation_id}
-            )
-            self.question = body.question
+            self.question = self.asked().question
         return self
+
+    def asked(self) -> QuestionInput:
+        return QuestionInput.model_validate(
+            self.model_dump(include=set(QuestionInput.model_fields))
+        )
+
+    def replied(self) -> ClarificationReply:
+        assert self.reply is not None
+        if self.model_id is None:
+            return self.reply
+        return self.reply.model_copy(update={"model_id": self.model_id})
 
 
 class CancelInput(BaseModel):
@@ -133,16 +143,10 @@ async def _events(
             services.api, Principal(user, user), request.project_id
         ) as client:
             if request.reply_to is not None and request.reply is not None:
-                reply = request.reply.model_dump(mode="json")
-                if request.model_id is not None:
-                    reply["model_id"] = request.model_id
-                question = await client.reply(request.reply_to, reply)
+                question = await client.reply(request.reply_to, request.replied())
                 requested_model = request.model_id or request.reply.model_id
             else:
-                assert request.question is not None
-                question = await client.ask(
-                    request.question, request.conversation_id, request.model_id
-                )
+                question = await client.ask(request.asked())
                 requested_model = request.model_id
             question_id = question["id"]
             yield {
