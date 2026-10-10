@@ -13,11 +13,12 @@ import pytest
 
 from application.analysis.analysis import Pipeline
 from application.analysis.analysis_store import AnalysisRun
-from application.analysis.publish_reads import (
-    PUBLISH_RESERVE_S,
-    PublishPaused,
-    PublishReads,
-    reads_key,
+from application.analysis.round_reads import (
+    ROUND_RESERVE_S,
+    RoundPaused,
+    RoundReads,
+    link_reads_key,
+    publish_reads_key,
 )
 from application.artifacts import InMemoryArtifactStore
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
@@ -51,7 +52,7 @@ def rounds_of(app, source_queries, monkeypatch, live_reads_first_round):
 
         def remaining_s():
             if allowed["reads"] <= 0:
-                return PUBLISH_RESERVE_S - 1
+                return ROUND_RESERVE_S - 1
             allowed["reads"] -= 1
             return math.inf
 
@@ -94,7 +95,7 @@ def test_a_publish_out_of_time_is_resumed_reading_and_billing_each_read_once(
     assert run.scanned_bytes == uninterrupted.scanned_bytes
     published = app.state.knowledge.list(project)
     assert [v.version for v in published] == [1]
-    kept = json.loads(app.state.artifacts.get_json(reads_key(run)))["reads"]
+    kept = json.loads(app.state.artifacts.get_json(publish_reads_key(run)))["reads"]
     assert len(kept) == len(asked)
 
 
@@ -116,7 +117,7 @@ def test_a_round_that_stops_says_continue_and_its_next_number(app, client, as_us
     assert run.status == "succeeded"
 
 
-# PublishReads alone: what is kept of a read, and what is asked again.
+# RoundReads alone: what is kept of a read, and what is asked again.
 
 RUN = AnalysisRun(
     id="analysis-1",
@@ -156,7 +157,7 @@ def billing(source):
 
 
 def reads(store, *, resumed, remaining_s=lambda: math.inf):
-    return PublishReads(store, RUN, resumed=resumed, remaining_s=remaining_s)
+    return RoundReads(store, publish_reads_key(RUN), resumed=resumed, remaining_s=remaining_s)
 
 
 def test_a_read_kept_is_answered_again_as_it_was_not_run_nor_billed():
@@ -218,10 +219,10 @@ def test_no_read_starts_with_less_left_than_the_reserve_and_a_kept_one_needs_no_
     source = Source(QueryResult([], [], 1))
     reads(store, resumed=False).factory(source)(None, billing(source))("SELECT 6")
 
-    short = reads(store, resumed=True, remaining_s=lambda: PUBLISH_RESERVE_S - 1)
+    short = reads(store, resumed=True, remaining_s=lambda: ROUND_RESERVE_S - 1)
     query = short.factory(source)(None, billing(source))
     query("SELECT 6")  # kept: answered without the source
-    with pytest.raises(PublishPaused):
+    with pytest.raises(RoundPaused):
         query("SELECT 7")
     assert source.asked == [(None, "SELECT 6")]
 
@@ -235,11 +236,27 @@ def test_reads_ending_close_together_are_written_together_and_a_stop_writes_them
     query("SELECT 9")
 
     def written():
-        return [r["sql"] for r in json.loads(store.get_json(reads_key(RUN)))["reads"]]
+        return [r["sql"] for r in json.loads(store.get_json(publish_reads_key(RUN)))["reads"]]
 
     assert written() == ["SELECT 8"]
     kept.save()
     assert written() == ["SELECT 8", "SELECT 9"]
+
+
+def test_reads_written_only_when_a_round_stops_are_not_written_before_it():
+    # A link's: its reads hold every dictionary's rows, too large to write every few seconds.
+    store = InMemoryArtifactStore()
+    source = Source(QueryResult([], [], 1))
+    kept = RoundReads(store, link_reads_key(RUN), resumed=False, save_every_s=None)
+    query = kept.factory(source)(None, billing(source))
+    query("SELECT 10")
+    query("SELECT 11")
+
+    with pytest.raises(KeyError):
+        store.get_json(link_reads_key(RUN))
+    kept.save()
+    written = json.loads(store.get_json(link_reads_key(RUN)))["reads"]
+    assert [r["sql"] for r in written] == ["SELECT 10", "SELECT 11"]
 
 
 def test_a_stage_budget_read_down_by_kept_reads_starts_its_next_read_within_the_same_cap():
@@ -254,7 +271,7 @@ def test_a_stage_budget_read_down_by_kept_reads_starts_its_next_read_within_the_
     store = InMemoryArtifactStore()
     source = Source(QueryResult([], [], 6))
     left = iter([math.inf, 0.0])
-    with pytest.raises(PublishPaused):
+    with pytest.raises(RoundPaused):
         stage(reads(store, resumed=False, remaining_s=lambda: next(left)), source)
     stage(reads(store, resumed=True), source)
 

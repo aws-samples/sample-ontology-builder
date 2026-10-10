@@ -169,8 +169,9 @@ export interface AppStackProps extends StackProps {
   mcpAllowedOrigins: string[];
 }
 
-/** How many rounds an analysis's publish runs in at most (application/analysis/deadlines.py). */
-export const PUBLISH_ROUNDS = 6;
+/** How many rounds an analysis's link and publish each run in at most (application/analysis/deadlines.py). */
+export const LINK_ROUNDS = 2;
+export const PUBLISH_ROUNDS = 5;
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
 // /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
@@ -518,7 +519,7 @@ export class AppStack extends Stack {
 
     // A large source's publish reads for longer than one worker invocation: a read that
     // would not end within it is not started, and the publish returns "continue" with what
-    // it read kept (application/analysis/publish_reads.py). It is run again, the next round, up to
+    // it read kept (application/analysis/round_reads.py). It is run again, the next round, up to
     // PUBLISH_ROUNDS rounds in all (application/analysis/deadlines.py: they fit the machine's
     // timeout), then the run fails, said why.
     const publish = stage(
@@ -555,12 +556,29 @@ export class AppStack extends Stack {
           }),
         ),
       );
-    const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
-      .branch(
-        stage('Prepare', 'prepare', ids)
-          .next(profileTables)
-          .next(stage('Link', 'link', ids, '$.link'))
-          .next(interpretTables)
+    // A link over many tables reads as long (sketches, lookups, a dictionary's rows one
+    // after another, every relationship measured): run in rounds the same way, up to
+    // LINK_ROUNDS (2026-10-11: 127 tables of a JSON source were cut off at 15 minutes). A
+    // result without "continue" (a worker from before link rounds, which linked whole) is
+    // done.
+    const link = stage('Link', 'link', { ...ids, 'round.$': '$.link.round' }, '$.link');
+    const going = Condition.and(
+      Condition.isPresent('$.link.continue'),
+      Condition.booleanEquals('$.link.continue', true),
+    );
+    const linked = new Choice(this, 'Linked')
+      .when(Condition.and(going, Condition.numberLessThan('$.link.round', LINK_ROUNDS)), link)
+      .when(
+        going,
+        new Fail(this, 'LinkUnfinished', {
+          error: 'LinkUnfinished',
+          cause:
+            `[analysis.link_unfinished] 관계 찾기가 ${LINK_ROUNDS}번의 실행에도 끝나지 ` +
+            '않았습니다: 원본을 읽는 데 걸리는 시간이 분석에 주어진 시간보다 깁니다.',
+        }),
+      )
+      .otherwise(
+        interpretTables
           .next(
             new Pass(this, 'PublishFirst', {
               result: Result.fromObject({ round: 0 }),
@@ -569,6 +587,19 @@ export class AppStack extends Stack {
           )
           .next(publish)
           .next(published),
+      );
+    const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('Prepare', 'prepare', ids)
+          .next(profileTables)
+          .next(
+            new Pass(this, 'LinkFirst', {
+              result: Result.fromObject({ round: 0 }),
+              resultPath: '$.link',
+            }),
+          )
+          .next(link)
+          .next(linked),
       )
       .addCatch(
         stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' }).next(

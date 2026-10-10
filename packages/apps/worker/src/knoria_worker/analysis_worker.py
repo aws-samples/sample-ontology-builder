@@ -1002,7 +1002,7 @@ ACTIONS = {
 # The actions that act on a deleted project: its erasure, and the sweep.
 _UNFENCED = {"delete_project", "redrive_erasures"}
 # The actions that end within the invocation's own time, told what is left of it.
-_TIMED = {"redrive_erasures", "publish", "evaluate_registered", "translate"}
+_TIMED = {"redrive_erasures", "link", "publish", "evaluate_registered", "translate"}
 
 
 def _remaining(context: Any) -> Callable[[], float]:
@@ -1062,7 +1062,7 @@ def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
     started = time.monotonic()
     try:
         run = ACTIONS[action]()
-        # The sweep and a publish read how long this invocation has left.
+        # The sweep, a link and a publish read how long this invocation has left.
         done = run(event, _remaining(context)) if action in _TIMED else run(event)
     except Exception:
         log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})

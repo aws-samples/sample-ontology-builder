@@ -26,7 +26,13 @@ from application.analysis.analysis_store import (
     save_profile,
 )
 from application.analysis.deadlines import START_FAILED
-from application.analysis.publish_reads import Factory, PublishPaused, PublishReads
+from application.analysis.round_reads import (
+    Factory,
+    RoundPaused,
+    RoundReads,
+    link_reads_key,
+    publish_reads_key,
+)
 from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
@@ -275,8 +281,17 @@ class Pipeline:
             error=error,
         ).model_dump()
 
-    def link(self, event: dict[str, Any]) -> dict[str, Any]:
-        """Discover and measure relationships across every profiled table of the run."""
+    def link(
+        self, event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
+    ) -> dict[str, Any]:
+        """Discover and measure relationships across every profiled table of the run.
+
+        Run in rounds as a publish is (`round` of the event, 0 the first; `remaining_s`:
+        what is left of the invocation): a round with too little left for another read
+        returns "continue", every read it made kept, and the next, the state machine's,
+        runs the link again from its start, each kept read answered as it was
+        (round_reads.py): the relationships come out as one round would have found them.
+        """
         run = self._run(event)
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
@@ -296,14 +311,35 @@ class Pipeline:
             for p in profiles
         }
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "link")  # noqa: E731
-        result = discover(
-            profiles,
-            filters,
-            # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
-            every_row(self.query_factory(source, consume)),
-            markers=self._markers(run.project_id, run.source_id),
-            provided=structural_links(source, self.artifacts, profiles),
+        round_ = int(event.get("round", 0))
+        # Written when a round stops alone: a link cut off is failed, not resumed, and its
+        # reads hold every dictionary's rows (tens of MB over a large source), which a
+        # write every few seconds would write whole again each time.
+        reads = RoundReads(
+            self.artifacts,
+            link_reads_key(run),
+            resumed=round_ > 0,
+            remaining_s=remaining_s,
+            save_every_s=None,
         )
+        try:
+            result = discover(
+                profiles,
+                filters,
+                # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
+                every_row(reads.factory(self.query_factory)(source, consume)),
+                markers=self._markers(run.project_id, run.source_id),
+                provided=structural_links(source, self.artifacts, profiles),
+            )
+        except RoundPaused:
+            reads.save()
+            log.info(
+                "link.paused %s",
+                json.dumps(
+                    {"run": run.id, "round": round_, "kept": reads.kept, "made": reads.made}
+                ),
+            )
+            return {"continue": True, "round": round_ + 1}
         self.artifacts.put_json(
             relationships_key(run),
             json.dumps(
@@ -322,7 +358,7 @@ class Pipeline:
         counts: dict[str, int] = {}
         for rel in result.relationships:
             counts[rel.status] = counts.get(rel.status, 0) + 1
-        return {"relationships": counts}
+        return {"relationships": counts, "continue": False, "round": round_}
 
     def _markers(self, project_id: str, source_id: str) -> Markers:
         """Each column's "no value" markers the knowledge in force knows for the source:
@@ -429,15 +465,17 @@ class Pipeline:
         Run in rounds (`round` of the event, 0 the first) while a read would not end
         within the invocation (`remaining_s`: what is left of it): a round that stops
         returns "continue" and the next, the state machine's, resumes it with every read
-        made before kept (publish_reads.py).
+        made before kept (round_reads.py).
         """
         run = self._run(event)
         self.runs.put(run.model_copy(update={"stage": "publish"}))
         round_ = int(event.get("round", 0))
-        reads = PublishReads(self.artifacts, run, resumed=round_ > 0, remaining_s=remaining_s)
+        reads = RoundReads(
+            self.artifacts, publish_reads_key(run), resumed=round_ > 0, remaining_s=remaining_s
+        )
         try:
             published = self._publish(event, run, reads.factory(self.query_factory))
-        except PublishPaused:
+        except RoundPaused:
             reads.save()
             log.info(
                 "publish.paused %s",
@@ -793,6 +831,9 @@ class InlineStarter:
                 self._each(self._pipeline.profile, self._pipeline.profile_failed, i) for i in items
             ]
             linked = self._pipeline.link(ids)
+            # The state machine's loop: a round that stopped is resumed.
+            while linked["continue"]:
+                linked = self._pipeline.link({**ids, "round": linked["round"]})
             interpretations = [
                 self._each(self._pipeline.interpret, self._pipeline.interpret_failed, i)
                 for i in items
