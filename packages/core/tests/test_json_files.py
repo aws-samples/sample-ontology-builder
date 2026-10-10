@@ -3,6 +3,7 @@ import io
 import json
 import subprocess
 import sys
+import tracemalloc
 from collections import defaultdict
 from dataclasses import replace
 from decimal import Decimal
@@ -12,6 +13,7 @@ from sqlglot import parse_one
 
 from core.sources.json_files import (
     MAX_DIGITS,
+    SNIFF_BYTES,
     SOURCE_NAME_CHARS,
     JsonLimits,
     parses_as_json,
@@ -213,10 +215,28 @@ def test_a_record_too_large_in_memory_is_refused_before_it_is_built(data, messag
     """15 MB of `{},` in one record took 1 GiB of memory built whole (2026-10-10): the
     parser's events are counted, and the file is refused within its first reads."""
     stream = _Counted(data)
-    with pytest.raises(JsonFormatError, match=message):
-        prepare_json(stream, "x.json", "ns", lambda key, row: None)
+    tracemalloc.start()
+    try:
+        with pytest.raises(JsonFormatError, match=message):
+            prepare_json(stream, "x.json", "ns", lambda key, row: None)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
     # 200,000 values of `{},` are 600 KB in; the whole record is 3 MB or more.
     assert stream.read_bytes < 1024**2 < len(data)
+    # Events with their paths, a string as long as the nesting, took 5 GB for `[` (CI's
+    # runner killed the suite, 2026-10-10): what is built stays a small multiple of a read.
+    assert peak < 64 * 1024**2
+
+
+def test_a_deep_sample_is_told_json_without_building_its_paths():
+    tracemalloc.start()
+    try:
+        assert parses_as_json(b"[" * SNIFF_BYTES)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 16 * 1024**2
 
 
 def test_extended_json_types_and_non_uuid_binary_are_explicit():

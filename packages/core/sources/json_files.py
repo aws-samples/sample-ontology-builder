@@ -182,7 +182,7 @@ def parses_as_json(first: bytes) -> bool:
             return False  # not UTF-8, so not JSON
         sample = sample[: error.start]  # a character cut by the sample's end
     try:
-        for _ in _PURE.parse(io.BytesIO(sample), multiple_values=True):
+        for _ in _PURE.basic_parse(io.BytesIO(sample), multiple_values=True):
             pass
     except ijson.IncompleteJSONError:
         return True  # JSON as far as the sample goes
@@ -192,8 +192,8 @@ def parses_as_json(first: bytes) -> bool:
 
 
 def _bounded(
-    events: Iterator[tuple[str, str, Any]], limits: JsonLimits, level: int
-) -> Iterator[tuple[str, str, Any]]:
+    events: Iterator[tuple[str, Any]], limits: JsonLimits, level: int
+) -> Iterator[tuple[str, Any]]:
     """The parser's events, refused at the first that crosses a record's depth, value
     count, field name or duplicate field: before the record is built in memory. A record
     starts at nesting `level` (1 inside a top-level array, 0 for JSON Lines)."""
@@ -201,9 +201,9 @@ def _bounded(
     # The field names seen in each open object (None for an array), innermost last.
     open_keys: list[set[str] | None] = []
     for event in events:
-        kind = event[1]
+        kind = event[0]
         if kind == "map_key":
-            key = event[2]
+            key = event[1]
             if len(key.encode("utf-8")) > limits.field_name_bytes:
                 raise JsonFormatError("JSON 필드 이름이 길이 상한을 넘었습니다.")
             seen = open_keys[-1]
@@ -230,6 +230,25 @@ def _bounded(
         yield event
 
 
+def _values_at(events: Iterator[tuple[str, Any]], level: int) -> Iterator[Any]:
+    """The values at nesting `level` of basic_parse's events, each built whole."""
+    depth = 0
+    builder: ijson.ObjectBuilder | None = None
+    for kind, value in events:
+        opens, closes = kind in ("start_map", "start_array"), kind in ("end_map", "end_array")
+        if builder is None and depth == level and not closes:
+            if not opens:
+                yield value  # a scalar record, refused by the caller
+                continue
+            builder = ijson.ObjectBuilder()
+        if builder is not None:
+            builder.event(kind, value)
+        depth += opens - closes
+        if builder is not None and depth == level:
+            yield builder.value
+            builder = None
+
+
 def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limited]:
     raw = io.BufferedReader(_Prefix(b"", stream))
     prefix = raw.peek(2)[:2]
@@ -247,8 +266,11 @@ def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limi
             raise JsonFormatError("JSON 레코드 앞의 공백이 너무 깁니다.")
     array = beginning.lstrip().startswith(b"[")
     reader = _Prefix(beginning, limited)
-    events = _bounded(ijson.parse(reader, multiple_values=not array), limits, 1 if array else 0)
-    items = ijson.items(events, "item" if array else "")
+    # basic_parse: parse's events carry their path, a string as long as the nesting, made
+    # for a whole read before any is bounded (64 KB of `[` took 5 GB, 2026-10-10).
+    level = 1 if array else 0
+    events = _bounded(ijson.basic_parse(reader, multiple_values=not array), limits, level)
+    items = _values_at(events, level)
 
     def records():
         try:
