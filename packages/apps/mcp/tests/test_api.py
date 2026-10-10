@@ -3,8 +3,7 @@ import asyncio
 import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-
-from adapters.execution.mcp.api import KnoriaApi, segment
+from mcp_contract.api import KnoriaApi, segment
 
 
 @pytest.mark.parametrize(

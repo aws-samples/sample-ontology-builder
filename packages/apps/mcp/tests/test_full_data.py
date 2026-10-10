@@ -6,17 +6,17 @@ import re
 import httpx
 import pytest
 from mcp.client import Client
-
-from adapters.execution.mcp.api import ApiError, KnoriaApi
-from adapters.execution.mcp.client import McpCallError, ProjectClient
-from adapters.execution.mcp.data import (
+from mcp_contract.api import ApiError, KnoriaApi
+from mcp_contract.client import McpCallError, ProjectClient
+from mcp_contract.data import (
     CHUNK_BYTES,
     MAX_DATA_TOOL_BYTES,
     TEMPLATES,
     data_uri,
     read,
 )
-from adapters.execution.mcp.server import INSTRUCTIONS, build_server
+from mcp_contract.server import INSTRUCTIONS, build_server
+
 from application.questions.question_intake import ClarificationReply, QuestionInput
 
 

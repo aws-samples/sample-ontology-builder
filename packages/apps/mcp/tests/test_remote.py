@@ -3,8 +3,8 @@ import time
 
 import httpx
 from mcp.server.auth.provider import AccessToken
+from mcp_contract.data import TEMPLATES
 
-from adapters.execution.mcp.data import TEMPLATES
 from knoria_mcp.remote import create_app
 
 PROTOCOL = "2025-11-25"

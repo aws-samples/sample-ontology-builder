@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from typing import Any, Literal, Self
 
 from fastapi import FastAPI
+from mcp_contract.client import McpCallError, ProjectClient
 from pydantic import BaseModel, ValidationError, model_validator
 
-from adapters.execution.mcp.client import McpCallError, ProjectClient
 from application.questions.question_intake import ClarificationReply, ModelId, QuestionInput
 from application.questions.question_store import Question
 from knoria_api.auth import Principal

@@ -190,7 +190,7 @@ export class McpEndpoint extends Construct {
     this.function = new PythonFunction(this, 'Function', {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-mcp',
-      workspacePackages: ['knoria-api'],
+      workspacePackages: ['knoria-api', 'knoria-mcp-contract'],
       handler: 'knoria_mcp.lambda_handler.handler',
       role: this.role,
       logGroup: logs,

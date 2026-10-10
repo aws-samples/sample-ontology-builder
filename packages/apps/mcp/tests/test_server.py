@@ -3,9 +3,8 @@ import json
 import anyio
 import httpx
 import pytest
-
-from adapters.execution.mcp.api import KnoriaApi
-from adapters.execution.mcp.server import build_server
+from mcp_contract.api import KnoriaApi
+from mcp_contract.server import build_server
 
 SNAPSHOT = {
     "version": 18,
@@ -83,7 +82,7 @@ def call(server, name, **arguments):
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
-    monkeypatch.setattr("adapters.execution.mcp.server.POLL_S", 0)
+    monkeypatch.setattr("mcp_contract.server.POLL_S", 0)
 
 
 def test_metrics_are_the_checked_ones_with_what_they_compute():

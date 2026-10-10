@@ -7,9 +7,8 @@ import os
 from urllib.parse import urlsplit
 
 import httpx
-
-from adapters.execution.mcp.api import KnoriaApi
-from adapters.execution.mcp.server import ANSWER_WAIT_S, build_server
+from mcp_contract.api import KnoriaApi
+from mcp_contract.server import ANSWER_WAIT_S, build_server
 
 
 def main() -> None:

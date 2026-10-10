@@ -10,16 +10,20 @@ packages/
   core/        import core          지식 모델, 분석, 질의 컴파일, 문서 (계산 규칙)
   application/ import application   공유 흐름과 포트: questions, knowledge, analysis, documents, projects
   adapters/    import adapters      포트의 외부 구현: persistence, warehouse, models, execution
+  mcp_contract/ import mcp_contract MCP 도구·리소스 계약 (기본 챗봇·원격·stdio). API·answerer·mcp만 의존
   infra/       CDK 앱 (main.ts, stacks/, constructs/, tests/), 권한, 배포 설정
 scripts/, docs/
 ```
 
 - **apps**는 각자 자기 배치를 유지한다(`packages/apps/api/src/knoria_api`). 앱 이름 `mcp`는 설치된 `mcp` 배포판과 겹치므로 import 이름은 `knoria_<app>` 그대로 둔다. 원격 MCP는 API의 라우트와 인증 의존성을 조립에 재사용하며, Lambda 번들에 `knoria-api` 앱을 명시적으로 포함한다.
-- **core, application, adapters**는 폴더 자체가 패키지다. src/도, 이름 폴더도 없고 import 이름이 폴더 이름이다(`from core.query.plan import compile_plan`).
+- **core, application, adapters, mcp_contract**는 폴더 자체가 패키지다. src/도, 이름 폴더도 없고 import 이름이 폴더 이름이다(`from core.query.plan import compile_plan`).
   - 빌드는 hatchling으로 한다. uv_build는 module root를 프로젝트 밖(`..`)에 둘 수 없기 때문이다.
   - wheel에는 `<name>/`만 들어가고 tests/와 pyproject.toml은 빠진다.
   - editable 설치는 packages/를 경로에 올린다.
   - 다른 배포판이 같은 최상위 이름을 싣지 않는지 테스트가 지킨다(`packages/core/tests/test_import_name.py`).
+  - Lambda 번들은 core·application·adapters를 늘 싣고, mcp_contract는 그것을 쓰는 함수(API, 원격 MCP)만
+    `workspacePackages`로 싣는다. worker 번들에는 MCP SDK와 그 서버 의존성(starlette, uvicorn, sse-starlette)이
+    없다. 패키지가 의존하는 workspace 패키지를 번들이 빠뜨리면 합성이 실패한다(`python-function.ts`).
 
 ## 경계 규칙
 
@@ -116,7 +120,7 @@ scripts/, docs/
 |---|---|---|
 | knoria_steward.main, agent, conversation, desk | stays | steward 한 앱만 쓴다. conversation은 지식 학습 흐름이므로 API가 steward 턴을 직접 돌리게 되면 application/knowledge로 |
 | knoria_answerer.main, stream | stays | MCP client와 AgentCore 스트림. 접수·worker 시작은 MCP의 서비스 경계, 결과는 scoped 원본으로 읽는다 |
-| MCP server, knowledge, documents, views, data, client | adapters/execution/mcp | 기본 챗봇·원격·stdio가 공유하는 도구·리소스·원본 조회 계약. 새 LLM이나 업무 규칙을 두지 않는다 |
+| MCP server, knowledge, documents, views, data, client | mcp_contract (자기 패키지 `knoria-mcp-contract`) | 기본 챗봇·원격·stdio가 공유하는 도구·리소스·원본 조회 계약. 새 LLM이나 업무 규칙을 두지 않는다 |
 | knoria_api.mcp_bridge, mcp_backend, chat | API | 허용한 서비스 라우트와 최소 저장소 조립, 요청별 사용자·프로젝트 고정, 기본 웹 채팅의 MCP client 경계 |
 | knoria_mcp.auth, remote, lambda_handler, cli | stays | 원격 OAuth·Lambda·stdio 전송. 원격은 공통 bridge, stdio는 사용자 토큰으로 HTTP 서비스 API를 부른다 |
 

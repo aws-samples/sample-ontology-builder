@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from mcp_contract.client import McpCallError
 
 from adapters.execution import question_starters as lambda_starters
 from adapters.execution.analysis import StepFunctionsStarter, worker_query, worker_scoped_query
@@ -12,7 +13,6 @@ from adapters.execution.csv_import import StepFunctionsCsvImportStarter
 from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
 from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.json_import import LambdaJsonPreparer
-from adapters.execution.mcp.client import McpCallError
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.translation import translation_starter

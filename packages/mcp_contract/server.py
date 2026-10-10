@@ -14,8 +14,9 @@ from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from adapters.execution.mcp import data, documents, knowledge
-from adapters.execution.mcp.api import (
+from application.questions.question_intake import ClarificationReply, QuestionInput
+from mcp_contract import data, documents, knowledge
+from mcp_contract.api import (
     MAX_API_BYTES,
     MAX_TOOL_BYTES,
     Api,
@@ -23,9 +24,8 @@ from adapters.execution.mcp.api import (
     project_path,
     segment,
 )
-from adapters.execution.mcp.data import DataKind
-from adapters.execution.mcp.views import MAX_ROWS, answer_view
-from application.questions.question_intake import ClarificationReply, QuestionInput
+from mcp_contract.data import DataKind
+from mcp_contract.views import MAX_ROWS, answer_view
 
 # A long data question is a durable job, not a long-lived MCP connection.
 ANSWER_WAIT_S = 3.0

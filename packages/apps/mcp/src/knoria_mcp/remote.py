@@ -11,12 +11,12 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_contract.api import KnoriaApi
+from mcp_contract.server import build_server
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 
-from adapters.execution.mcp.api import KnoriaApi
-from adapters.execution.mcp.server import build_server
 from knoria_api.auth import Principal
 from knoria_api.mcp_backend import backend
 from knoria_api.mcp_bridge import private_api as scoped_api

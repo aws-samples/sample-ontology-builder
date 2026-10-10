@@ -8,8 +8,8 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
+from mcp_contract.client import ProjectClient
 
-from adapters.execution.mcp.client import ProjectClient
 from application.questions.question_intake import ClarificationReply, QuestionInput
 from application.questions.question_store import Question
 from knoria_api.auth import CurrentPrincipal

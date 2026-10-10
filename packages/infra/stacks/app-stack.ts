@@ -263,6 +263,8 @@ export class AppStack extends Stack {
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
+      // The first-party chatbot's routes (/chat) are an MCP client of the shared contract.
+      workspacePackages: ['knoria-mcp-contract'],
       handler: 'knoria_api.lambda_handler.handler',
       logGroup: apiLogs,
       // Its own share of the account's concurrency: a flood of API calls neither starves
@@ -1823,15 +1825,36 @@ function imageContext(root: string, packages: string[]): string[] {
 }
 
 export function stewardContext(root: string): string[] {
-  return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/steward']);
+  return imageContext(root, [
+    'core',
+    'application',
+    'adapters',
+    'mcp_contract',
+    'apps/api',
+    'apps/steward',
+  ]);
 }
 
 export function answererContext(root: string): string[] {
-  return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/answerer']);
+  return imageContext(root, [
+    'core',
+    'application',
+    'adapters',
+    'mcp_contract',
+    'apps/api',
+    'apps/answerer',
+  ]);
 }
 
 export function evaluatorContext(root: string): string[] {
-  return imageContext(root, ['core', 'application', 'adapters', 'apps/api', 'apps/evaluator']);
+  return imageContext(root, [
+    'core',
+    'application',
+    'adapters',
+    'mcp_contract',
+    'apps/api',
+    'apps/evaluator',
+  ]);
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */

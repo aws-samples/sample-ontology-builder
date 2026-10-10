@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from mcp.shared.uri_template import UriTemplate
 
-from adapters.execution.mcp.api import Api, ApiError, project_path, segment
+from mcp_contract.api import Api, ApiError, project_path, segment
 
 DataKind = Literal[
     "question",

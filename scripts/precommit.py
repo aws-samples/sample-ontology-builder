@@ -326,7 +326,9 @@ def module_of(path: str) -> str | None:
     its tests aside), and an app's (packages/apps/api/src/knoria_api/app.py ->
     knoria_api.app)"""
     found = re.match(
-        r"packages/(?:apps/[^/]+/src/(.+)|((?:core|application|adapters)/(?!tests/).+))\.py$", path
+        r"packages/(?:apps/[^/]+/src/(.+)"
+        r"|((?:core|application|adapters|mcp_contract)/(?!tests/).+))\.py$",
+        path,
     )
     if not found:
         return None

@@ -12,6 +12,7 @@ OURS = {
     "core": {"knoria-core"},
     "application": {"knoria-application"},
     "adapters": {"knoria-adapters"},
+    "mcp_contract": {"knoria-mcp-contract"},
 }
 
 

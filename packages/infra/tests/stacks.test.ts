@@ -7,6 +7,7 @@ import { Function as Lambda } from 'aws-cdk-lib/aws-lambda';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
+import { PythonFunction, workspaceDependencies } from '../constructs/python-function.js';
 import {
   AppStack,
   PUBLISH_ROUNDS,
@@ -1644,6 +1645,7 @@ describe('the steward image context', () => {
       'packages/core/c.py': 'c',
       'packages/application/f.py': 'f',
       'packages/adapters/a.py': 'a',
+      'packages/mcp_contract/m.py': 'm',
       'packages/core/__pycache__/c.pyc': 'x',
       'packages/apps/api/src/a.py': 'a',
       'packages/apps/api/tests/test_a.py': 't',
@@ -1672,6 +1674,7 @@ describe('the steward image context', () => {
       'packages/core/c.py',
       'packages/application/f.py',
       'packages/adapters/a.py',
+      'packages/mcp_contract/m.py',
       'packages/apps/api/src/a.py',
       'packages/apps/steward/Dockerfile',
       'packages/apps/steward/src/s.py',
@@ -1725,6 +1728,7 @@ describe('the answerer image context', () => {
       'packages/core/c.py': 'c',
       'packages/application/f.py': 'f',
       'packages/adapters/a.py': 'a',
+      'packages/mcp_contract/m.py': 'm',
       'packages/apps/api/src/a.py': 'a',
       'packages/apps/api/tests/test_a.py': 't',
       'packages/apps/answerer/Dockerfile': 'FROM scratch',
@@ -1750,6 +1754,7 @@ describe('the answerer image context', () => {
       'packages/core/c.py',
       'packages/application/f.py',
       'packages/adapters/a.py',
+      'packages/mcp_contract/m.py',
       'packages/apps/api/src/a.py',
       'packages/apps/answerer/Dockerfile',
       'packages/apps/answerer/src/m.py',
@@ -1781,6 +1786,7 @@ describe('the answerer image context', () => {
         'packages/core',
         'packages/application',
         'packages/adapters',
+        'packages/mcp_contract',
         'packages/apps/api',
         'packages/apps/answerer',
       ].sort(),
@@ -1811,3 +1817,29 @@ function contrast(a: string, b: string) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+describe('the MCP contract is bundled only where it is served or consumed', () => {
+  test('the workers depend on no MCP; the API, the answerer and the MCP app do', () => {
+    // Every Lambda but the API's and the MCP endpoint's is knoria-worker's bundle.
+    expect(workspaceDependencies(repoRoot, 'knoria-worker')).not.toContain('knoria-mcp-contract');
+    expect(workspaceDependencies(repoRoot, 'knoria-adapters')).not.toContain('knoria-mcp-contract');
+    for (const pkg of ['knoria-api', 'knoria-answerer', 'knoria-mcp'])
+      expect(workspaceDependencies(repoRoot, pkg)).toContain('knoria-mcp-contract');
+    const adapters = readFileSync(path.join(repoRoot, 'packages/adapters/pyproject.toml'), 'utf-8');
+    expect(adapters).not.toMatch(/"(mcp|httpx)[>=<]/);
+  });
+
+  test('a function whose package imports a workspace package its bundle leaves out is refused', () => {
+    const stack = new Stack(new App({ context: { 'aws:cdk:bundling-stacks': [] } }), 'Bundle', {
+      env,
+    });
+    expect(
+      () =>
+        new PythonFunction(stack, 'Api', {
+          repoRoot,
+          uvPackage: 'knoria-api',
+          handler: 'knoria_api.lambda_handler.handler',
+        }),
+    ).toThrow(/knoria-mcp-contract/);
+  });
+});
