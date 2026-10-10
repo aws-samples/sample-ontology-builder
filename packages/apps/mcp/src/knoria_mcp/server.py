@@ -40,8 +40,11 @@ or an explicit knowledge version. An explicit version may be a candidate: check 
 and selection, and never claim a candidate is the active definition.
 Definitions, scope and calculated answers come from Knoria;
 ask in plain words rather than inventing SQL. A running question has an ID: use get_question,
-never repeat ask to poll it. A split answer names part IDs; read each part. When it asks back,
-show the clarification and use reply. Only set remember when the person asks to propose learning.
+never repeat ask to poll it. A split answer names part IDs; read each part.
+An intake refused with Knoria 429 has not started work: wait for current questions and their parts
+to finish instead of retrying ask in a loop.
+When it asks back, show the clarification and use reply.
+Only set remember when the person asks to propose learning.
 If a response is withheld, current permissions no longer allow that answer; do not use cached
 rows, SQL or evidence from an earlier read.
 For documents use list_documents to find names, summaries and concepts, search_documents for

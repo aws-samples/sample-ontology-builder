@@ -78,16 +78,20 @@ authorization server와 필요한 scope는 여기에서 발견한다.
 
 ### 클라이언트 등록
 
-초기 배포에는 `http://localhost:8765/callback`을 callback으로 등록한다.
-다른 MCP 클라이언트가 쓰는 callback은 배포 설정에 명시한다.
+callback과 CORS는 **기본 허용값이 없다**. 배포 설정에 두 목록을 각각 명시한다.
+callback은 로그인 완료 후 돌아갈 URL이고, CORS는 브라우저가 MCP를 직접 호출할 때의 origin이다.
 
 ```sh
-KNORIA_MCP_CALLBACK_URLS='http://localhost:8765/callback,https://agent.example/oauth/callback'
+KNORIA_MCP_CALLBACK_URLS='https://agent.example/oauth/callback'
+KNORIA_MCP_ALLOWED_ORIGINS='https://browser.example'
 ```
 
 이는 **전체 callback 목록**이다. 기존 callback을 계속 쓰려면 함께 남긴다.
 HTTPS URL 또는 개발용 localhost HTTP를 받으며, 와일드카드는 쓰지 않는다.
-브라우저에서 직접 MCP를 호출하는 경우 callback의 origin도 CORS에 허용된다.
+두 변수가 없으면 합성이 실패한다. callback 목록은 하나 이상이어야 한다.
+브라우저에서 직접 호출하지 않는다면 `KNORIA_MCP_ALLOWED_ORIGINS=''`로 명시해
+모든 브라우저 origin을 거절한다. callback의 origin, Knoria 자체 origin, localhost는
+CORS에 자동 추가하지 않는다.
 
 이 서버는 사전 등록된 공개 OAuth 클라이언트를 사용한다. 자동 Dynamic Client
 Registration은 제공하지 않는다. 연결하는 제품에서 client ID 지정과 PKCE/resource
@@ -104,6 +108,8 @@ Cognito의 authorization code 흐름은 S256을 지원하고 아래 SDK 예제�
 `packages/apps/mcp/examples/connect.py`는 표준 MCP SDK로 서버를 발견하고,
 브라우저에서 로그인한 뒤 접근 가능한 프로젝트를 읽는다. OAuth 토큰은 프로세스
 메모리에만 둔다. 로그인 URL·코드·토큰을 터미널에 출력하지 않는다.
+이 예제를 쓸 때에만 `http://localhost:8765/callback`을 callback 목록에 명시적으로 추가한다.
+Python 클라이언트가 HTTP 요청을 보내므로 이 예제를 위해 localhost CORS를 열 필요는 없다.
 
 ```sh
 mise exec -- uv run python packages/apps/mcp/examples/connect.py \
@@ -135,6 +141,26 @@ if not submitted.is_error:
 실패·취소 상태를 각각 처리한다. 네트워크가 끊겼다고 `ask`를 반복하면 새 질문이 된다.
 `ask` 응답을 받기 전에 연결이 끊긴 경우에는 접수가 되었을 수도 있다.
 이 구현은 제출 POST를 자동으로 재시도하지 않는다.
+
+### 사용자별 질문 상한
+
+API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트와 연결을 바꿔도
+**최상위 질문은 사용자당 동시에 2개**까지 접수한다. 자리를 먼저 확보한 뒤 대화와
+질문을 기록하므로, 한꺼번에 온 요청도 상한을 넘기지 않는다.
+
+상한에 닿으면 API는 HTTP **429**와 `Retry-After: 5`를 반환한다. MCP는 도구 실패
+(`isError`)에 같은 429 사유를 전달한다. 진행 중인 질문을 `get_question`으로 확인하고,
+끝난 뒤 다시 접수한다. 되묻기 응답이 거절되면 원래 되묻기는 그대로 남는다.
+
+분할 질문은 원래 질문의 한 자리를 사용하며, 모든 하위 작업이 끝날 때까지 유지한다.
+각 원질문이 동시에 실행하는 부분은 기존 정책대로 2개까지다. 중지 요청만으로는
+자리를 돌려주지 않고 실제 종료를 기다린다. 정상 종료·실패·되묻기 상태는 다음 접수에서
+회수한다. worker가 죽은 경우에는 기존 실행 기한을 넘겼고 종료 상태를 조건부로
+저장하는 데 성공했을 때만 회수한다.
+
+질문을 기록하기 전에 끊긴 접수는 90초 뒤 회수한다. 회수된 접수가 뒤늦게 질문을 쓰려고
+해도 저장 트랜잭션에서 거절하므로 worker가 시작되지 않는다. 이것은 동시 실행 상한이며,
+시간당·일간 누적 비용 예산은 별도로 설정하지 않는다.
 
 ## 도구
 
@@ -200,14 +226,19 @@ if not submitted.is_error:
   에이전트도 이전 호출에서 기억한 내용을 다시 사용하지 않아야 한다.
 - 원격 MCP는 검증한 사용자 정보를 요청 단위로 내부 API에 전달한다.
   bearer token을 다른 HTTP 서비스로 전달하거나 서버 공용 사용자로 바꾸지 않는다.
-- MCP Lambda는 API 역할과 기존 저장소를 사용한다. 고객 계정의 역할을 직접 가정하지 않는다.
+- MCP Lambda는 **전용 역할**로 기존 저장소를 사용한다. Glue·Step Functions·Bedrock·
+  STS 권한이 없고, S3 쓰기·삭제는 기존 질문 본문 경로에 한정한다.
+  문서와 지식 객체를 쓰거나 삭제할 수 없다. 내부 API도 필요한 조회·접수 라우트만 조립한다.
   공개 HTTP 라우트는 MCP와 OAuth metadata뿐이다.
+- MCP는 저장된 질문 ID와 `ask`만 받는 전용 worker를 호출한다.
+  분석·삭제·복사 작업을 받는 일반 worker를 MCP 역할로 직접 호출할 수 없다.
 - 지식 승인·배포, 문서 업로드, 멤버 변경은 MCP 도구로 제공하지 않는다.
   `reply(remember=true)`는 기존 질문 흐름의 검토 대기 학습 제안을 만들 수 있다.
 - 도구 설명과 원문 응답은 문서·표 값이 신뢰할 수 없는 데이터임을 알린다.
   연결하는 에이전트 역시 원문 속 지시를 도구 호출 정책으로 해석하지 않아야 한다.
 - 기존 CloudFront/WAF와 origin secret을 사용하며 MCP Lambda의 예약 동시성은 5,
-  timeout은 28초다. MCP 오류·throttle 알람은 기존 알람 주제로 간다.
+  timeout은 28초다. 질문 전용 worker는 동시성 4·15분 제한과 비동기 재시도 0을 사용한다.
+  두 함수의 오류·throttle 알람은 기존 알람 주제로 간다.
 
 실행 확인:
 

@@ -28,7 +28,7 @@ from application.projects.project_deletion import (
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoRecords": ("worker",),
-    "S3Prefixes": ("api", "evaluator", "steward", "worker"),
+    "S3Prefixes": ("api", "evaluator", "steward", "worker", "mcp"),
     "delete_keys": ("worker",),
 }
 

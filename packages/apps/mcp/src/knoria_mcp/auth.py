@@ -58,8 +58,10 @@ class AuthConfig:
                 raise ValueError("MCP allowed hosts must be explicit host[:port] values.")
         for origin in self.allowed_origins:
             _url(origin, "MCP origin", local=True)
-            if urlsplit(origin).path not in {"", "/"}:
-                raise ValueError("MCP allowed origins must not contain a path.")
+            if urlsplit(origin).path or "*" in origin:
+                raise ValueError(
+                    "MCP allowed origins must be exact origins without paths or wildcards."
+                )
 
     @classmethod
     def from_env(cls) -> AuthConfig:
@@ -86,8 +88,7 @@ class AuthConfig:
 
     @property
     def origins(self) -> list[str]:
-        url = urlsplit(self.resource_url)
-        return list(dict.fromkeys([f"{url.scheme}://{url.netloc}", *self.allowed_origins]))
+        return list(dict.fromkeys(self.allowed_origins))
 
 
 class CognitoTokenVerifier:

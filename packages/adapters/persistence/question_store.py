@@ -11,7 +11,9 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
+from adapters.persistence.question_admission import DynamoBookStore
 from application.artifacts import ArtifactStore
+from application.questions.admission import QuestionAdmission
 from application.questions.question_store import (
     INLINE_MOST,
     Conversation,
@@ -22,12 +24,13 @@ from application.questions.question_store import (
     settle_if_unchanged,
     stored_json,
 )
+from application.refusals import Refused
 from core.knowledge.model import STORED
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "DynamoConversationRepository": ("answerer", "api"),
-    "DynamoQuestionRepository": ("answerer", "api", "steward", "worker"),
+    "DynamoConversationRepository": ("answerer", "api", "mcp"),
+    "DynamoQuestionRepository": ("answerer", "api", "steward", "worker", "mcp"),
     "hold_in_conversations": ("operator",),
 }
 
@@ -69,6 +72,11 @@ class DynamoQuestionRepository:
         self._dynamo = boto3.resource("dynamodb")
         self._table = self._dynamo.Table(table_name)
         self._bodies = bodies
+        self._admission_books = DynamoBookStore(table_name)
+        self._admission = QuestionAdmission(self, self._admission_books)
+
+    def reserve(self, question: Question) -> None:
+        self._admission.reserve(question)
 
     def put(self, question: Question) -> None:
         body = stored_json(question)
@@ -113,6 +121,28 @@ class DynamoQuestionRepository:
         return settle_if_unchanged(self, read, settled)
 
     def _put_alone(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
+        if question._admitted and question.rev == 0:
+            try:
+                self._dynamo.meta.client.transact_write_items(
+                    TransactItems=[
+                        self._admission_books.confirm(question),
+                        {
+                            "Put": {
+                                "TableName": self._table.name,
+                                "Item": item,
+                                **_as_read(question),
+                            }
+                        },
+                    ]
+                )
+            except ClientError as error:
+                reasons = error.response.get("CancellationReasons") or []
+                if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+                    raise Refused(429, "질문 접수 시간이 지났습니다. 다시 요청하세요.") from error
+                if len(reasons) > 1 and reasons[1].get("Code") == "ConditionalCheckFailed":
+                    raise QuestionChanged(question.project_id, question.id) from error
+                raise
+            return {}
         try:
             put = self._table.put_item(Item=item, ReturnValues="ALL_OLD", **_as_read(question))
         except ClientError as error:
@@ -223,10 +253,15 @@ class DynamoQuestionRepository:
                     }
                 }
             )
+        admitted = question._admitted and question.rev == 0
+        if admitted:
+            writes.append(self._admission_books.confirm(question))
         try:
             self._dynamo.meta.client.transact_write_items(TransactItems=writes)
         except ClientError as error:
             reasons = error.response.get("CancellationReasons") or []
+            if admitted and reasons and reasons[-1].get("Code") == "ConditionalCheckFailed":
+                raise Refused(429, "질문 접수 시간이 지났습니다. 다시 요청하세요.") from error
             if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
                 raise QuestionChanged(question.project_id, question.id) from error
             if len(reasons) > 1 and reasons[1].get("Code") == "ConditionalCheckFailed":

@@ -183,6 +183,9 @@ class Question(BaseModel):
     # write may take. Kept by model_copy; a put that succeeds sets it on the question it
     # wrote, so its writer's next write names it.
     _rev: int = PrivateAttr(default=0)
+    # Only the first intake write: it must still own its user's slot in that same
+    # write. Not stored or served; a delayed intake cannot revive an evicted slot.
+    _admitted: bool = PrivateAttr(default=False)
 
     @property
     def rev(self) -> int:
@@ -202,6 +205,9 @@ class Question(BaseModel):
 
 
 class QuestionRepository(Protocol):
+    def reserve(self, question: Question) -> None:
+        """Reserve a per-user slot before an interactive question is recorded or started."""
+
     def put(self, question: Question) -> None: ...
     def get(self, project_id: str, question_id: str) -> Question | None: ...
     def list(self, project_id: str, limit: int) -> builtins.list[Question]:
@@ -220,20 +226,34 @@ class ConversationRepository(Protocol):
 
 class InMemoryQuestionRepository:
     def __init__(self) -> None:
+        from application.questions.admission import InMemoryBookStore, QuestionAdmission
+
         self._questions: dict[tuple[str, str], Question] = {}
         # A put's check of the rev and its write are one step, as DynamoDB's condition is:
         # two writers of one rev from two threads are one write and a refusal.
         self._lock = threading.Lock()
+        self._admission_books = InMemoryBookStore()
+        self._admission = QuestionAdmission(self, self._admission_books)
+
+    def reserve(self, question: Question) -> None:
+        self._admission.reserve(question)
 
     def put(self, question: Question) -> None:
         unwithheld(question)
         key = (question.project_id, question.id)
-        with self._lock:
-            stored = self._questions.get(key)
-            if stored is not None and stored.rev and stored.rev != question.rev:
-                raise QuestionChanged(question.project_id, question.id)
-            question._rev += 1
-            self._questions[key] = question.model_copy()
+
+        def write() -> None:
+            with self._lock:
+                stored = self._questions.get(key)
+                if stored is not None and stored.rev and stored.rev != question.rev:
+                    raise QuestionChanged(question.project_id, question.id)
+                question._rev += 1
+                self._questions[key] = question.model_copy()
+
+        if question._admitted and question.rev == 0:
+            self._admission_books.while_reserved(question, write)
+        else:
+            write()
 
     def get(self, project_id: str, question_id: str) -> Question | None:
         with self._lock:

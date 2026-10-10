@@ -97,3 +97,14 @@ def test_remote_resource_urls_are_explicit_and_canonical(auth_config, resource):
             client_id=auth_config.client_id,
             scope=auth_config.scope,
         )
+
+
+def test_cors_contains_only_the_explicit_list_not_the_endpoint_or_localhost(auth_config):
+    from dataclasses import replace
+
+    configured = replace(auth_config, allowed_origins=("https://agent.example",))
+    assert configured.origins == ["https://agent.example"]
+    assert replace(auth_config, allowed_origins=()).origins == []
+    for origin in ("*", "https://*.example", "https://agent.example/path", "null"):
+        with pytest.raises(ValueError):
+            replace(auth_config, allowed_origins=(origin,))

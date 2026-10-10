@@ -91,7 +91,6 @@ def asked(
             created_at=now,
             updated_at=now,
         )
-    conversations.put(conversation.model_copy(update={"updated_at": now}))
     question = Question(
         id=new_id("question"),
         project_id=project_id,
@@ -114,6 +113,8 @@ def asked(
         question = question.model_copy(
             update={"status": "chat", "answer": replied_to, "error": said, "finished_at": now}
         )
+    questions.reserve(question)
+    conversations.put(conversation.model_copy(update={"updated_at": now}))
     questions.put(question)
     return question
 
@@ -147,6 +148,21 @@ def replied(
     if body.option is not None and not 0 <= body.option < len(clarification.options):
         raise Refused(422, "없는 선택지입니다.")
     now = datetime.now(UTC)
+    again = Question(
+        id=new_id("question"),
+        project_id=project_id,
+        conversation_id=asked_back.conversation_id,
+        question=asked_back.question,
+        asked_by=user,
+        asked_at=now,
+        status="running",
+        term_answer=TermAnswer(
+            question_id=asked_back.id, option=body.option, text=body.text, remember=body.remember
+        ),
+        model_id=model_id or asked_back.model_id,
+    )
+    # A refusal leaves the original clarification available to answer later.
+    questions.reserve(again)
     clarified = update(
         questions,
         project_id,
@@ -162,19 +178,6 @@ def replied(
     conversation = conversations.get(project_id, asked_back.conversation_id)
     if conversation:
         conversations.put(conversation.model_copy(update={"updated_at": now}))
-    again = Question(
-        id=new_id("question"),
-        project_id=project_id,
-        conversation_id=asked_back.conversation_id,
-        question=asked_back.question,
-        asked_by=user,
-        asked_at=now,
-        status="running",
-        term_answer=TermAnswer(
-            question_id=asked_back.id, option=body.option, text=body.text, remember=body.remember
-        ),
-        model_id=model_id or asked_back.model_id,
-    )
     questions.put(again)
     return again
 

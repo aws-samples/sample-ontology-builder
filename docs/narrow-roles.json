@@ -1,5 +1,67 @@
 {
   "_": "The roles narrower than their code's classes (docs/SECURITY.md): each grants exactly `actions`. `not_made`: calls its entry points reach through a class it uses that it does not make, each decided by a person. `own`: what CDK grants the construct for itself. Checked by packages/adapters/tests/test_narrow_roles.py (every reached call is in `actions` or `not_made`) and packages/infra/tests/stacks.test.ts (the role is granted `actions` and `own`, nothing else). s3:ListBucket is kept for a missing key: without it S3 answers 403, not 404 (NoSuchKey), and a file read that may be absent would fail.",
+  "mcp": {
+    "_": "Only selected read/intake API routes, with a dedicated ask-only Lambda target. S3 writes/deletes are restricted to question bodies. The question-store transaction uses Put and Update (including conditional admission confirmation), never Delete; call_actions narrows that operation's union of permissions and is checked by the MCP backend's recorded-request test.",
+    "role": "McpExecutionRole",
+    "entry": "knoria_mcp/lambda_handler.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "s3:GetObject",
+      "s3:ListBucket",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "lambda:InvokeFunction"
+    ],
+    "call_actions": {
+      "adapters.persistence.question_store:DynamoQuestionRepository": {
+        "dynamodb TransactWriteItems": [
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ]
+      }
+    },
+    "not_made": {
+      "adapters.persistence.repository:DynamoProjectRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb PutItem",
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
+      ],
+      "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb PutItem",
+        "dynamodb UpdateItem"
+      ],
+      "adapters.persistence.document_store:DynamoDocumentRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb UpdateItem"
+      ],
+      "adapters.persistence.document_store:S3DocumentFiles": [
+        "s3 GetObjectVersion",
+        "s3 PutObject"
+      ],
+      "adapters.persistence.project_deletion:S3Prefixes": [
+        "s3 DeleteObjects",
+        "s3 ListObjectVersions"
+      ],
+      "core.query.context:converse_within": [
+        "bedrock-runtime Converse"
+      ],
+      "core.query.review:review": [
+        "bedrock-runtime Converse"
+      ]
+    },
+    "own": [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "xray:PutTraceSegments",
+      "xray:PutTelemetryRecords"
+    ]
+  },
   "graph": {
     "role": "GraphLoaderServiceRole",
     "entry": "knoria_worker/graph_loader.py",

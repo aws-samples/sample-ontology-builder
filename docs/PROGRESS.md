@@ -1106,3 +1106,12 @@ Unit A 후속(검토 요청 3건):
 - plan xfail(strict) 2: 측정된 공통 값으로 잇기(j). 정의 표 행부터(어느 축이 대상인지, NULL·다대다), 해석기와 오라클 세계, 축의 컬럼 쌍으로 잇는 SemiJoin.
 - 사용자 몫: GitLab 예약 파이프라인 만들기(RUNBOOK "예약 만들기"), 첫 밤 뒤 러너의 `nproc`와 job 시간으로 묶음과 시간 상한을 다시 맞추기.
 - 10k: 위 아홉 커밋(사용자 부재 때).
+
+### MCP 외부 연결 전 수정: 질문 상한·전용 권한·명시적 origin
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 사용자당 최상위 실행 질문 2개를 API·answerer·MCP·프로젝트 전체에서 공유한다. DynamoDB 자리 기록의 조건부 교체가 접수를 결정하며, 질문 최초 저장은 자리 확인과 revision 갱신을 같은 트랜잭션에 묶는다. 만료 조회 뒤 늦게 기록된 질문, worker 시작과 만료 처리의 경합, 분할 작업까지 보호한다. 초과는 429이고 대화 생성·worker 시작 전에 거절한다. 되묻기도 거절 시 그대로 남는다 | MCP·접수·answerer·저장소·권한 관련 333개 통과. 동시 접수, 지연 접수와 회수의 양쪽 순서, 다른 프로젝트·다른 저장소 인스턴스, 중지 대기, 분할·실패·worker 종료를 메모리와 DynamoDB(moto)에서 확인했다. 저장 형식은 기존 main에서 20/20 읽힌다 | 기존 질문 형식은 유지한다. 되돌리면 상한이 없어지므로 외부 MCP 연결을 먼저 중지한다 |
+| MCP는 전용 역할과 필요한 API 라우트·저장소만 사용한다. 로컬 모델·쿼리 실행은 차단한다. 호출 대상은 `ask`와 저장된 질문 ID만 받는 전용 worker로 한정한다. 일반 worker의 삭제·분석·비교 입력은 받지 않는다 | 실제 AWS 기반 MCP 조립이 만드는 요청을 기록해 Put·Update 트랜잭션과 질문 전용 Invoke만 쓰는지 확인했다. narrow-roles와 AWS 호출 선언을 맞췄고, 인프라 85개·필수 lint·mypy·API 스키마 검사 통과 | 전용 역할·진입점을 제거하는 되돌림은 외부 연결을 끈 뒤 한다 |
+| callback과 CORS 목록에 기본값을 두지 않는다. 배포의 두 변수를 각각 명시해야 하며 localhost, callback origin, Knoria origin을 CORS에 자동 추가하지 않는다. 빈 CORS 목록은 브라우저 origin을 모두 거절한다 | 누락·와일드카드·경로를 origin으로 넘기는 경우, localhost와 자기 origin의 거절, 명시한 origin의 허용을 확인했다. 설정과 전환 순서는 `docs/MCP.md`, `docs/RUNBOOK.md` | 기존 callback이 필요하면 새 명시 목록에 포함한다 |
+| **보안 diff (합성 비교, `9a06c924` 기준):** MCP를 API 역할에서 새 전용 역할로 옮긴다. 새 역할은 기존 테이블의 Get/BatchGet/Query/Put/Update, 지식·문서·질문 객체 읽기, 질문 본문 접두사에 한정한 S3 Put/Delete, 질문 전용 Lambda Invoke 및 자체 로그·추적만 가진다. Glue·Step Functions·Bedrock·STS·DynamoDB Delete·일반 worker Invoke는 없다. worker 역할에는 질문 전용 로그 그룹의 쓰기만 추가하고 API 역할에서는 MCP 로그 쓰기를 제거한다. 질문 전용 함수(4개 동시 실행·900초·재시도 0)와 알람을 추가한다. 기존 사용자 풀·웹 client·신뢰 정책은 유지하며 MCP callback만 명시 목록으로 바뀐다 | `docs/local/review/mcp-hardening-infra-diff.json`. MCP 110.3 MiB, 질문 worker 87.6 MiB의 arm64 번들에서 새 모듈과 최종 소스 일치를 확인했다. **이번 작업에서는 배포하지 않았다.** 실제 운영 URL로 합성한 diff와 배포 후 로그인·429·권한을 확인해야 한다 | 코드·CDK 커밋 되돌림. 접수 자리 이전 작업은 필요 없고, 배포 전 버전의 진행 질문을 끝낸 뒤 외부 연결을 연다 |

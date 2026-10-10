@@ -12,7 +12,8 @@ from mangum import Mangum
 from adapters.execution import logs
 from application.settings import get_settings
 from knoria_mcp.auth import AuthConfig, CognitoTokenVerifier
-from knoria_mcp.remote import backend, create_app
+from knoria_mcp.backend import backend
+from knoria_mcp.remote import create_app
 
 logs.configure()
 log = logging.getLogger(__name__)

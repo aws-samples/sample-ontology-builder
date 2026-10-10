@@ -11,7 +11,7 @@ from application.questions.question_store import Question
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "LambdaQuestionStarter": ("answerer", "api"),
+    "LambdaQuestionStarter": ("answerer", "api", "mcp"),
 }
 
 
