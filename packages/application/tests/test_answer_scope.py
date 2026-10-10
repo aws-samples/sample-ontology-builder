@@ -243,3 +243,28 @@ def test_a_reply_that_reads_no_data_is_within_every_scope():
     )
     assert within_scope(greeting, kept_to()).withheld == ""
     assert within_scope(greeting, kept_to(SALES, denied=(f"{SALES}.n",))).withheld == ""
+
+
+def test_a_later_paths_answer_is_served_without_the_queryspecs_reading_where_not_covered():
+    """The QuerySpec read the question as a metric of a table no longer allowed, failed,
+    and a later path answered from an allowed one: its SQL reads within the scope, the
+    spec it carries does not, and is not served (its estimate neither). An answer the
+    QuerySpec compiled keeps its spec: what it names, its SQL read."""
+    from core.query.spec import Measure, QuerySpec
+
+    secret = QuerySpec(
+        answerable=True, measures=[Measure(metric="dw.secret.price_sum", label="가격")]
+    )
+    later = answered(f"SELECT n FROM {SALES}", engine="ontop", spec=secret).model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
+    )
+    served = within_scope(later, kept_to(SALES))
+    assert served.answer.rows == [["4242"]] and served.answer.spec is None
+    assert "dw.secret" not in served.model_dump_json()
+    assert within_scope(later, kept_to(SALES, "dw.secret")).answer.spec == secret
+
+    own = QuerySpec(answerable=True, measures=[Measure(metric=f"{SALES}.n_sum", label="합계")])
+    compiled = later.model_copy(
+        update={"answer": later.answer.model_copy(update={"engine": "queryspec", "spec": own})}
+    )
+    assert within_scope(compiled, kept_to(SALES)).answer.spec == own
