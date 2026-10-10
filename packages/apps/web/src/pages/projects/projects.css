@@ -758,24 +758,3 @@
   font-size: 13px;
   line-height: 1.7;
 }
-
-/* The project's knowledge languages: one row of choices under the description. */
-.language-choice {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
-.language-choice-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin: 4px 0 2px;
-}
-.language-choice-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  cursor: pointer;
-}
