@@ -55,6 +55,12 @@ class Persisted(BaseModel):
 # item's forms (TextForm). Kept as text where it is stored (KnowledgeSnapshot.base_language,
 # the keys of `i18n`), so a release that knows fewer reads one written in more.
 LANGUAGES = ("ko", "en", "ja")
+# Each language as a prompt (in English) and a schema written in Korean name it.
+LANGUAGE_NAMES = {
+    "ko": ("Korean", "한국어"),
+    "en": ("English", "영어"),
+    "ja": ("Japanese", "일본어"),
+}
 Language = Literal["ko", "en", "ja"]
 
 

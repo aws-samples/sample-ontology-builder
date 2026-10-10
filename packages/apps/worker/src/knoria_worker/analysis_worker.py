@@ -180,6 +180,9 @@ def _documents() -> DocumentPipeline:
         ocr_fn=lambda_ocr(settings.ocr_function_name),
         query_factory=source_query,
         model_client=document_client,
+        languages=lambda project_id: knowledge_languages(
+            DynamoProjectRepository(settings.table_name), project_id
+        ),
     )
 
 

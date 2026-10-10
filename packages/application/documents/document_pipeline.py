@@ -33,6 +33,7 @@ from application.documents.document_store import (
 )
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
+from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_store import SourceRepository
 from core.analysis.athena import QueryResult
 from core.documents.extract import (
@@ -166,6 +167,12 @@ class DocumentPipeline:
     # adapters.models.document_pipeline document_client and read_with_bedrock).
     query_factory: QueryFactory = field(kw_only=True)
     model_client: Callable[[], Any] = field(kw_only=True)
+    # The project's knowledge languages, its base first: what pages and batches are read
+    # into (knowledge_languages), its graph's words tagged so.
+    languages: Callable[[str], tuple[str, ...]] = lambda _: STORED_LANGUAGES
+
+    def _base(self, project_id: str) -> str:
+        return self.languages(project_id)[0]
 
     def _document(self, event: dict[str, Any]) -> Document:
         document = self.documents.get(event["project_id"], event["document_id"])
@@ -288,7 +295,9 @@ class DocumentPipeline:
             load_segment(self.files, document.project_id, document.id, i) for i in event["segments"]
         ]
         segments = self._read_pages(document, segments)
-        invoke = self.invoke or bedrock_invoke(self.model_client(), self.model_id)
+        invoke = self.invoke or bedrock_invoke(
+            self.model_client(), self.model_id, self._base(document.project_id)
+        )
         extraction = extract(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
@@ -326,7 +335,11 @@ class DocumentPipeline:
         """Each page read as a whole, its pictures included; kept with the segment."""
         read = self.page_fn or (
             lambda segment, image: analyze_page(
-                segment, image, self.model_client().converse, self.model_id
+                segment,
+                image,
+                self.model_client().converse,
+                self.model_id,
+                self._base(document.project_id),
             )
         )
 
@@ -394,7 +407,9 @@ class DocumentPipeline:
         save_analysis(self.files, analysis)
         self._save_outline(document, analysis)
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        turtle = document_graph(document, analysis, approved).serialize(format="turtle")
+        turtle = document_graph(
+            document, analysis, approved, self._base(document.project_id)
+        ).serialize(format="turtle")
         self.files.put_json(graph_key(document, version), turtle)
         if self.graph_loader:
             self.graph_loader(
