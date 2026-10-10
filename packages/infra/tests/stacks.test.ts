@@ -613,11 +613,25 @@ describe('app', () => {
       profile('global.anthropic.claude-opus-5'),
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
     ]);
-    // The MCP chatbot dispatches answering; it cannot call a model itself.
-    const answerer = statementsOf('AnswererExecutionRole')
-      .filter((s) => [s.Action].flat().includes('bedrock:InvokeModel'))
-      .flatMap((s) => [s.Resource].flat());
-    expect(answerer).toEqual([]);
+    // The MCP chatbot dispatches answering; it cannot call a model itself. The previous
+    // image's grant of each model a person may pick is kept one release, for in-flight
+    // answers, and only in that policy.
+    const answerer = (kept: boolean) =>
+      policies
+        .filter(([, p]) => JSON.stringify(p.Properties.Roles).includes('AnswererExecutionRole'))
+        .filter(([name]) => name.startsWith('AnswererKeptOneRelease') === kept)
+        .flatMap(([, p]) => p.Properties.PolicyDocument.Statement)
+        .filter((s: { Action: string | string[] }) =>
+          [s.Action].flat().includes('bedrock:InvokeModel'),
+        )
+        .flatMap((s: { Resource: unknown }) => [s.Resource].flat());
+    expect(answerer(false)).toEqual([]);
+    expect(answerer(true)).toEqual([
+      profile('global.anthropic.claude-sonnet-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
+      profile('global.anthropic.claude-opus-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
+    ]);
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
@@ -749,30 +763,88 @@ describe('app', () => {
     expect(variables.KNORIA_TRUSTED_ROLES).toBeUndefined();
   });
 
+  // The answerer's statements: the new path's (its role's default policy), and the previous
+  // image's, kept one release for in-flight answers in a policy of their own.
+  function answererStatements(kept: boolean) {
+    return Object.entries(app.findResources('AWS::IAM::Policy'))
+      .filter(([, p]) => JSON.stringify(p.Properties.Roles).includes('AnswererExecutionRole'))
+      .filter(([id]) => id.startsWith('AnswererKeptOneRelease') === kept)
+      .flatMap(
+        ([, p]) =>
+          p.Properties.PolicyDocument.Statement as {
+            Action: string | string[];
+            Resource: unknown;
+          }[],
+      );
+  }
+  const resourcesOf = (
+    statements: { Action: string | string[]; Resource: unknown }[],
+    action: string,
+  ) =>
+    statements
+      .filter((s) => [s.Action].flat().includes(action))
+      .flatMap((s) => [s.Resource].flat())
+      .map((r) => JSON.stringify(r));
+
   test("the answerer uses its own role and invokes only the chatbot's ask-only question worker", () => {
     const [, answerer] = runtimeNamed('knoria_answerer');
     const role = JSON.stringify(answerer.Properties.RoleArn);
     expect(role).not.toContain('text2sql-api-role');
     expect(role).toContain('AnswererExecutionRole');
-    const statements = statementsOf('AnswererExecutionRole');
+    const statements = answererStatements(false);
     const actions = statements.flatMap((s) => [s.Action].flat());
-    expect(actions.filter((a) => a.startsWith('sts:'))).toEqual([]);
-    expect(actions.filter((a) => /^(athena|glue):/.test(a))).toEqual([]);
-    const invoked = statements
-      .filter((s) => [s.Action].flat().includes('lambda:InvokeFunction'))
-      .flatMap((s) => [s.Resource].flat());
+    const all = [...statements, ...answererStatements(true)].flatMap((s) => [s.Action].flat());
+    expect(all.filter((a) => a.startsWith('sts:'))).toEqual([]);
+    expect(all.filter((a) => /^(athena|glue):/.test(a))).toEqual([]);
     // Not the remote MCP's question worker: external agents keep their concurrency.
-    expect(invoked).toEqual([{ 'Fn::GetAtt': [lambdaNamed('ChatQuestionWorker')[0], 'Arn'] }]);
+    expect(resourcesOf(statements, 'lambda:InvokeFunction')).toEqual([
+      JSON.stringify({ 'Fn::GetAtt': [lambdaNamed('ChatQuestionWorker')[0], 'Arn'] }),
+    ]);
     // It writes and deletes only a question's body.
-    const writes = statements
-      .filter((s) => [s.Action].flat().some((a) => a === 's3:PutObject' || a === 's3:DeleteObject'))
-      .flatMap((s) => [s.Resource].flat())
-      .map((r) => JSON.stringify(r));
-    expect(writes.length).toBe(1);
+    const writes = [
+      ...resourcesOf(statements, 's3:PutObject'),
+      ...resourcesOf(statements, 's3:DeleteObject'),
+    ];
+    expect(new Set(writes).size).toBe(1);
     for (const resource of writes) expect(resource).toMatch(/\/projects\/\*\/questions\/\*"/);
     expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual([]);
     expect(actions).not.toContain('dynamodb:DeleteItem');
     expect(actions).not.toContain('dynamodb:ConditionCheckItem');
+    // Never the remote MCP's question worker, not even through the kept grants.
+    const mcpWorker = JSON.stringify({
+      'Fn::GetAtt': [lambdaNamed('McpQuestionWorker')[0], 'Arn'],
+    });
+    expect(resourcesOf(answererStatements(true), 'lambda:InvokeFunction')).not.toContain(mcpWorker);
+  });
+
+  test("the previous answerer image's grants are kept one release, exactly, for in-flight answers", () => {
+    const kept = answererStatements(true);
+    const actions = kept.flatMap((s) => [s.Action].flat()).sort();
+    expect(actions).toEqual(
+      [
+        'bedrock:InvokeModel',
+        'dynamodb:ConditionCheckItem',
+        'dynamodb:DeleteItem',
+        'lambda:InvokeFunction',
+        's3:GetObject',
+        's3:PutObject',
+      ].sort(),
+    );
+    const narrowed = JSON.parse(
+      readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'),
+    ).answerer.kept_one_release.actions;
+    expect([...narrowed].sort()).toEqual(actions);
+    // What it invoked before: the analysis worker (its SQL, a split question's parts) and
+    // the graph reader (no Ontop translator in this stack's props).
+    expect(resourcesOf(kept, 'lambda:InvokeFunction').sort()).toEqual(
+      [
+        JSON.stringify({ 'Fn::GetAtt': [lambdaNamed('AnalysisWorker')[0], 'Arn'] }),
+        JSON.stringify({ 'Fn::GetAtt': [lambdaNamed('GraphReader')[0], 'Arn'] }),
+      ].sort(),
+    );
+    const [put] = resourcesOf(kept, 's3:PutObject');
+    expect(put).toContain('/projects/*/knowledge/newest.json');
+    expect(resourcesOf(kept, 'bedrock:InvokeModel').length).toBeGreaterThan(0);
   });
 
   test('config.json names the answerer, and the web streams from it only when answerStream is set', () => {
@@ -1480,7 +1552,11 @@ test.each(['graph', 'steward', 'answerer', 'evaluator', 'mcp'])(
       for (const s of resource.Properties.PolicyDocument.Statement)
         for (const a of [s.Action].flat()) granted.add(a);
     }
-    expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
+    // An entry's kept_one_release: a previous image's grants, kept for in-flight work.
+    const kept = (narrow[who].kept_one_release?.actions ?? []) as string[];
+    expect([...granted].sort()).toEqual(
+      [...new Set([...spec.actions, ...spec.own, ...kept])].sort(),
+    );
   },
 );
 
