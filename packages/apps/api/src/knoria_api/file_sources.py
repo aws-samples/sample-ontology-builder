@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from application.analysis.deadlines import failed_import
 from application.projects.access import Role, require
-from application.projects.csv_import import glue_database_for
+from application.projects.csv_import import PREPARED_GONE, glue_database_for, prepared_gone
 from application.projects.csv_warehouse import PREVIEW_BYTES, Upload
 from application.projects.json_import import JsonPreparer, expired, manifest_of, queued
 from application.projects.json_links import annotated_catalog
@@ -235,6 +235,8 @@ def _tables(
             found = csv._upload_or_404(uploads, project, item.upload_id)
             if found.json_status != "ready":
                 raise HTTPException(409, "JSON 파일 준비가 끝나지 않았습니다.")
+            if prepared_gone(found, datetime.now(UTC)):
+                raise HTTPException(409, PREPARED_GONE)
             json_uploads[found.id] = found
             manifests[found.id] = manifest_of(artifacts, found)
             revisions[found.id] = manifests[found.id].revision()

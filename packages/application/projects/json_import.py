@@ -4,7 +4,6 @@ The API queues this operation; the worker owns the streaming work. Imports read 
 manifest accepted by the user, not whatever a later upload or preview now contains.
 """
 
-import io
 import logging
 import tempfile
 import uuid
@@ -47,25 +46,6 @@ def expired(upload: Upload, now: datetime) -> bool:
     )
 
 
-class _Tee(io.RawIOBase):
-    def __init__(self, source: BinaryIO, copy: BinaryIO):
-        self.source = source
-        self.copy = copy
-
-    def read(self, size=-1):
-        data = self.source.read(size)
-        self.copy.write(data)
-        return data
-
-    def readable(self):
-        return True
-
-    def readinto(self, buffer):
-        data = self.read(len(buffer))
-        buffer[: len(data)] = data
-        return len(data)
-
-
 @dataclass
 class JsonPreparation:
     uploads: CsvUploadRepository
@@ -94,8 +74,8 @@ class JsonPreparation:
                 raise JsonFormatError("파일 크기가 상한을 넘었습니다.")
             files: dict[str, BinaryIO] = {}
             # Anonymous temporary files are reclaimed even if Lambda kills the process.
-            # Input + output are bounded below its 4 GiB temporary storage.
-            with tempfile.TemporaryFile() as original, ExitStack() as opened:
+            # The output is bounded below its 4 GiB temporary storage.
+            with ExitStack() as opened:
 
                 def write(table: str, data: bytes) -> None:
                     if table not in files:
@@ -104,7 +84,7 @@ class JsonPreparation:
 
                 with self.warehouse.open_object(upload.key, version) as source:
                     manifest = prepare_json(
-                        _Tee(source, original),
+                        source,
                         upload.file_name,
                         upload.id,
                         write,
@@ -117,8 +97,6 @@ class JsonPreparation:
                         files[table.key] = opened.enter_context(tempfile.TemporaryFile())
                     files[table.key].seek(0)
                     self.warehouse.put_file(f"{prefix}{table.key}/data.jsonl", files[table.key])
-                original.seek(0)
-                self.warehouse.put_file(f"{prefix}original/input", original)
             self.artifacts.put_json(manifest_key, manifest.model_dump_json())
             if not self.project_open(project):
                 return {"status": "skipped"}

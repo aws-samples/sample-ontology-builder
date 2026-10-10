@@ -122,7 +122,7 @@ describe('data', () => {
     });
   });
 
-  test('besides documents, only uploads lose their old versions, 30 days after they expire', () => {
+  test('besides documents, only uploads and prepared JSON lose their old versions after they expire', () => {
     // Documents have a rule of their own (above): what a person deletes goes at once.
     const rules = Object.entries(data.findResources('AWS::S3::Bucket'))
       .filter(([id]) => !id.startsWith('Documents'))
@@ -137,9 +137,22 @@ describe('data', () => {
         NoncurrentVersionExpiration: { NoncurrentDays: 30 },
         Status: 'Enabled',
       },
+      // An import reads it within 6 days of its preparation (csv_import.PREPARED_USABLE).
+      {
+        Prefix: 'json-prepared/',
+        ExpirationInDays: 7,
+        NoncurrentVersionExpiration: { NoncurrentDays: 1 },
+        Status: 'Enabled',
+      },
     ]);
-    // Every rule is scoped to uploads/: none reaches the rest of the bucket.
-    expect(rules.map((r) => r.Prefix)).toEqual(['uploads/']);
+    // Every rule is scoped to these prefixes: none reaches the rest of the bucket.
+    expect(rules.map((r) => r.Prefix)).toEqual(['uploads/', 'json-prepared/']);
+    // The import's own bound is short of the expiry by at least a day.
+    const usable = readFileSync(
+      path.join(repoRoot, 'packages/application/projects/csv_import.py'),
+      'utf8',
+    ).match(/^PREPARED_USABLE = timedelta\(days=(\d+)\)$/m);
+    expect(Number(usable![1])).toBeLessThanOrEqual(7 - 1);
   });
 
   test('the table is protected and has the user index', () => {

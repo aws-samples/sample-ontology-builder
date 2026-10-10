@@ -70,12 +70,20 @@ export class DataStack extends Stack {
       // is versioned, so an expired upload only moves behind a delete marker; its old
       // version goes 30 days later. The expiration in days also removes the delete
       // markers left with nothing behind them (S3 refuses ExpiredObjectDeleteMarker
-      // beside it). Only uploads/: nothing else in the bucket loses old versions.
+      // beside it). JSON prepared from an upload is staging as well: an import reads it
+      // within 6 days of its preparation, never after (csv_import.PREPARED_USABLE), and
+      // its old versions are nothing to have back. Only these two prefixes: nothing else
+      // in the bucket loses old versions.
       lifecycleRules: [
         {
           prefix: 'uploads/',
           expiration: Duration.days(7),
           noncurrentVersionExpiration: Duration.days(30),
+        },
+        {
+          prefix: 'json-prepared/',
+          expiration: Duration.days(7),
+          noncurrentVersionExpiration: Duration.days(1),
         },
       ],
     });
