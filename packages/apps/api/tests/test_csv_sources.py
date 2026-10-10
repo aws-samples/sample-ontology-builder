@@ -205,3 +205,40 @@ def test_a_failed_import_is_tried_again_from_the_files_it_kept(
     }
     assert source["capture"]["table_count"] == 2
     assert client.post(retry, headers=as_user("alice")).status_code == 409
+
+
+BRACKETED = b"[Date],[Value]\n2026-01-01,3\n2026-01-02,4\n"
+
+
+def test_a_csv_whose_header_begins_with_a_bracket_imports_with_file_uploads_off(
+    app, client, warehouse, project_id, as_user
+):
+    app.state.file_uploads = False
+    [preview] = upload(client, warehouse, project_id, as_user, {"daily.csv": BRACKETED})
+    assert preview["spec"]["table_name"] == "daily"
+    source = create(client, project_id, as_user, [preview])
+    assert source.status_code == 201, source.text
+    assert source.json()["status"] == "ready"
+
+
+@pytest.mark.parametrize(
+    "file_uploads,refusal",
+    [(False, "CSV로 가져올 수 없습니다"), (True, "파일 업로드에서 가져오세요")],
+)
+def test_json_is_refused_by_the_csv_preview_sent_where_it_can_go(
+    app, client, warehouse, project_id, as_user, file_uploads, refusal
+):
+    """File uploads off, nowhere to send it; on, to the file upload."""
+    app.state.file_uploads = file_uploads
+    [ticket] = client.post(
+        f"/projects/{project_id}/csv-uploads",
+        json={"files": ["rows.csv"]},
+        headers=as_user("alice"),
+    ).json()["uploads"]
+    warehouse.objects[ticket["url"].removeprefix("https://upload.test/")] = b'[{"a": 1}]'
+    response = client.post(
+        f"/projects/{project_id}/csv-uploads/{ticket['upload_id']}/preview",
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 422
+    assert refusal in response.json()["detail"]

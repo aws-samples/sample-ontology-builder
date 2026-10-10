@@ -24,7 +24,7 @@ from application.projects.source_store import (
     save_catalog,
 )
 from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
-from core.sources.json_files import is_json
+from core.sources.json_files import is_json, parses_as_json
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources, source_or_404
@@ -162,8 +162,13 @@ def preview_upload(
         )
     try:
         sample = warehouse.head_bytes(upload.key, PREVIEW_BYTES)
-        if upload.json_status or is_json(upload.file_name, sample):
+        if upload.json_status or (
+            request.app.state.file_uploads and is_json(upload.file_name, sample)
+        ):
             raise HTTPException(422, "JSON 파일은 파일 업로드에서 가져오세요.")
+        if parses_as_json(sample):
+            # File uploads off: there is nowhere to send it, and a CSV it is not.
+            raise HTTPException(422, "JSON 파일은 CSV로 가져올 수 없습니다.")
         result = preview(sample, upload.file_name)
     except CsvFormatError as error:
         raise HTTPException(422, str(error)) from error

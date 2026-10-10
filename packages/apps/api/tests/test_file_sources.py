@@ -429,3 +429,13 @@ def test_deployed_json_preparation_runs_on_its_own_worker(
     built = create_app(settings=settings.model_copy(update=functions), csv_warehouse=warehouse)
     preparer = built.state.json_preparer
     assert (preparer and preparer._function) == invoked
+
+
+def test_a_csv_whose_header_begins_with_a_bracket_is_previewed_as_csv(
+    client, warehouse, project_id, as_user
+):
+    found = upload(
+        client, warehouse, project_id, as_user, "daily.csv", b"[Date],[Value]\n2026-01-01,3\n"
+    )
+    assert found["format"] == "csv" and found["status"] == "ready"
+    assert create(client, project_id, as_user, found).status_code == 201

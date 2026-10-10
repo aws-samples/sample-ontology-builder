@@ -10,7 +10,13 @@ from decimal import Decimal
 import pytest
 from sqlglot import parse_one
 
-from core.sources.json_files import MAX_DIGITS, SOURCE_NAME_CHARS, JsonLimits, prepare_json
+from core.sources.json_files import (
+    MAX_DIGITS,
+    SOURCE_NAME_CHARS,
+    JsonLimits,
+    parses_as_json,
+    prepare_json,
+)
 from core.sources.json_sql import ctas, lossy_sql, validate_spec
 from core.sources.json_types import JsonFormatError, cell, extended
 
@@ -340,3 +346,25 @@ def test_a_long_json_path_is_cut_in_the_source_name():
     [column] = [c for c in manifest.tables[0].spec.columns if c.name != "_record_id"]
     assert len(column.source_name) == SOURCE_NAME_CHARS
     assert column.source_name.startswith('["7kkk')
+
+
+@pytest.mark.parametrize(
+    "first,expected",
+    [
+        (b'[{"a":1},{"b":', True),  # cut by the sample's end
+        (b'{"a":1}\n{"b":2}\n', True),
+        (b"\xef\xbb\xbf [1, 2", True),
+        (b'[{"a":"\xea\xb0', True),  # a UTF-8 character cut by the end
+        (gzip.compress(b'[{"a":1}]'), True),
+        (b"[Date],[Value]\n2026-01-01,3\n", False),
+        (b'["a","b"]\n1,2\n', False),
+        (b"[1],[2]\n", False),
+        (b"{a}", False),
+        (b"id,name\n", False),
+        ('["국가"]'.encode("cp949"), False),
+        (gzip.compress(b"a,b\n"), False),
+        (b"\x1f\x8bnot-gzip", False),
+    ],
+)
+def test_json_is_told_from_csv_by_parsing_its_first_bytes(first, expected):
+    assert parses_as_json(first) is expected
