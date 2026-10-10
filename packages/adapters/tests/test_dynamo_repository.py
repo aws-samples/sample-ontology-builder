@@ -247,16 +247,19 @@ def test_knowledge_languages_are_kept_and_a_project_stored_before_reads_korean(r
     repo.create(made, owner_sub="alice")
     assert repo.get("project-lang") == made
     at = datetime(2026, 10, 2, tzinfo=UTC)
-    changed = repo.set_languages("project-lang", ("ko",), at)
-    assert changed is not None and changed.knowledge_languages == ("ko",)
+    changed = repo.set_languages("project-lang", ("en",), "ko", at)
+    assert changed is not None and changed.knowledge_languages == ("en",)
+    assert changed.base_language == "ko"
+    assert repo.get("project-lang").base_language == "ko"
     # A rename keeps them; a project of no setting (stored before it) is Korean alone.
     renamed = repo.rename("project-lang", "m", "", at)
-    assert renamed is not None and renamed.knowledge_languages == ("ko",)
+    assert renamed is not None and renamed.knowledge_languages == ("en",)
     repo._table.update_item(
         Key={"PK": "PROJECT#project-lang", "SK": "META"},
-        UpdateExpression="REMOVE knowledge_languages",
+        UpdateExpression="REMOVE knowledge_languages, base_language",
     )
-    assert repo.get("project-lang").knowledge_languages == ("ko",)
-    assert repo.set_languages("project-missing", ("en",), at) is None
+    stored = repo.get("project-lang")
+    assert stored.knowledge_languages == ("ko",) and stored.base_language == "ko"
+    assert repo.set_languages("project-missing", ("en",), "en", at) is None
     repo.close("project-lang")
-    assert repo.set_languages("project-lang", ("en",), at) is None
+    assert repo.set_languages("project-lang", ("en",), "en", at) is None

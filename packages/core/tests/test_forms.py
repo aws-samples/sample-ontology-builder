@@ -272,3 +272,33 @@ def test_counts_say_what_each_language_has_misses_and_holds_to_read_again():
     assert set(found) == {"en"}
     assert found["en"]["done"] == 1 and found["en"]["review"] == 0
     assert found["en"]["missing"] == len(missing(snapshot, ["en"]))
+
+
+def test_a_generated_form_missing_a_field_its_item_has_is_still_missing():
+    """The table has a description: a form with its label alone is not done, and is asked
+    again; one with both is. Synonyms are the model's to give or not."""
+    snapshot = knowledge()
+    label_only = generated(snapshot, "table", "dw.sales", "en", label="Sales")
+    written, _ = forms.with_generated(snapshot, [label_only])
+    assert ("table", "dw.sales") in {(i.kind, i.id) for i, lang in missing(written, ["en"])}
+    assert forms.counts(written, ["en"])["en"]["done"] < len(
+        [i for i in forms.items(written) if i.label or i.description or i.synonyms]
+    )
+    both = generated(
+        snapshot, "table", "dw.sales", "en", label="Sales", description="One row per payment"
+    )
+    written, _ = forms.with_generated(snapshot, [both])
+    assert ("table", "dw.sales") not in {(i.kind, i.id) for i, lang in missing(written, ["en"])}
+
+
+@pytest.mark.parametrize(
+    ("question", "base", "language"),
+    [
+        ("月別売上", "ko", "ja"),
+        ("月別売上", "en", "ja"),
+        ("2026", "ko", "ko"),
+        ("매출", "en", "ko"),
+    ],
+)
+def test_ideographs_alone_are_japanese_where_the_base_is_not(question, base, language):
+    assert forms.question_language(question, base) == language

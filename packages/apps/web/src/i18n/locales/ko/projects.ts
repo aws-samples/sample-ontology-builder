@@ -31,7 +31,7 @@ export default {
     languageEn: '영어',
     languageJa: '일본어',
     baseLocked:
-      '분석을 시작한 뒤에는 기본 언어({{language}})를 바꿀 수 없습니다. 다른 언어는 더하거나 뺄 수 있습니다.',
+      '분석은 처음 정한 기본 언어({{language}})로 계속 작성합니다. 고른 언어는 그 지식으로 만들고, 화면 언어에 맞춰 보입니다.',
     nextTitle: '만든 뒤에는',
     next: {
       connect: {

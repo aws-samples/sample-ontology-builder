@@ -21,7 +21,6 @@ from application.projects.repository import (
 from core.knowledge.model import Language
 from core.query.firewall import DataScope
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.errors import coded
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
@@ -115,13 +114,15 @@ def list_projects(principal: CurrentPrincipal, repo: Repository) -> ProjectList:
 @router.post("", status_code=201)
 def create_project(body: ProjectInput, principal: CurrentPrincipal, repo: Repository) -> ProjectOut:
     now = datetime.now(UTC)
+    languages = tuple(body.knowledge_languages or NEW_PROJECT_LANGUAGES)
     project = Project(
         id=f"project-{uuid.uuid4().hex[:12]}",
         name=body.name,
         description=body.description,
         created_at=now,
         updated_at=now,
-        knowledge_languages=tuple(body.knowledge_languages or NEW_PROJECT_LANGUAGES),
+        knowledge_languages=languages,
+        base=languages[0],
     )
     repo.create(project, owner_sub=principal.sub)
     return ProjectOut.of(project, Role.OWNER)
@@ -146,17 +147,16 @@ def rename_project(
     current, role = require(repo, project_id, principal.sub, Role.EDITOR)
     now = datetime.now(UTC)
     languages = tuple(body.knowledge_languages or current.knowledge_languages)
-    if languages[0] != current.base_language and _analysed(request, project_id):
-        raise coded(
-            409,
-            "project.base_language_locked",
-            "분석을 시작한 뒤에는 기본 언어를 바꿀 수 없습니다. "
-            "다른 언어는 더하거나 뺄 수 있습니다.",
-            base_language=current.base_language,
-        )
+    # What its analysis writes in stays once it is analysed (its knowledge is written in
+    # it): the languages it is offered in are any, each but the base generated. Before,
+    # the first chosen is the base the analysis will write in.
+    base = current.base_language if _analysed(request, project_id) else languages[0]
     project = repo.rename(project_id, body.name, body.description, now)
-    if project is not None and languages != current.knowledge_languages:
-        project = repo.set_languages(project_id, languages, now)
+    if project is not None and (languages, base) != (
+        current.knowledge_languages,
+        current.base_language,
+    ):
+        project = repo.set_languages(project_id, languages, base, now)
         added = set(languages) - set(current.knowledge_languages)
         if project is not None and added and request.app.state.knowledge.active(project_id):
             # Written from the knowledge there is, in the worker: no source read again.

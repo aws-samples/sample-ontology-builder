@@ -34,7 +34,7 @@ export default {
     languageEn: '英語',
     languageJa: '日本語',
     baseLocked:
-      '分析を始めた後は基本言語({{language}})を変えられません。他の言語は追加・削除できます。',
+      '分析は最初に決めた基本言語({{language}})で書き続けます。選んだ言語はその知識から作り、画面の言語に合わせて表示します。',
     nextTitle: '作成したあとは',
     next: {
       connect: {
