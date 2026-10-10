@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from application.questions.question_store import OntopRun, Question, QuestionChanged, update
 from core.query.answer import Answer
+from core.query.firewall import EVERYTHING
 
 
 def asked(status: str = "running", **fields) -> Question:
@@ -135,7 +136,7 @@ def test_the_paths_tried_are_shown_as_the_cascade_falls_through_and_cleared_at_t
     questions = runner.questions
     questions.put(asked())
     monkeypatch.setattr(runner, "snapshot", lambda *_args: None)
-    monkeypatch.setattr(runner, "scopes", lambda *_args: None)
+    monkeypatch.setattr(runner, "scopes", lambda *_args: EVERYTHING)
     monkeypatch.setattr(runner, "later", lambda *_args, **_kwargs: ())
     seen: list[tuple[str, str, list[str]]] = []
 

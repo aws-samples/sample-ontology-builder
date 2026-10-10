@@ -5306,6 +5306,43 @@
     ],
     "title": "Answer"
    },
+   "AnsweredScope": {
+    "properties": {
+     "tables": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tables"
+     },
+     "denied_columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Denied Columns",
+      "default": []
+     },
+     "no_star": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "No Star",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "AnsweredScope",
+    "description": "The data scope a question's answer was made within (core.query.firewall.DataScope,\nas it is stored): what its asker could read when the answer was computed, the reach\nof everything it says beside its SQL (its message, its reading of the question, a\nchoice asked back). answer_scope shows it again only while the reader's scope now\ncovers this one."
+   },
    "ApplyInput": {
     "properties": {
      "evaluation_id": {

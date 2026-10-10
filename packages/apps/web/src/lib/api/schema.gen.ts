@@ -1707,6 +1707,28 @@ export interface components {
             evidence: components["schemas"]["DocumentEvidence"][];
             read?: components["schemas"]["Read"] | null;
         };
+        /**
+         * AnsweredScope
+         * @description The data scope a question's answer was made within (core.query.firewall.DataScope,
+         *     as it is stored): what its asker could read when the answer was computed, the reach
+         *     of everything it says beside its SQL (its message, its reading of the question, a
+         *     choice asked back). answer_scope shows it again only while the reader's scope now
+         *     covers this one.
+         */
+        AnsweredScope: {
+            /** Tables */
+            tables?: string[] | null;
+            /**
+             * Denied Columns
+             * @default []
+             */
+            denied_columns: string[];
+            /**
+             * No Star
+             * @default []
+             */
+            no_star: string[];
+        };
         /** ApplyInput */
         ApplyInput: {
             /** Evaluation Id */

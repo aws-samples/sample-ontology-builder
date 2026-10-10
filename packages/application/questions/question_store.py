@@ -14,6 +14,7 @@ from typing import Literal, Protocol, Self
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from core.query.answer import Answer
+from core.query.firewall import DataScope
 from core.query.path import parallel_types
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -128,6 +129,33 @@ class RunLease(BaseModel):
     until: datetime
 
 
+class AnsweredScope(BaseModel):
+    """The data scope a question's answer was made within (core.query.firewall.DataScope,
+    as it is stored): what its asker could read when the answer was computed, the reach
+    of everything it says beside its SQL (its message, its reading of the question, a
+    choice asked back). answer_scope shows it again only while the reader's scope now
+    covers this one."""
+
+    tables: builtins.list[str] | None = None  # None: every table
+    denied_columns: builtins.list[str] = []
+    no_star: builtins.list[str] = []
+
+    @classmethod
+    def of(cls, scope: DataScope) -> Self:
+        return cls(
+            tables=None if scope.tables is None else sorted(scope.tables),
+            denied_columns=sorted(scope.denied_columns),
+            no_star=sorted(scope.no_star),
+        )
+
+    def as_scope(self) -> DataScope:
+        return DataScope(
+            tables=None if self.tables is None else frozenset(self.tables),
+            denied_columns=frozenset(self.denied_columns),
+            no_star=frozenset(self.no_star),
+        )
+
+
 class Question(BaseModel):
     id: str
     project_id: str
@@ -157,6 +185,10 @@ class Question(BaseModel):
     # Assumptions of the answer (by index) the user confirmed into terms.
     remembered: list[int] = []
     ontop: OntopRun | None = None
+    # The scope its answer was made within (AnsweredScope); None: answered before it was
+    # kept, or not answered yet. Never served (it names tables its reader may not see):
+    # the question store writes it (stored_json), as its lease.
+    answered_within: AnsweredScope | None = Field(default=None, exclude=True)
     # Confirmed right by an editor: the example it became.
     verified_id: str = ""
     # A question split in parts (status split): the parts' ids, in order. A part: the
@@ -385,20 +417,22 @@ def unwithheld(question: Question) -> None:
 
 
 def stored_json(question: Question) -> str:
-    """The question as it is stored: as served, its run's lease, and its answer's
-    plan_crash record, which are never served (operators read the crash: knoria_ops
-    fallthroughs). A question withheld from its reader is never written: it is not the
-    question, only what one reader may see of it."""
+    """The question as it is stored: as served, its run's lease, the scope its answer was
+    made within, and its answer's plan_crash record, which are never served (operators
+    read the crash: knoria_ops fallthroughs). A question withheld from its reader is
+    never written: it is not the question, only what one reader may see of it."""
     unwithheld(question)
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None
-    if crash is None and question.lease is None:
+    if crash is None and question.lease is None and question.answered_within is None:
         return body
     data = json.loads(body)
     if crash is not None:
         data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
     if question.lease is not None:
         data["lease"] = json.loads(question.lease.model_dump_json())
+    if question.answered_within is not None:
+        data["answered_within"] = json.loads(question.answered_within.model_dump_json())
     return json.dumps(data, ensure_ascii=False)
 
 

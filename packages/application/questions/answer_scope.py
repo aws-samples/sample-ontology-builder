@@ -52,16 +52,55 @@ def _read_by(sql: str) -> tuple[set[str], set[str]] | None:
     return tables, columns
 
 
-def _readable(question: Question, scope: DataScope) -> bool:
-    """Whether everything the question's answer, and its comparison, read is within
-    `scope`."""
+def _sql_said(question: Question) -> list[str]:
+    """The SQL whose rows the question shows: its answer's and its comparison's."""
     answer, compared = question.answer, question.ontop
     said = [answer.sql if answer else "", compared.sql if compared else ""]
-    for sql in filter(None, said):
-        read = _read_by(sql)
-        if read is None or not reads_within(scope, *read):
+    return [sql for sql in said if sql]
+
+
+def _reads_within(sql: str, scope: DataScope) -> bool:
+    read = _read_by(sql)
+    return read is not None and reads_within(scope, *read)
+
+
+def _covers(now: DataScope, then: DataScope) -> bool:
+    """Whether a reader held to `now` may read all a member held to `then` could: each of
+    its tables, and none of its columns `now` denies that `then` did not."""
+    if now.tables is not None:
+        if then.tables is None:
+            return False
+        if not {t.lower() for t in then.tables} <= {t.lower() for t in now.tables}:
+            return False
+    denied_then = {c.lower() for c in then.denied_columns}
+    readable_then = None if then.tables is None else {t.lower() for t in then.tables}
+    for column in now.denied_columns:
+        table = column.lower().rsplit(".", 1)[0]
+        if column.lower() not in denied_then and (readable_then is None or table in readable_then):
             return False
     return True
+
+
+def _made_within(question: Question, scope: DataScope) -> bool:
+    """Whether the question's answer was made within a scope `scope` covers; False when
+    that scope was not kept (answered before it was)."""
+    then = question.answered_within
+    return then is not None and _covers(scope, then.as_scope())
+
+
+def _readable(question: Question, scope: DataScope) -> bool:
+    """Whether the question may be shown to a reader held to `scope`. With SQL, it is
+    what its SQL read: its answer's and its comparison's read within `scope` (what it
+    says beside is about that read; the paths passed on are held in within_scope). With
+    none, what it says (a message, its reading of the question, a choice asked back) is
+    held to the scope it was made within; one answered before that was kept has nothing
+    to hold it to, and is withheld."""
+    said = _sql_said(question)
+    if not all(_reads_within(sql, scope) for sql in said):
+        return False
+    if said or (question.answer is None and question.ontop is None):
+        return True
+    return _made_within(question, scope)
 
 
 def within_scope(question: Question, scope: DataScope) -> Question:
@@ -84,7 +123,25 @@ def within_scope(question: Question, scope: DataScope) -> Question:
                 "withheld": NARROWED,
             }
         )
-    if question.answer is not None and question.answer.evidence:
-        answer = question.answer.model_copy(update={"evidence": []})
-        return question.model_copy(update={"answer": answer})
-    return question
+    answer = question.answer
+    if answer is None:
+        return question
+    held: dict[str, object] = {}
+    if answer.evidence:
+        held["evidence"] = []
+    # The paths before that passed it on. Their reasons may name what no SQL read: kept
+    # only where the scope it was made within is covered now. Their SQL (one the firewall
+    # refused, or one read before the scope narrowed) is shown only while it reads within.
+    if answer.fallthrough:
+        if not _made_within(question, scope):
+            held["fallthrough"] = []
+        else:
+            passed = [
+                f if not f.sql or _reads_within(f.sql, scope) else f.model_copy(update={"sql": ""})
+                for f in answer.fallthrough
+            ]
+            if passed != answer.fallthrough:
+                held["fallthrough"] = passed
+    if not held:
+        return question
+    return question.model_copy(update={"answer": answer.model_copy(update=held)})

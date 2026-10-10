@@ -26,6 +26,7 @@ from application.questions.paths import Translate, sparql_path
 from application.questions.pins import Pins, pinned
 from application.questions.question_models import Picked, picked
 from application.questions.question_store import (
+    AnsweredScope,
     KnowledgeAdded,
     LeaseLost,
     Question,
@@ -520,6 +521,8 @@ class QuestionRunner(TermLearning, NewestData):
             "error": result.message,
             "knowledge_added": added,
             "applied_answer": applied,
+            # What it was computed within: all it says is held to it when shown again.
+            "answered_within": AnsweredScope.of(scope),
         }
 
     def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:

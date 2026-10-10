@@ -171,3 +171,14 @@ def test_a_follow_up_is_not_read_in_the_light_of_an_answer_withheld(
     assert "결제 건수" in earlier_turns()  # within the scope: read in its light
     scope(client, project_id, as_user("alice"), [other])
     assert "결제 건수" not in earlier_turns()
+
+
+def test_an_answer_keeps_the_scope_it_was_made_within_and_never_serves_it(app, client, asked):
+    """The runner stores the scope the asker had (AnsweredScope): vera's one table, the
+    owner's every table. The question as served names neither."""
+    project_id, question, owners = asked
+    kept = app.state.questions.get(project_id, question["id"])
+    assert kept.answered_within is not None and kept.answered_within.tables == [TABLE]
+    whole = app.state.questions.get(project_id, owners["id"])
+    assert whole.answered_within is not None and whole.answered_within.tables is None
+    assert "answered_within" not in json.dumps(question)
