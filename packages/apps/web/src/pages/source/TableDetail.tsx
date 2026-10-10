@@ -232,7 +232,7 @@ function Overview({ table }: { table: TableKnowledge }) {
           <dd>
             {exclusions.map((c) => (
               <span key={c.name} className="exclusion">
-                {c.label || c.name} = {c.excludes_rows_when}
+                {shownLabel(c, c.name)} = {c.excludes_rows_when}
                 {typeof c.excluded_rows === 'number' && (
                   <small> · {t('table.newestRows', { rows: fullKo(c.excluded_rows) })}</small>
                 )}
@@ -267,7 +267,7 @@ function Overview({ table }: { table: TableKnowledge }) {
               <span key={`scope:${c.name}`} className="proposal-actions">
                 <span className="inspector-note">
                   {t('table.scopeProposed', {
-                    column: c.label || c.name,
+                    column: shownLabel(c, c.name),
                     scope: t(`table.scope.${c.proposed_exclusion_scope ?? 'row'}`),
                   })}
                   {c.proposed_exclusion_scope_reason ? ` ${c.proposed_exclusion_scope_reason}` : ''}
@@ -299,7 +299,7 @@ function Overview({ table }: { table: TableKnowledge }) {
             {proposals.map((c) => (
               <span key={c.name} className="exclusion-proposal">
                 {t('table.excludeWhere', {
-                  column: c.label || c.name,
+                  column: shownLabel(c, c.name),
                   value: c.proposed_exclusion ?? '',
                 })}
                 {typeof c.excluded_rows === 'number' && table.rows ? (
@@ -338,7 +338,7 @@ function Overview({ table }: { table: TableKnowledge }) {
                   }}
                   tone="accept"
                 >
-                  {t('table.applyRule', { column: c.label || c.name })}
+                  {t('table.applyRule', { column: shownLabel(c, c.name) })}
                 </DraftButton>
                 <DraftButton
                   change={{ kind: 'exclusion.reject', table: table.id, column: c.name }}
@@ -872,7 +872,7 @@ function NoValueProposals({
                         checked={done || picked.has(c.name)}
                         onChange={() => toggle(c.name)}
                       />
-                      <span className="novalue-column">{c.label || c.name}</span>
+                      <span className="novalue-column">{shownLabel(c, c.name)}</span>
                       <code>&quot;{marker(c)}&quot;</code>
                       {typeof c.proposed_no_value_share === 'number' && (
                         <small>{percent(c.proposed_no_value_share)}</small>
