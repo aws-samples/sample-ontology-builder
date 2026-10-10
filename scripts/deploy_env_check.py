@@ -17,17 +17,26 @@ import sys
 import boto3
 
 
-def _worker_env() -> dict[str, str]:
+def _function_env(logical: str) -> dict[str, str]:
     resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
-    [worker] = [
+    [function] = [
         r["PhysicalResourceId"]
         for r in resources["StackResources"]
         if r["ResourceType"] == "AWS::Lambda::Function"
-        and r["LogicalResourceId"].startswith("AnalysisWorker")
+        and r["LogicalResourceId"].startswith(logical)
     ]
-    config = boto3.client("lambda").get_function_configuration(FunctionName=worker)
+    config = boto3.client("lambda").get_function_configuration(FunctionName=function)
     variables: dict[str, str] = config.get("Environment", {}).get("Variables", {})
     return variables
+
+
+def _worker_env() -> dict[str, str]:
+    return _function_env("AnalysisWorker")
+
+
+def _api_env() -> dict[str, str]:
+    """The API's: the file upload flag is set on it alone (app-stack.ts)."""
+    return _function_env("ApiFunction")
 
 
 def _pairs(value: str) -> set[str]:
@@ -72,6 +81,22 @@ def main() -> int:
     if stop_was and not stop_now:
         problems.append(
             "stopping questions is on in the deployed app but local.env does not turn it on"
+        )
+    # File uploads: turned on in local.env (FILE-SOURCES.md), as split questions are. On
+    # only after the readers are deployed: an API that has the key at all was deployed
+    # with them (b6f80770), one without it was not.
+    api = _api_env()
+    uploads_was = api.get("KNORIA_FILE_UPLOADS", "0") == "1"
+    uploads_now = os.environ.get("KNORIA_FILE_UPLOADS", "0") == "1"
+    print(f"KNORIA_FILE_UPLOADS: deployed {on[uploads_was]}, local.env {on[uploads_now]}")
+    if uploads_was and not uploads_now:
+        problems.append(
+            "file uploads are on in the deployed app but local.env does not turn them on"
+        )
+    if uploads_now and "KNORIA_FILE_UPLOADS" not in api:
+        problems.append(
+            "local.env turns file uploads on but the deployed app cannot read file sources yet:"
+            " deploy the release with them off first"
         )
     # The API's origin check, said: enforce unless local.env (or the first deploy) says report.
     print(
