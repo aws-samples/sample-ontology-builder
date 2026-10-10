@@ -23,6 +23,17 @@ def listed() -> dict[str, tuple[str, str]]:
     return found
 
 
+def _reads_a_version(text: str) -> bool:
+    """A get_object given a VersionId by name, or spreading a dict (`**options`) assigned
+    with a "VersionId" key in it (csv_warehouse.open_object)."""
+    if re.search(r"\.get_object\([^)]*VersionId=", text):
+        return True
+    return any(
+        re.search(rf"\b{name}\s*=\s*\(?\s*\{{[^}}]*[\"']VersionId[\"']", text)
+        for name in re.findall(r"\.get_object\([^)]*\*\*(\w+)", text)
+    )
+
+
 def called() -> dict[str, set[str]]:
     """The operations the code makes: a method of a client the file makes (by name), a
     paginator's, and a model's converse wherever it is called."""
@@ -48,7 +59,7 @@ def called() -> dict[str, set[str]]:
                         )
             if ".converse(" in text:
                 found.setdefault("bedrock-runtime Converse", set()).add(file.name)
-            if "s3" in here and re.search(r"\.get_object\([^)]*VersionId=", text):
+            if "s3" in here and _reads_a_version(text):
                 found.setdefault("s3 GetObjectVersion", set()).add(file.name)
     return found
 
@@ -141,3 +152,23 @@ def test_a_lazily_imported_caller_is_seen_by_the_check(tmp_path, monkeypatch):
     every = aws_sites.modules()
     [crossed] = aws_sites.crossings(every, aws_sites.sites(every))
     assert crossed == "knoria_api.files:Files ['api'] uses knoria_api.eraser:Prefixes ['worker']"
+
+
+def test_a_version_read_through_a_spread_dict_is_seen(tmp_path, monkeypatch):
+    """csv_warehouse.open_object reads one version by `**options`: both scans see it."""
+    package = tmp_path / "knoria_api"
+    package.mkdir()
+    (package / "files.py").write_text(
+        'import boto3\nRUNS_AS = {"Files": ("api",)}\n\n\nclass Files:\n'
+        "    def read(self, version):\n"
+        '        options = {"VersionId": version} if version else {"IfMatch": "e"}\n'
+        '        return boto3.client("s3").get_object(Bucket="b", Key="k", **options)\n'
+    )
+    assert _reads_a_version((package / "files.py").read_text())
+    assert not _reads_a_version('s3.get_object(Bucket="b", **options)\noptions = {"IfMatch": 1}')
+    monkeypatch.setattr(aws_sites, "SOURCES", [tmp_path])
+    every = aws_sites.modules()
+    assert aws_sites.sites(every)[("knoria_api.files", "Files")] == {"s3 GetObjectVersion"}
+    assert "s3 GetObjectVersion" in called()
+    real = aws_sites.ROOT / "packages/adapters/warehouse/csv_warehouse.py"
+    assert _reads_a_version(real.read_text())
