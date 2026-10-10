@@ -166,6 +166,15 @@ def test_an_editor_retries_and_a_viewer_cannot(app, client, as_user, echoed):
     single = analysed(client, as_user, ["en"])
     refused = client.post(f"/projects/{single}/knowledge/translations", headers=as_user("alice"))
     assert refused.status_code == 409
+    # Analysed in Korean, then offered in English alone: English is still made, retried.
+    korean = analysed(client, as_user, ["ko", "en", "ja"])
+    client.patch(
+        f"/projects/{korean}",
+        json={"name": "p", "knowledge_languages": ["en"]},
+        headers=as_user("alice"),
+    )
+    again = client.post(f"/projects/{korean}/knowledge/translations", headers=as_user("alice"))
+    assert again.status_code == 202
 
 
 @pytest.fixture

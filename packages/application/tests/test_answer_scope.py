@@ -197,3 +197,49 @@ def test_the_paths_passed_on_are_kept_only_where_the_scope_made_within_is_covere
     assert within_scope(shown, kept_to(SALES)).answer.fallthrough == []
     made = shown.model_copy(update={"answered_within": AnsweredScope.of(kept_to(SALES))})
     assert within_scope(made, kept_to(SALES)).answer.fallthrough == made.answer.fallthrough
+
+
+def test_a_failed_runs_error_is_held_to_the_scope_it_was_made_within():
+    """A run that failed records its error alone (no answer): the error may name a
+    column its asker could read then, and is shown only while that scope is covered."""
+    failed = Question(
+        id="question-3",
+        project_id="p",
+        question="매출",
+        asked_by="vera",
+        asked_at=ASKED,
+        status="failed",
+        error="dw.secret.price 를 읽지 못했습니다",
+        answered_within=AnsweredScope.of(kept_to(SALES, "dw.secret")),
+    )
+    assert within_scope(failed, kept_to(SALES)).withheld == NARROWED
+    assert within_scope(failed, kept_to(SALES)).error == ""
+    assert within_scope(failed, kept_to(SALES, "dw.secret")).error == failed.error
+    unkept = failed.model_copy(update={"answered_within": None})
+    assert within_scope(unkept, kept_to(SALES, "dw.secret")).withheld == NARROWED
+
+
+def test_what_an_answer_says_beside_its_rows_is_dropped_where_its_scope_is_not_covered():
+    """Its SQL reads within the scope: its rows are shown. Its reading of the question
+    was made within a wider scope: said without it."""
+    from core.query.spec import QuerySpec
+
+    question = answered(
+        f"SELECT n FROM {SALES}",
+        reason_shown="dw.secret.price 대신 매출로 셌습니다",
+        message="dw.secret 은 쓰지 않았습니다",
+        spec=QuerySpec(answerable=True, reason="dw.secret.price 를 피함"),
+    ).model_copy(update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))})
+    served = within_scope(question, kept_to(SALES))
+    assert served.withheld == "" and served.answer.rows == [["4242"]]
+    assert "dw.secret" not in served.model_dump_json()
+    whole = within_scope(question, kept_to(SALES, "dw.secret"))
+    assert whole.answer.reason_shown == question.answer.reason_shown
+
+
+def test_a_reply_that_reads_no_data_is_within_every_scope():
+    greeting = said_without_sql(None).model_copy(
+        update={"status": "chat", "answered_within": AnsweredScope(tables=[])}
+    )
+    assert within_scope(greeting, kept_to()).withheld == ""
+    assert within_scope(greeting, kept_to(SALES, denied=(f"{SALES}.n",))).withheld == ""

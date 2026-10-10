@@ -217,6 +217,12 @@ class QuestionRunner(TermLearning, NewestData):
             crashed = True
             # Recorded, not raised: a retried question would run its query twice.
             finished = {"status": "failed", "error": str(error)[:1000]}
+            # The error may name what its asker could read then: held to that scope.
+            try:
+                within = self.scopes(question.project_id, question.asked_by)
+                finished["answered_within"] = AnsweredScope.of(within)
+            except Exception:
+                log.exception("question.scope_unread")  # unheld: withheld from a part reader
         # What the answer's step owns, and nothing else: what the person did meanwhile
         # (remembered, confirmed, compared) is theirs, read again as it is.
         finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
@@ -422,6 +428,8 @@ class QuestionRunner(TermLearning, NewestData):
                     billed_bytes=billed.bytes,
                 ),
                 "error": CANCELLED,
+                # Its words are the runner's own, of no data: within any reader's scope.
+                "answered_within": AnsweredScope(tables=[]),
             }
 
     def _answered(

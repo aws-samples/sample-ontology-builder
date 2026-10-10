@@ -20,6 +20,7 @@ from sqlglot.errors import SqlglotError
 
 from application.projects.access import reads_within
 from application.questions.question_store import Question
+from core.query.answer import Answer
 from core.query.firewall import EVERYTHING, DataScope
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
@@ -88,26 +89,50 @@ def _made_within(question: Question, scope: DataScope) -> bool:
     return then is not None and _covers(scope, then.as_scope())
 
 
+def _says(question: Question) -> bool:
+    """Whether the question says anything of its own beside its question: an answer, a
+    comparison, or an error (a run that failed records it alone)."""
+    return question.answer is not None or question.ontop is not None or bool(question.error)
+
+
 def _readable(question: Question, scope: DataScope) -> bool:
-    """Whether the question may be shown to a reader held to `scope`. With SQL, it is
-    what its SQL read: its answer's and its comparison's read within `scope` (what it
-    says beside is about that read; the paths passed on are held in within_scope). With
-    none, what it says (a message, its reading of the question, a choice asked back) is
-    held to the scope it was made within; one answered before that was kept has nothing
-    to hold it to, and is withheld."""
+    """Whether the question may be shown to a reader held to `scope`: its rows are what
+    its SQL read, so every SQL that shows rows (its answer's, its comparison's) reads
+    within `scope`. With none, what it says (a message, an error, its reading of the
+    question, a choice asked back) is all it shows: held to the scope it was made within;
+    one answered before that was kept has nothing to hold it to, and is withheld."""
     said = _sql_said(question)
     if not all(_reads_within(sql, scope) for sql in said):
         return False
-    if said or (question.answer is None and question.ontop is None):
+    if said or not _says(question):
         return True
     return _made_within(question, scope)
 
 
+def _unsaid(answer: Answer) -> Answer:
+    """`answer` without what it says beside its rows: its message, its reading of the
+    question (reason_shown, its spec's reason and chat), its refusal, the reasons of the
+    paths passed on. Its rows, SQL and notes (what was computed) stay."""
+    spec = answer.spec.model_copy(update={"reason": "", "chat": ""}) if answer.spec else None
+    return answer.model_copy(
+        update={
+            "message": "",
+            "reason_shown": "",
+            "spec": spec,
+            "refusal": None,
+            "fallthrough": [],
+            "evidence": [],
+        }
+    )
+
+
 def within_scope(question: Question, scope: DataScope) -> Question:
-    """`question` as its reader, held to `scope` now, may see it: whole when everything
-    its answer read is within it (without the documents' evidence for a member kept to
-    part of the data); else the question alone, said withheld (NARROWED). Served,
-    never stored (question_store.stored_json refuses it)."""
+    """`question` as its reader, held to `scope` now, may see it. Its rows while every
+    SQL showing them reads within `scope`; what it says beside them (a message, an error,
+    its reading of the question, the paths passed on) while the scope it was made within
+    is covered by `scope`, else without it; the documents' evidence never, for a member
+    kept to part of the data. Withheld whole (NARROWED) when neither holds. Served, never
+    stored (question_store.stored_json refuses it)."""
     if scope == EVERYTHING:
         return question
     if not _readable(question, scope):
@@ -123,25 +148,24 @@ def within_scope(question: Question, scope: DataScope) -> Question:
                 "withheld": NARROWED,
             }
         )
+    if not _made_within(question, scope):
+        # Its rows read within the scope, and nothing else of it is known to.
+        answer = _unsaid(question.answer) if question.answer is not None else None
+        return question.model_copy(update={"answer": answer, "error": ""})
     answer = question.answer
     if answer is None:
         return question
     held: dict[str, object] = {}
     if answer.evidence:
         held["evidence"] = []
-    # The paths before that passed it on. Their reasons may name what no SQL read: kept
-    # only where the scope it was made within is covered now. Their SQL (one the firewall
-    # refused, or one read before the scope narrowed) is shown only while it reads within.
-    if answer.fallthrough:
-        if not _made_within(question, scope):
-            held["fallthrough"] = []
-        else:
-            passed = [
-                f if not f.sql or _reads_within(f.sql, scope) else f.model_copy(update={"sql": ""})
-                for f in answer.fallthrough
-            ]
-            if passed != answer.fallthrough:
-                held["fallthrough"] = passed
+    # A path passed on whose SQL (one the firewall refused, or one read before the scope
+    # narrowed) reads outside `scope` is shown without it.
+    passed = [
+        f if not f.sql or _reads_within(f.sql, scope) else f.model_copy(update={"sql": ""})
+        for f in answer.fallthrough
+    ]
+    if passed != answer.fallthrough:
+        held["fallthrough"] = passed
     if not held:
         return question
     return question.model_copy(update={"answer": answer.model_copy(update=held)})
