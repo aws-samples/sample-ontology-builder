@@ -1125,7 +1125,7 @@ Unit A 후속(검토 요청 3건):
 | **보안 diff:** 별도 `FileImport` 상태 머신과 실행 역할을 추가한다. 새 역할은 기존 worker 호출과 분석 상태 머신 시작에 필요한 권한을 가지며, API에는 새 상태 머신의 StartExecution을 추가한다. 기존 CSV 상태 머신의 계약을 유지하고 새 작업만 import ID를 전달한다. JSON 준비는 API가 저장한 업로드 ID·token으로 기존 worker를 호출한다. 기존 데이터 버킷·reader 역할을 재사용하며 고객 계정 신뢰·STS 권한은 바꾸지 않는다 | 인프라의 writer 기본값·별도 workflow·실행 데이터 비기록 검사, AWS 호출 선언·역할 경계 검사. Python 3.14 Linux arm64용 스트리밍 파서 휠 확인 | 새 상태 머신을 쓰는 작업을 완료한 뒤 릴리스 절차에 따라 되돌린다 |
 | **보안 diff (리뷰 수정):** JSON 미리보기 준비를 전용 함수 `JsonPrepareWorker`(기존 worker 역할, 예약 동시성 2, 재시도 0, 이벤트 수명 20분, 키 `{action, project_id, upload_id, token}`만 받음)로 옮겼다. 새 IAM은 API 역할의 그 함수 `lambda:InvokeFunction`, worker 역할의 그 로그 그룹 `logs:CreateLogStream/PutLogEvents` 둘뿐이다. 데이터 레이크에 `json-prepared/` 수명 규칙(현재 7일, 이전 버전 1일)을 더했다. 삭제·교체·Cognito·신뢰 정책 변경 없음 | 합성 템플릿 IAM 전후 비교에서 추가 2건, infra 테스트 87개가 그 둘만 있는지 확인 | 커밋 되돌림 |
 
-### 기본 챗봇과 외부 에이전트의 공통 MCP (로컬 구현, 배포 대기)
+### 기본 챗봇과 외부 에이전트의 공통 MCP (abcf8631 배포, 2026-10-10)
 
 | 무엇 | 근거 | 되돌리기 |
 |---|---|---|
@@ -1138,8 +1138,9 @@ Unit A 후속(검토 요청 3건):
 | **보안 diff (리뷰 수정, answerer 권한 확장 후 축소):** 위 행의 answerer 권한 제거를 이번 릴리스에서 하지 않는다. 새 경로의 권한(`ChatQuestionWorker` Invoke, 지식·질문·문서 Get, 두 버킷 ListBucket, 질문 본문 Put/Delete, Dynamo Get/BatchGet/Query/Put/Update) 옆에 이전 이미지의 권한을 새 정책 `AnswererKeptOneRelease`로 그대로 둔다: Bedrock `InvokeModel`(질문 모델 전부), 분석 worker·graph reader·(있으면) Ontop `lambda:InvokeFunction`, DynamoDB `DeleteItem`·`ConditionCheckItem`, artifacts 전체 `s3:GetObject`, `projects/*/knowledge/newest.json` `s3:PutObject`. `b734b5b3` 이전 main의 answerer 권한과 비교하면 더해지는 것은 `ChatQuestionWorker` Invoke, documents 버킷의 `projects/*/documents/*` Get과 ListBucket뿐이다. 환경 변수는 runtime 버전과 함께 바뀌므로 유지하지 않는다. **다음 릴리스에서 `AnswererKeptOneRelease`를 지운다**(RUNBOOK "answerer 권한 축소") | infra 테스트가 새 경로의 정책과 유지 정책을 나눠 확인하고, 유지 정책의 권한이 narrow-roles `kept_one_release`와 같은지, 원격 MCP worker가 어느 쪽에도 없는지 본다 | 커밋 되돌림(이전 이미지 권한이 다시 사라진다) |
 | 리뷰 수정(접수 모델 하나): MCP `ask`·`reply`의 인자를 `QuestionInput`·`ClarificationReply`의 필드에서 만든다(손으로 옮긴 길이 제한·필드 목록 제거). `/chat`, answerer, `ProjectClient`는 접수 모델 객체를 그대로 넘긴다. MCP만의 "option과 text 중 하나" 거절은 없애고 접수의 판단(둘 다 없으면 422)을 따른다. IAM 변경 없음 | 도구 스키마가 접수 모델의 필드·제한과 같은지, 모든 필드가 API 본문까지 가는지, 접수에 필드가 늘면 실패하는 검사 | 커밋 되돌림 |
 | 리뷰 수정(MCP 계약의 자기 패키지): `adapters/execution/mcp`를 `packages/mcp_contract`(`knoria-mcp-contract`, import `mcp_contract`)로 옮겼다. API·answerer·MCP 앱만 의존하고 adapters는 `mcp`·`httpx` 의존을 뺐다. Lambda 번들은 이 패키지를 쓰는 API·원격 MCP 함수만 `workspacePackages`로 싣고, 패키지가 의존하는 workspace 패키지를 번들이 빠뜨리면 합성이 실패한다. `knoria-worker`(분석·평가·JSON·두 질문 worker·그래프 로더/리더·Ontop 번들)의 외부 패키지는 56 → 28개이며 mcp, starlette, uvicorn, sse-starlette, httpx가 없다. steward·evaluator 이미지는 strands-agents(mcp)와 bedrock-agentcore(starlette, uvicorn) 때문에 그대로이고, 세 AgentCore 이미지는 knoria-api 의존으로 `packages/mcp_contract`를 복사한다. IAM 변경 없음 | `uv export` 전후 비교, worker 번들(호스트 설치)에서 7개 handler import·MCP 스택 부재 확인, API 번들 import 확인, 층 경계(adapters는 mcp_contract·mcp·httpx 금지, mcp_contract는 adapters·앱·AWS SDK 금지)와 import 이름 검사, infra의 번들 의존 검사 | 커밋 되돌림 |
+| **보안 diff (answerer 권한 축소):** 전환 릴리스에서 한 릴리스 동안 둔 `AnswererKeptOneRelease` 정책을 지운다. answerer 역할에서 빠지는 것: Bedrock `InvokeModel`(질문 모델), 분석 worker·graph reader·Ontop `lambda:InvokeFunction`, DynamoDB `DeleteItem`·`ConditionCheckItem`, artifacts 전체 `s3:GetObject`, `projects/*/knowledge/newest.json` `s3:PutObject`. 더하는 권한은 없다. 남는 것은 질문·지식·문서 읽기, 질문 본문 쓰기·삭제, `ChatQuestionWorker` Invoke다 | 전환 배포(17:04 UTC) 후 AgentCore 세션 최대 수명 8시간이 지남: 이전 이미지 세션이 남을 수 없음. infra 테스트가 answerer 정책에 모델 권한·삭제·전체 버킷 읽기가 없음을 확인 | 커밋 되돌림(정책이 다시 생긴다) |
 
-### 분석 link 단계 시간 초과 수정 (2026-10-11, 로컬 구현, 배포 대기)
+### 분석 link 단계 시간 초과 수정 (2026-10-11, 5cf50ab7 배포)
 
 | 무엇 | 근거 | 되돌리기 |
 |---|---|---|
