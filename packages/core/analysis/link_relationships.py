@@ -274,20 +274,21 @@ def _name_candidates(
 ) -> list[tuple[int, int]]:
     """Integer keys whose names point at a parent key, compared on every value they
     hold: a small key (a game id of 1 to 4) holds values found everywhere, which the
-    comparison by value set aside as widespread."""
-    found = []
-    for i, child in enumerate(columns):
-        for j, parent in enumerate(columns):
-            if (
-                (i, j) not in known
-                and child.table_id != parent.table_id
-                and _numeric(child)
-                and _numeric(parent)
-                and parent.unique
-                and names_agree(child, parent, own)
-            ):
-                found.append((i, j))
-    return found
+    comparison by value set aside as widespread.
+
+    Each column is read for numbers once, and only numbers are paired: read for every
+    pair, 953 columns (127 tables of one JSON source) took four minutes of the link
+    stage's fifteen (2026-10-11), for 274 numbers and 25 parents among them."""
+    numbers = [i for i, column in enumerate(columns) if _numeric(column)]
+    parents = [j for j in numbers if columns[j].unique]
+    return [
+        (i, j)
+        for i in numbers
+        for j in parents
+        if (i, j) not in known
+        and columns[i].table_id != columns[j].table_id
+        and names_agree(columns[i], columns[j], own)
+    ]
 
 
 def find_candidates(

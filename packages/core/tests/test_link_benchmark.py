@@ -239,8 +239,17 @@ def test_the_link_stage_logs_what_it_worked_on_and_how_long_each_stage_took(capl
 
     result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
 
-    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("link.")]
+    said = [r.getMessage() for r in caplog.records if r.getMessage().startswith("link.")]
+    *stages, line = said
     found = json.loads(line.removeprefix("link.candidates "))
     assert found["tables"] == 8 and found["columns"] > 0
     assert found["measured"] + found["regrouped"] + found["again"] >= len(result.relationships)
-    assert set(found["ms"]) == {"sketch", "lookup", "candidates", "dictionary", "fanout", "align"}
+    order = ["sketch", "lookup", "candidates", "dictionary", "fanout", "align"]
+    assert set(found["ms"]) == set(order)
+    # Each stage said as it ends, in order, with its time and what it worked on: a link cut
+    # off says how far it came.
+    laps = [json.loads(s.removeprefix("link.stage ")) for s in stages]
+    assert [s["stage"] for s in laps] == order
+    assert all(s["ms"] == found["ms"][s["stage"]] for s in laps)
+    assert laps[0]["columns"] == found["columns"]
+    assert laps[-1]["relationships"] >= len(result.relationships)

@@ -4,7 +4,7 @@ a condition.
 """
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 
@@ -186,6 +186,10 @@ def _members(rows: list[list[str | None]], index: int, value: str) -> frozenset[
     return frozenset(n for n, row in enumerate(rows) if row[index] == value)
 
 
+# A group of a dictionary: its scope (the columns fixed), their values, its code column.
+GroupKey = tuple[tuple[int, ...], tuple[str, ...], int]
+
+
 def scoped_candidates(
     columns: list[Column],
     dictionary: TableProfile,
@@ -246,8 +250,8 @@ def scoped_candidates(
 
     # Each group: its codes, each with the dictionary row it reads (a code twice in one
     # group reads two: the group is duplicated, and no key into it).
-    groups: dict[tuple[tuple[int, ...], tuple[str, ...], int], dict[str, int]] = defaultdict(dict)
-    duplicated: set[tuple[tuple[int, ...], tuple[str, ...], int]] = set()
+    groups: dict[GroupKey, dict[str, int]] = defaultdict(dict)
+    duplicated: set[GroupKey] = set()
     for at, row in enumerate(rows):
         for scope in scopes:
             scope_values = tuple(
@@ -265,15 +269,27 @@ def scoped_candidates(
                 groups[key][code] = at
     held_by = held or {}
 
-    def tie_break(
-        child: Column, key: tuple[tuple[int, ...], tuple[str, ...], int]
-    ) -> tuple[int, tuple[str, ...], int]:
+    def tie_break(child: Column, key: GroupKey) -> tuple[int, tuple[str, ...], int]:
         """Among groups ranking alike: one whose scope values the child's table holds,
         then the least scope values, then the code column: never the order the
         dictionary's rows came back in (a read has none)."""
         _, scope_values, c_index = key
         own = sum(v in held_by.get(child.table_id, set()) for v in scope_values)
         return (-own, scope_values, c_index)
+
+    # A child is compared with the groups holding one of its values alone: a group that
+    # shares none ranks nowhere and is no rival. Each group's place among the groups as
+    # the rows made them breaks what tie_break leaves tied, as a sort of them all would
+    # keep it; and whether its codes are all numbers is read once. Every group sorted
+    # again for every child, 71 dictionaries took minutes of a 953-column link
+    # (2026-10-11).
+    made = {key: n for n, key in enumerate(groups)}
+    numbers = {key: all(v.lstrip("-").isdigit() for v in group) for key, group in groups.items()}
+    holding: dict[str, list[GroupKey]] = defaultdict(list)
+    for key, group in groups.items():
+        if key not in duplicated:
+            for code in group:
+                holding[code].append(key)
 
     found = []
     for child in columns:
@@ -283,15 +299,15 @@ def scoped_candidates(
             continue
         best = None
         shares: list[tuple[float, dict[str, int]]] = []
-        for key, group in sorted(groups.items(), key=lambda item: tie_break(child, item[0])):
-            if key in duplicated:
+        short = short_numbers(child.values)
+        sharing = Counter(key for value in child.values for key in holding.get(value, ()))
+        for key in sorted(sharing, key=lambda k: (tie_break(child, k), made[k])):
+            group = groups[key]
+            if short and numbers[key]:
                 continue
-            if short_numbers(child.values) and all(v.lstrip("-").isdigit() for v in group):
-                continue
-            shared = len(child.values & group.keys())
+            shared = sharing[key]
             share = shared / len(child.values)
-            if shared:
-                shares.append((share, group))
+            shares.append((share, group))
             if shared >= 2 and share >= 0.9:
                 rank = (share, preference(key[0]), -len(group))
                 if best is None or rank > best[0]:
