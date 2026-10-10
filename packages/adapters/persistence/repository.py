@@ -9,7 +9,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 
 from application.projects.access import Role
-from application.projects.repository import Member, Project
+from application.projects.repository import STORED_LANGUAGES, Member, Project
 from core.query.firewall import EVERYTHING, DataScope
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -62,6 +62,8 @@ def _to_project(item: dict[str, Any]) -> Project:
         description=item["description"],
         created_at=datetime.fromisoformat(item["created_at"]),
         updated_at=datetime.fromisoformat(item["updated_at"]),
+        # A project stored before the setting: Korean alone, what its knowledge holds.
+        knowledge_languages=tuple(item.get("knowledge_languages") or STORED_LANGUAGES),
     )
 
 
@@ -87,6 +89,7 @@ class DynamoProjectRepository:
                             "description": project.description,
                             "created_at": project.created_at.isoformat(),
                             "updated_at": project.updated_at.isoformat(),
+                            "knowledge_languages": list(project.knowledge_languages),
                         },
                         "ConditionExpression": "attribute_not_exists(PK)",
                     }
@@ -118,6 +121,22 @@ class DynamoProjectRepository:
                     ":at": at.isoformat(),
                 },
                 ConditionExpression="attribute_exists(PK)",
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except self._client.exceptions.ConditionalCheckFailedException:
+            return None
+        return _to_project(item)
+
+    def set_languages(
+        self, project_id: str, languages: tuple[str, ...], at: datetime
+    ) -> Project | None:
+        try:
+            item = self._table.update_item(
+                Key=_project_key(project_id),
+                UpdateExpression="SET knowledge_languages = :languages, updated_at = :at",
+                ExpressionAttributeValues={":languages": list(languages), ":at": at.isoformat()},
+                # Not one its owner deleted: a closed project is none (get).
+                ConditionExpression="attribute_exists(PK) AND attribute_not_exists(deleting_at)",
                 ReturnValues="ALL_NEW",
             )["Attributes"]
         except self._client.exceptions.ConditionalCheckFailedException:

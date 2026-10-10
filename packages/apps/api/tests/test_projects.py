@@ -58,3 +58,49 @@ def test_an_editor_renames_a_project_and_a_viewer_cannot(client, as_user):
     assert client.get("/projects", headers=as_user("alice")).json()["projects"] == [renamed]
     refused = client.patch(f"/projects/{project['id']}", json={"name": "b"}, headers=as_user("bob"))
     assert refused.status_code == 403
+
+
+def test_a_new_project_is_in_every_language_unless_it_says(client, as_user):
+    every = client.post("/projects", json={"name": "a"}, headers=as_user("alice")).json()
+    assert every["knowledge_languages"] == ["ko", "en", "ja"]
+    english = client.post(
+        "/projects", json={"name": "b", "knowledge_languages": ["en"]}, headers=as_user("alice")
+    ).json()
+    assert english["knowledge_languages"] == ["en"]
+    for wrong in (["ko", "ko"], [], ["zh"]):
+        refused = client.post(
+            "/projects", json={"name": "c", "knowledge_languages": wrong}, headers=as_user("alice")
+        )
+        assert refused.status_code == 422, wrong
+
+
+def test_an_editor_changes_the_languages_and_the_base_is_held_once_analysed(
+    client, as_user, monkeypatch
+):
+    from application.projects.access import Role
+
+    project = client.post(
+        "/projects", json={"name": "a", "knowledge_languages": ["ko"]}, headers=as_user("alice")
+    ).json()
+    path = f"/projects/{project['id']}"
+    client.app.state.projects.add_member(project["id"], "bob", Role.VIEWER)
+    body = {"name": "a", "knowledge_languages": ["ko", "en", "ja"]}
+    assert client.patch(path, json=body, headers=as_user("bob")).status_code == 403
+    widened = client.patch(path, json=body, headers=as_user("alice")).json()
+    assert widened["knowledge_languages"] == ["ko", "en", "ja"]
+    # Left out, they stay as they are.
+    kept = client.patch(path, json={"name": "b"}, headers=as_user("alice")).json()
+    assert kept["knowledge_languages"] == ["ko", "en", "ja"]
+    # Before any analysis the base may change; after one it may not.
+    english = {"name": "b", "knowledge_languages": ["en"]}
+    assert client.patch(path, json=english, headers=as_user("alice")).status_code == 200
+    monkeypatch.setattr(client.app.state.knowledge, "list", lambda project_id: [object()])
+    held = client.patch(
+        path, json={"name": "b", "knowledge_languages": ["ko"]}, headers=as_user("alice")
+    )
+    assert held.status_code == 409
+    assert held.json()["detail"]["code"] == "project.base_language_locked"
+    other = client.patch(
+        path, json={"name": "b", "knowledge_languages": ["en", "ja"]}, headers=as_user("alice")
+    )
+    assert other.json()["knowledge_languages"] == ["en", "ja"]

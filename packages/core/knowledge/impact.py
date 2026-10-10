@@ -44,11 +44,15 @@ class Reached(BaseModel):
 
 
 def _records(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, dict[str, Any]]]:
-    """Every record by (kind, id): its label and its content."""
+    """Every record by (kind, id): its label and its content. Its words in other languages
+    (`i18n`, forms.py) are content of their own, under `$i18n`: a record whose forms alone
+    changed is changed, and nothing resting on it is reached (its meaning is the same)."""
     found: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
 
     def put(kind: str, key: str, label: str, record: BaseModel) -> None:
-        found[(kind, key)] = (label, record.model_dump(mode="json"))
+        content = record.model_dump(mode="json")
+        content["$i18n"] = content.pop("i18n", {})
+        found[(kind, key)] = (label, content)
 
     for table in snapshot.tables:
         put("table", table.id, table.label or table.name, table.model_copy(update={"columns": []}))
@@ -69,6 +73,10 @@ def _records(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, di
     for term in snapshot.terms:
         put("term", term.term, term.term, term)
     return found
+
+
+def _without_forms(content: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in content.items() if k != "$i18n"}
 
 
 def _depends_on(snapshot: KnowledgeSnapshot) -> Iterable[tuple[tuple[str, str], str, str]]:
@@ -121,6 +129,8 @@ def reached(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[Reached
             continue
         label = (new.get(key) or old[key])[0]
         found.append(Reached(kind=kind, id=record_id, label=label, how=how))
+        if how == "changed" and _without_forms(old[key][1]) == _without_forms(new[key][1]):
+            continue  # its words in another language alone: nothing rests on those
         touched[f"{kind}:{record_id}"] = label
     seen = {(r.kind, r.id) for r in found}
     for key, label, target in _depends_on(after):

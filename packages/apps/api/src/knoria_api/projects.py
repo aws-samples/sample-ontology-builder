@@ -7,14 +7,21 @@ from typing import Annotated
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from application.knowledge.knowledge_store import load_snapshot
 from application.projects.access import Role, require
 from application.projects.project_deletion import busy_with
-from application.projects.repository import Member, Project, ProjectRepository
+from application.projects.repository import (
+    NEW_PROJECT_LANGUAGES,
+    Member,
+    Project,
+    ProjectRepository,
+)
+from core.knowledge.model import Language
 from core.query.firewall import DataScope
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.errors import coded
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
@@ -25,6 +32,16 @@ log = logging.getLogger(__name__)
 class ProjectInput(BaseModel):
     name: Name
     description: Description = ""
+    # The languages the knowledge is written in, its base first (Project.knowledge_languages).
+    # Left out: a new project's are every language, Korean its base; an edit keeps them.
+    knowledge_languages: Annotated[list[Language], Field(min_length=1, max_length=3)] | None = None
+
+    @field_validator("knowledge_languages")
+    @classmethod
+    def _each_once(cls, languages: list[Language] | None) -> list[Language] | None:
+        if languages is not None and len(set(languages)) != len(languages):
+            raise ValueError("같은 언어를 두 번 고를 수 없습니다.")
+        return languages
 
 
 class ProjectOut(BaseModel):
@@ -33,6 +50,8 @@ class ProjectOut(BaseModel):
     description: str
     created_at: datetime
     updated_at: datetime
+    # Its base language first: what an analysis writes the knowledge in.
+    knowledge_languages: list[str]
     role: Role
 
     @classmethod
@@ -102,6 +121,7 @@ def create_project(body: ProjectInput, principal: CurrentPrincipal, repo: Reposi
         description=body.description,
         created_at=now,
         updated_at=now,
+        knowledge_languages=tuple(body.knowledge_languages or NEW_PROJECT_LANGUAGES),
     )
     repo.create(project, owner_sub=principal.sub)
     return ProjectOut.of(project, Role.OWNER)
@@ -114,14 +134,40 @@ def get_project(project_id: str, principal: CurrentPrincipal, repo: Repository) 
 
 @router.patch("/{project_id}")
 def rename_project(
-    project_id: str, body: ProjectInput, principal: CurrentPrincipal, repo: Repository
+    project_id: str,
+    body: ProjectInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    repo: Repository,
 ) -> ProjectOut:
-    """A new name and description; editors and owners may give them."""
-    _, role = require(repo, project_id, principal.sub, Role.EDITOR)
-    project = repo.rename(project_id, body.name, body.description, datetime.now(UTC))
+    """A new name and description, and the knowledge's languages; editors and owners may
+    give them. A language taken away keeps its forms."""
+    current, role = require(repo, project_id, principal.sub, Role.EDITOR)
+    now = datetime.now(UTC)
+    languages = tuple(body.knowledge_languages or current.knowledge_languages)
+    if languages[0] != current.base_language and _analysed(request, project_id):
+        raise coded(
+            409,
+            "project.base_language_locked",
+            "분석을 시작한 뒤에는 기본 언어를 바꿀 수 없습니다. "
+            "다른 언어는 더하거나 뺄 수 있습니다.",
+            base_language=current.base_language,
+        )
+    project = repo.rename(project_id, body.name, body.description, now)
+    if project is not None and languages != current.knowledge_languages:
+        project = repo.set_languages(project_id, languages, now)
     if project is None:
         raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
     return ProjectOut.of(project, role)
+
+
+def _analysed(request: Request, project_id: str) -> bool:
+    """Whether the project's knowledge has a base language already: a version of it, or an
+    analysis started, which writes in it."""
+    state = request.app.state
+    if state.knowledge.list(project_id):
+        return True
+    return any(state.analyses.list(project_id, s.id) for s in state.sources.list(project_id))
 
 
 class DeleteInput(BaseModel):

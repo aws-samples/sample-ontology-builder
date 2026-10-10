@@ -51,6 +51,33 @@ class Persisted(BaseModel):
         return self
 
 
+# The languages knowledge is written in: a project's own (application/projects) and each
+# item's forms (TextForm). Kept as text where it is stored (KnowledgeSnapshot.base_language,
+# the keys of `i18n`), so a release that knows fewer reads one written in more.
+LANGUAGES = ("ko", "en", "ja")
+Language = Literal["ko", "en", "ja"]
+
+
+class TextForm(Persisted):
+    """An item's words in a language other than its knowledge's base one: its label, its
+    description (a term's meaning) and its synonyms there. Only the words: what the item
+    is (its id, its columns, a metric's computation) is the item's, once, in every
+    language. Kept under the language on the item's `i18n` (knowledge/forms.py).
+
+    `origin`: written by the model from the base words (generated) or by a person
+    (edited). `basis`: the digest of the base words it was written for (forms.basis): a
+    generated form whose item's words changed since is dropped, to be written again; an
+    edited one is kept, `needs_review` set, for its person to read again. No generation
+    writes over an edited form."""
+
+    label: str = ""
+    description: str = ""
+    synonyms: list[str] = []
+    origin: Literal["generated", "edited"]
+    basis: str
+    needs_review: bool = False
+
+
 class ValueDynamics(Persisted):
     """What holding one value of a code column of a daily snapshot is, measured over its
     newest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,
@@ -122,6 +149,8 @@ class ColumnKnowledge(Persisted):
     # Whether the column is a lifecycle (its states entered by events), as a person said
     # it (edit.ColumnUpdate.lifecycle); None: as measured (dynamics.lifecycle).
     lifecycle: bool | None = None
+    # Its words in the knowledge's other languages (TextForm), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 # A column's scope proposal, settled: what a decision on its exclusion clears.
@@ -279,6 +308,8 @@ class TableKnowledge(Persisted):
     # Each holds the previous version's finding
     # (verify.carry_unverified) until the next analysis counts it.
     unverified: dict[str, str] = {}
+    # Its words in the knowledge's other languages (TextForm), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 class SharedAxis(Persisted):
@@ -389,6 +420,8 @@ class Concept(Persisted):
     bindings: list[ConceptBinding] = []
     key_size: int = 1
     problems: list[str] = []
+    # Its words in the knowledge's other languages (TextForm), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 class ConceptRelation(Persisted):
@@ -403,6 +436,8 @@ class ConceptRelation(Persisted):
     label: str = ""
     join: str | None = None
     coverage: float | None = None
+    # Its label in the knowledge's other languages (TextForm), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 class MetricComputation(Persisted):
@@ -429,6 +464,8 @@ class RelationType(Persisted):
     domain: str  # concept
     range: str  # concept
     source: str = ""
+    # Its words in the knowledge's other languages (TextForm), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 class MetricKnowledge(Persisted):
@@ -463,6 +500,8 @@ class MetricKnowledge(Persisted):
     proposed_by: str | None = None
     # Definitions a person declined: no later analysis proposes them again.
     declined: list[MetricComputation] = []
+    # Its words in the knowledge's other languages (TextForm), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 class DefinitionDay(Persisted):
@@ -517,12 +556,19 @@ class TermKnowledge(Persisted):
     source: str
     added_by: str
     added_at: datetime
+    # The term, its meaning and synonyms in the knowledge's other languages (TextForm:
+    # the label the term, the description its meaning), by language.
+    i18n: dict[str, TextForm] = {}
 
 
 class KnowledgeSnapshot(Persisted):
     # The schema of the release that wrote it (SNAPSHOT_SCHEMA); stored before it: 1.
     schema_version: int = SNAPSHOT_SCHEMA
     project_id: str
+    # The language its labels, descriptions and synonyms are written in (LANGUAGES): the
+    # project's first knowledge language when its analysis wrote them; stored before
+    # it: Korean. The other languages are each item's forms (i18n).
+    base_language: str = "ko"
     version: int
     created_at: datetime
     analysis_runs: list[str]

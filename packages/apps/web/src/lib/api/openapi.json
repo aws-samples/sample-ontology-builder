@@ -133,7 +133,7 @@
      "projects"
     ],
     "summary": "Rename Project",
-    "description": "A new name and description; editors and owners may give them.",
+    "description": "A new name and description, and the knowledge's languages; editors and owners may\ngive them. A language taken away keeps its forms.",
     "operationId": "rename_project_projects__project_id__patch",
     "parameters": [
      {
@@ -5941,6 +5941,9 @@
         },
         {
          "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
         }
        ],
        "discriminator": {
@@ -5959,6 +5962,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
@@ -6140,6 +6144,9 @@
         },
         {
          "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
         }
        ],
        "discriminator": {
@@ -6158,6 +6165,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
@@ -6489,6 +6497,9 @@
         },
         {
          "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
         }
        ],
        "discriminator": {
@@ -6507,6 +6518,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
@@ -7384,6 +7396,14 @@
        }
       ],
       "title": "Lifecycle"
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -7685,6 +7705,14 @@
       "type": "array",
       "title": "Problems",
       "default": []
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -7903,6 +7931,14 @@
        }
       ],
       "title": "Coverage"
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -10635,6 +10671,87 @@
     "title": "FloorSample",
     "description": "One measured read of one table alone, estimated by its columns: what it scanned\nover what its estimate said (knowledge/scan_floor.py)."
    },
+   "FormSet": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "form.set",
+      "title": "Kind",
+      "default": "form.set"
+     },
+     "target": {
+      "type": "string",
+      "enum": [
+       "table",
+       "column",
+       "metric",
+       "concept",
+       "relation",
+       "relation_type",
+       "term"
+      ],
+      "title": "Target"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "description": "the table's id, database.table.column, the metric's id, the concept's or relation type's name, the relation's id, or the term"
+     },
+     "lang": {
+      "type": "string",
+      "enum": [
+       "ko",
+       "en",
+       "ja"
+      ],
+      "title": "Lang"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "synonyms": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Synonyms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target",
+     "id",
+     "lang"
+    ],
+    "title": "FormSet",
+    "description": "A person's words for one item in a language other than the knowledge's base one\n(forms.py): its label, description (a term's meaning) or synonyms there, written for\nthe item's base words as they are now. A field left out keeps what the form holds;\nall of them empty clears the form, for generation to write again. A generated form is\nnever written over it.\n\nNot replayed over a re-analysis: the form itself is carried with its item\n(forms.carried), and marked for review where the base words it was written for\nchanged; replayed, it would read as written for the new words."
+   },
    "Funnel": {
     "properties": {
      "table": {
@@ -10925,6 +11042,9 @@
         },
         {
          "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
         }
        ],
        "discriminator": {
@@ -10943,6 +11063,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
@@ -11510,6 +11631,11 @@
      "project_id": {
       "type": "string",
       "title": "Project Id"
+     },
+     "base_language": {
+      "type": "string",
+      "title": "Base Language",
+      "default": "ko"
      },
      "version": {
       "type": "integer",
@@ -12440,6 +12566,14 @@
       "type": "array",
       "title": "Declined",
       "default": []
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -13371,6 +13505,27 @@
       "maxLength": 500,
       "title": "Description",
       "default": ""
+     },
+     "knowledge_languages": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "enum": [
+          "ko",
+          "en",
+          "ja"
+         ]
+        },
+        "type": "array",
+        "maxItems": 3,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Knowledge Languages"
      }
     },
     "type": "object",
@@ -13419,6 +13574,13 @@
       "format": "date-time",
       "title": "Updated At"
      },
+     "knowledge_languages": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Knowledge Languages"
+     },
      "role": {
       "$ref": "#/components/schemas/Role"
      }
@@ -13430,6 +13592,7 @@
      "description",
      "created_at",
      "updated_at",
+     "knowledge_languages",
      "role"
     ],
     "title": "ProjectOut"
@@ -14860,6 +15023,14 @@
       "type": "string",
       "title": "Source",
       "default": ""
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -16300,6 +16471,9 @@
         },
         {
          "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
         }
        ],
        "discriminator": {
@@ -16318,6 +16492,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
@@ -16793,6 +16968,14 @@
       "type": "object",
       "title": "Unverified",
       "default": {}
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -17149,6 +17332,14 @@
       "type": "string",
       "format": "date-time",
       "title": "Added At"
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
      }
     },
     "additionalProperties": false,
@@ -17290,6 +17481,53 @@
      "term"
     ],
     "title": "TermUpdate"
+   },
+   "TextForm": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label",
+      "default": ""
+     },
+     "description": {
+      "type": "string",
+      "title": "Description",
+      "default": ""
+     },
+     "synonyms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Synonyms",
+      "default": []
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "generated",
+       "edited"
+      ],
+      "title": "Origin"
+     },
+     "basis": {
+      "type": "string",
+      "title": "Basis"
+     },
+     "needs_review": {
+      "type": "boolean",
+      "title": "Needs Review",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "origin",
+     "basis"
+    ],
+    "title": "TextForm",
+    "description": "An item's words in a language other than its knowledge's base one: its label, its\ndescription (a term's meaning) and its synonyms there. Only the words: what the item\nis (its id, its columns, a metric's computation) is the item's, once, in every\nlanguage. Kept under the language on the item's `i18n` (knowledge/forms.py).\n\n`origin`: written by the model from the base words (generated) or by a person\n(edited). `basis`: the digest of the base words it was written for (forms.basis): a\ngenerated form whose item's words changed since is dropped, to be written again; an\nedited one is kept, `needs_review` set, for its person to read again. No generation\nwrites over an edited form."
    },
    "Top": {
     "properties": {

@@ -13,6 +13,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from core.analysis.interpret import Aggregation, Filter
+from core.knowledge import forms
+from core.knowledge.forms import Kind as FormKind
 from core.knowledge.labels import NAME_LENGTH, a_name, table_families
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
@@ -20,6 +22,7 @@ from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
     KnowledgeSnapshot,
+    Language,
     MetricComputation,
     MetricKnowledge,
     RelationType,
@@ -27,6 +30,7 @@ from core.knowledge.model import (
     TableKnowledge,
     TermKnowledge,
     TermRef,
+    TextForm,
 )
 from core.knowledge.sql import LiteralError, typed
 
@@ -260,6 +264,29 @@ class CodeSetDetach(BaseModel):
     column: str = Field(description="database.table.column")
 
 
+class FormSet(BaseModel):
+    """A person's words for one item in a language other than the knowledge's base one
+    (forms.py): its label, description (a term's meaning) or synonyms there, written for
+    the item's base words as they are now. A field left out keeps what the form holds;
+    all of them empty clears the form, for generation to write again. A generated form is
+    never written over it.
+
+    Not replayed over a re-analysis: the form itself is carried with its item
+    (forms.carried), and marked for review where the base words it was written for
+    changed; replayed, it would read as written for the new words."""
+
+    kind: Literal["form.set"] = "form.set"
+    target: FormKind
+    id: str = Field(
+        description="the table's id, database.table.column, the metric's id, the concept's "
+        "or relation type's name, the relation's id, or the term"
+    )
+    lang: Language
+    label: str | None = None
+    description: str | None = None
+    synonyms: list[str] | None = None
+
+
 Change = Annotated[
     TableUpdate
     | ColumnUpdate
@@ -287,7 +314,8 @@ Change = Annotated[
     | RowIdentityAdd
     | RowIdentityRemove
     | DefinitionDecide
-    | DefinitionUndecide,
+    | DefinitionUndecide
+    | FormSet,
     Field(discriminator="kind"),
 ]
 
@@ -583,11 +611,18 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             if proposed is None:
                 raise EditError("이 지표에는 검토할 제안이 없습니다.")
             declined = snapshot.metrics[index].declined
+            # Its words in other languages stay with it, settled against the words it takes.
+            worded = snapshot.metrics[index].i18n
             return _with_metric(
                 snapshot,
                 index,
                 proposed.model_copy(
-                    update={"proposed": None, "proposed_by": None, "declined": declined}
+                    update={
+                        "proposed": None,
+                        "proposed_by": None,
+                        "declined": declined,
+                        "i18n": worded,
+                    }
                 ),
             )
         case ProposalReject():
@@ -734,6 +769,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             return snapshot.model_copy(
                 update={"relation_types": [*snapshot.relation_types, relation]}
             )
+        case FormSet():
+            return _form_set(snapshot, change)
         case RelationTypeRemove():
             if not any(r.name == change.name for r in snapshot.relation_types):
                 raise EditError(f"없는 관계 {change.name}")
@@ -743,6 +780,39 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 }
             )
     raise EditError(f"알 수 없는 변경 {change}")
+
+
+def _form_set(snapshot: KnowledgeSnapshot, change: FormSet) -> KnowledgeSnapshot:
+    """The item's form in the change's language, as the person wrote it (forms.edited)."""
+    if change.lang == snapshot.base_language:
+        raise EditError(
+            "기본 언어의 이름과 설명은 항목 자체를 고쳐 주세요. 다른 언어의 표현만 따로 둡니다."
+        )
+    item = forms.find(snapshot, change.target, change.id)
+    if item is None:
+        raise EditError(f"없는 항목 {change.target} {change.id}")
+    if change.label is not None and len(change.label.strip()) > NAME_LENGTH:
+        raise EditError(
+            f"[label.not_a_name] {change.id}: 라벨은 짧은 이름이어야 합니다({NAME_LENGTH}자 이하)."
+        )
+    form = forms.edited(
+        item,
+        change.lang,
+        label=change.label,
+        description=change.description,
+        synonyms=change.synonyms,
+    )
+
+    def rebuild(kind: FormKind, id_: str, _: str, held: dict[str, TextForm]) -> dict[str, TextForm]:
+        if (kind, id_) != (item.kind, item.id):
+            return held
+        if form is None:
+            held.pop(change.lang, None)
+        else:
+            held[change.lang] = form
+        return held
+
+    return forms.rebuilt(snapshot, rebuild)
 
 
 def _with_metric(

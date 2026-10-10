@@ -174,6 +174,26 @@ def _snapshot() -> Any:
             **more,
         )
 
+    from core.knowledge.forms import basis
+    from core.knowledge.model import TextForm
+
+    def forms(label: str, *, edited: bool = False) -> dict[str, Any]:
+        """A newer tree's words in other languages: a generated form, an edited one."""
+        return {
+            "en": TextForm(
+                label=f"{label} (en)",
+                synonyms=[f"{label} en"],
+                origin="generated",
+                basis=basis(label, "", []),
+            ),
+            "ja": TextForm(
+                label=f"{label} (ja)",
+                origin="edited" if edited else "generated",
+                basis="0" * 16,
+                needs_review=edited,
+            ),
+        }
+
     revenue = MetricKnowledge(
         id="game.payments.revenue",
         name="revenue",
@@ -183,6 +203,7 @@ def _snapshot() -> Any:
         target_column="amount",
         time_column="paid_at",
         time_semantics="event",
+        i18n=forms("매출", edited=True),
     )
     return KnowledgeSnapshot(
         project_id=PROJECT,
@@ -225,7 +246,7 @@ def _snapshot() -> Any:
                 [
                     column("payment_id", "bigint", "identifier"),
                     column("user_id", "bigint", "identifier"),
-                    column("amount", "double", "measure", unit="원"),
+                    column("amount", "double", "measure", unit="원", i18n=forms("amount")),
                     column("status", "string", "code", values=["paid", "refunded", "test"]),
                     column(
                         "channel",
@@ -333,6 +354,7 @@ def _snapshot() -> Any:
             Concept(
                 name="user",
                 label="유저",
+                i18n=forms("유저"),
                 identifiers=[
                     "game.users.user_id",
                     "game.payments.user_id",
@@ -378,8 +400,11 @@ def _snapshot() -> Any:
                 source="question",
                 added_by=USER,
                 added_at=AT,
+                i18n=forms("주요 국가"),
             )
         ],
+        # Known to a newer tree only: the language its words are written in.
+        base_language="ko",
     )
 
 
@@ -592,6 +617,7 @@ def _write() -> dict[str, Any]:
     from core.knowledge.edit import (
         Change,
         ColumnUpdate,
+        FormSet,
         MetricUpdate,
         ProposalAccept,
         TermAdd,
@@ -619,6 +645,8 @@ def _write() -> dict[str, Any]:
             ColumnUpdate(table="game.payments", column="amount", label="결제 금액"),
             ColumnUpdate(table="game.payments", column="status", no_value_marker="?"),
             TermUpdate(term="주요 국가", synonyms=["핵심 국가"]),
+            # A person's words in another language: kept in the edits, never replayed.
+            FormSet(target="table", id="game.users", lang="en", label="Users"),
         ],
     )
     active = publish_version(
@@ -637,6 +665,22 @@ def _write() -> dict[str, Any]:
             candidate=True,
         )
     discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
+
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.projects.repository import Project
+
+    # A project with its knowledge languages (a newer tree's attribute).
+    DynamoProjectRepository(TABLE).create(
+        Project(
+            id=PROJECT,
+            name="롤백",
+            description="",
+            created_at=AT,
+            updated_at=AT,
+            knowledge_languages=("ko", "en", "ja"),
+        ),
+        USER,
+    )
 
     notes = _notes()
     # The conversation first: a question is written with the conversation holding it
@@ -1295,6 +1339,18 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         said = f"{len(got.edits)} edits replayed" + (f", skipped: {skipped}" if skipped else "")
         return said + _lost(artifacts.get_json(active.snapshot_key), got)
 
+    def project() -> str:
+        from adapters.persistence.repository import DynamoProjectRepository
+
+        repo = DynamoProjectRepository(TABLE)
+        got = repo.get(PROJECT)
+        assert got is not None and [p.id for p, _ in repo.list_for(USER)] == [PROJECT]
+        # A rename by this release keeps what it does not know of the record.
+        repo.rename(PROJECT, "롤백 2", "", AT)
+        kept = _item(PROJECT, "META").get("knowledge_languages")
+        assert kept, "a rename dropped the project's knowledge languages"
+        return "renamed, its knowledge languages kept"
+
     def source() -> str:
         repo = DynamoSourceRepository(TABLE)
         got = repo.get(PROJECT, SOURCE)
@@ -1367,6 +1423,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),
         ("evaluation report", evaluation_report),
+        ("project", project),
         ("source", source),
         ("catalog", catalog),
         ("analysis run", analysis_run),
