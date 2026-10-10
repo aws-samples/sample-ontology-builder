@@ -550,16 +550,11 @@ describe('app', () => {
       profile('global.anthropic.claude-opus-5'),
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
     ]);
-    // Both, to the answerer, and nothing else of Bedrock's models.
+    // The MCP chatbot dispatches answering; it cannot call a model itself.
     const answerer = statementsOf('AnswererExecutionRole')
       .filter((s) => [s.Action].flat().includes('bedrock:InvokeModel'))
       .flatMap((s) => [s.Resource].flat());
-    expect(answerer).toEqual([
-      profile('global.anthropic.claude-sonnet-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
-      profile('global.anthropic.claude-opus-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
-    ]);
+    expect(answerer).toEqual([]);
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
@@ -673,17 +668,25 @@ describe('app', () => {
     // The API's and the worker's settings, and the worker it runs every query in.
     const variables = props.EnvironmentVariables;
     for (const [name, value] of Object.entries(steward.Properties.EnvironmentVariables)) {
+      if (
+        [
+          'KNORIA_QUESTION_FUNCTION_NAME',
+          'KNORIA_GRAPH_READER_FUNCTION_NAME',
+          'KNORIA_ONTOP_FUNCTION_NAME',
+        ].includes(name)
+      )
+        continue;
       expect(variables[name]).toEqual(value);
     }
-    const worker = lambdaNamed('AnalysisWorker');
+    const worker = lambdaNamed('McpQuestionWorker');
     expect(variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: worker[0] });
-    expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toEqual(expect.anything());
+    expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toBeUndefined();
     // It never reaches a customer account itself: no source worker, no trusted roles.
     expect(variables.KNORIA_SOURCE_FUNCTION_NAME).toBeUndefined();
     expect(variables.KNORIA_TRUSTED_ROLES).toBeUndefined();
   });
 
-  test('the answerer runs as a role of its own that assumes no role and invokes only the worker, the graph reader and Ontop', () => {
+  test('the answerer uses its own role and invokes only the ask-only question worker', () => {
     const [, answerer] = runtimeNamed('knoria_answerer');
     const role = JSON.stringify(answerer.Properties.RoleArn);
     expect(role).not.toContain('text2sql-api-role');
@@ -699,19 +702,18 @@ describe('app', () => {
       .filter((s) => [s.Action].flat().includes('lambda:InvokeFunction'))
       .flatMap((s) => [s.Resource].flat());
     expect(invoked).toEqual([
-      { 'Fn::GetAtt': [idOf('knoria_worker.analysis_worker.handler'), 'Arn'] },
-      { 'Fn::GetAtt': [idOf('knoria_worker.graph_reader.handler'), 'Arn'] },
+      { 'Fn::GetAtt': [idOf('knoria_worker.question_worker.handler'), 'Arn'] },
     ]);
-    // It writes and deletes only a question's body and the newest data it measured.
+    // It writes and deletes only a question's body.
     const writes = statements
       .filter((s) => [s.Action].flat().some((a) => a === 's3:PutObject' || a === 's3:DeleteObject'))
       .flatMap((s) => [s.Resource].flat())
       .map((r) => JSON.stringify(r));
-    expect(writes.length).toBe(3);
-    for (const resource of writes)
-      expect(resource).toMatch(/\/projects\/\*\/(questions\/\*|knowledge\/newest\.json)"/);
-    // The model by Converse alone.
-    expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual(['bedrock:InvokeModel']);
+    expect(writes.length).toBe(1);
+    for (const resource of writes) expect(resource).toMatch(/\/projects\/\*\/questions\/\*"/);
+    expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual([]);
+    expect(actions).not.toContain('dynamodb:DeleteItem');
+    expect(actions).not.toContain('dynamodb:ConditionCheckItem');
   });
 
   test('config.json names the answerer, and the web streams from it only when answerStream is set', () => {
@@ -719,6 +721,14 @@ describe('app', () => {
     const [answerer] = runtimeNamed('knoria_answerer');
     expect(JSON.stringify(deployment.Properties.SourceMarkers)).toContain(
       JSON.stringify({ 'Fn::GetAtt': [answerer, 'AgentRuntimeArn'] }),
+    );
+    expect(deployment.DependsOn).toEqual(
+      expect.arrayContaining([
+        lambdaNamed('ApiFunction')[0],
+        lambdaNamed('McpFunction')[0],
+        lambdaNamed('McpQuestionWorker')[0],
+        answerer,
+      ]),
     );
   });
 

@@ -1,6 +1,6 @@
 # The answerer on Bedrock AgentCore Runtime (linux/arm64). Built from the repo root: it
-# answers with the same knoria-core, knoria-application, knoria-adapters and knoria-api
-# code as the worker, installed from the workspace lock, as the steward's image is
+# uses the common MCP contract in knoria-adapters and the scoped API services. Answers
+# run in the question worker. Packages are installed from the workspace lock, as
 # (packages/apps/steward/Dockerfile).
 # Both images by digest: a build takes what was reviewed, not what the tag says today.
 FROM public.ecr.aws/docker/library/python:3.14-slim@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d

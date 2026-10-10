@@ -4,10 +4,10 @@ import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from adapters.execution.mcp.api import ApiError, KnoriaApi
+from adapters.execution.mcp.documents import evidence, knowledge, listed, revision, search
 from application.documents.document_store import save_segment
 from core.documents.model import Segment
-from knoria_mcp.api import ApiError, KnoriaApi
-from knoria_mcp.documents import evidence, knowledge, listed, revision, search
 
 
 def run(api_app, use, user="alice"):
@@ -71,7 +71,7 @@ def test_document_access_stays_with_the_api_project_and_whole_data_permissions(a
 
 
 def test_full_text_search_continues_after_its_scan_budget_without_duplicates(api_app, monkeypatch):
-    from knoria_mcp import documents
+    from adapters.execution.mcp import documents
 
     monkeypatch.setattr(documents, "SCAN_SEGMENTS", 2)
     first = run(api_app, lambda api: search(api, "alpha", "team", None, 10, ""))
@@ -86,7 +86,7 @@ def test_full_text_search_continues_after_its_scan_budget_without_duplicates(api
 
 
 def test_a_stale_catalog_cursor_is_refused_after_reanalysis(api_app, monkeypatch):
-    from knoria_mcp import documents
+    from adapters.execution.mcp import documents
 
     monkeypatch.setattr(documents, "SCAN_SEGMENTS", 1)
     first = run(api_app, lambda api: search(api, "alpha", "team", None, 10, ""))
@@ -111,7 +111,7 @@ def test_evidence_pages_long_unicode_text_without_changing_offsets(api_app):
 
 
 def test_unread_source_gaps_are_not_lost_on_later_search_pages(api_app, monkeypatch):
-    from knoria_mcp import documents
+    from adapters.execution.mcp import documents
 
     monkeypatch.setattr(documents, "SCAN_SEGMENTS", 1)
     save_segment(

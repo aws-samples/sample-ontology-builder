@@ -9,7 +9,7 @@ from botocore.config import Config
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "call": ("answerer", "api", "worker"),
+    "call": ("api", "worker"),
     "start": ("api", "worker"),
 }
 

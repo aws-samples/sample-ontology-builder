@@ -8,6 +8,7 @@ silent for longer, so the stream says it is still working well inside it.
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any
 
 # Seconds of silence after which a stream says it is still working.
@@ -47,3 +48,6 @@ async def beating(
             yield value
     finally:
         reader.cancel()
+        # Let request-owned MCP/HTTP contexts close in the task that opened them.
+        with suppress(asyncio.CancelledError):
+            await reader

@@ -3,6 +3,7 @@ model, the customer's Athena) the API's own tests use, read from their conftest,
 question streamed here and one asked through the API are answered by the same parts."""
 
 import importlib.util
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -45,9 +46,11 @@ def app(model, source_queries):
         interpret_fn=fakes.fake_interpret,
         csv_warehouse=fakes.FakeWarehouse(),
         model_client=lambda: model,
+        translate_fn=fakes.fake_translate,
     )
     # The fake model answers every call with one spec; the review is tested in core.
     built.state.question_runner.review = False
+    built.state.stop_questions = False
     return built
 
 
@@ -81,12 +84,34 @@ def connected(client, project_id, as_user) -> str:
 
 
 @pytest.fixture
-def services(app) -> Services:
-    state = app.state
-    return Services(
-        projects=state.projects,
-        knowledge=state.knowledge,
-        conversations=state.conversations,
-        questions=state.questions,
-        runner=state.question_runner,
-    )
+def services(app):
+    """A durable worker independent of the observing MCP stream."""
+    pool = ThreadPoolExecutor(max_workers=2)
+    original = app.state.question_starter
+
+    class Worker:
+        def __init__(self):
+            self.submitted = []
+
+        @property
+        def running(self):
+            return [future for future in self.submitted if not future.done()]
+
+        def start(self, question):
+            self.submitted.append(
+                pool.submit(
+                    app.state.question_runner.run,
+                    {"project_id": question.project_id, "question_id": question.id},
+                    None,
+                )
+            )
+
+        def compare(self, question):
+            return original.compare(question)
+
+    worker = Worker()
+    app.state.question_starter = worker
+    try:
+        yield Services(api=app, poll_seconds=0.01)
+    finally:
+        pool.shutdown(wait=True)

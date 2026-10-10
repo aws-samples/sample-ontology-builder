@@ -86,12 +86,12 @@ async function projectWith(page: Page, question: ReturnType<typeof answered>) {
       },
     }),
   );
-  await page.route('**/api/projects/*/questions', (route) =>
+  await page.route('**/api/projects/*/chat/questions', (route) =>
     route.request().method() === 'POST'
       ? route.fulfill({ status: 202, json: question })
       : route.fallback(),
   );
-  await page.route('**/api/projects/*/conversations', (route) =>
+  await page.route('**/api/projects/*/chat/conversations', (route) =>
     route.fulfill({
       json: {
         conversations: [
@@ -100,7 +100,7 @@ async function projectWith(page: Page, question: ReturnType<typeof answered>) {
       },
     }),
   );
-  await page.route('**/api/projects/*/conversations/c1/questions', (route) =>
+  await page.route('**/api/projects/*/chat/conversations/c1/questions', (route) =>
     route.fulfill({ json: { questions: [question] } }),
   );
 
@@ -410,7 +410,7 @@ test('a question asked back is answered from the keyboard with the option reache
   page,
 }) => {
   const replies: unknown[] = [];
-  await page.route('**/api/projects/*/questions/q1/reply', (route) => {
+  await page.route('**/api/projects/*/chat/questions/q1/reply', (route) => {
     replies.push(route.request().postDataJSON());
     return route.fulfill({ status: 202, json: { ...asking, id: 'q2', status: 'running' } });
   });
@@ -496,7 +496,7 @@ test('while a question runs only it is read again, and its answer comes in throu
   page.on('request', (request) => {
     if (request.url().endsWith('/conversations/c1/questions')) conversationReads.push(Date.now());
   });
-  await page.route('**/api/projects/*/questions/q1', (route) => {
+  await page.route('**/api/projects/*/chat/questions/q1', (route) => {
     questionReads += 1;
     return route.fulfill({ json: questionReads < 2 ? running : done });
   });

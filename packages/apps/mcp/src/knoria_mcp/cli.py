@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from knoria_mcp.api import KnoriaApi
-from knoria_mcp.server import ANSWER_WAIT_S, build_server
+from adapters.execution.mcp.api import KnoriaApi
+from adapters.execution.mcp.server import ANSWER_WAIT_S, build_server
 
 
 def main() -> None:

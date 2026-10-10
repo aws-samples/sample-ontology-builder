@@ -155,7 +155,7 @@ test("an answer's model fits its frame and is centred, a tall table too", async 
       },
     },
   };
-  await page.route(`**/api/projects/${id}/conversations/c1/questions`, (r) =>
+  await page.route(`**/api/projects/${id}/chat/conversations/c1/questions`, (r) =>
     r.fulfill({ json: { questions: [joined, ...rest] } }),
   );
   await page.goto(`/projects/${id}`);

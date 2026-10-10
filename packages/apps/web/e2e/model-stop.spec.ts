@@ -75,7 +75,7 @@ async function project(page: Page) {
   const sent = { asked: [] as Record<string, unknown>[], cancelled: [] as string[] };
   let stored: Record<string, unknown> | null = null;
   await page.route('**/config.json', (route) => route.fulfill({ json: { auth: 'dev' } }));
-  await page.route('**/api/projects/*/question-options', (route) =>
+  await page.route('**/api/projects/*/chat/question-options', (route) =>
     route.fulfill({ json: options }),
   );
   await page.route('**/api/projects/*/knowledge', (route) =>
@@ -94,7 +94,7 @@ async function project(page: Page) {
   await page.route('**/api/projects/*/sources/s1', (route) =>
     route.fulfill({ json: { ...source, kind: 'athena_glue' } }),
   );
-  await page.route('**/api/projects/*/questions', (route) => {
+  await page.route('**/api/projects/*/chat/questions', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const body = route.request().postDataJSON() as Record<string, unknown>;
     sent.asked.push(body);
@@ -117,14 +117,16 @@ async function project(page: Page) {
     };
     return route.fulfill({ status: 202, json: stored });
   });
-  await page.route('**/api/projects/*/questions/q1/cancel', (route) => {
+  await page.route('**/api/projects/*/chat/questions/q1/cancel', (route) => {
     sent.cancelled.push('q1');
     // Recorded on the question while it runs, as the API records it.
     stored = { ...stored!, cancel_requested: true };
     return route.fulfill({ json: stored });
   });
-  await page.route('**/api/projects/*/questions/q1', (route) => route.fulfill({ json: stored }));
-  await page.route('**/api/projects/*/conversations', (route) =>
+  await page.route('**/api/projects/*/chat/questions/q1', (route) =>
+    route.fulfill({ json: stored }),
+  );
+  await page.route('**/api/projects/*/chat/conversations', (route) =>
     route.fulfill({
       json: {
         conversations: stored
@@ -133,7 +135,7 @@ async function project(page: Page) {
       },
     }),
   );
-  await page.route('**/api/projects/*/conversations/c1/questions', (route) =>
+  await page.route('**/api/projects/*/chat/conversations/c1/questions', (route) =>
     route.fulfill({ json: { questions: stored ? [stored] : [] } }),
   );
 

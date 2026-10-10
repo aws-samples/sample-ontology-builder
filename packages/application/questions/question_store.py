@@ -156,6 +156,15 @@ class AnsweredScope(BaseModel):
         )
 
 
+class QuestionProgress(BaseModel):
+    """A recorded progress transition, replayable without rerunning a model or query."""
+
+    sequence: int
+    stage: str
+    step: str
+    tried: list[str] = []
+
+
 class Question(BaseModel):
     id: str
     project_id: str
@@ -170,6 +179,9 @@ class Question(BaseModel):
     step: str = ""
     # The paths tried before the one now trying that did not answer, in order.
     tried: list[str] = []
+    # Stored with the same conditional write as its current step. Read separately by
+    # the progress API, after the usual ownership/scope check; not a second answer DTO.
+    progress: list[QuestionProgress] = Field(default_factory=list, exclude=True)
     # When the worker began it: its deadline counts from here, or from asked_at before
     # (an invoke can wait in Lambda's queue).
     started_at: datetime | None = None
@@ -424,7 +436,12 @@ def stored_json(question: Question) -> str:
     unwithheld(question)
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None
-    if crash is None and question.lease is None and question.answered_within is None:
+    if (
+        crash is None
+        and question.lease is None
+        and question.answered_within is None
+        and not question.progress
+    ):
         return body
     data = json.loads(body)
     if crash is not None:
@@ -433,7 +450,35 @@ def stored_json(question: Question) -> str:
         data["lease"] = json.loads(question.lease.model_dump_json())
     if question.answered_within is not None:
         data["answered_within"] = json.loads(question.answered_within.model_dump_json())
+    if question.progress:
+        data["progress"] = [step.model_dump(mode="json") for step in question.progress]
     return json.dumps(data, ensure_ascii=False)
+
+
+def with_progress(question: Question, *, stage: str, step: str, tried: list[str]) -> Question:
+    """Keep transitions with the current step, bounded to the most recent 256.
+
+    Repeated writes of a step do not invent events. Sequence numbers keep increasing
+    when the bounded history fills; a reader can detect that earlier events expired.
+    """
+    progress = list(question.progress)
+    tried = list(tried)
+    if not progress or (progress[-1].stage, progress[-1].step, progress[-1].tried) != (
+        stage,
+        step,
+        tried,
+    ):
+        progress.append(
+            QuestionProgress(
+                sequence=progress[-1].sequence + 1 if progress else 1,
+                stage=stage,
+                step=step,
+                tried=tried,
+            )
+        )
+    return question.model_copy(
+        update={"stage": stage, "step": step, "tried": tried, "progress": progress[-256:]}
+    )
 
 
 def new_id(kind: str) -> str:

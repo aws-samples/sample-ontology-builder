@@ -13,7 +13,8 @@ MAX_TOOL_BYTES = 96_000
 _GET = re.compile(
     r"^/projects(?:/[^/]+/(?:knowledge(?:/versions(?:/[0-9]+)?)?"
     r"|documents(?:/[^/]+(?:/(?:segments|analysis))?)?"
-    r"|questions/[^/]+))?$"
+    r"|conversations(?:/[^/]+/questions)?|question-options"
+    r"|questions/[^/]+(?:/progress)?))?$"
 )
 _POST = re.compile(r"^/projects/[^/]+/questions(?:/[^/]+/(?:reply|cancel))?$")
 
@@ -45,8 +46,8 @@ def project_path(project_id: str) -> str:
     return f"/projects/{segment(project_id)}"
 
 
-def bounded(body: dict[str, Any]) -> dict[str, Any]:
-    if len(json.dumps(body, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
+def bounded(body: dict[str, Any], *, budget: int = MAX_TOOL_BYTES) -> dict[str, Any]:
+    if len(json.dumps(body, ensure_ascii=False).encode()) > budget:
         raise ToolError(
             "This result exceeds the tool's response budget. Use a smaller limit or a specific ID."
         )

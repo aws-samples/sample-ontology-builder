@@ -173,7 +173,7 @@
     ]
   },
   "answerer": {
-    "_": "Data questions answered on AgentCore and streamed. It records and reads questions as the API's code does and writes their answers (a large one's body in S3, under projects/*/questions/), and the newest data it measured (projects/*/knowledge/newest.json); dynamodb:DeleteItem and dynamodb:ConditionCheckItem are the question store's transaction's (TransactWriteItems). Every query of a customer's data runs in the worker (lambda:InvokeFunction, as the Ontop translator and the graph reader are invoked): the role assumes no role, and the calls not_made are its local fallback's, with no worker named.",
+    "_": "The first-party MCP client on AgentCore. Authenticated user/project context is bound per stream; intake uses the same allowlisted API as remote MCP. It invokes only the ask-only question worker, cannot run models or customer SQL, and writes only question bodies. The inner API's unused class methods are excluded exactly as for remote MCP.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -182,36 +182,41 @@
       "dynamodb:Query",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
-      "dynamodb:DeleteItem",
-      "dynamodb:ConditionCheckItem",
       "s3:GetObject",
       "s3:ListBucket",
       "s3:PutObject",
       "s3:DeleteObject",
-      "bedrock:InvokeModel",
       "lambda:InvokeFunction"
     ],
     "not_made": {
-      "adapters.warehouse.source_access:_as_csv_reader": [
-        "sts AssumeRole"
+      "adapters.persistence.repository:DynamoProjectRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb PutItem",
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
       ],
-      "adapters.warehouse.source_access:_as_copy_reader": [
-        "sts AssumeRole"
+      "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb PutItem",
+        "dynamodb UpdateItem"
       ],
-      "adapters.warehouse.source_access:_as_current_reader": [
-        "sts AssumeRole"
+      "adapters.persistence.document_store:DynamoDocumentRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb UpdateItem"
       ],
-      "adapters.warehouse.athena_glue:assume": [
-        "sts AssumeRole"
+      "adapters.persistence.document_store:S3DocumentFiles": [
+        "s3 GetObjectVersion",
+        "s3 PutObject"
       ],
-      "adapters.warehouse.athena:run_query": [
-        "athena GetQueryExecution",
-        "athena GetQueryResults",
-        "athena StartQueryExecution",
-        "athena StopQueryExecution"
+      "adapters.persistence.project_deletion:S3Prefixes": [
+        "s3 DeleteObjects",
+        "s3 ListObjectVersions"
       ],
-      "adapters.warehouse.athena:_billed_once_stopped": [
-        "athena GetQueryExecution"
+      "core.query.context:converse_within": [
+        "bedrock-runtime Converse"
+      ],
+      "core.query.review:review": [
+        "bedrock-runtime Converse"
       ]
     },
     "own": [
@@ -232,7 +237,15 @@
       "xray:GetSamplingTargets",
       "xray:PutTelemetryRecords",
       "xray:PutTraceSegments"
-    ]
+    ],
+    "call_actions": {
+      "adapters.persistence.question_store:DynamoQuestionRepository": {
+        "dynamodb TransactWriteItems": [
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ]
+      }
+    }
   },
   "evaluator": {
     "role": "EvaluatorExecutionRole",

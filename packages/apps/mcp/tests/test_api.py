@@ -4,7 +4,7 @@ import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from knoria_mcp.api import KnoriaApi, segment
+from adapters.execution.mcp.api import KnoriaApi, segment
 
 
 @pytest.mark.parametrize(

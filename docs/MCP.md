@@ -17,6 +17,28 @@ MCP를 지원하는 클라이언트나 에이전트 프레임워크에서 연결
 두 방식의 도구와 권한 검사는 같다. 원격 방식은 별도 Lambda에서 동작하고,
 질문은 worker가 비동기로 처리한다. SSE 연결이나 서버 세션을 유지하지 않는다.
 
+## 기본 챗봇도 같은 MCP를 사용한다
+
+웹의 질문·되묻기·취소·모델 선택·대화 이력은 `/projects/{id}/chat/...`으로 요청한다.
+이 API와 AgentCore answerer는 `adapters/execution/mcp`의 같은 MCP 서버를 SDK client로
+호출한다. 기본 챗봇은 서버 안의 전송을 사용하므로 원격 MCP에 재로그인하거나
+웹 토큰을 넘길 필요가 없다. 외부 에이전트는 같은 계약을 stdio/HTTP로 사용한다.
+
+인증된 사용자와 선택 프로젝트는 요청마다 `knoria_api/mcp_bridge.py`가 고정한다.
+내부 API는 허용한 서비스 라우트만 조립하며 프로젝트·질문 소유권·현재 데이터 범위를
+다시 검사한다. SDK 응답 캐시는 사용하지 않는다. 원격 MCP의 OAuth 검사는 그대로다.
+
+질문 접수·실행 자리 확보·worker 시작은 기존 질문 API 한 곳에서 한다.
+기본 챗봇 앞에 새 LLM을 추가하지 않으며, answerer 자체는 모델이나 SQL을 실행하지 않는다.
+`accepted/stage/working/text/answer/done/error` 이벤트와 표·차트·근거·디오라마의 데이터는
+유지한다. 접수 이벤트에는 질문 정보만 싣고 최종 응답은 권한을 다시 확인해 읽는다.
+단계 변경은 질문과 같은 조건부 쓰기로 보관해 빠른 단계도 순서대로 재생한다.
+최근 256개까지 보관하며 sequence로 앞선 기록이 만료됐는지 확인할 수 있다.
+기존 질문에는 과거 단계 기록이 없고, 현재 결과와 이력은 그대로 읽힌다.
+
+정답 확인·가정 기억·Ontop 비교, 지식 검토·평가·문서 업로드·멤버 관리는 기존 API를
+사용한다. 이 관리 기능들을 외부 MCP에 일괄 공개하지 않는다.
+
 ## 로컬 stdio
 
 프로젝트 루트에서 잠긴 의존성을 설치한다.
@@ -167,6 +189,9 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 | 도구 | 하는 일 |
 |---|---|
 | `list_projects` | 접근 가능한 프로젝트와 역할 |
+| `list_conversations` | 선택 프로젝트에서 자신이 만든 대화 목록 |
+| `get_question_options` | 모델 목록·기본 모델·중지 가능 여부·기준 시간대 |
+| `read_project_data` | 권한이 적용된 원본 질문·이력·지식·문서·진행 기록, 큰 값은 페이지로 |
 | `list_knowledge_versions` | 프로젝트 지식 버전 |
 | `describe_knowledge` | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼 |
 | `list_metrics` | 사용 가능한 지표와 배운 용어 검색 |
@@ -175,9 +200,9 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 | `search_documents` | 원문에서 단어·문구 검색, 정확한 인용 위치 |
 | `get_document_knowledge` | 문서에서 추출한 규칙·사실·개체·관계 |
 | `get_document_evidence` | 원본 페이지·시트·구간의 텍스트 |
-| `ask` | 자연어 질문 접수. 질문 기록을 만들고 조회 비용이 생길 수 있음 |
+| `ask` | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음 |
 | `get_question` | 진행 상태, 되묻기, 분할 질문 ID, 결과·SQL·근거 읽기 |
-| `reply` | 되묻기에 응답. `remember=true`는 사용자가 요청한 경우에만 |
+| `reply` | 되묻기에 응답. `model_id`로 모델 변경 가능. `remember=true`는 사용자 요청 시에만 |
 | `cancel_question` | 배포에서 중지가 켜져 있을 때 자신의 질문 중지 |
 
 `version`이 있는 지식 도구는 버전을 지정할 수 있다. 지정하지 않으면 현재 적용 지식을
@@ -215,8 +240,41 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
   질문 행은 한 번에 최대 200개, 긴 셀·넓은 행은 표시용으로 줄이고 이를 명시한다.
 - `data_truncated=true`이면 Knoria가 저장한 조회 결과 자체가 잘린 것이다.
   MCP의 행 페이지를 끝까지 읽어도 전체 데이터셋을 복원하는 것은 아니다.
-- 도구 응답은 96 KB, API에서 받는 본문은 16 MiB, 도구 시간은 20초로 제한한다.
-  큰 응답은 범위를 좁히거나 작은 `limit`으로 다시 읽는다.
+- 모델용 도구 응답은 96 KB, API에서 받는 본문은 16 MiB, 도구 시간은 20초로 제한한다.
+  `get_question`의 행·셀·SQL은 작은 미리보기다. 원본은 아래 상세 조회로 읽는다.
+
+### 화면·에이전트용 원본 데이터
+
+`read_project_data(project_id, kind, object_id="", version=None, offset=0, revision="")`:
+
+| kind | object_id | 내용 |
+|---|---|---|
+| `question` | 질문 ID | API의 전체 공개 Question. spec/read, SQL, 모든 저장된 행·열·타입, 근거, 학습·비교 결과 |
+| `conversation` | 대화 ID | 자신의 대화에 들어 있는 전체 공개 질문 |
+| `conversations` | 생략 | 자신의 대화 목록 |
+| `knowledge` | 생략 | 전체 scoped snapshot과 버전 정보, 표시 언어. version 생략 시 적용 지식 |
+| `question_options` | 생략 | 모델·중지·시간대 |
+| `question_progress` | 질문 ID | 상태, 순서가 있는 단계 기록과 first_sequence |
+| `document` | 문서 ID | 문서 정보 |
+| `document_segments` | 문서 ID | 원문 구간과 blocks·좌표 |
+| `document_analysis` | 문서 ID | 전체 문서 분석 결과 |
+
+작은 응답은 `encoding="json", data={...}`다. 큰 응답은 `encoding="base64-json"`이며,
+`chunk`를 base64로 풀어 byte `offset` 순서대로 이어 붙인다. `next_offset`이 있으면
+첫 페이지의 `revision`과 함께 다음 페이지를 요청한다. 마지막에는 `total_bytes`와
+SHA-256인 `revision`을 확인한 뒤 UTF-8 JSON으로 읽는다. 페이지는 원본 최대 1 MB,
+응답은 최대 1.4 MB로 MCP의 text/structuredContent 중복을 포함해 Lambda 한도에 맞춘다.
+
+각 페이지에서 현재 권한과 원본을 다시 읽는다. 권한이나 데이터가 달라지면 409이며
+앞서 받은 조각을 버리고 처음부터 읽는다. revision은 접근 권한이나 과거 버전 보존 수단이
+아니다. `ProjectClient.data()`가 이 조립·무결성 확인을 구현하며 읽기만 최대 두 번
+다시 시작한다. 제출 POST는 자동 재시도하지 않는다.
+
+질문 리소스 `knoria://projects/{project_id}/questions/{question_id}`는 이제 이 원본
+envelope의 첫 페이지를 반환한다. 적용 지식은 `knoria://projects/{project_id}/knowledge`다.
+후속 페이지는 `read_project_data`로 읽는다. 임의의 저장 필드를 공개하지 않고 기존
+API의 JSON만 사용하므로 lease, answered_within, plan_crash 같은 비공개 기록은 포함하지 않는다.
+저장된 결과 자체의 잘림 표시는 보존하며, 페이지 연결로 조회하지 않은 행을 복구하지 않는다.
 
 ## 권한과 배포 경계
 
@@ -232,6 +290,9 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
   공개 HTTP 라우트는 MCP와 OAuth metadata뿐이다.
 - MCP는 저장된 질문 ID와 `ask`만 받는 전용 worker를 호출한다.
   분석·삭제·복사 작업을 받는 일반 worker를 MCP 역할로 직접 호출할 수 없다.
+- 기본 챗봇 answerer도 같은 질문 전용 worker를 호출한다. Bedrock, 일반 worker,
+  graph reader와 Ontop 직접 호출 권한은 제거했다. 문서·지식·질문 객체 읽기와 질문
+  본문 쓰기만 허용하며, 고객 계정 역할은 직접 인수하지 않는다.
 - 지식 승인·배포, 문서 업로드, 멤버 변경은 MCP 도구로 제공하지 않는다.
   `reply(remember=true)`는 기존 질문 흐름의 검토 대기 학습 제안을 만들 수 있다.
 - 도구 설명과 원문 응답은 문서·표 값이 신뢰할 수 없는 데이터임을 알린다.

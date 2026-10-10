@@ -586,6 +586,7 @@ def _write() -> dict[str, Any]:
         KnowledgeAdded,
         OntopRun,
         Question,
+        QuestionProgress,
     )
     from application.questions.verified_store import VerifiedQuery
     from core.analysis.interpret import (
@@ -706,6 +707,7 @@ def _write() -> dict[str, Any]:
             asked_at=AT,
             status="answered",
             stage="queryspec",
+            progress=[QuestionProgress(sequence=1, stage="queryspec", step="query")],
             finished_at=AT + timedelta(seconds=5),
             answer=_answer(notes),
             applied_answer=KnowledgeAdded(term="주요 국가", meaning="한국과 일본", version=2),

@@ -93,7 +93,10 @@ function renderPage(
         if (holdSources) await holdSources;
         return Response.json({ sources });
       }
-      if (url.endsWith('/question-options')) return Response.json(questionOptions);
+      if (url.endsWith('/question-options')) {
+        if (holdOptions) await holdOptions;
+        return Response.json(questionOptions);
+      }
       if (url.endsWith('/cancel') && init?.method === 'POST') {
         const id = /\/questions\/([\w-]+)\/cancel$/.exec(url)![1];
         cancels.push(id);
@@ -185,6 +188,7 @@ let questionOptions = {
 let holdAsk: Promise<void> | null = null;
 // The sources' read waits here, when set.
 let holdSources: Promise<void> | null = null;
+let holdOptions: Promise<void> | null = null;
 // When set, what the page reads on the side fails or never answers.
 let failing = false;
 
@@ -197,6 +201,7 @@ afterEach(() => {
   localStorage.removeItem('knoria-question-model');
   holdAsk = null;
   holdSources = null;
+  holdOptions = null;
   failing = false;
   vi.useRealTimers();
   setAnswerer(undefined, undefined);
@@ -749,6 +754,24 @@ test('a model the server no longer offers is read as its default', async () => {
   localStorage.setItem('knoria-question-model', 'global.anthropic.claude-gone');
   renderPage([source]);
   expect(await screen.findByRole('button', { name: '모델: Claude Sonnet 5' })).toBeInTheDocument();
+});
+
+test('the first question waits for model options and uses the remembered choice', async () => {
+  let loaded!: () => void;
+  holdOptions = new Promise<void>((resolve) => {
+    loaded = resolve;
+  });
+  localStorage.setItem('knoria-question-model', DEEP_MODEL);
+  renderPage([source]);
+  const box = await screen.findByLabelText('질문');
+  expect(box).toBeDisabled();
+  expect(asks).toEqual([]);
+  await act(async () => loaded());
+  await waitUntil(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+  await waitUntil(() =>
+    expect(asks).toEqual([{ question: '7월 매출', conversation_id: null, model_id: DEEP_MODEL }]),
+  );
 });
 
 test('while a question runs the send button stops it, and its card says it stopped', async () => {

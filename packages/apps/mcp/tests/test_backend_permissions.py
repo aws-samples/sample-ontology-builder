@@ -6,18 +6,23 @@ from datetime import UTC, datetime
 
 import boto3
 import httpx
+import pytest
 from botocore.client import BaseClient
 from moto import mock_aws
 
+from adapters.execution.mcp.client import McpCallError
 from application.knowledge.knowledge_store import KnowledgeVersion
 from application.projects.repository import Project
 from application.settings import Settings
-from knoria_mcp.backend import backend
+from knoria_api.auth import Principal
+from knoria_api.mcp_backend import backend
+from knoria_api.mcp_bridge import project_client
 from knoria_mcp.remote import create_app, private_api
 from packages.apps.mcp.tests.test_remote import Tokens
 
 
-def test_deployed_mcp_intake_uses_only_its_narrow_operations(monkeypatch, auth_config):
+@pytest.mark.parametrize("transport", ["remote", "embedded"])
+def test_deployed_mcp_intake_uses_only_its_narrow_operations(monkeypatch, auth_config, transport):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     monkeypatch.delenv("AWS_PROFILE", raising=False)
     with mock_aws():
@@ -95,6 +100,16 @@ def test_deployed_mcp_intake_uses_only_its_narrow_operations(monkeypatch, auth_c
         monkeypatch.setattr(BaseClient, "_make_api_call", guarded)
 
         async def scenario():
+            if transport == "embedded":
+                async with project_client(api, Principal("alice", "alice"), "alpha") as client:
+                    for index in range(3):
+                        if index < 2:
+                            assert (await client.ask("Amount?"))["status"] == "running"
+                        else:
+                            with pytest.raises(McpCallError) as refused:
+                                await client.ask("Amount?")
+                            assert refused.value.status == 429
+                return
             app = create_app(api=api, config=auth_config, token_verifier=Tokens(auth_config))
             async with (
                 app.router.lifespan_context(app),

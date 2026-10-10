@@ -4,8 +4,8 @@ import anyio
 import httpx
 import pytest
 
-from knoria_mcp.api import KnoriaApi
-from knoria_mcp.server import build_server
+from adapters.execution.mcp.api import KnoriaApi
+from adapters.execution.mcp.server import build_server
 
 SNAPSHOT = {
     "version": 18,
@@ -83,7 +83,7 @@ def call(server, name, **arguments):
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
-    monkeypatch.setattr("knoria_mcp.server.POLL_S", 0)
+    monkeypatch.setattr("adapters.execution.mcp.server.POLL_S", 0)
 
 
 def test_metrics_are_the_checked_ones_with_what_they_compute():

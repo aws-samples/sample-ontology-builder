@@ -1,6 +1,6 @@
 import json
 
-from knoria_mcp.views import answer_view
+from adapters.execution.mcp.views import answer_view
 
 
 def question(rows, **answer):

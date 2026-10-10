@@ -104,7 +104,7 @@ test('an answer steps from what it read to its rows, its bars as high as its val
       },
     },
   };
-  await page.route(`**/api/projects/${id}/conversations/c1/questions`, (r) =>
+  await page.route(`**/api/projects/${id}/chat/conversations/c1/questions`, (r) =>
     r.fulfill({ json: { questions: [joined, ...rest] } }),
   );
   await page.goto(`/projects/${id}`);
