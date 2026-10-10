@@ -40,9 +40,8 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
   요청마다 고정하며 bearer token 전달이나 공용 관리자 계정은 없다(`mcp_bridge.py`).
   `/chat/...`은 MCP를 소비하는 경계이고 MCP 내부에서는 원래 서비스 라우트만 부른다.
   answerer의 새 경로는 자기 질문 전용 worker(`ChatQuestionWorker`)만 호출하며 원격 MCP의
-  질문 worker·Bedrock·일반 worker를 쓰지 않는다. 이전 이미지로 실행 중인 답을 위해 그
-  이미지의 권한을 한 릴리스 동안 별도 정책(`AnswererKeptOneRelease`)에 두고 다음
-  릴리스에서 지운다(RUNBOOK "answerer 권한 축소"). 원격 MCP의 worker는 어느 쪽도 아니다.
+  질문 worker·Bedrock·일반 worker를 쓰지 않으며, 그 권한도 없다(전환 릴리스에서 한 릴리스
+  동안 둔 이전 이미지 권한은 지웠다, RUNBOOK "answerer 권한 축소").
   원본 데이터는 API의 공개 JSON만 전달하고, 큰 값은 페이지마다 권한·내용 revision을
   확인한다. 클라이언트 캐시는 끄고 데이터 변경 시 이전 조각은 폐기한다.
 - MCP는 지식·문서 조회와 질문·되묻기·중지만 제공한다. 공개 API 라우트를 다시 노출하거나

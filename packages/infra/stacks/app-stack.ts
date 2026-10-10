@@ -1612,43 +1612,6 @@ export class AppStack extends Stack {
         resources: [chatQuestionWorker.functionArn],
       }),
     );
-    // Kept one release for in-flight answers; removed in the next release (docs/RUNBOOK.md,
-    // "answerer 권한 축소"). A role changes at once, also for a session still running the
-    // previous answerer image, which answered in place: its model calls (Converse), its
-    // queries and parts through the analysis worker, the graph reader and Ontop, its
-    // question store's transaction (Delete, ConditionCheck), the artifacts it read and the
-    // newest data it measured. An image's environment belongs to its runtime version and
-    // changes only with it, so no variable is kept. narrow-roles.json: kept_one_release.
-    new Policy(this, 'AnswererKeptOneRelease', {
-      roles: [answerer.role],
-      statements: [
-        new PolicyStatement({
-          actions: ['dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem'],
-          resources: [props.table.tableArn, `${props.table.tableArn}/index/*`],
-        }),
-        new PolicyStatement({
-          actions: ['s3:GetObject'],
-          resources: [props.artifacts.arnForObjects('*')],
-        }),
-        new PolicyStatement({
-          actions: ['s3:PutObject'],
-          resources: [props.artifacts.arnForObjects('projects/*/knowledge/newest.json')],
-        }),
-        new PolicyStatement({
-          actions: ['lambda:InvokeFunction'],
-          resources: [
-            worker.functionArn,
-            graphReader.functionArn,
-            ...(props.ontopTranslator ? [props.ontopTranslator.functionArn] : []),
-          ],
-        }),
-        new PolicyStatement({
-          actions: ['bedrock:InvokeModel'],
-          resources: this.modelArns(questionModels),
-        }),
-      ],
-    });
-
     // The remote surface has its own role: no Glue, Step Functions, direct model call,
     // customer-role assumption, or writes to document/knowledge objects.
     const mcp = new McpEndpoint(this, 'Mcp', {

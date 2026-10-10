@@ -173,7 +173,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client on AgentCore. Authenticated user/project context is bound per stream; intake uses the same allowlisted API as remote MCP. It invokes only its own ask-only question worker (ChatQuestionWorker, not the remote MCP's), cannot run models or customer SQL, and writes only question bodies. The previous image's grants are kept one release (kept_one_release), not used by this code. The inner API's unused class methods are excluded exactly as for remote MCP.",
+    "_": "The first-party MCP client on AgentCore. Authenticated user/project context is bound per stream; intake uses the same allowlisted API as remote MCP. It invokes only its own ask-only question worker (ChatQuestionWorker, not the remote MCP's), cannot run models or customer SQL, and writes only question bodies. The inner API's unused class methods are excluded exactly as for remote MCP.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -245,17 +245,6 @@
           "dynamodb:UpdateItem"
         ]
       }
-    },
-    "kept_one_release": {
-      "_": "Kept one release for in-flight answers; removed in the next release (docs/RUNBOOK.md). The previous answerer image's grants, granted beside the new path's (CDK policy AnswererKeptOneRelease): a session still running that image answers in place. Its calls are not this entry's code: they are not checked against it, only granted.",
-      "actions": [
-        "dynamodb:DeleteItem",
-        "dynamodb:ConditionCheckItem",
-        "s3:GetObject",
-        "s3:PutObject",
-        "lambda:InvokeFunction",
-        "bedrock:InvokeModel"
-      ]
     }
   },
   "evaluator": {
