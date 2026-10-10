@@ -214,7 +214,7 @@ def apply_proposal(
         checked_evaluation(request, project_id, expected, review)
         applied = (
             applied_once(
-                request.app.state.graph_loader,
+                request.app.state.published,
                 knowledge,
                 artifacts,
                 sets,

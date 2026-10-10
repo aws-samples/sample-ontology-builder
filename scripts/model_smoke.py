@@ -43,6 +43,7 @@ import knoria_evaluator.agent as evaluator
 import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
 from adapters.models import evaluation as grading
+from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
 from application.knowledge.evaluation_control import EvaluationControl
 from application.knowledge.evaluation_import_models import ImportSession
@@ -50,11 +51,14 @@ from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_models import EvaluationCheck, EvaluationRun
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, pages
 from core.documents.model import Segment
+from core.knowledge import translate
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -332,6 +336,30 @@ def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
     )
 
 
+def translation_round(client: Any, model_id: str) -> Any:
+    """One round of the translation job (application.knowledge.translation) over the smoke's
+    knowledge in every language, its batches asked of `client` as the worker asks them."""
+    artifacts = InMemoryArtifactStore()
+    knowledge = InMemoryKnowledgeRepository()
+    projects = InMemoryProjectRepository()
+    now = datetime.now(UTC)
+    every = ("ko", "en", "ja")
+    projects.create(Project(SNAPSHOT.project_id, "smoke", "", now, now, every), "smoke")
+    publish_version(
+        artifacts, knowledge, SNAPSHOT, origin="smoke", applied="automatic", replaces=None
+    )
+    return Translation(
+        artifacts=artifacts,
+        knowledge=knowledge,
+        projects=projects,
+        translate=lambda items, base: translate.translate(
+            items, base, translate.bedrock_invoke(client, model_id)
+        ),
+        model_id=model_id,
+        load_graph=lambda project_id, version: None,
+    ).run(SNAPSHOT.project_id)
+
+
 def paths(model: str) -> list[Path]:
     spec = QuerySpec(
         answerable=True,
@@ -423,6 +451,18 @@ def paths(model: str) -> list[Path]:
                 TABLE, PROFILE, [], {}, interpret.bedrock_invoke(c, m), m
             ),
             interpretation(model),
+        ),
+        Path(
+            "interpret.interpret (en)",
+            lambda c, m: interpret.interpret(
+                TABLE, PROFILE, [], {}, interpret.bedrock_invoke(c, m, "en"), m
+            ),
+            interpretation(model),
+        ),
+        Path(
+            "translate.translate",
+            translation_round,
+            tool_input(translate.Translated.model_validate, name="record_forms"),
         ),
         Path(
             "pages.analyze_page",

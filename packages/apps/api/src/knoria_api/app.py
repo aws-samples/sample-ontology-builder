@@ -13,10 +13,12 @@ from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, l
 from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
+from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
 from adapters.models.document_pipeline import document_client, read_with_bedrock
 from adapters.models.evaluation import evaluation_client, grader
+from adapters.models.translation import translate_with_bedrock
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
@@ -60,6 +62,13 @@ from application.knowledge.knowledge_store import (
     NewerKnowledge,
     VersionConflict,
 )
+from application.knowledge.translation import (
+    InlineTranslationStarter,
+    TranslateFn,
+    Translation,
+    TranslationStarter,
+    after_publish,
+)
 from application.projects import current_account
 from application.projects.csv_import import (
     CsvImportPipeline,
@@ -68,7 +77,11 @@ from application.projects.csv_import import (
 )
 from application.projects.csv_warehouse import CsvWarehouse
 from application.projects.project_deletion import InlineEraseStarter, InMemoryRecords, ProjectEraser
-from application.projects.repository import InMemoryProjectRepository, ProjectRepository
+from application.projects.repository import (
+    InMemoryProjectRepository,
+    ProjectRepository,
+    knowledge_languages,
+)
 from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import InMemorySourceRepository
 from application.questions import question_runner, question_starters
@@ -110,6 +123,7 @@ def create_app(
     interpret_fn: InterpretFn | None = None,
     csv_warehouse: CsvWarehouse | None = None,
     model_client: Callable[[], Any] | None = None,
+    translate_fn: TranslateFn | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
@@ -174,6 +188,26 @@ def create_app(
         )
     )
     app.state.analysis_budget_bytes = settings.analysis_budget_bytes
+    graph_loader = lambda_starters.graph_loader(settings.graph_loader_function_name)
+    # The knowledge's words in the project's other languages, after each version that
+    # changes it: in the worker when there is one; else here, the model in a thread of its
+    # own (a test's translate_fn in the call).
+    translations: TranslationStarter
+    if settings.source_function_name:
+        translations = translation_starter(settings.source_function_name)
+    else:
+        translations = InlineTranslationStarter(
+            Translation(
+                artifacts=app.state.artifacts,
+                knowledge=app.state.knowledge,
+                projects=app.state.projects,
+                translate=translate_fn or translate_with_bedrock(settings.llm_model_id),
+                model_id=settings.llm_model_id,
+                load_graph=graph_loader,
+            ),
+            background=translate_fn is None,
+        )
+    app.state.translations = translations
     starter: Starter
     if settings.analysis_state_machine_arn:
         starter = StepFunctionsStarter(settings.analysis_state_machine_arn)
@@ -188,6 +222,8 @@ def create_app(
             knowledge=app.state.knowledge,
             semantics_budget_share=settings.semantics_budget_share,
             questions=app.state.questions,
+            languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
+            translations=lambda project_id: app.state.translations(project_id),
         )
         starter = InlineStarter(pipeline)
     app.state.analysis_starter = starter
@@ -223,8 +259,14 @@ def create_app(
     else:
         app.state.csv_import_starter = None
 
-    graph_loader = lambda_starters.graph_loader(settings.graph_loader_function_name)
     app.state.graph_loader = graph_loader
+    # After a person's change publishes a version: its graph, then its other languages'
+    # words. Each read from app.state when it runs (a test may put its own there).
+    app.state.published = after_publish(
+        lambda project_id, version: app.state.graph_loader(project_id, version),
+        lambda project_id: app.state.translations(project_id),
+        lambda project_id: knowledge_languages(app.state.projects, project_id),
+    )
     runner = question_runner.QuestionRunner(
         app.state.questions,
         app.state.knowledge,

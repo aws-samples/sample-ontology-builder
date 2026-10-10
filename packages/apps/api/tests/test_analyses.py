@@ -58,8 +58,8 @@ def test_each_table_interpreted_says_its_cost_by_the_model_that_read_it(
     pipeline = app.state.analysis_starter._pipeline
     interpreted = pipeline.interpret_fn
 
-    def by_model(*args):
-        found = interpreted(*args)
+    def by_model(*args, **kwargs):
+        found = interpreted(*args, **kwargs)
         update = {
             "model": "global.anthropic.claude-sonnet-5",
             "input_tokens": 7,

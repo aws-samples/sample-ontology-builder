@@ -17,7 +17,9 @@ from application.knowledge.knowledge_store import (
     next_version,
     publish_version,
 )
+from application.knowledge.translation import TranslationRecord, last_record
 from application.projects.access import Role, require, require_whole_data
+from core.knowledge.forms import counts
 from core.knowledge.impact import Reached, reached
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.firewall import EVERYTHING, DataScope, visible
@@ -236,7 +238,7 @@ def restore_version(
         replaces=active.version,
     )
     if version.version != active.version:
-        request.app.state.graph_loader(project_id, version.version)
+        request.app.state.published(project_id, version.version)
     return version
 
 
@@ -281,3 +283,58 @@ def recent_knowledge(
         since=base.version,
         reached=[r for r in found if r.kind in shown and r.how in ("added", "changed")],
     )
+
+
+class LanguageCount(BaseModel):
+    """Of the items with words: how many have a form in the language that fits them, have
+    none, and hold a person's form to read again (its base words changed since)."""
+
+    done: int
+    missing: int
+    review: int
+
+
+class Translations(BaseModel):
+    """The knowledge's languages, its base first, what each but the base holds of the active
+    version as the reader sees it, and what the last translation round did."""
+
+    languages: list[str]
+    base_language: str
+    counts: dict[str, LanguageCount]
+    last: TranslationRecord | None
+
+
+@router.get("/translations")
+def translations(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> Translations:
+    project, _ = require(projects, project_id, principal.sub, Role.VIEWER)
+    version = knowledge.active(project_id)
+    if version is None:
+        raise HTTPException(404, "아직 적용된 지식이 없습니다.")
+    _, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
+    found = counts(seen, project.knowledge_languages)
+    return Translations(
+        languages=list(project.knowledge_languages),
+        base_language=seen.base_language,
+        counts={lang: LanguageCount(**c) for lang, c in found.items()},
+        last=last_record(artifacts, project_id),
+    )
+
+
+@router.post("/translations", status_code=202)
+def start_translations(
+    project_id: str, request: Request, principal: CurrentPrincipal, projects: ProjectRepo
+) -> None:
+    """Write what the project's other languages miss again (a round that failed, or a model
+    that did not answer): an editor's retry; nothing of the sources is read."""
+    project, _ = require(projects, project_id, principal.sub, Role.EDITOR)
+    if len(project.knowledge_languages) < 2:
+        raise HTTPException(409, "지식 언어가 하나뿐이라 만들 번역이 없습니다.")
+    if request.app.state.knowledge.active(project_id) is None:
+        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
+    request.app.state.translations(project_id)

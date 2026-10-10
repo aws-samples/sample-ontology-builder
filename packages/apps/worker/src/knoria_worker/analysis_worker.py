@@ -21,8 +21,10 @@ from adapters.execution.ontop_engine import ontop_engine
 from adapters.execution.project_deletion import graph_counter, graph_dropper
 from adapters.execution.question_starters import LambdaQuestionStarter, graph_loader
 from adapters.execution.source_catalog import connect
+from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.document_pipeline import document_client, read_with_bedrock
+from adapters.models.translation import translate_with_bedrock
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
@@ -47,6 +49,7 @@ from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis.analysis import Pipeline
 from application.documents.document_pipeline import DocumentPipeline
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
+from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
 from application.projects.project_deletion import (
     Place,
@@ -55,6 +58,7 @@ from application.projects.project_deletion import (
     redrive,
     split_s3,
 )
+from application.projects.repository import knowledge_languages
 from application.projects.source_access import target_for
 from application.questions.comparison import compare_reports
 from application.questions.evaluation import EvalCase, EvaluationReport, evaluate, metered_engine
@@ -105,7 +109,41 @@ def _analysis() -> Pipeline:
         questions=DynamoQuestionRepository(
             settings.table_name, S3ArtifactStore(settings.artifact_bucket)
         ),
+        languages=lambda project_id: knowledge_languages(
+            DynamoProjectRepository(settings.table_name), project_id
+        ),
+        translations=_start_translation,
     )
+
+
+@cache
+def _translation() -> Translation:
+    settings = get_settings()
+    return Translation(
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        projects=DynamoProjectRepository(settings.table_name),
+        # The analysis's model: customer words go to Claude alone (the stack's check).
+        translate=translate_with_bedrock(settings.llm_model_id),
+        model_id=settings.llm_model_id,
+        load_graph=graph_loader(settings.graph_loader_function_name),
+    )
+
+
+def _start_translation(project_id: str, round_: int = 0) -> None:
+    """A round of the project's translation, run by this worker in an invocation of its own
+    (its name its own, as a split question's parts: an environment naming it is a cycle)."""
+    translation_starter(os.environ.get("AWS_LAMBDA_FUNCTION_NAME", ""))(project_id, round_)
+
+
+def _translate(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
+    """One round of the project's missing words in its other languages, published; the next
+    started when time ran out with some left (application/knowledge/translation.py)."""
+    project_id, round_ = event["project_id"], int(event.get("round", 0))
+    record = _translation().run(project_id, round_, remaining)
+    if record.more and round_ + 1 < TRANSLATE_ROUNDS:
+        _start_translation(project_id, round_ + 1)
+    return record.model_dump(mode="json")
 
 
 @cache
@@ -540,6 +578,8 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
     except DecisionRefused as error:
         return {"refused": str(error)}
     graph_loader(get_settings().graph_loader_function_name)(project_id, promoted.version)
+    # A candidate holds the forms of the version it was made from: what it adds is written.
+    _start_translation(project_id)
     return {"version": promoted.version, **promoted.decisions[-1].model_dump(mode="json")}
 
 
@@ -933,13 +973,14 @@ ACTIONS = {
     "copy_connect": lambda: _copy_connect,
     "copy_delete": lambda: _copy_delete,
     "scope_probe": lambda: _scope_probe,
+    "translate": lambda: _translate,
 }
 
 
 # The actions that act on a deleted project: its erasure, and the sweep.
 _UNFENCED = {"delete_project", "redrive_erasures"}
 # The actions that end within the invocation's own time, told what is left of it.
-_TIMED = {"redrive_erasures", "publish", "evaluate_registered"}
+_TIMED = {"redrive_erasures", "publish", "evaluate_registered", "translate"}
 
 
 def _remaining(context: Any) -> Callable[[], float]:

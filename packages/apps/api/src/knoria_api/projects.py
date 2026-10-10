@@ -141,7 +141,8 @@ def rename_project(
     repo: Repository,
 ) -> ProjectOut:
     """A new name and description, and the knowledge's languages; editors and owners may
-    give them. A language taken away keeps its forms."""
+    give them. A language added is written from the knowledge there is (its forms
+    generated in the worker, no source read again); one taken away keeps its forms."""
     current, role = require(repo, project_id, principal.sub, Role.EDITOR)
     now = datetime.now(UTC)
     languages = tuple(body.knowledge_languages or current.knowledge_languages)
@@ -156,6 +157,10 @@ def rename_project(
     project = repo.rename(project_id, body.name, body.description, now)
     if project is not None and languages != current.knowledge_languages:
         project = repo.set_languages(project_id, languages, now)
+        added = set(languages) - set(current.knowledge_languages)
+        if project is not None and added and request.app.state.knowledge.active(project_id):
+            # Written from the knowledge there is, in the worker: no source read again.
+            request.app.state.translations(project_id)
     if project is None:
         raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
     return ProjectOut.of(project, role)
