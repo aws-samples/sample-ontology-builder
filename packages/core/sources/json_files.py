@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import re
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,6 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.sources.csv_files import ColumnType, CsvColumn, CsvTableSpec, safe_identifier
 from core.sources.json_types import JsonFormatError, cell, extended
+
+_PURE = ijson.get_backend("python")
 
 ROW_ID = "_record_id"
 PARENT_ID = "_parent_id"
@@ -148,11 +151,44 @@ class _Limited(_Prefix):
 
 
 def is_json(name: str, first: bytes) -> bool:
+    """Whether the file upload prepares a file as JSON: by its name, gzip, or its first
+    bytes parsing as JSON (a CSV whose header begins `[Date],` does not)."""
     return (
         name.lower().endswith((".json", ".jsonl", ".ndjson", ".gz"))
         or first.startswith(b"\x1f\x8b")
-        or first.removeprefix(b"\xef\xbb\xbf").lstrip().startswith((b"{", b"["))
+        or parses_as_json(first)
     )
+
+
+SNIFF_BYTES = 65536
+
+
+def parses_as_json(first: bytes) -> bool:
+    """Whether a file's first bytes (gzip's, decompressed) are an object, an array or JSON
+    lines as far as they go. Parsed in pure Python: a sample's oddities cannot crash it."""
+    sample = first[:SNIFF_BYTES]
+    if sample.startswith(b"\x1f\x8b"):
+        try:
+            sample = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(sample, SNIFF_BYTES)
+        except zlib.error:
+            return False
+    sample = sample.removeprefix(b"\xef\xbb\xbf")
+    if not sample.lstrip().startswith((b"{", b"[")):
+        return False
+    try:
+        sample.decode("utf-8")
+    except UnicodeDecodeError as error:
+        if error.start < len(sample) - 3:
+            return False  # not UTF-8, so not JSON
+        sample = sample[: error.start]  # a character cut by the sample's end
+    try:
+        for _ in _PURE.parse(io.BytesIO(sample), multiple_values=True):
+            pass
+    except ijson.IncompleteJSONError:
+        return True  # JSON as far as the sample goes
+    except ijson.JSONError:
+        return False
+    return True
 
 
 def _bounded(
