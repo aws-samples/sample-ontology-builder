@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import re
 
 import httpx
 import pytest
@@ -8,8 +9,14 @@ from mcp.client import Client
 
 from adapters.execution.mcp.api import ApiError, KnoriaApi
 from adapters.execution.mcp.client import McpCallError, ProjectClient
-from adapters.execution.mcp.data import CHUNK_BYTES, MAX_DATA_TOOL_BYTES, read
-from adapters.execution.mcp.server import build_server
+from adapters.execution.mcp.data import (
+    CHUNK_BYTES,
+    MAX_DATA_TOOL_BYTES,
+    TEMPLATES,
+    data_uri,
+    read,
+)
+from adapters.execution.mcp.server import INSTRUCTIONS, build_server
 
 
 class DataApi:
@@ -88,21 +95,96 @@ def test_each_large_page_is_bounded_and_an_offset_requires_its_revision():
     asyncio.run(scenario())
 
 
-def test_actual_mcp_text_and_structured_page_fit_the_lambda_response_limit():
+def test_an_actual_resource_page_fits_the_lambda_response_limit():
     async def scenario():
         async with Client(build_server(DataApi(rich_question())), cache=None) as sdk:
-            result = await sdk.call_tool(
-                "read_project_data", {"project_id": "p", "kind": "question", "object_id": "q"}
-            )
-            assert not result.is_error
-            # Lambda carries MCP JSON in another JSON envelope. Count both copies MCP
-            # returns and the escaping in that outer envelope, not just the raw rows.
+            result = await sdk.read_resource("knoria://projects/p/questions/q")
+            # Lambda carries MCP JSON in another JSON envelope. Count the escaping in that
+            # outer envelope, not just the raw rows.
             response = {
                 "statusCode": 200,
                 "body": result.model_dump_json(by_alias=True),
                 "isBase64Encoded": False,
             }
             assert len(json.dumps(response).encode()) < 6 * 1024**2
+
+    asyncio.run(scenario())
+
+
+def test_later_pages_are_resource_uris_with_the_first_pages_revision():
+    async def scenario():
+        api = DataApi(rich_question())
+        async with Client(build_server(api), cache=None) as sdk:
+            client = ProjectClient(sdk, "p")
+            first = await client.page("knoria://projects/p/questions/q")
+            assert first["next_offset"] == CHUNK_BYTES
+            uri = data_uri(
+                "p", "question", "q", offset=first["next_offset"], revision=first["revision"]
+            )
+            assert uri == (
+                f"knoria://projects/p/questions/q?offset={CHUNK_BYTES}&revision={first['revision']}"
+            )
+            second = await client.page(uri)
+            assert second["offset"] == CHUNK_BYTES and second["revision"] == first["revision"]
+            # An offset without its revision, and a changed revision, are the API's refusals.
+            with pytest.raises(McpCallError) as missing:
+                await client.page(f"knoria://projects/p/questions/q?offset={CHUNK_BYTES}")
+            assert missing.value.status == 422
+            with pytest.raises(McpCallError) as changed:
+                await client.page(data_uri("p", "question", "q", offset=1, revision="0" * 64))
+            assert changed.value.status == 409
+        assert not api.posts
+
+    asyncio.run(scenario())
+
+
+def test_no_tool_hands_a_model_whole_datasets_and_every_kind_is_a_resource():
+    async def scenario():
+        async with Client(build_server(DataApi({})), cache=None) as sdk:
+            tools = {tool.name for tool in (await sdk.list_tools()).tools}
+            templates = {
+                t.uri_template for t in (await sdk.list_resource_templates()).resource_templates
+            }
+        assert "read_project_data" not in tools
+        assert set(TEMPLATES.values()) <= templates
+        # The instructions name only tools that exist.
+        named = set(
+            re.findall(r"\b(?:list|get|read|describe|search|cancel)_[a-z_]+\b", INSTRUCTIONS)
+        )
+        assert named and named <= tools, named - tools
+        assert "Do not load whole" in INSTRUCTIONS and "not for a model's context" in INSTRUCTIONS
+
+    asyncio.run(scenario())
+
+
+def test_each_kind_reads_the_scoped_api_path_through_its_resource():
+    async def scenario():
+        api = DataApi({"value": 1})
+        async with Client(build_server(api), cache=None) as sdk:
+            client = ProjectClient(sdk, "p")
+            for kind, object_id in [
+                ("question", "q"),
+                ("question_progress", "q"),
+                ("knowledge", ""),
+                ("conversations", ""),
+                ("conversation", "c"),
+                ("question_options", ""),
+                ("document", "d"),
+                ("document_segments", "d"),
+                ("document_analysis", "d"),
+            ]:
+                assert await client.data(kind, object_id) == {"value": 1}
+        assert api.reads == [
+            "/projects/p/questions/q",
+            "/projects/p/questions/q/progress",
+            "/projects/p/knowledge",
+            "/projects/p/conversations",
+            "/projects/p/conversations/c/questions",
+            "/projects/p/question-options",
+            "/projects/p/documents/d",
+            "/projects/p/documents/d/segments",
+            "/projects/p/documents/d/analysis",
+        ]
 
     asyncio.run(scenario())
 

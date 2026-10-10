@@ -38,6 +38,14 @@ def test_stdio_cli_speaks_mcp_and_reads_the_same_scoped_document(api_app):
                 ):
                     initialized = await client.initialize()
                     assert initialized.server_info.name == "knoria"
+                    # No tool loads whole datasets into a model; the data are resources.
+                    tools = {tool.name for tool in (await client.list_tools()).tools}
+                    assert "get_question" in tools and "read_project_data" not in tools
+                    templates = await client.list_resource_templates()
+                    assert any(
+                        t.uri_template.startswith("knoria://projects/{project_id}/questions/")
+                        for t in templates.resource_templates
+                    )
                     projects = await client.call_tool("list_projects", {})
                     assert [p["id"] for p in projects.structured_content["projects"]] == ["alpha"]
                     result = await client.call_tool(

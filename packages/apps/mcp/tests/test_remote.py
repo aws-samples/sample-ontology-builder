@@ -4,6 +4,7 @@ import time
 import httpx
 from mcp.server.auth.provider import AccessToken
 
+from adapters.execution.mcp.data import TEMPLATES
 from knoria_mcp.remote import create_app
 
 PROTOCOL = "2025-11-25"
@@ -249,6 +250,10 @@ def test_the_standard_mcp_client_initializes_lists_tools_and_reads_a_resource(ap
             tools = await client.list_tools()
             names = {tool.name for tool in tools.tools}
             assert {"search_documents", "get_document_evidence", "get_question", "ask"} <= names
+            # External agents answer from the model-sized tools; the data are resources.
+            assert "read_project_data" not in names
+            templates = await client.list_resource_templates()
+            assert set(TEMPLATES.values()) <= {t.uri_template for t in templates.resource_templates}
             found = await client.call_tool(
                 "search_documents", {"project_id": "alpha", "query": "refund"}
             )
