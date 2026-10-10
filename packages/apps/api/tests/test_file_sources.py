@@ -423,10 +423,16 @@ def test_a_retry_past_the_prepared_days_fails_the_table_instead_of_an_empty_one(
 def test_deployed_json_preparation_runs_on_its_own_worker(
     monkeypatch, settings, warehouse, functions, invoked
 ):
+    from core.knowledge.translate import Batch
     from knoria_api.app import create_app
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
-    built = create_app(settings=settings.model_copy(update=functions), csv_warehouse=warehouse)
+    # A translation run inline is the fake's: a real model's thread would outlive the test.
+    built = create_app(
+        settings=settings.model_copy(update=functions),
+        csv_warehouse=warehouse,
+        translate_fn=lambda _items, _base: Batch(),
+    )
     preparer = built.state.json_preparer
     assert (preparer and preparer._function) == invoked
 
