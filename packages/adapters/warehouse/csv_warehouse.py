@@ -106,6 +106,11 @@ class AwsCsvWarehouse:
             self._glue.delete_table(DatabaseName=database, Name=table)
 
     def delete_prefix(self, prefix: str) -> None:
+        """Every version and delete marker under `prefix`, gone for good (no old version is
+        kept to have back): so a folder below the top level alone, never "" or a key's
+        start, which would match more than one folder (or the whole lake)."""
+        if not prefix.endswith("/") or prefix.strip("/").count("/") < 1:
+            raise ValueError(f"not a folder below the lake's top level: {prefix!r}")
         pages = self._s3.get_paginator("list_object_versions").paginate(
             Bucket=self._bucket, Prefix=prefix
         )

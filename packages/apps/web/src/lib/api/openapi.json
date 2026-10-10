@@ -12218,15 +12218,16 @@
      },
      "prepared_prefix": {
       "type": "string",
-      "title": "Prepared Prefix",
-      "default": ""
+      "pattern": "^json-prepared/[^/]+/(?:[^/]+/)+$",
+      "title": "Prepared Prefix"
      }
     },
     "additionalProperties": false,
     "type": "object",
     "required": [
      "table_key",
-     "revision"
+     "revision",
+     "prepared_prefix"
     ],
     "title": "JsonImport"
    },
