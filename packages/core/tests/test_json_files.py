@@ -144,6 +144,7 @@ def test_retries_have_the_same_keys_schema_and_manifest():
         b"[]",
         b"[{}] garbage",
         b"\x1f\x8bnot-gzip",
+        b'[{"a":1e999999999999999999999}]',
     ],
 )
 def test_malformed_or_non_record_input_is_not_silently_accepted(data):

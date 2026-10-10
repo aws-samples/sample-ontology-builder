@@ -5,6 +5,7 @@ names are decided after the whole schema is known, so a late naming collision ca
 change rows already written. No AWS, temporary-file ownership, or HTTP lives here.
 """
 
+import decimal
 import gzip
 import hashlib
 import io
@@ -217,7 +218,16 @@ def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limi
                 yield record
         except JsonFormatError:
             raise
-        except ijson.JSONError, UnicodeError, EOFError, OSError, ValueError, OverflowError:
+        except (
+            ijson.JSONError,
+            UnicodeError,
+            EOFError,
+            OSError,
+            ValueError,
+            OverflowError,
+            # A number Decimal cannot hold (1e999999999999999999999): the parser's own.
+            decimal.DecimalException,
+        ):
             raise JsonFormatError(
                 "JSON 또는 gzip을 끝까지 읽지 못했습니다. 파일 형식을 확인해 주세요."
             ) from None
