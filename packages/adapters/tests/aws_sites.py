@@ -181,12 +181,29 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
                 for service in here:
                     if named in operations[service]:
                         call = f"{service} {operations[service][named]}"
-                        if call == "s3 GetObject" and any(k.arg == "VersionId" for k in n.keywords):
+                        if call == "s3 GetObject" and _reads_a_version(n, node):
                             call = VERSION_READ  # another permission than the newest's
                         found.setdefault((module.name, owner), set()).add(call)
                 if "s3" in here and named in TRANSFERS:  # boto3's, no operation of its own
                     found.setdefault((module.name, owner), set()).add(f"s3 {named}")
     return found
+
+
+def _reads_a_version(call: ast.Call, owner: ast.AST) -> bool:
+    """A VersionId given by name, or in a dict the call spreads (`**options`) that its
+    function assigns with a "VersionId" key in it (csv_warehouse.open_object)."""
+    spread = set()
+    for keyword in call.keywords:
+        if keyword.arg == "VersionId":
+            return True
+        if keyword.arg is None and isinstance(keyword.value, ast.Name):
+            spread.add(keyword.value.id)
+    return any(
+        isinstance(n, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id in spread for t in n.targets)
+        and any(isinstance(c, ast.Constant) and c.value == "VersionId" for c in ast.walk(n.value))
+        for n in ast.walk(owner)
+    )
 
 
 def reached(every: dict[str, Module], role: str) -> set[tuple[str, str]]:
