@@ -11,6 +11,8 @@ import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fullKo, percent } from '../../lib/format';
 import {
+  shown,
+  shownLabel,
   AGGREGATION,
   COLUMN_ROLE,
   TABLE_ROLE,
@@ -105,7 +107,7 @@ export function TableDetail({
           <h3>{tableTitle(table)}</h3>
           <TableEdit key={`${table.id}:${table.label}:${table.description}`} table={table} />
         </div>
-        {table.description && <p className="inspector-lead">{table.description}</p>}
+        {shown(table).description && <p className="inspector-lead">{shown(table).description}</p>}
         {namedBy.length > 0 && (
           <p className="inspector-named">
             {t('table.alsoCalled')}{' '}
@@ -421,7 +423,7 @@ function MetricItem({
     <li ref={ref} className="item" data-status={metric.status} data-open={open}>
       <button type="button" className="item-head" aria-expanded={open} onClick={onToggle}>
         <span>
-          <strong>{metric.label}</strong>
+          <strong>{shownLabel(metric, metric.name)}</strong>
           <small>{describeMetric(metric, table, all)}</small>
         </span>
         {metric.proposed && (
@@ -431,7 +433,7 @@ function MetricItem({
       </button>
       {open && (
         <div className="item-body">
-          {metric.description && <p>{metric.description}</p>}
+          {shown(metric).description && <p>{shown(metric).description}</p>}
           <dl className="item-facts">
             <div>
               <dt>{t('table.computes')}</dt>
@@ -464,11 +466,11 @@ function MetricItem({
               <dt>{t('table.timeColumn')}</dt>
               <dd>{column(metric.time_column)}</dd>
             </div>
-            {metric.synonyms.length > 0 && (
+            {shown(metric).synonyms.length > 0 && (
               <div>
                 <dt>{t('table.alsoAsked')}</dt>
                 <dd className="chips">
-                  {metric.synonyms.map((s) => (
+                  {shown(metric).synonyms.map((s) => (
                     <span key={s}>{s}</span>
                   ))}
                 </dd>
@@ -688,7 +690,7 @@ function ColumnItem({
     <li ref={ref} className="item" data-open={open}>
       <button type="button" className="item-head" aria-expanded={open} onClick={onToggle}>
         <span>
-          <strong>{c.label || c.name}</strong>
+          <strong>{shownLabel(c, c.name)}</strong>
           <code>{c.name}</code>
         </span>
         <span className="item-tags">
@@ -706,7 +708,7 @@ function ColumnItem({
           <div className="item-edit">
             <ColumnEdit table={table} column={c.name} />
           </div>
-          {c.description && <p>{c.description}</p>}
+          {shown(c).description && <p>{shown(c).description}</p>}
           <dl className="item-facts">
             <div>
               <dt>{t('detail.type')}</dt>
@@ -715,11 +717,11 @@ function ColumnItem({
                 {c.unit && ` · ${t('table.unit', { unit: c.unit })}`}
               </dd>
             </div>
-            {c.synonyms.length > 0 && (
+            {shown(c).synonyms.length > 0 && (
               <div>
                 <dt>{t('table.alsoCalled')}</dt>
                 <dd className="chips">
-                  {c.synonyms.map((s) => (
+                  {shown(c).synonyms.map((s) => (
                     <span key={s}>{s}</span>
                   ))}
                 </dd>

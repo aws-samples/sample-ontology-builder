@@ -23,6 +23,15 @@ export default {
     descriptionPlaceholder: '예: 제품별 매출, 결제 고객, 재고 흐름을 묻고 답합니다.',
     descriptionHint:
       '무엇을 알고 싶은지 적어 두면, 동료가 이 프로젝트를 이해하기 쉽습니다. 나중에 바꿀 수 있습니다.',
+    languages: '지식 언어',
+    languagesHint:
+      '분석이 이름·설명·동의어를 쓰는 언어입니다. 의미는 한 번만 분석하고, 다른 언어는 같은 지식의 번역으로 둡니다. 화면 언어는 각자 정합니다.',
+    languageAll: '전부 (한국어·영어·일본어)',
+    languageKo: '한국어',
+    languageEn: '영어',
+    languageJa: '일본어',
+    baseLocked:
+      '분석을 시작한 뒤에는 기본 언어({{language}})를 바꿀 수 없습니다. 다른 언어는 더하거나 뺄 수 있습니다.',
     nextTitle: '만든 뒤에는',
     next: {
       connect: {

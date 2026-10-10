@@ -5,6 +5,7 @@ import {
   tableTitle,
   type JoinKnowledge,
   type TableKnowledge,
+  shownLabel,
 } from '../../lib/knowledge';
 import { LANES } from '../../lib/knowledge-map';
 import { Coverage } from './inspector-parts';
@@ -205,7 +206,7 @@ function DocumentBrief({
 }) {
   const { t } = useTranslation('concepts');
   const label = (name: string) =>
-    scope.concepts.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
+    shownLabel(scope.concepts.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
   const shown = new Set(scope.concepts.concepts.map((c) => c.concept.name));
   return (
     <div className="inspector">

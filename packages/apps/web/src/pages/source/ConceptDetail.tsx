@@ -3,6 +3,8 @@ import { ArrowLeft, ArrowRight, ChevronRight, Network, Sparkles } from 'lucide-r
 import { useTranslation } from 'react-i18next';
 import type { ConceptGraph, ConceptInfo, DocumentSource } from '../../lib/concept-graph';
 import {
+  shown,
+  shownLabel,
   describeMetric,
   tableTitle,
   type MetricKnowledge,
@@ -43,7 +45,7 @@ export function ConceptDetail({
   const openSteward = useSteward();
   const { concept } = info;
   const label = (name: string) =>
-    graph.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
+    shownLabel(graph.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
   const outgoing = graph.links.filter((l) => l.from === concept.name);
   const incoming = graph.links.filter((l) => l.to === concept.name);
   const title = (id: string) => {
@@ -69,7 +71,7 @@ export function ConceptDetail({
           {t('concept.kind')} · <code>{concept.name}</code>
         </p>
         <div className="inspector-title">
-          <h3>{concept.label}</h3>
+          <h3>{shownLabel(concept, concept.name)}</h3>
           <ConceptEdit
             key={`${concept.name}:${concept.label}:${concept.synonyms.join()}`}
             concept={concept}
@@ -79,8 +81,8 @@ export function ConceptDetail({
         <p className="inspector-lead">
           {t('concept.appears', { count: info.tables.length })}
           {info.records.length > 0
-            ? t('concept.records', { count: info.records.length, label: concept.label })
-            : t('concept.noRecords', { label: concept.label })}
+            ? t('concept.records', { count: info.records.length, label: shownLabel(concept) })
+            : t('concept.noRecords', { label: shownLabel(concept) })}
           {info.isolated && t('concept.isolated')}
         </p>
         <button
@@ -97,7 +99,7 @@ export function ConceptDetail({
           {t('concept.widen')}
         </button>
         <p className="concept-key">
-          <span>{t('concept.key', { count: concept.key_size, label: concept.label })}</span>
+          <span>{t('concept.key', { count: concept.key_size, label: shownLabel(concept) })}</span>
           <code>
             entity/{concept.name}/
             {(info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings[0])?.columns
@@ -105,9 +107,9 @@ export function ConceptDetail({
               .join('/')}
           </code>
         </p>
-        {concept.synonyms.length > 0 && (
+        {shown(concept).synonyms.length > 0 && (
           <p className="chips" aria-label={t('concept.synonyms')}>
-            {concept.synonyms.map((s) => (
+            {shown(concept).synonyms.map((s) => (
               <span key={s}>{s}</span>
             ))}
           </p>
@@ -266,7 +268,7 @@ export function ConceptDetail({
                       }
                     >
                       <span>
-                        <strong>{metric.label}</strong>
+                        <strong>{shownLabel(metric, metric.name)}</strong>
                         <small>{describeMetric(metric, table, metrics)}</small>
                         <code>{title(metric.table)}</code>
                       </span>

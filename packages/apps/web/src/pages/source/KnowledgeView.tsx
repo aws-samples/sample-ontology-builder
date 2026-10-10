@@ -5,7 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
-import { knowledgeApi, reachedNodes, tableTitle, type ConceptKnowledge } from '../../lib/knowledge';
+import {
+  knowledgeApi,
+  reachedNodes,
+  tableTitle,
+  type ConceptKnowledge,
+  shownLabel,
+} from '../../lib/knowledge';
 import { ConceptFocusMap } from './ConceptFocusMap';
 import { ConceptMap } from './ConceptMap';
 import { FocusMap } from './FocusMap';
@@ -37,6 +43,7 @@ import {
 import { keys } from '../../lib/query-keys';
 import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 import { KnowledgeVersionPicker } from './KnowledgeVersionPicker';
+import { TranslationStatus } from './LanguageForms';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -72,7 +79,7 @@ function describe(view: View, now: View, scope: KnowledgeScope, mode: KnowledgeM
     return table ? tableTitle(table) : id;
   };
   const concept = (name: string) =>
-    scope.concepts.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
+    shownLabel(scope.concepts.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
   const { focus, drill } = view;
   const key = (f: Focus | null) => (!f ? '' : f.kind === 'list' ? f.list : `${f.kind}:${f.id}`);
   // Going back only folds the map up again: say so, not the table that stays open.
@@ -358,6 +365,7 @@ export function KnowledgeView({
             {t('title', { ns: 'evaluation' })}
           </button>
         )}
+        {!past && <TranslationStatus projectId={projectId} canEdit={canEdit} />}
       </div>
       <EvaluationDialog
         projectId={projectId}

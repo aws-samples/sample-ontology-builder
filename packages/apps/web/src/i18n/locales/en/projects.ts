@@ -26,6 +26,15 @@ export default {
     descriptionPlaceholder: 'e.g. Ask about revenue, paying customers and stock flows by product.',
     descriptionHint:
       'Say what you want to learn, so colleagues see what this project is for. You can change it later.',
+    languages: 'Knowledge languages',
+    languagesHint:
+      'The languages the analysis writes names, descriptions and synonyms in. The meaning is analysed once; the other languages are translations of the same knowledge. Each person picks their own screen language.',
+    languageAll: 'All (Korean, English, Japanese)',
+    languageKo: 'Korean',
+    languageEn: 'English',
+    languageJa: 'Japanese',
+    baseLocked:
+      'Once an analysis has started the base language ({{language}}) stays. Other languages can be added or removed.',
     nextTitle: 'Once it is made',
     next: {
       connect: {

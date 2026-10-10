@@ -1,4 +1,5 @@
 import { request } from './api';
+import type { KnowledgeLanguage } from './knowledge';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 
@@ -8,10 +9,17 @@ export type Project = {
   description: string;
   created_at: string;
   updated_at: string;
+  /** The languages its knowledge is written in, its base first. */
+  knowledge_languages: string[];
   role: Role;
 };
 
-export type ProjectInput = { name: string; description: string };
+export type ProjectInput = {
+  name: string;
+  description: string;
+  /** Left out: a new project's are every language; an edit keeps them. */
+  knowledge_languages?: KnowledgeLanguage[] | null;
+};
 
 export const projectsApi = {
   list: () => request<{ projects: Project[] }>('/projects'),

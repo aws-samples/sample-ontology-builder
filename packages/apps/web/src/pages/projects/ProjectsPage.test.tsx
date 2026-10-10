@@ -191,3 +191,37 @@ test('while the list is read, the wait is said as a status', async () => {
   renderPage();
   expect(screen.getByRole('status')).toHaveTextContent('프로젝트를 불러오는 중');
 });
+
+test('a new project is in every language unless one is chosen', async () => {
+  const bodies: unknown[] = [];
+  const created = project('project-new', '게임 매출', '2026-09-25T00:00:00Z');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return new Response(JSON.stringify({ projects: [] }));
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify(created), { status: 201 });
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([
+    { path: '/', element: <ProjectsPage /> },
+    { path: '/projects/:projectId', element: <p>opened</p> },
+  ]);
+  render(
+    <SessionContext.Provider value={{ name: '' }}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </SessionContext.Provider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: '첫 프로젝트 만들기' }));
+  const dialog = screen.getByRole('dialog', { name: '새 프로젝트' });
+  const languages = within(dialog).getByRole('group', { name: '지식 언어' });
+  expect(within(languages).getByLabelText('전부 (한국어·영어·일본어)')).toBeChecked();
+  await userEvent.click(within(languages).getByLabelText('영어'));
+  await userEvent.type(within(dialog).getByLabelText(/이름/), '게임 매출');
+  await userEvent.click(within(dialog).getByRole('button', { name: '만들기' }));
+  expect(await screen.findByText('opened')).toBeInTheDocument();
+  expect(bodies).toEqual([{ name: '게임 매출', description: '', knowledge_languages: ['en'] }]);
+});

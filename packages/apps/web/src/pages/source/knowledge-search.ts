@@ -6,7 +6,7 @@ import type {
   TableKnowledge,
   TermKnowledge,
 } from '../../lib/knowledge';
-import { proposalsOf } from '../../lib/knowledge';
+import { formWords, proposalsOf } from '../../lib/knowledge';
 import type { KnowledgeScope, ListKind } from './knowledge-focus';
 import { conceptsToReview } from './KnowledgeLists';
 
@@ -46,16 +46,25 @@ export function searchKnowledge(scope: KnowledgeScope, typed: string): Found | n
   }
   return {
     concepts: scope.concepts.concepts.filter((c) =>
-      has(words, c.concept.label, c.concept.name, c.concept.description, ...c.concept.synonyms),
+      has(
+        words,
+        c.concept.label,
+        c.concept.name,
+        c.concept.description,
+        ...c.concept.synonyms,
+        ...formWords(c.concept),
+      ),
     ),
-    terms: (scope.snapshot.terms ?? []).filter((t) => has(words, t.term, t.meaning, ...t.synonyms)),
+    terms: (scope.snapshot.terms ?? []).filter((t) =>
+      has(words, t.term, t.meaning, ...t.synonyms, ...formWords(t)),
+    ),
     metrics: scope.metrics
-      .filter((m) => has(words, m.label, m.name, m.description, ...m.synonyms))
+      .filter((m) => has(words, m.label, m.name, m.description, ...m.synonyms, ...formWords(m)))
       .map((metric) => ({ metric, table: tables.get(metric.table) })),
-    tables: scope.tables.filter((t) => has(words, t.label, t.name, t.description)),
+    tables: scope.tables.filter((t) => has(words, t.label, t.name, t.description, ...formWords(t))),
     columns: scope.tables.flatMap((table) =>
       table.columns
-        .filter((c) => has(words, c.name, c.label, c.description, ...c.synonyms))
+        .filter((c) => has(words, c.name, c.label, c.description, ...c.synonyms, ...formWords(c)))
         .map((column) => ({ table, column })),
     ),
     codes,
