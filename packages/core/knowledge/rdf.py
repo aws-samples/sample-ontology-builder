@@ -21,7 +21,7 @@ from rdflib.collection import Collection
 from rdflib.namespace import OWL, SKOS, XSD
 
 from core.knowledge.concepts import entity_template
-from core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge, TextForm
 from core.knowledge.ontop_rows import (
     day_column,
     key_columns,
@@ -37,6 +37,8 @@ from core.knowledge.ontop_rows import (
     via_relation_name,
 )
 
+# The language the code's own words are written in (a concept's problems).
+CODE_LANGUAGE = "ko"
 RR = Namespace("http://www.w3.org/ns/r2rml#")
 KN = Namespace("urn:knoria:vocab#")
 
@@ -116,18 +118,39 @@ def _columns(g: Graph, snapshot: KnowledgeSnapshot, table_id: str, columns: list
     return head
 
 
+def _forms(
+    g: Graph,
+    node: URIRef,
+    forms: dict[str, TextForm],
+    labels: tuple[URIRef, ...],
+    description: URIRef | None = None,
+    synonyms: URIRef | None = None,
+) -> None:
+    """An item's words in the knowledge's other languages (knowledge/forms.py), each tagged
+    with its language beside the base words: one prefLabel a language, as SKOS has it."""
+    for lang, form in sorted(forms.items()):
+        for predicate in labels if form.label else ():
+            g.add((node, predicate, Literal(form.label, lang=lang)))
+        if description is not None and form.description:
+            g.add((node, description, Literal(form.description, lang=lang)))
+        for synonym in form.synonyms if synonyms is not None else ():
+            g.add((node, synonyms, Literal(synonym, lang=lang)))
+
+
 def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
+    base = snapshot.base_language
     labels = {c.name: c.label for c in snapshot.concepts}
     for concept in snapshot.concepts:
         node = concept_class(snapshot, concept.name)
         g.add((node, RDF.type, OWL.Class))
         g.add((node, RDF.type, SKOS.Concept))
-        g.add((node, SKOS.prefLabel, Literal(concept.label, lang="ko")))
-        g.add((node, RDFS.label, Literal(concept.label, lang="ko")))
+        g.add((node, SKOS.prefLabel, Literal(concept.label, lang=base)))
+        g.add((node, RDFS.label, Literal(concept.label, lang=base)))
         for synonym in concept.synonyms:
-            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+            g.add((node, SKOS.altLabel, Literal(synonym, lang=base)))
         if concept.description:
-            g.add((node, SKOS.definition, Literal(concept.description, lang="ko")))
+            g.add((node, SKOS.definition, Literal(concept.description, lang=base)))
+        _forms(g, node, concept.i18n, (SKOS.prefLabel, RDFS.label), SKOS.definition, SKOS.altLabel)
         if concept.source:
             g.add((node, KN.definedIn, Literal(concept.source)))
         g.add((node, KN.keySize, Literal(concept.key_size, datatype=XSD.integer)))
@@ -152,17 +175,18 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
             g.add((mention, RDF.type, OWL.ObjectProperty))
             g.add((mention, RDFS.domain, table_class(snapshot, binding.table)))
             g.add((mention, RDFS.range, node))
-            g.add((mention, RDFS.label, Literal(concept.label, lang="ko")))
+            g.add((mention, RDFS.label, Literal(concept.label, lang=base)))
         for problem in concept.problems:
-            g.add((node, KN.problem, Literal(problem, lang="ko")))
+            g.add((node, KN.problem, Literal(problem, lang=CODE_LANGUAGE)))
     for kind in snapshot.relation_types:
         prop = relation_type_property(snapshot.project_id, kind.name)
         g.add((prop, RDF.type, OWL.ObjectProperty))
-        g.add((prop, RDFS.label, Literal(kind.label, lang="ko")))
+        g.add((prop, RDFS.label, Literal(kind.label, lang=base)))
+        _forms(g, prop, kind.i18n, (RDFS.label,), SKOS.definition)
         g.add((prop, RDFS.domain, concept_class(snapshot, kind.domain)))
         g.add((prop, RDFS.range, concept_class(snapshot, kind.range)))
         if kind.description:
-            g.add((prop, SKOS.definition, Literal(kind.description, lang="ko")))
+            g.add((prop, SKOS.definition, Literal(kind.description, lang=base)))
         if kind.source:
             g.add((prop, KN.definedIn, Literal(kind.source)))
     for relation in snapshot.concept_relations:
@@ -171,7 +195,8 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
         g.add((prop, RDFS.domain, concept_class(snapshot, relation.subject)))
         g.add((prop, RDFS.range, concept_class(snapshot, relation.object)))
         name = relation.label or labels.get(relation.object, relation.object)
-        g.add((prop, RDFS.label, Literal(name, lang="ko")))
+        g.add((prop, RDFS.label, Literal(name, lang=base)))
+        _forms(g, prop, relation.i18n, (RDFS.label,))
         g.add((prop, KN.onTable, table_class(snapshot, relation.table)))
         g.add((prop, KN.columns, _columns(g, snapshot, relation.table, relation.columns)))
         g.add((prop, KN.cardinality, Literal("N:1")))
@@ -182,7 +207,10 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
 
 
 def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
+    """Every text tagged with the language it is written in: the base words with the
+    knowledge's base language, each form with its own."""
     ns = _ns(snapshot)
+    base = snapshot.base_language
     g = Graph()
     g.bind("skos", SKOS)
     g.bind("owl", OWL)
@@ -192,22 +220,24 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
     for table in snapshot.tables:
         cls = table_class(snapshot, table.id)
         g.add((cls, RDF.type, RDFS.Class))
-        g.add((cls, RDFS.label, Literal(table.label or table.name, lang="ko")))
-        g.add((cls, RDFS.comment, Literal(table.description, lang="ko")))
+        g.add((cls, RDFS.label, Literal(table.label or table.name, lang=base)))
+        g.add((cls, RDFS.comment, Literal(table.description, lang=base)))
+        _forms(g, cls, table.i18n, (RDFS.label,), RDFS.comment)
         g.add((cls, KN.tableRole, Literal(table.role)))
-        g.add((cls, KN.grain, Literal(table.grain, lang="ko")))
+        g.add((cls, KN.grain, Literal(table.grain, lang=base)))
         g.add((cls, KN.physicalTable, Literal(table.id)))
         for column in table.columns:
             prop = column_property(snapshot, table.id, column.name)
             g.add((prop, RDF.type, RDF.Property))
             g.add((prop, RDFS.domain, cls))
-            g.add((prop, RDFS.label, Literal(column.label or column.name, lang="ko")))
+            g.add((prop, RDFS.label, Literal(column.label or column.name, lang=base)))
             if column.description:
-                g.add((prop, RDFS.comment, Literal(column.description, lang="ko")))
+                g.add((prop, RDFS.comment, Literal(column.description, lang=base)))
             g.add((prop, KN.columnRole, Literal(column.role)))
             g.add((prop, KN.physicalColumn, Literal(column.name)))
             for synonym in column.synonyms:
-                g.add((prop, SKOS.altLabel, Literal(synonym, lang="ko")))
+                g.add((prop, SKOS.altLabel, Literal(synonym, lang=base)))
+            _forms(g, prop, column.i18n, (RDFS.label,), RDFS.comment, SKOS.altLabel)
             if column.code_domain:
                 g.add((prop, KN.codeDomain, ns[f"codes/{_local(column.code_domain)}"]))
     for domain in snapshot.code_domains:
@@ -218,17 +248,18 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((value, RDF.type, SKOS.Concept))
             g.add((value, SKOS.inScheme, node))
             g.add((value, SKOS.notation, Literal(code)))
-            g.add((value, SKOS.prefLabel, Literal(name, lang="ko")))
+            g.add((value, SKOS.prefLabel, Literal(name, lang=base)))
     # The users' own words: a concept each, pointing at the tables and columns it means.
     for term in snapshot.terms:
         node = ns[f"term/{_local(term.term)}"]
         g.add((node, RDF.type, SKOS.Concept))
         g.add((node, RDF.type, KN.Term))
-        g.add((node, SKOS.prefLabel, Literal(term.term, lang="ko")))
-        g.add((node, SKOS.definition, Literal(term.meaning, lang="ko")))
+        g.add((node, SKOS.prefLabel, Literal(term.term, lang=base)))
+        g.add((node, SKOS.definition, Literal(term.meaning, lang=base)))
         g.add((node, KN.definedIn, Literal(term.source)))
         for synonym in term.synonyms:
-            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+            g.add((node, SKOS.altLabel, Literal(synonym, lang=base)))
+        _forms(g, node, term.i18n, (SKOS.prefLabel,), SKOS.definition, SKOS.altLabel)
         for ref in term.refers:
             if ref.table and ref.column:
                 g.add((node, KN.refersTo, column_property(snapshot, ref.table, ref.column)))
@@ -240,10 +271,11 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
         node = ns[f"metric/{_local(metric.id)}"]
         g.add((node, RDF.type, KN.Metric))
         g.add((node, RDF.type, SKOS.Concept))
-        g.add((node, SKOS.prefLabel, Literal(metric.label, lang="ko")))
+        g.add((node, SKOS.prefLabel, Literal(metric.label, lang=base)))
         for synonym in metric.synonyms:
-            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
-        g.add((node, SKOS.definition, Literal(metric.description, lang="ko")))
+            g.add((node, SKOS.altLabel, Literal(synonym, lang=base)))
+        g.add((node, SKOS.definition, Literal(metric.description, lang=base)))
+        _forms(g, node, metric.i18n, (SKOS.prefLabel,), SKOS.definition, SKOS.altLabel)
         g.add((node, KN.onTable, table_class(snapshot, metric.table)))
         g.add((node, KN.aggregation, Literal(metric.aggregation)))
         if metric.target_column:
