@@ -106,14 +106,18 @@ def discover(
     scanned: dict[str, int] = defaultdict(int)
     lock = threading.Lock()
     # Each stage's time, and what it worked on: what the stage costs as the tables grow.
+    # Said as each stage ends, not only at the end: a link cut off by its invocation's
+    # time says how far it came (2026-10-11: one said nothing for fifteen minutes).
     spent: dict[str, int] = defaultdict(int)
     last = time.monotonic()
 
-    def lap(stage: str) -> None:
+    def lap(stage: str, **counts: int) -> None:
         nonlocal last
         now = time.monotonic()
-        spent[stage] += int((now - last) * 1000)
+        ms = int((now - last) * 1000)
+        spent[stage] += ms
         last = now
+        log.info("link.stage %s", json.dumps({"stage": stage, "ms": ms, **counts}, sort_keys=True))
 
     def reading(kind: str) -> Callable[[str], QueryResult]:
         def run_query(sql: str) -> QueryResult:
@@ -129,13 +133,13 @@ def discover(
         f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
     }
     errors = fill_sketches(columns, filters, reading("sketch")) if measure else []
-    lap("sketch")
+    lap("sketch", columns=len(columns), errors=len(errors))
     widespread = drop_widespread(columns)
     looked_up: Lookups = {}
     if measure:
         looked_up, missed = look_up_thin(columns, filters, reading("lookup"))
         errors += missed
-    lap("lookup")
+    lap("lookup", looked_up=len(looked_up))
     dictionary_rows: dict[str, list[list[str | None]]] = {}
     # Each table's profiled values: which code group of a dictionary is a child table's
     # own, where groups tie (scoped_candidates).
@@ -148,7 +152,7 @@ def discover(
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
     relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
-    lap("candidates")
+    lap("candidates", keyed=len(keyed), partial=len(partial), relationships=len(relationships))
     if measure:
         joined = {
             (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
@@ -167,7 +171,7 @@ def discover(
             relationships += scoped_candidates(
                 columns, dictionary, rows, joined, markers, ambiguous_domains, held
             )
-    lap("dictionary")
+    lap("dictionary", dictionaries=len(dictionary_rows), relationships=len(relationships))
     # An importer can prove that a field refers to its parent record even when the
     # tables have just one key. It supplies candidates, never a pre-approved join.
     available = {f"{p.database}.{p.table}": {c.name for c in p.columns} for p in profiles}
@@ -330,7 +334,12 @@ def discover(
             ]
         measure_all(again)
         relationships += again
-        lap("fanout")
+        lap(
+            "fanout",
+            measured=len(relationships),
+            regrouped=len(regrouped),
+            again=len(again),
+        )
         table_rows = {
             f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows
         }
@@ -347,7 +356,7 @@ def discover(
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(check, relationships))
-        lap("align")
+        lap("align", relationships=len(relationships))
     line = {
         "tables": len(profiles),
         "columns": len(columns),
