@@ -172,15 +172,19 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         )
 
     relations = []
+    # A relation is derived again each time; its words in other languages (forms.py) stay
+    # with its id, settled against its label where it is published.
+    worded = {r.id: r.i18n for r in snapshot.concept_relations if r.i18n}
     for concept in derived:
         for own in (b for b in concept.bindings if b.identity and b.aligned):
             for other in derived:
                 for ref in other.bindings:
                     if ref.table != own.table or ref.identity or not ref.aligned:
                         continue
+                    relation_id = f"{concept.name}>{other.name}:{own.table}.{'+'.join(ref.columns)}"
                     relations.append(
                         ConceptRelation(
-                            id=f"{concept.name}>{other.name}:{own.table}.{'+'.join(ref.columns)}",
+                            id=relation_id,
                             subject=concept.name,
                             object=other.name,
                             table=own.table,
@@ -188,6 +192,7 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
                             label=_label(tables[own.table], ref.columns),
                             join=ref.join,
                             coverage=ref.coverage,
+                            i18n=worded.get(relation_id, {}),
                         )
                     )
     return snapshot.model_copy(update={"concepts": derived, "concept_relations": relations})

@@ -5,9 +5,18 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from application.projects.access import Role
+from core.knowledge.model import LANGUAGES
 from core.query.firewall import EVERYTHING, DataScope
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
+
+
+# The languages a project's knowledge is written in (core.knowledge.model.LANGUAGES), the
+# first its base: what an analysis writes its words in, the others each item's forms
+# (core.knowledge.forms). A project stored before the setting holds Korean alone, what its
+# knowledge is written in; a new one is made in every language, Korean its base.
+STORED_LANGUAGES: tuple[str, ...] = ("ko",)
+NEW_PROJECT_LANGUAGES: tuple[str, ...] = LANGUAGES
 
 
 @dataclass(frozen=True)
@@ -17,6 +26,11 @@ class Project:
     description: str
     created_at: datetime
     updated_at: datetime
+    knowledge_languages: tuple[str, ...] = STORED_LANGUAGES
+
+    @property
+    def base_language(self) -> str:
+        return self.knowledge_languages[0]
 
 
 @dataclass(frozen=True)
@@ -35,6 +49,12 @@ class ProjectRepository(Protocol):
 
     def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
         """The project with its new name and description; None when it does not exist."""
+
+    def set_languages(
+        self, project_id: str, languages: tuple[str, ...], at: datetime
+    ) -> Project | None:
+        """The project with its knowledge languages now `languages`; None when it does
+        not exist."""
 
     def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
 
@@ -91,6 +111,16 @@ class InMemoryProjectRepository:
         self._projects[project_id] = renamed
         return renamed
 
+    def set_languages(
+        self, project_id: str, languages: tuple[str, ...], at: datetime
+    ) -> Project | None:
+        project = self.get(project_id)
+        if project is None:
+            return None
+        changed = replace(project, knowledge_languages=languages, updated_at=at)
+        self._projects[project_id] = changed
+        return changed
+
     def add_member(self, project_id: str, sub: str, role: Role) -> None:
         self._roles[(project_id, sub)] = role
 
@@ -144,3 +174,10 @@ class InMemoryProjectRepository:
             return False
         self._scopes[(project_id, sub)] = scope
         return True
+
+
+def knowledge_languages(projects: ProjectRepository, project_id: str) -> tuple[str, ...]:
+    """The project's knowledge languages, its base first; one gone (being deleted) reads
+    as a stored project does, its job stopped elsewhere."""
+    project = projects.get(project_id)
+    return project.knowledge_languages if project is not None else STORED_LANGUAGES

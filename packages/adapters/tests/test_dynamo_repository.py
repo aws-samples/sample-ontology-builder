@@ -233,3 +233,30 @@ def test_a_closed_project_reopens_with_every_member_and_scope_at_once(repo, othe
     )
     assert repo.scope_of("project-001", "user-000").tables == frozenset({"d.t"})
     assert [p.id for p, _ in repo.list_for("user-000")] == ["project-001"]
+
+
+def test_knowledge_languages_are_kept_and_a_project_stored_before_reads_korean(repo):
+    made = Project(
+        id="project-lang",
+        name="l",
+        description="",
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        updated_at=datetime(2026, 10, 1, tzinfo=UTC),
+        knowledge_languages=("ko", "en", "ja"),
+    )
+    repo.create(made, owner_sub="alice")
+    assert repo.get("project-lang") == made
+    at = datetime(2026, 10, 2, tzinfo=UTC)
+    changed = repo.set_languages("project-lang", ("ko",), at)
+    assert changed is not None and changed.knowledge_languages == ("ko",)
+    # A rename keeps them; a project of no setting (stored before it) is Korean alone.
+    renamed = repo.rename("project-lang", "m", "", at)
+    assert renamed is not None and renamed.knowledge_languages == ("ko",)
+    repo._table.update_item(
+        Key={"PK": "PROJECT#project-lang", "SK": "META"},
+        UpdateExpression="REMOVE knowledge_languages",
+    )
+    assert repo.get("project-lang").knowledge_languages == ("ko",)
+    assert repo.set_languages("project-missing", ("en",), at) is None
+    repo.close("project-lang")
+    assert repo.set_languages("project-lang", ("en",), at) is None

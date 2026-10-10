@@ -71,6 +71,9 @@ def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, 
         }
     elif kind == "relation_type.remove":
         target = f"relation_type:{data.pop('name')}"
+    elif kind == "form.set":
+        # One item's words in one language: two sets writing it differently conflict.
+        target = f"form:{data.pop('target')}:{data.pop('id')}:{data.pop('lang')}"
     else:
         # Other independent operations are still checked by apply_changes.
         return f"{kind}:{canonical(data)}", data

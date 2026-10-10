@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict
 
 from application.artifacts import ArtifactStore
 from core.knowledge.concepts import derive_concepts
+from core.knowledge.forms import settled
 from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
 from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
@@ -244,8 +245,11 @@ def publish_version(
             f"지식 v{active.version}은(는) 더 새로운 배포가 쓴 것이라 이 배포는 덮어쓰지 않습니다. "
             "새 배포로 돌아간 뒤에 바꿔 주세요."
         )
-    # What concepts are, where they appear and how they relate follows from the rest.
-    snapshot = derive_concepts(snapshot).model_copy(update={"schema_version": SNAPSHOT_SCHEMA})
+    # What concepts are, where they appear and how they relate follows from the rest; each
+    # item's words in other languages, from its own as they now are (forms.settled).
+    snapshot = settled(derive_concepts(snapshot)).model_copy(
+        update={"schema_version": SNAPSHOT_SCHEMA}
+    )
     if (
         active is not None
         and active.version == replaces
