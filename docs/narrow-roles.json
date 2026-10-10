@@ -173,7 +173,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client on AgentCore. Authenticated user/project context is bound per stream; intake uses the same allowlisted API as remote MCP. It invokes only the ask-only question worker, cannot run models or customer SQL, and writes only question bodies. The inner API's unused class methods are excluded exactly as for remote MCP.",
+    "_": "The first-party MCP client on AgentCore. Authenticated user/project context is bound per stream; intake uses the same allowlisted API as remote MCP. It invokes only its own ask-only question worker (ChatQuestionWorker, not the remote MCP's), cannot run models or customer SQL, and writes only question bodies. The inner API's unused class methods are excluded exactly as for remote MCP.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [

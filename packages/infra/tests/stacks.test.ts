@@ -363,6 +363,69 @@ describe('app', () => {
     ]);
   });
 
+  test("the first-screen chatbot's questions have an ask-only worker of their own, not the remote MCP's", () => {
+    const [id, chat] = lambdaNamed('ChatQuestionWorker');
+    const [mcpId, mcp] = lambdaNamed('McpQuestionWorker');
+    const [workerId, worker] = lambdaNamed('AnalysisWorker');
+    expect(chat.Properties).toMatchObject({
+      Handler: 'knoria_worker.question_worker.handler',
+      ReservedConcurrentExecutions: 20,
+      Timeout: 900,
+      MemorySize: 2048,
+      TracingConfig: { Mode: 'Active' },
+    });
+    expect(chat.Properties.Role).toEqual(worker.Properties.Role);
+    expect(chat.Properties.Environment.Variables).toEqual(mcp.Properties.Environment.Variables);
+    expect(chat.Properties.Environment.Variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({
+      Ref: workerId,
+    });
+    const logs = new Set(
+      [chat, mcp, worker].map((f) => JSON.stringify(f.Properties.LoggingConfig.LogGroup)),
+    );
+    expect(logs.size).toBe(3);
+    for (const fn of [id, mcpId]) {
+      app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+        FunctionName: { Ref: fn },
+        MaximumRetryAttempts: 0,
+        MaximumEventAgeInSeconds: 900,
+      });
+    }
+    // An event either worker drops unrun (throttled past its age) is alarmed.
+    const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm')).filter(
+      (a) => a.Properties.MetricName === 'AsyncEventsDropped',
+    );
+    expect(alarms.map((a) => a.Properties.Dimensions[0].Value.Ref).sort()).toEqual(
+      [id, mcpId].sort(),
+    );
+    // What it adds to IAM: the answerer's invoke of it, and the shared role's writes to
+    // its logs. The remote MCP's role still invokes only its own question worker.
+    const naming = Object.entries(app.findResources('AWS::IAM::Policy')).flatMap(([policy, p]) =>
+      p.Properties.PolicyDocument.Statement.filter((s: { Resource: unknown }) =>
+        JSON.stringify(s.Resource).includes('"ChatQuestion'),
+      ).map((s: object) => ({ policy: policy.replace(/[0-9A-F]{8}$/, ''), ...s })),
+    );
+    expect(naming).toEqual([
+      expect.objectContaining({
+        policy: 'DbAccessRolePolicy',
+        Action: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+      }),
+      expect.objectContaining({
+        policy: expect.stringMatching(/^AnswererExecutionRole/),
+        Action: 'lambda:InvokeFunction',
+        Resource: { 'Fn::GetAtt': [id, 'Arn'] },
+      }),
+    ]);
+  });
+
+  test('the reserved concurrency in all leaves the account its unreserved 100', () => {
+    const reserved = Object.values(app.findResources('AWS::Lambda::Function')).map(
+      (f) => f.Properties.ReservedConcurrentExecutions ?? 0,
+    );
+    // API 50, chatbot questions 20, MCP 5, MCP questions 4, evaluation 2, JSON 2: the
+    // account needs a concurrency limit of 183 or more (the default is 1,000).
+    expect(reserved.reduce((a, b) => a + b, 0)).toBe(83);
+  });
+
   test('the user pool cannot be deleted with the stack by mistake', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', { DeletionProtection: 'ACTIVE' });
   });
@@ -678,7 +741,7 @@ describe('app', () => {
         continue;
       expect(variables[name]).toEqual(value);
     }
-    const worker = lambdaNamed('McpQuestionWorker');
+    const worker = lambdaNamed('ChatQuestionWorker');
     expect(variables.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: worker[0] });
     expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toBeUndefined();
     // It never reaches a customer account itself: no source worker, no trusted roles.
@@ -686,7 +749,7 @@ describe('app', () => {
     expect(variables.KNORIA_TRUSTED_ROLES).toBeUndefined();
   });
 
-  test('the answerer uses its own role and invokes only the ask-only question worker', () => {
+  test("the answerer uses its own role and invokes only the chatbot's ask-only question worker", () => {
     const [, answerer] = runtimeNamed('knoria_answerer');
     const role = JSON.stringify(answerer.Properties.RoleArn);
     expect(role).not.toContain('text2sql-api-role');
@@ -695,15 +758,11 @@ describe('app', () => {
     const actions = statements.flatMap((s) => [s.Action].flat());
     expect(actions.filter((a) => a.startsWith('sts:'))).toEqual([]);
     expect(actions.filter((a) => /^(athena|glue):/.test(a))).toEqual([]);
-    const functions = Object.entries(app.findResources('AWS::Lambda::Function'));
-    const idOf = (handler: string) =>
-      functions.find(([, f]) => f.Properties.Handler === handler)![0];
     const invoked = statements
       .filter((s) => [s.Action].flat().includes('lambda:InvokeFunction'))
       .flatMap((s) => [s.Resource].flat());
-    expect(invoked).toEqual([
-      { 'Fn::GetAtt': [idOf('knoria_worker.question_worker.handler'), 'Arn'] },
-    ]);
+    // Not the remote MCP's question worker: external agents keep their concurrency.
+    expect(invoked).toEqual([{ 'Fn::GetAtt': [lambdaNamed('ChatQuestionWorker')[0], 'Arn'] }]);
     // It writes and deletes only a question's body.
     const writes = statements
       .filter((s) => [s.Action].flat().some((a) => a === 's3:PutObject' || a === 's3:DeleteObject'))
@@ -727,6 +786,7 @@ describe('app', () => {
         lambdaNamed('ApiFunction')[0],
         lambdaNamed('McpFunction')[0],
         lambdaNamed('McpQuestionWorker')[0],
+        lambdaNamed('ChatQuestionWorker')[0],
         answerer,
       ]),
     );
@@ -749,7 +809,7 @@ describe('app', () => {
     expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
-  test('only the analysis, evaluation-only, question-only and JSON workers share the customer-trusted role', () => {
+  test('only the analysis, evaluation-only, two question-only and JSON workers share the customer-trusted role', () => {
     const trusted = Object.entries(app.findResources('AWS::Lambda::Function'))
       .filter(([, fn]) => JSON.stringify(fn.Properties.Role).includes('role/text2sql-api-role'))
       .map(([id]) => id)
@@ -759,6 +819,7 @@ describe('app', () => {
         lambdaNamed('AnalysisWorker')[0],
         lambdaNamed('EvaluationWorker')[0],
         lambdaNamed('McpQuestionWorker')[0],
+        lambdaNamed('ChatQuestionWorker')[0],
         lambdaNamed('JsonPrepareWorker')[0],
       ].sort(),
     );
@@ -1099,9 +1160,10 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of seven functions, four kinds of run, the API's 5xx, and the
-    // answers' failed share, latency and model cost.
-    expect(alarms).toHaveLength(7 * 2 + 4 + 1 + 3);
+    // Errors and throttles of eight functions, the two question workers' dropped async
+    // invocations, four kinds of run, the API's 5xx, and the answers' failed share,
+    // latency and model cost.
+    expect(alarms).toHaveLength(8 * 2 + 2 + 4 + 1 + 3);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );

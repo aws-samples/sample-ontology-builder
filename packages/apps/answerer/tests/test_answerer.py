@@ -317,7 +317,7 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
         "KNORIA_TABLE_NAME": "knoria",
         "KNORIA_ARTIFACT_BUCKET": "artifacts",
         "KNORIA_DOCUMENT_BUCKET": "documents",
-        "KNORIA_QUESTION_FUNCTION_NAME": "knoria-mcp-question-worker",
+        "KNORIA_QUESTION_FUNCTION_NAME": "knoria-chat-question-worker",
         "AWS_DEFAULT_REGION": "ap-northeast-2",
     }.items():
         monkeypatch.setenv(name, value)
@@ -340,7 +340,7 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
         with pytest.raises(RuntimeError, match="delegates answering"):
             state.question_runner.model_client()
         state.question_starter.start(SimpleNamespace(id="stored-question"))
-        assert started == ["knoria-mcp-question-worker", "stored-question"]
+        assert started == ["knoria-chat-question-worker", "stored-question"]
     finally:
         settings.get_settings.cache_clear()
         main.services.cache_clear()

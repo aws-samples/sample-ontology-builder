@@ -1468,24 +1468,21 @@ export class AppStack extends Stack {
       }),
     );
 
-    // MCP cannot invoke the general analysis worker's erase/import/analysis actions.
-    // This entry point accepts only stored question IDs; parts use the existing bounded
-    // question scheduler in the analysis worker.
-    const mcpQuestionLogs = new LogGroup(this, 'McpQuestionLogs', {
-      retention: RetentionDays.ONE_MONTH,
-      removalPolicy: RemovalPolicy.DESTROY,
-    });
-    mcpQuestionLogs.grantWrite(workerRole);
-    const mcpQuestionWorker = new PythonFunction(this, 'McpQuestionWorker', {
+    // Ask-only workers: the analysis worker's erase/import/analysis actions cannot be
+    // invoked through them. Their entry accepts only stored question IDs; parts use the
+    // existing bounded question scheduler in the analysis worker. One for the remote MCP
+    // endpoint, one for the first-screen chatbot (the answerer): each has a concurrency of
+    // its own, so external agents cannot take the chatbot's, nor the chatbot theirs.
+    const questionWorkerProps = {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-worker',
       handler: 'knoria_worker.question_worker.handler',
       role: workerRole,
-      logGroup: mcpQuestionLogs,
       tracing: Tracing.ACTIVE,
       timeout: Duration.minutes(15),
       memorySize: 2048,
-      reservedConcurrentExecutions: 4,
+      // An async question is not run twice, and one not begun in 15 minutes is dropped
+      // (alarmed below: AsyncEventsDropped).
       retryAttempts: 0,
       maxEventAge: Duration.minutes(15),
       environment: {
@@ -1499,13 +1496,40 @@ export class AppStack extends Stack {
           ? { KNORIA_ONTOP_FUNCTION_NAME: props.ontopTranslator.functionName }
           : {}),
       },
+    };
+    const mcpQuestionLogs = new LogGroup(this, 'McpQuestionLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    mcpQuestionLogs.grantWrite(workerRole);
+    const mcpQuestionWorker = new PythonFunction(this, 'McpQuestionWorker', {
+      ...questionWorkerProps,
+      logGroup: mcpQuestionLogs,
+      reservedConcurrentExecutions: 4,
+    });
+    const chatQuestionLogs = new LogGroup(this, 'ChatQuestionLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    chatQuestionLogs.grantWrite(workerRole);
+    // The first-screen questions, which ran on the analysis worker's unreserved
+    // concurrency before. 20: a person runs at most 2 questions at once (the shared
+    // slot), so 10 people asking at the same moment before one waits; a split
+    // question's parts run on the analysis worker, not here. The stack reserves 83 in
+    // all (API 50, this 20, MCP 5, MCP questions 4, evaluation 2, JSON 2): an account
+    // keeps at least 100 unreserved, so it needs a limit of 183 or more (1,000 by default).
+    const chatQuestionWorker = new PythonFunction(this, 'ChatQuestionWorker', {
+      ...questionWorkerProps,
+      logGroup: chatQuestionLogs,
+      reservedConcurrentExecutions: 20,
     });
 
     // The default chatbot is an MCP client. Intake uses the same scoped service
-    // routes; answering is a durable ask-only worker job, independent of the stream.
+    // routes; answering is a durable ask-only worker job (its own, not the remote
+    // MCP's), independent of the stream.
     const answererEnvironment: Record<string, string> = {
       ...environment,
-      KNORIA_QUESTION_FUNCTION_NAME: mcpQuestionWorker.functionName,
+      KNORIA_QUESTION_FUNCTION_NAME: chatQuestionWorker.functionName,
     };
     const answerer = new Runtime(this, 'Answerer', {
       runtimeName: 'knoria_answerer',
@@ -1552,7 +1576,7 @@ export class AppStack extends Stack {
     answerer.role.addToPrincipalPolicy(
       new PolicyStatement({
         actions: ['lambda:InvokeFunction'],
-        resources: [mcpQuestionWorker.functionArn],
+        resources: [chatQuestionWorker.functionArn],
       }),
     );
 
@@ -1615,12 +1639,21 @@ export class AppStack extends Stack {
       distributionPaths: ['/*'],
     });
     // The new web client must not arrive before its chat routes and MCP workers.
-    website.node.addDependency(apiFunction, answerer, mcpQuestionWorker, mcp.function);
+    website.node.addDependency(
+      apiFunction,
+      answerer,
+      chatQuestionWorker,
+      mcpQuestionWorker,
+      mcp.function,
+    );
 
     const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
     monitoring.watchFunction('Api', apiFunction);
     monitoring.watchFunction('Mcp', mcp.function);
     monitoring.watchFunction('McpQuestions', mcpQuestionWorker);
+    monitoring.watchAsyncDrops('McpQuestions', mcpQuestionWorker);
+    monitoring.watchFunction('ChatQuestions', chatQuestionWorker);
+    monitoring.watchAsyncDrops('ChatQuestions', chatQuestionWorker);
     monitoring.watchFunction('Worker', worker);
     monitoring.watchFunction('GraphLoader', graphLoader);
     monitoring.watchFunction('GraphReader', graphReader);
