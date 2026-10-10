@@ -161,11 +161,55 @@ def test_malformed_or_non_record_input_is_not_silently_accepted(data):
         (replace(JsonLimits(), rows=1), [{"children": [1]}]),
         (replace(JsonLimits(), depth=1), [{"x": {"y": 1}}]),
         (replace(JsonLimits(), columns=1), [{"x": 1}]),
+        # The record, its array and two numbers: four values or containers.
+        (replace(JsonLimits(), record_values=3), [{"x": [1, 2]}]),
+        (replace(JsonLimits(), record_values=3), b'{"y":1}\n{"x":[1,2]}\n'),
+        (replace(JsonLimits(), depth=1), [{"x": [[[1]]]}]),
+        (replace(JsonLimits(), field_name_bytes=2), [{"abc": 1}]),
     ],
 )
 def test_limits_are_enforced(limits, data):
     with pytest.raises(JsonFormatError):
         prepare(data, limits=limits)
+
+
+def test_the_value_count_is_each_record_s_own():
+    manifest, _ = prepare(
+        [{"x": [1]}, {"x": [2]}, {"x": [3]}], limits=replace(JsonLimits(), record_values=3)
+    )
+    assert manifest.records == 3
+
+
+class _Counted(io.RawIOBase):
+    def __init__(self, data: bytes):
+        self.data, self.read_bytes = io.BytesIO(data), 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        chunk = self.data.read(len(buffer))
+        buffer[: len(chunk)] = chunk
+        self.read_bytes += len(chunk)
+        return len(chunk)
+
+
+@pytest.mark.parametrize(
+    "data,message",
+    [
+        (b'[{"a":[' + b"{}," * 1_000_000 + b"{}]}]", "값 개수"),
+        (b'[{"a":' + b"[" * 1_000_000 + b"]" * 1_000_000 + b"}]", "깊이"),
+    ],
+    ids=["values", "depth"],
+)
+def test_a_record_too_large_in_memory_is_refused_before_it_is_built(data, message):
+    """15 MB of `{},` in one record took 1 GiB of memory built whole (2026-10-10): the
+    parser's events are counted, and the file is refused within its first reads."""
+    stream = _Counted(data)
+    with pytest.raises(JsonFormatError, match=message):
+        prepare_json(stream, "x.json", "ns", lambda key, row: None)
+    # 200,000 values of `{},` are 600 KB in; the whole record is 3 MB or more.
+    assert stream.read_bytes < 1024**2 < len(data)
 
 
 def test_extended_json_types_and_non_uuid_binary_are_explicit():
