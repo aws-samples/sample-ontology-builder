@@ -235,6 +235,30 @@ def test_an_entity_named_like_a_code_is_the_databases_instance():
     assert {(r.subject, r.object) for r in resolved.relations} == {("b1-e2", "b1-e1")}
 
 
+def test_the_documents_graph_tags_its_words_in_the_base_language():
+    part = resolve([validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")], snapshot(), "p")
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="d1",
+        version=1,
+        created_at=datetime.now(UTC),
+        model="m",
+        prompt_version="v",
+        **part.model_dump(),
+    )
+    document = Document(
+        id="d1",
+        project_id="p",
+        name="memo.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+    )
+    tags = lambda g: {o.language for _, _, o in g if getattr(o, "language", None)}  # noqa: E731
+    assert tags(document_graph(document, analysis, approved=set())) == {"ko"}
+    assert tags(document_graph(document, analysis, approved=set(), language="en")) == {"en"}
+
+
 def test_the_documents_graph_types_instances_and_keeps_the_words():
     part = resolve([validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")], snapshot(), "p")
     analysis = DocumentAnalysis(

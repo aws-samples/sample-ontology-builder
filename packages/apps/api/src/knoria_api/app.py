@@ -339,6 +339,7 @@ def create_app(
                 sources=app.state.sources,
                 query_factory=source_query,
                 model_client=document_client,
+                languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
             )
         )
 

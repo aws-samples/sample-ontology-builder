@@ -22,7 +22,9 @@ def document_node(project_id: str, document_id: str) -> URIRef:
     return URIRef(f"urn:knoria:{project_id}:document/{quote(document_id, safe='-_')}")
 
 
-def document_graph(document: Document, analysis: DocumentAnalysis, approved: set[str]) -> Graph:
+def document_graph(
+    document: Document, analysis: DocumentAnalysis, approved: set[str], language: str = "ko"
+) -> Graph:
     """`approved`: relation type names the knowledge holds, to mark the others proposed."""
     project = analysis.project_id
     doc = document_node(project, document.id)
@@ -38,7 +40,7 @@ def document_graph(document: Document, analysis: DocumentAnalysis, approved: set
     g.add((doc, PROV.generatedAtTime, Literal(analysis.created_at)))
     g.add((doc, KN.model, Literal(analysis.model)))
     if analysis.summary:
-        g.add((doc, RDFS.comment, Literal(analysis.summary, lang="ko")))
+        g.add((doc, RDFS.comment, Literal(analysis.summary, lang=language)))
 
     segments: set[int] = set()
 
@@ -72,7 +74,7 @@ def document_graph(document: Document, analysis: DocumentAnalysis, approved: set
         for attribute in entity.attributes:
             at = BNode()
             g.add((node, KN.attribute, at))
-            g.add((at, RDFS.label, Literal(attribute.name, lang="ko")))
+            g.add((at, RDFS.label, Literal(attribute.name, lang=language)))
             g.add((at, RDF.value, Literal(attribute.value)))
             g.add((at, KN.inDocument, doc))
             evidence(at, attribute.evidence)
@@ -93,7 +95,7 @@ def document_graph(document: Document, analysis: DocumentAnalysis, approved: set
         node = URIRef(f"{doc}/statement/{statement.id}")
         g.add((node, RDF.type, KN.Statement))
         g.add((node, KN.kind, Literal(statement.kind)))
-        g.add((node, RDFS.comment, Literal(statement.text, lang="ko")))
+        g.add((node, RDFS.comment, Literal(statement.text, lang=language)))
         if statement.term:
             g.add((node, KN["term"], Literal(statement.term)))
         for entity_id in statement.entities:

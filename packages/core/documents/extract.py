@@ -30,6 +30,7 @@ from core.documents.model import (
     StatementKind,
 )
 from core.knowledge.model import KnowledgeSnapshot
+from core.languages import LANGUAGE_NAMES
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -162,9 +163,21 @@ Rules:
 """
 
 
-def tool_spec() -> dict[str, Any]:
+def system_for(language: str) -> str:
+    """The rules for a project whose knowledge is written in `language`: Korean's are the
+    ones above, as they are."""
+    if language == "ko":
+        return SYSTEM
+    return SYSTEM.replace("texts in Korean.", f"texts in {LANGUAGE_NAMES[language][0]}.")
+
+
+def tool_spec(language: str = "ko") -> dict[str, Any]:
     schema = Extraction.model_json_schema()
     schema.pop("title", None)
+    if language != "ko":
+        # Each field's language, said in the schema's own words (한국어 -> 영어, 일본어).
+        said = json.dumps(schema, ensure_ascii=False).replace("한국어", LANGUAGE_NAMES[language][1])
+        schema = json.loads(said)
     return {
         "toolSpec": {
             "name": "record_extraction",
@@ -261,16 +274,19 @@ def payload(segments: list[Segment], context: dict[str, Any]) -> dict[str, Any]:
 Invoke = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def bedrock_invoke(client: Any, model_id: str) -> Invoke:
+def bedrock_invoke(client: Any, model_id: str, language: str = "ko") -> Invoke:
+    """The model asked to read segments, its words written in `language` (the project's
+    base language)."""
+
     def invoke(body: dict[str, Any]) -> dict[str, Any]:
         return client.converse(
             modelId=model_id,
-            system=[{"text": SYSTEM}, BLOCK],
+            system=[{"text": system_for(language)}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(body, ensure_ascii=False)}]}
             ],
             toolConfig={
-                "tools": [tool_spec()],
+                "tools": [tool_spec(language)],
                 "toolChoice": {"tool": {"name": "record_extraction"}},
             },
             inferenceConfig={"maxTokens": 16000},

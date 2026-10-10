@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from core.documents.model import Figure, PageAnalysis, PageKind, Segment
+from core.languages import LANGUAGE_NAMES
 from core.untrusted import BLOCK
 
 PROMPT = """You analyze one page (or section) of a company document. Answer only through
@@ -73,6 +74,12 @@ class _Page(BaseModel):
     uncertainties: list[str] = Field(default=[])
 
 
+def prompt_for(language: str) -> str:
+    """The page rules for a project whose knowledge is written in `language`: Korean's
+    are the ones above, as they are."""
+    return PROMPT if language == "ko" else PROMPT.replace("Korean", LANGUAGE_NAMES[language][0])
+
+
 def tool_spec() -> dict[str, Any]:
     schema = _Page.model_json_schema()
     schema.pop("title", None)
@@ -89,7 +96,7 @@ Converse = Callable[..., dict[str, Any]]
 
 
 def analyze_page(
-    segment: Segment, image: bytes | None, converse: Converse, model: str
+    segment: Segment, image: bytes | None, converse: Converse, model: str, language: str = "ko"
 ) -> PageAnalysis:
     """One call; a malformed answer is asked for once more, then left without figures."""
     content: list[dict[str, Any]] = []
@@ -100,7 +107,7 @@ def analyze_page(
     for _ in range(2):
         response = converse(
             modelId=model,
-            system=[{"text": PROMPT}, BLOCK],
+            system=[{"text": prompt_for(language)}, BLOCK],
             messages=[{"role": "user", "content": content}],
             toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_page"}}},
             inferenceConfig={"maxTokens": 4000},

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core.analysis.link_relationships import Relationship
 from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
+from core.languages import LANGUAGE_NAMES
 from core.sources.catalog import Table
 from core.untrusted import BLOCK
 
@@ -204,9 +205,9 @@ Rules:
 """
 
 
-# The base language a project's knowledge is written in (core.knowledge.model.LANGUAGES),
-# as the prompt and the tool's schema name it. Korean's prompt is the one written above.
-_NAMED = {"ko": ("Korean", "한국어"), "en": ("English", "영어"), "ja": ("Japanese", "일본어")}
+# The base language a project's knowledge is written in, as the prompt and the tool's
+# schema name it (core.knowledge.model.LANGUAGE_NAMES). Korean's prompt is the one above.
+_NAMED = LANGUAGE_NAMES
 
 
 def system_for(language: str) -> str:
