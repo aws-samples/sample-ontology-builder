@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, test } from 'vitest';
 import { PythonFunction, workspaceDependencies } from '../constructs/python-function.js';
 import {
   AppStack,
+  LINK_ROUNDS,
   PUBLISH_ROUNDS,
   answererContext,
   ocrReader,
@@ -1020,24 +1021,67 @@ describe('app', () => {
     }
   });
 
-  test('a publish that stopped for its time is run again, its rounds bounded, then failed said why', () => {
-    const source = readFileSync(
-      path.join(repoRoot, 'packages/application/analysis/deadlines.py'),
-      'utf8',
-    );
-    const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
-    expect(PUBLISH_ROUNDS).toBe(limit('PUBLISH_ROUNDS'));
-    // Every round a whole worker invocation, and the stages before them, within the machine.
-    expect(PUBLISH_ROUNDS * limit('WORKER_TIMEOUT_SECONDS')).toBeLessThanOrEqual(
-      limit('PIPELINE_TIMEOUT_SECONDS') - 30 * 60,
-    );
+  // The analysis machine's definition, its Lambda ARNs read as 'ARN'.
+  const analysisDefinition = () => {
     const [body] = Object.values(app.findResources('AWS::StepFunctions::StateMachine'))
       .map((m) => m.Properties.DefinitionString)
       .filter((d) => JSON.stringify(d).includes('\\"action\\":\\"publish\\"'));
     const parts = body['Fn::Join'] ? body['Fn::Join'][1] : [body];
-    const definition = JSON.parse(
-      parts.map((p: unknown) => (typeof p === 'string' ? p : 'ARN')).join(''),
+    return JSON.parse(parts.map((p: unknown) => (typeof p === 'string' ? p : 'ARN')).join(''));
+  };
+  const deadlines = readFileSync(
+    path.join(repoRoot, 'packages/application/analysis/deadlines.py'),
+    'utf8',
+  );
+  const limit = (name: string) => Number(deadlines.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
+
+  test('a link and a publish run in rounds that fit the machine, beside the stages around them', () => {
+    expect(LINK_ROUNDS).toBe(limit('LINK_ROUNDS'));
+    expect(PUBLISH_ROUNDS).toBe(limit('PUBLISH_ROUNDS'));
+    // Every round a whole worker invocation, and a quarter hour for the other stages
+    // (prepare, profile, interpret, the graph, finalize), within the machine.
+    expect((LINK_ROUNDS + PUBLISH_ROUNDS) * limit('WORKER_TIMEOUT_SECONDS')).toBeLessThanOrEqual(
+      limit('PIPELINE_TIMEOUT_SECONDS') - 15 * 60,
     );
+  });
+
+  test('a link that stopped for its time is run again, its rounds bounded, then failed said why', () => {
+    const definition = analysisDefinition();
+    type State = Record<string, unknown> & { Type: string; Next?: string };
+    const [branch] = definition.States.Pipeline.Branches as { States: Record<string, State> }[];
+    const states = branch.States;
+    expect(states.ProfileTables.Next).toBe('LinkFirst');
+    expect(states.LinkFirst).toMatchObject({
+      Type: 'Pass',
+      Result: { round: 0 },
+      ResultPath: '$.link',
+      Next: 'Link',
+    });
+    expect(states.Link).toMatchObject({
+      Parameters: { action: 'link', 'round.$': '$.link.round' },
+      ResultPath: '$.link',
+      Next: 'Linked',
+    });
+    const choice = states.Linked as State & { Choices: Record<string, unknown>[]; Default: string };
+    expect(choice.Type).toBe('Choice');
+    // A result without "continue" (a worker from before link rounds linked whole) is done.
+    const going = {
+      And: [
+        { Variable: '$.link.continue', IsPresent: true },
+        { Variable: '$.link.continue', BooleanEquals: true },
+      ],
+    };
+    expect(choice.Choices).toEqual([
+      { And: [going, { Variable: '$.link.round', NumericLessThan: LINK_ROUNDS }], Next: 'Link' },
+      { ...going, Next: 'LinkUnfinished' },
+    ]);
+    expect(choice.Default).toBe('InterpretTables');
+    expect(states.LinkUnfinished).toMatchObject({ Type: 'Fail', Error: 'LinkUnfinished' });
+    expect(String(states.LinkUnfinished.Cause)).toMatch(/^\[analysis\.link_unfinished\] /);
+  });
+
+  test('a publish that stopped for its time is run again, its rounds bounded, then failed said why', () => {
+    const definition = analysisDefinition();
     type State = Record<string, unknown> & { Type: string; Next?: string };
     const [branch] = definition.States.Pipeline.Branches as { States: Record<string, State> }[];
     const states = branch.States;

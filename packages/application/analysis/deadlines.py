@@ -36,9 +36,13 @@ from core.query.answer import MOST_PARTS
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
 API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's decision
 PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
-# An analysis's publish, run again while it says "continue" (publish_reads.py), one worker
-# invocation a round: this many rounds at most, within the pipeline's timeout.
-PUBLISH_ROUNDS = 6
+# An analysis's link and its publish, each run again while it says "continue"
+# (round_reads.py), one worker invocation a round: this many rounds at most of each. Both
+# fit the pipeline's timeout with a quarter hour left for the stages around them (prepare,
+# profile, interpret, the graph, finalize), as one link and six publish rounds did before
+# the link ran in rounds (2026-10-11).
+LINK_ROUNDS = 2
+PUBLISH_ROUNDS = 5
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
 # A split question's parts answered at once, at most: one question asks the model no more

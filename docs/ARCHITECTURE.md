@@ -99,7 +99,7 @@ scripts/, docs/
 | chat_store.py | application/knowledge | steward 대화 기록 포트 | DynamoChatRepository → adapters/persistence |
 | analysis.py | application/analysis | 초기 분석 파이프라인(Pipeline), QueryFactory/ScopedQuery/Starter 포트 | StepFunctionsStarter, worker_query, worker_scoped_query → adapters/execution. capped_query, scoped_query, source_query, profile_source_table → adapters/warehouse. interpret_with_bedrock, `_bedrock` → adapters/models |
 | analysis_store.py | application/analysis | 분석 실행 기록 포트, 예산 | DynamoAnalysisRepository → adapters/persistence |
-| publish_reads.py | application/analysis | publish를 이어 할 때의 읽기 기록 | - |
+| round_reads.py | application/analysis | 라운드로 나뉜 단계(link, publish)를 이어 할 때의 읽기 기록 | - |
 | deadlines.py | application/analysis | 작업 기한 규칙(분석, 질문, 문서가 읽는다) | - |
 | document_pipeline.py | application/documents | 문서 분석 흐름 | StepFunctionsDocumentStarter, lambda_graph_loader, lambda_ocr → adapters/execution. read_with_bedrock → adapters/models |
 | document_store.py | application/documents | 문서 모델·포트(DocumentRepository, DocumentFiles) | DynamoDocumentRepository, S3DocumentFiles → adapters/persistence |

@@ -1,22 +1,26 @@
-"""The reads a publish made of the source, kept so that a publish resumed asks none again.
+"""The reads a stage run in rounds made of the source (publish, link), kept so that a
+round resumed asks none again.
 
 A publish reads the source for minutes: the plans and keys it verifies, then the
 measurements (time semantics, scope values, row identities, definition pairs), one after
 another, each up to athena.QUERY_TIMEOUT_S. Within one worker invocation (15 minutes) a
 large source's do not all fit (2026-10-08: 142 reads, 13 minutes of them before the scope
 values; the invocation was cut off in the middle of a 99 GiB read, which ran on unbilled).
-So no read is started with less of the invocation left than PUBLISH_RESERVE_S: the
-publish stops there (PublishPaused) and the state machine runs it again, the next round.
+A link reads as long over many tables: the sketches and lookups, a dictionary's rows one
+after another, the fan-out and alignment of every relationship (2026-10-11: 127 tables of
+one JSON source, 278 reads, cut off among the dictionaries). So no read is started with
+less of the invocation left than ROUND_RESERVE_S: the stage stops there (RoundPaused)
+and the state machine runs it again, the next round.
 
-Each read's outcome is kept as it ends, under the run (`reads_key`; written at most
-SAVE_EVERY_S apart, and whole when a round stops): its rows, or the failure it was (a
-read stopped at its cap or its time, failed for the query). The publish
-is run again from its start over the same artifacts, and each read it asks again (the same
-SQL within the same cap) is answered by what was kept: none is run twice, none billed
-twice (`consume` is called by the live read alone), and the stages' budgets, read down
-by each answer's bytes, come out as they did. What the engine turned away for its load
-(transient) is not kept: asked again, it is read again. A read the knowledge as published
-asks differently (an edit applied in between) is new, and run.
+Each read's outcome is kept as it ends, under the run (`publish_reads_key`,
+`link_reads_key`; written at most `save_every_s` apart, and whole when a round stops):
+its rows, or the failure it was (a read stopped at its cap or its time, failed for the
+query). The stage is run again from its start over the same artifacts, and each read it
+asks again (the same SQL within the same cap) is answered by what was kept: none is run
+twice, none billed twice (`consume` is called by the live read alone), and the stages'
+budgets, read down by each answer's bytes, come out as they did. What the engine turned
+away for its load (transient) is not kept: asked again, it is read again. A read the
+knowledge in force asks differently (an edit applied in between) is new, and run.
 """
 
 import json
@@ -34,28 +38,33 @@ from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, Scan
 log = logging.getLogger(__name__)
 
 # What a read started now may take (its stop at QUERY_TIMEOUT_S, then the stop's wait for
-# what it scanned) and what the publish still does once its last read ends (the merge,
-# the version written): no read starts with less of the invocation left.
-PUBLISH_RESERVE_S = QUERY_TIMEOUT_S + 90
-# How often what was read is written as reads end: the plans, a hundred and more of a
-# second each, six at a time, are not each a write of everything read so far. A round
+# what it scanned) and what the stage still does once its last read ends (a publish's
+# merge and version, a link's relationships judged and written): no read starts with less
+# of the invocation left.
+ROUND_RESERVE_S = QUERY_TIMEOUT_S + 90
+# How often a publish writes what was read as reads end: the plans, a hundred and more of
+# a second each, six at a time, are not each a write of everything read so far. A round
 # that stops writes it all (save); one cut off anyway loses this much of its reads.
 SAVE_EVERY_S = 5.0
 
 Query = Callable[[str], QueryResult]
-# The pipeline's QueryFactory (analysis.py), as the publish calls it: the source, where
-# its scan is billed, and the cap of the read.
+# The pipeline's QueryFactory (analysis.py), as a stage calls it: the source, where its
+# scan is billed, and the cap of the read.
 Factory = Callable[..., Query]
 
 
-class PublishPaused(Exception):
-    """Too little of the invocation is left to start another read: the publish stops
+class RoundPaused(Exception):
+    """Too little of the invocation is left to start another read: the stage stops
     here, what it read kept, to be run again. Not a QueryFailed: no stage takes it for a
     read that failed."""
 
 
-def reads_key(run: AnalysisRun) -> str:
+def publish_reads_key(run: AnalysisRun) -> str:
     return f"{run_prefix(run)}/publish-reads.json"
+
+
+def link_reads_key(run: AnalysisRun) -> str:
+    return f"{run_prefix(run)}/link-reads.json"
 
 
 def _kept(outcome: QueryResult | QueryFailed) -> dict[str, Any]:
@@ -95,23 +104,26 @@ def _outcome(kept: dict[str, Any]) -> QueryResult | QueryFailed:
     )
 
 
-class PublishReads:
-    """One publish round's reads: those kept by the rounds before it (none on the first,
-    `resumed` False: a publish run anew, a republish among them, reads the source anew),
-    and those it makes, each kept as it ends. `remaining_s`: what is left of the
-    invocation."""
+class RoundReads:
+    """One round's reads of a stage, kept under `key`: those kept by the rounds before it
+    (none on the first, `resumed` False: a stage run anew, a republish among them, reads
+    the source anew), and those it makes, each kept as it ends. `remaining_s`: what is
+    left of the invocation. `save_every_s`: how often what was read is written as reads
+    end; None, only when the round stops (save)."""
 
     def __init__(
         self,
         artifacts: ArtifactStore,
-        run: AnalysisRun,
+        key: str,
         *,
         resumed: bool,
         remaining_s: Callable[[], float] = lambda: math.inf,
+        save_every_s: float | None = SAVE_EVERY_S,
     ) -> None:
         self._artifacts = artifacts
-        self._key = reads_key(run)
+        self._key = key
         self._remaining_s = remaining_s
+        self._save_every_s = save_every_s
         self._lock = threading.Lock()
         self._reads: dict[tuple[int | None, str], dict[str, Any]] = {}
         if resumed:
@@ -145,8 +157,8 @@ class PublishReads:
                     if isinstance(outcome, QueryFailed):
                         raise outcome
                     return outcome
-                if self._remaining_s() < PUBLISH_RESERVE_S:
-                    raise PublishPaused
+                if self._remaining_s() < ROUND_RESERVE_S:
+                    raise RoundPaused
                 try:
                     result = live(sql)
                 except QueryFailed as error:
@@ -164,5 +176,6 @@ class PublishReads:
         with self._lock:
             self._reads[(cap, sql)] = _kept(outcome)
             self.made += 1
-            if time.monotonic() - self._saved_at >= SAVE_EVERY_S:
+            every = self._save_every_s
+            if every is not None and time.monotonic() - self._saved_at >= every:
                 self._save()
