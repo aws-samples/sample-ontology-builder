@@ -29,7 +29,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -99,6 +99,7 @@ def discover(
     *,
     measure: bool = True,
     markers: Markers | None = None,
+    provided: Sequence[Relationship] = (),
 ) -> LinkResult:
     """`markers`: each column's "no value" markers the knowledge in force knows (confirmed
     or proposed), beside the values that name nothing."""
@@ -167,6 +168,24 @@ def discover(
                 columns, dictionary, rows, joined, markers, ambiguous_domains, held
             )
     lap("dictionary")
+    # An importer can prove that a field refers to its parent record even when the
+    # tables have just one key. It supplies candidates, never a pre-approved join.
+    available = {f"{p.database}.{p.table}": {c.name for c in p.columns} for p in profiles}
+    for supplied in provided:
+        if any(
+            pair.child not in available.get(supplied.child_table, set())
+            or pair.parent not in available.get(supplied.parent_table, set())
+            for pair in supplied.pairs
+        ):
+            raise ValueError("A supplied relationship names columns outside this analysis.")
+        if not any(
+            rel.child_table == supplied.child_table
+            and rel.parent_table == supplied.parent_table
+            and rel.pairs == supplied.pairs
+            and rel.parent_conditions == supplied.parent_conditions
+            for rel in relationships
+        ):
+            relationships.append(supplied.model_copy(deep=True))
     measured = len(relationships)
     regrouped: list[Relationship] = []
     again: list[Relationship] = []

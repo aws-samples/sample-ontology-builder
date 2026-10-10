@@ -101,6 +101,7 @@ def project_places(
         Place(document_bucket, "projects/"),
         Place(datalake_bucket, "uploads/"),
         Place(datalake_bucket, "csv/"),
+        Place(datalake_bucket, "json-prepared/"),
     ]
     if csv_query_output:
         places.append(Place(*split_s3(csv_query_output)))
@@ -261,7 +262,9 @@ class ProjectEraser:
             lines.append(line)
 
         documents = [d.id for d in self.documents.list(project_id)]
-        csv = {s.id for s in self.sources.list(project_id) if s.kind == "csv_upload"}
+        csv = {
+            s.id for s in self.sources.list(project_id) if s.kind in {"csv_upload", "file_upload"}
+        }
         if self.lake_sources:
             csv |= set(self.lake_sources(project_id))
         # The databases its sources name: erasing never lists the catalog (GetDatabases

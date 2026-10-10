@@ -249,6 +249,7 @@ export default {
       caption: '데이터베이스나 CSV, 문서를 이으면 Knoria가 읽기 시작합니다.',
       database: '데이터베이스 연결',
       csv: 'CSV 올리기',
+      files: '파일 올리기',
       documents: '문서 올리기',
       viewer: '프로젝트 편집자가 데이터를 이으면 시작됩니다.',
     },

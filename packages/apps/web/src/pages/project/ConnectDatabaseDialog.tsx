@@ -7,6 +7,7 @@ import { AnalysisBudgetFields } from '../../components/AnalysisBudgetFields';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
 import { CONNECTION_ICON } from './connection-icon';
+import { fileUploadsEnabled } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
 import { DatabasePicker } from './DatabasePicker';
 import {
@@ -252,8 +253,16 @@ export function ConnectDatabaseDialog({
                 onClick={() => choose(method.id)}
               >
                 <method.icon size={20} aria-hidden="true" />
-                <strong>{t(`connect.method.${method.id}.title`)}</strong>
-                <span>{t(`connect.method.${method.id}.caption`)}</span>
+                <strong>
+                  {t(
+                    `connect.method.${method.id === 'csv' && fileUploadsEnabled() ? 'file' : method.id}.title`,
+                  )}
+                </strong>
+                <span>
+                  {t(
+                    `connect.method.${method.id === 'csv' && fileUploadsEnabled() ? 'file' : method.id}.caption`,
+                  )}
+                </span>
               </button>
             ))}
           </div>

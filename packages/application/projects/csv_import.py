@@ -5,7 +5,9 @@ Stages mirror the analysis pipeline: `prepare`, `import_table` per file in paral
 the source, so concurrent imports cannot overwrite each other's status.
 """
 
+import hashlib
 import logging
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,17 +20,22 @@ from application.analysis.analysis_store import AnalysisRepository
 from application.analysis.deadlines import START_FAILED
 from application.artifacts import ArtifactStore
 from application.projects.csv_warehouse import CsvWarehouse, Upload
+from application.projects.json_links import annotated_catalog
 from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
     CsvTable,
+    FileConfig,
     Source,
+    SourceChanged,
     SourceRepository,
     catalog_key,
     save_catalog,
 )
 from core.analysis.athena import QueryFailed
+from core.sources import json_sql
 from core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
+from core.sources.json_files import JsonManifest
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +58,11 @@ class ImportResult(BaseModel):
 class CsvUploadRepository(Protocol):
     def put(self, upload: Upload) -> None: ...
     def get(self, project_id: str, upload_id: str) -> Upload | None: ...
+    def claim_json(self, upload: Upload) -> bool: ...
+    def start_json(self, project_id: str, upload_id: str, token: str) -> Upload | None: ...
+    def finish_json(self, upload: Upload) -> bool: ...
+    def own_json(self, upload: Upload, source_id: str) -> bool: ...
+    def release_json(self, upload: Upload, source_id: str) -> None: ...
 
 
 class InMemoryUploadRepository:
@@ -59,12 +71,63 @@ class InMemoryUploadRepository:
 
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Upload] = {}
+        self._lock = threading.RLock()
 
     def put(self, upload: Upload) -> None:
-        self._items[(upload.project_id, upload.id)] = upload
+        with self._lock:
+            self._items[(upload.project_id, upload.id)] = upload.model_copy(deep=True)
 
     def get(self, project_id: str, upload_id: str) -> Upload | None:
-        return self._items.get((project_id, upload_id))
+        with self._lock:
+            found = self._items.get((project_id, upload_id))
+            return found.model_copy(deep=True) if found else None
+
+    def claim_json(self, upload: Upload) -> bool:
+        with self._lock:
+            found = self.get(upload.project_id, upload.id)
+            if found is None or found.json_status in {"queued", "preparing", "ready"}:
+                return False
+            self.put(upload)
+            return True
+
+    def start_json(self, project_id: str, upload_id: str, token: str) -> Upload | None:
+        with self._lock:
+            found = self.get(project_id, upload_id)
+            if found is None or found.json_status != "queued" or found.json_token != token:
+                return None
+            found.json_status = "preparing"
+            self.put(found)
+            return found
+
+    def finish_json(self, upload: Upload) -> bool:
+        with self._lock:
+            found = self.get(upload.project_id, upload.id)
+            if found is None or found.json_token != upload.json_token:
+                return False
+            if found.json_status not in {"queued", "preparing"}:
+                return False
+            self.put(upload)
+            return True
+
+    def own_json(self, upload: Upload, source_id: str) -> bool:
+        with self._lock:
+            found = self.get(upload.project_id, upload.id)
+            if (
+                found is None
+                or found.json_status != "ready"
+                or found.json_token != upload.json_token
+            ):
+                return False
+            if found.json_owner and found.json_owner != source_id:
+                return False
+            self.put(found.model_copy(update={"json_owner": source_id}))
+            return True
+
+    def release_json(self, upload: Upload, source_id: str) -> None:
+        with self._lock:
+            found = self.get(upload.project_id, upload.id)
+            if found is not None and found.json_owner == source_id:
+                self.put(found.model_copy(update={"json_owner": ""}))
 
 
 @dataclass
@@ -81,6 +144,11 @@ class CsvImportPipeline:
         source = self.sources.get(event["project_id"], event["source_id"])
         if source is None or not isinstance(source.config, CsvConfig):
             raise LookupError(f"CSV source {event['source_id']} not found")
+        if (
+            isinstance(source.config, FileConfig)
+            and event.get("import_id") != source.config.import_id
+        ):
+            raise SourceChanged()
         return source
 
     def prepare(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +173,8 @@ class CsvImportPipeline:
             ).model_dump()
 
     def _import(self, source: Source, table: CsvTable) -> ImportResult:
+        if table.json_input is not None:
+            return self._import_json(source, table)
         upload = self.uploads.get(source.project_id, table.upload_id)
         if upload is None:
             raise LookupError("업로드한 파일을 찾을 수 없습니다.")
@@ -113,6 +183,10 @@ class CsvImportPipeline:
         raw_table = f"{table.table_name}__raw_{run}"
         raw_prefix = f"{_prefix(source, 'raw', table.table_name)}{run}/"
         data_prefix = f"{_prefix(source, 'tables', table.table_name)}{run}/"
+        if isinstance(source.config, FileConfig):
+            data_prefix = self._file_output(source, table)
+            if self._existing_file_table(source, table, data_prefix):
+                return ImportResult(table_name=table.table_name, status="ready")
 
         self.warehouse.transcode(upload.key, f"{raw_prefix}data.csv", table.encoding)
         self.warehouse.query(
@@ -157,10 +231,87 @@ class CsvImportPipeline:
                 ),
                 source.project_id,
             )
+        except Exception:
+            if isinstance(source.config, FileConfig):
+                self.warehouse.delete_prefix(data_prefix)
+            raise
         finally:
             self.warehouse.drop_table(database, raw_table)
             self.warehouse.delete_prefix(raw_prefix)
         return ImportResult(table_name=table.table_name, status="ready")
+
+    def _import_json(self, source: Source, table: CsvTable) -> ImportResult:
+        assert table.json_input is not None
+        manifest = JsonManifest.model_validate_json(
+            self.artifacts.get_json(table.json_input.manifest_key)
+        )
+        if manifest.revision() != table.json_input.revision:
+            raise ValueError("JSON 변환 계획이 미리보기와 다릅니다.")
+        prepared = next((t for t in manifest.tables if t.key == table.json_input.table_key), None)
+        if prepared is None:
+            raise ValueError("JSON 변환 테이블이 없습니다.")
+        json_sql.validate_spec(prepared, table.spec)
+        database = source.config.glue_database
+        attempt = uuid.uuid4().hex[:8]
+        raw_table = f"{table.table_name}__raw_{attempt}"
+        location = self.warehouse.location(f"{table.json_input.prepared_prefix}{prepared.key}/")
+        output = self._file_output(source, table)
+        # A repeated delivery after a successful CTAS adopts only its own completed table.
+        if self._existing_file_table(source, table, output):
+            return ImportResult(table_name=table.table_name, status="ready")
+        self.warehouse.query(
+            json_sql.raw_ddl(database, raw_table, prepared, location), source.project_id
+        )
+        try:
+            sql = json_sql.lossy_sql(database, raw_table, prepared, table.spec)
+            lossy = {}
+            if sql:
+                result = self.warehouse.query(sql, source.project_id)
+                if result.rows:
+                    lossy = {
+                        name: int(value or 0)
+                        for name, value in zip(result.columns, result.rows[0], strict=True)
+                        if int(value or 0)
+                    }
+            if lossy:
+                return ImportResult(
+                    table_name=table.table_name,
+                    status="failed",
+                    lossy_rows=lossy,
+                    error="선택한 타입으로 값이 보존되지 않습니다. 컬럼 타입을 확인해 주세요.",
+                )
+            self.warehouse.query(
+                json_sql.ctas(
+                    database, raw_table, prepared, table.spec, self.warehouse.location(output)
+                ),
+                source.project_id,
+            )
+        except Exception:
+            self.warehouse.delete_prefix(output)
+            raise
+        finally:
+            self.warehouse.drop_table(database, raw_table)
+        return ImportResult(table_name=table.table_name, status="ready")
+
+    def _file_output(self, source: Source, table: CsvTable) -> str:
+        shape = hashlib.sha256(table.spec.model_dump_json().encode()).hexdigest()[:16]
+        content = table.json_input.revision[:16] if table.json_input else table.upload_id
+        return f"{_prefix(source, 'tables', table.table_name)}{content}-{shape}/"
+
+    def _existing_file_table(self, source: Source, table: CsvTable, output: str) -> bool:
+        existing = next(
+            (
+                t
+                for t in self.warehouse.capture(source.config.glue_database).tables
+                if t.name == table.table_name
+            ),
+            None,
+        )
+        if existing is None:
+            return False
+        if existing.location.rstrip("/") != self.warehouse.location(output).rstrip("/"):
+            raise ValueError("같은 이름의 다른 테이블이 이미 있습니다.")
+        return True
 
     def finalize(self, event: dict[str, Any]) -> dict[str, Any]:
         """Record every table's outcome, capture the catalog, and create the analysis run.
@@ -168,6 +319,8 @@ class CsvImportPipeline:
         Returns the run's ids so the state machine can start the analysis.
         """
         source = self._source(event)
+        if isinstance(source.config, FileConfig) and source.status != "importing":
+            return {"analysis": None}
         results = {r["table_name"]: ImportResult.model_validate(r) for r in event["results"]}
         now = datetime.now(UTC)
         tables = [
@@ -183,8 +336,26 @@ class CsvImportPipeline:
             else t
             for t in source.config.tables
         ]
+        if isinstance(source.config, FileConfig):
+            failed_uploads = {
+                t.upload_id for t in tables if t.status == "failed" and t.table_name in results
+            }
+            for index, table in enumerate(tables):
+                if table.upload_id in failed_uploads and table.table_name in results:
+                    if table.status == "ready":
+                        self.warehouse.drop_table(source.config.glue_database, table.table_name)
+                        self.warehouse.delete_prefix(_prefix(source, "tables", table.table_name))
+                    tables[index] = table.model_copy(
+                        update={
+                            "status": "failed",
+                            "error": table.error
+                            or "같은 파일의 다른 테이블을 가져오지 못했습니다.",
+                        }
+                    )
         # Failed imports leave no table behind, so the catalog lists only ready ones.
-        catalog = self.warehouse.capture(source.config.glue_database)
+        catalog = annotated_catalog(
+            self.warehouse.capture(source.config.glue_database), tables, self.artifacts
+        )
         key = catalog_key(source.project_id, source.id, catalog.captured_at)
         save_catalog(self.artifacts, key, catalog)
         failed = [t for t in tables if t.status == "failed"]
@@ -201,7 +372,12 @@ class CsvImportPipeline:
                 "updated_at": now,
             }
         )
-        self.sources.put(updated)
+        try:
+            self.sources.put(updated)
+        except SourceChanged:
+            if event.get("_retry", 0) >= 3:
+                raise
+            return self.finalize({**event, "_retry": event.get("_retry", 0) + 1})
         if not catalog.tables:
             return {"analysis": None}
         run = start_run(self.runs, _Deferred(), updated, self.default_budget_bytes)
@@ -249,7 +425,11 @@ class _Deferred:
 
 def source_ids(source: Source) -> dict[str, str]:
     """What names a CSV source in an import stage's event (its state machine's input too)."""
-    return {"project_id": source.project_id, "source_id": source.id}
+    return {
+        "project_id": source.project_id,
+        "source_id": source.id,
+        "import_id": source.config.import_id if isinstance(source.config, FileConfig) else "",
+    }
 
 
 class CsvImportStarter(Protocol):

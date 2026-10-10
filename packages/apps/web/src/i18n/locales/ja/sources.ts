@@ -14,6 +14,7 @@ export default {
     catalog: 'カタログ {{name}}',
     tables: 'テーブル {{count}}件',
     csvFiles: 'CSV ファイル {{count}}件',
+    uploadFiles: 'ファイル {{count}}件',
   },
   status: {
     running: '分析中 · {{progress}}',
@@ -310,6 +311,17 @@ export default {
       saved: '保存しました',
     },
   },
+  files: {
+    title: 'ファイルをアップロード',
+    intro:
+      'CSV・JSON ファイルをテーブルとして取り込みます。JSON の配列は関連する子テーブルに分けます。',
+    choose: 'CSV、JSON、JSONL、gzip ファイルをドロップするか選択してください',
+    preparing: 'JSON 全体の構造と列の型を確認しています…',
+    rows: '{{count}}行',
+    childOf: '{{table}} に関連する子テーブル',
+    remove: '{{file}} ファイルを削除',
+    confirmRemove: '{{file}} と、このファイルから作成した {{count}}個のテーブルを削除しますか？',
+  },
   csv: {
     files: 'ファイル {{count}} 件 · 取り込み準備完了 {{ready}} 件',
     columnCount: 'カラム {{count}}',
@@ -427,6 +439,10 @@ export default {
       connector: {
         title: 'カスタムコネクタ',
         caption: 'Databricks など、Athena フェデレーテッドコネクタで',
+      },
+      file: {
+        title: 'ファイルをアップロード',
+        caption: 'CSV · JSON · JSONL · gzip',
       },
       csv: {
         title: 'CSV ファイル',

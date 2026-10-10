@@ -5,13 +5,15 @@ import codecs
 import contextlib
 import dataclasses
 import tempfile
+from collections.abc import Iterator
+from typing import BinaryIO
 
 import boto3
 from botocore.exceptions import ClientError
 
 from adapters.warehouse import athena_glue as glue_access
 from adapters.warehouse.athena import run_query
-from application.projects.csv_warehouse import CHUNK_BYTES, project_output
+from application.projects.csv_warehouse import CHUNK_BYTES, ObjectVersion, project_output
 from core.analysis.athena import AthenaTarget, QueryResult
 from core.sources.catalog import Catalog
 
@@ -49,6 +51,28 @@ class AwsCsvWarehouse:
         body = self._s3.get_object(Bucket=self._bucket, Key=key, Range=f"bytes=0-{count - 1}")
         return body["Body"].read()
 
+    def object_version(self, key: str) -> ObjectVersion:
+        response = self._s3.head_object(Bucket=self._bucket, Key=key)
+        return ObjectVersion(
+            etag=response["ETag"],
+            version_id=response.get("VersionId", ""),
+            size=response["ContentLength"],
+        )
+
+    @contextlib.contextmanager
+    def open_object(self, key: str, version: ObjectVersion) -> Iterator[BinaryIO]:
+        options = (
+            {"VersionId": version.version_id} if version.version_id else {"IfMatch": version.etag}
+        )
+        body = self._s3.get_object(Bucket=self._bucket, Key=key, **options)["Body"]
+        try:
+            yield body
+        finally:
+            body.close()
+
+    def put_file(self, key: str, stream: BinaryIO) -> None:
+        self._s3.upload_fileobj(stream, self._bucket, key)
+
     def transcode(self, source_key: str, target_key: str, encoding: str) -> None:
         # Streamed through a temporary file so memory stays flat for large files.
         decoder = codecs.getincrementaldecoder(encoding)()
@@ -82,11 +106,14 @@ class AwsCsvWarehouse:
             self._glue.delete_table(DatabaseName=database, Name=table)
 
     def delete_prefix(self, prefix: str) -> None:
-        pages = self._s3.get_paginator("list_objects_v2").paginate(
+        pages = self._s3.get_paginator("list_object_versions").paginate(
             Bucket=self._bucket, Prefix=prefix
         )
         for page in pages:
-            keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+            keys = [
+                {"Key": o["Key"], "VersionId": o["VersionId"]}
+                for o in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]
+            ]
             if keys:
                 self._s3.delete_objects(Bucket=self._bucket, Delete={"Objects": keys})
 

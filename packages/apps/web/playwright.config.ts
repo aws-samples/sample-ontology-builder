@@ -2,8 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 // A browser over the web app and an API of its own: in memory, dev sign-in, nothing
 // deployed read or written. Ports of their own so a running `mise run dev` is left alone.
-const API = 8411;
-const WEB = 4411;
+const API = Number(process.env.KNORIA_E2E_API_PORT ?? 8411);
+const WEB = Number(process.env.KNORIA_E2E_WEB_PORT ?? 4411);
 
 export default defineConfig({
   testDir: 'e2e',

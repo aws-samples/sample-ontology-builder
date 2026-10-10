@@ -400,6 +400,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/file-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Uploads */
+        post: operations["create_uploads_projects__project_id__file_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/file-uploads/{upload_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Preview */
+        get: operations["read_preview_projects__project_id__file_uploads__upload_id__preview_get"];
+        put?: never;
+        /** Prepare Upload */
+        post: operations["prepare_upload_projects__project_id__file_uploads__upload_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/file-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Source */
+        post: operations["create_source_projects__project_id__file_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/sources/{source_id}/file-tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Tables */
+        post: operations["add_tables_projects__project_id__sources__source_id__file_tables_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/sources/{source_id}/file-tables/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry */
+        post: operations["retry_projects__project_id__sources__source_id__file_tables_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/sources/{source_id}/files/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete File */
+        delete: operations["delete_file_projects__project_id__sources__source_id__files__upload_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge": {
         parameters: {
             query?: never;
@@ -2896,6 +2999,7 @@ export interface components {
             error: string;
             /** Imported At */
             imported_at?: string | null;
+            json_input?: components["schemas"]["JsonImport"] | null;
         };
         /** CsvTableSpec */
         CsvTableSpec: {
@@ -3997,6 +4101,34 @@ export interface components {
              */
             facts: string[];
         };
+        /**
+         * FileConfig
+         * @description CSV and JSON share their owned Parquet tables and reader permissions.
+         *
+         *     The required marker distinguishes this config from legacy CSV on stored reads.
+         *     One upload may now have several tables; upload_id groups them.
+         */
+        FileConfig: {
+            /** Glue Database */
+            glue_database: string;
+            /** Tables */
+            tables: components["schemas"]["CsvTable"][];
+            /**
+             * Format Version
+             * @constant
+             */
+            format_version: 1;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Import Id
+             * @default
+             */
+            import_id: string;
+        };
         /** FileInput */
         FileInput: {
             /** Revision */
@@ -4012,6 +4144,75 @@ export interface components {
             url: string;
             /** Media Type */
             media_type: string;
+        };
+        /** FilePreview */
+        FilePreview: {
+            /** Upload Id */
+            upload_id: string;
+            /** File Name */
+            file_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "preparing" | "ready" | "failed";
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "csv" | "json";
+            /** Size */
+            size: number;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["FileTablePreview"][];
+            /**
+             * Encoding
+             * @default
+             */
+            encoding: string;
+            /**
+             * Delimiter
+             * @default
+             */
+            delimiter: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** FileSourceInput */
+        FileSourceInput: {
+            /** Name */
+            name: string;
+            /** Tables */
+            tables: components["schemas"]["FileTableInput"][];
+        };
+        /** FileTableInput */
+        FileTableInput: {
+            /** Upload Id */
+            upload_id: string;
+            spec: components["schemas"]["CsvTableSpec"];
+            json_input?: components["schemas"]["JsonSelection"] | null;
+        };
+        /** FileTablePreview */
+        FileTablePreview: {
+            spec: components["schemas"]["CsvTableSpec"];
+            /** Rows */
+            rows: (string | null)[][];
+            /** Row Count */
+            row_count?: number | null;
+            /** Parent Key */
+            parent_key?: string | null;
+            json_input?: components["schemas"]["JsonSelection"] | null;
+        };
+        /** FileTablesInput */
+        FileTablesInput: {
+            /** Tables */
+            tables: components["schemas"]["FileTableInput"][];
         };
         /** FileView */
         FileView: {
@@ -4383,6 +4584,30 @@ export interface components {
             kind: "join.remove";
             /** Join */
             join: string;
+        };
+        /** JsonImport */
+        JsonImport: {
+            /** Table Key */
+            table_key: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Manifest Key
+             * @default
+             */
+            manifest_key: string;
+            /**
+             * Prepared Prefix
+             * @default
+             */
+            prepared_prefix: string;
+        };
+        /** JsonSelection */
+        JsonSelection: {
+            /** Table Key */
+            table_key: string;
+            /** Revision */
+            revision: string;
         };
         /**
          * KnowledgeAdded
@@ -6528,11 +6753,11 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "athena_glue" | "csv_upload" | "warehouse_copy";
+            kind: "athena_glue" | "csv_upload" | "warehouse_copy" | "file_upload";
             /** Name */
             name: string;
             /** Config */
-            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["CsvConfig"] | components["schemas"]["WarehouseCopyConfig"];
+            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["FileConfig"] | components["schemas"]["CsvConfig"] | components["schemas"]["WarehouseCopyConfig"];
             /**
              * Status
              * @default ready
@@ -6596,11 +6821,11 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "athena_glue" | "csv_upload" | "warehouse_copy";
+            kind: "athena_glue" | "csv_upload" | "warehouse_copy" | "file_upload";
             /** Name */
             name: string;
             /** Config */
-            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["CsvConfig"] | components["schemas"]["WarehouseCopyConfig"];
+            config: components["schemas"]["AthenaGlueConfig"] | components["schemas"]["FileConfig"] | components["schemas"]["CsvConfig"] | components["schemas"]["WarehouseCopyConfig"];
             /**
              * Status
              * @default ready
@@ -8557,6 +8782,241 @@ export interface operations {
                 project_id: string;
                 source_id: string;
                 table_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Source"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_uploads_projects__project_id__file_uploads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadTickets"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_preview_projects__project_id__file_uploads__upload_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_upload_projects__project_id__file_uploads__upload_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_source_projects__project_id__file_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileSourceInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Source"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_tables_projects__project_id__sources__source_id__file_tables_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileTablesInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Source"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_projects__project_id__sources__source_id__file_tables_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Source"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_file_projects__project_id__sources__source_id__files__upload_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+                upload_id: string;
             };
             cookie?: never;
         };

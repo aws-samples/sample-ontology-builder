@@ -1204,6 +1204,15 @@
   border-radius: 11px;
 }
 
+.file-output {
+  padding-block: var(--space-3, 12px);
+  border-top: 1px solid var(--glass-border);
+}
+
+.file-output .csv-table-editor {
+  overflow-x: auto;
+}
+
 .csv-file-row {
   display: flex;
   align-items: center;

@@ -11,6 +11,7 @@ export default {
     catalog: '카탈로그 {{name}}',
     tables: '테이블 {{count}}개',
     csvFiles: 'CSV 파일 {{count}}개',
+    uploadFiles: '파일 {{count}}개',
   },
   status: {
     running: '분석 중 · {{progress}}',
@@ -302,6 +303,17 @@ export default {
       saved: '저장했습니다',
     },
   },
+  files: {
+    title: '파일 업로드',
+    intro:
+      'CSV와 JSON 파일을 테이블로 가져옵니다. JSON의 중첩 배열은 연결된 하위 테이블로 나눕니다.',
+    choose: 'CSV, JSON, JSONL 또는 gzip 파일을 끌어 놓거나 눌러서 고르세요',
+    preparing: '전체 JSON 구조와 컬럼 타입을 확인하고 있습니다…',
+    rows: '{{count}}행',
+    childOf: '{{table}}에 연결된 하위 테이블',
+    remove: '{{file}} 파일 삭제',
+    confirmRemove: '{{file}} 파일과 이 파일에서 만든 테이블 {{count}}개를 삭제할까요?',
+  },
   csv: {
     files: '파일 {{count}}개 · 가져올 준비 {{ready}}개',
     columnCount: '컬럼 {{count}}',
@@ -416,6 +428,10 @@ export default {
       connector: {
         title: '커스텀 커넥터',
         caption: 'Databricks 등, Athena 연합 커넥터로',
+      },
+      file: {
+        title: '파일 업로드',
+        caption: 'CSV · JSON · JSONL · gzip',
       },
       csv: {
         title: 'CSV 파일',

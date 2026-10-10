@@ -121,6 +121,8 @@ export interface AppStackProps extends StackProps {
    * off by default: the API's POST, the worker, and the web polling.
    */
   answerStream?: boolean;
+  /** Writers turn on after all deployed apps can read file_upload sources. */
+  fileUploads?: boolean;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /**
@@ -904,6 +906,61 @@ export class AppStack extends Stack {
       ],
     });
 
+    // A separate workflow keeps already queued legacy CSV executions compatible.
+    // File attempts carry their immutable import id through every stage.
+    const fileIds = {
+      ...csvIds,
+      'import_id.$': '$$.Execution.Input.import_id',
+    };
+    const fileTables = new MapState(this, 'FileImportTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 4,
+    }).itemProcessor(
+      stage('FileImportTable', 'csv_import_table', {
+        'project_id.$': '$.project_id',
+        'source_id.$': '$.source_id',
+        'table_name.$': '$.table_name',
+        'import_id.$': '$.import_id',
+      }),
+    );
+    const filePipeline = new Parallel(this, 'FilePipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('FilePrepare', 'csv_prepare', fileIds)
+          .next(fileTables)
+          .next(stage('FileFinalize', 'csv_finalize', { ...fileIds, 'results.$': '$' }))
+          .next(
+            new Choice(this, 'AnyFileTableImported')
+              .when(
+                Condition.isNotNull('$.analysis'),
+                new StepFunctionsStartExecution(this, 'StartFileAnalysis', {
+                  stateMachine: analysis,
+                  input: TaskInput.fromObject({
+                    'project_id.$': '$.analysis.project_id',
+                    'run_id.$': '$.analysis.run_id',
+                  }),
+                  name: JsonPath.stringAt('$.analysis.run_id'),
+                }),
+              )
+              .otherwise(new Succeed(this, 'NoFileTablesToAnalyze')),
+          ),
+      )
+      .addCatch(
+        stage('FileRecordFailure', 'csv_fail', { ...fileIds, 'error.$': '$' }).next(
+          new Fail(this, 'FileImportFailed'),
+        ),
+      );
+    const fileImport = new StateMachine(this, 'FileImport', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('FileImport'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(filePipeline),
+      timeout: Duration.hours(2),
+    });
+    fileImport.grantStartExecution(apiRole);
+
     // OCR finds the lines on scanned pages (PP-OCRv5 on ONNX Runtime): too large for a
     // zip bundle, so a container image with its models built in.
     const ocrLogs = new LogGroup(this, 'DocumentOcrLogs', {
@@ -1195,6 +1252,8 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_FILE_IMPORT_STATE_MACHINE_ARN', fileImport.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_FILE_UPLOADS', props.fileUploads ? '1' : '0');
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     apiFunction.addEnvironment('KNORIA_EVALUATION_FUNCTION_NAME', evaluationWorker.functionName);
     // Connection tests, catalog captures and measured edits reach customer accounts
@@ -1532,6 +1591,7 @@ export class AppStack extends Stack {
       // KNORIA_ANSWER_STREAM=1), the API's POST and poll until then.
       answererRuntimeArn: answerer.agentRuntimeArn,
       answerStream: props.answerStream ?? false,
+      fileUploads: props.fileUploads ?? false,
     };
     new BucketDeployment(this, 'DeploySite', {
       destinationBucket: site,
@@ -1554,6 +1614,7 @@ export class AppStack extends Stack {
     monitoring.watchFunction('DocumentOcr', ocr);
     monitoring.watchMachine('Analysis', analysis);
     monitoring.watchMachine('CsvImport', csvImport);
+    monitoring.watchMachine('FileImport', fileImport);
     monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
     monitoring.watchApi(httpApi);
     monitoring.watchAnswers();

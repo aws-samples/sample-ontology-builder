@@ -16,5 +16,6 @@ export const CONNECTION_ICON: Record<Connection, LucideIcon> = {
   jdbc: Plug,
   connector: Blocks,
   csv: FileSpreadsheet,
+  file: FileSpreadsheet,
   copy: DatabaseBackup,
 };

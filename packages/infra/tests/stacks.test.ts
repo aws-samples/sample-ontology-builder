@@ -79,6 +79,7 @@ beforeAll(() => {
     commit: 'evaluation-smoke-commit',
     specEngine: 'plan',
     splitQuestions: true,
+    fileUploads: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
   data = Template.fromStack(dataStack);
@@ -155,6 +156,24 @@ describe('data', () => {
       }),
     });
   });
+});
+
+test('file writers are opt-in and have a separate import workflow', () => {
+  const [, api] = lambdaNamed('Api');
+  expect(api.Properties.Environment.Variables.KNORIA_FILE_UPLOADS).toBe('0');
+  const [, enabled] = lambdaNamed('Api', configuredApp);
+  expect(enabled.Properties.Environment.Variables.KNORIA_FILE_UPLOADS).toBe('1');
+  expect(
+    enabled.Properties.Environment.Variables.KNORIA_FILE_IMPORT_STATE_MACHINE_ARN,
+  ).toBeDefined();
+  const machines = app.findResources('AWS::StepFunctions::StateMachine');
+  const file = Object.entries(machines).find(([id]) => id.startsWith('FileImport'));
+  expect(file).toBeDefined();
+  const encoded = JSON.stringify(file![1]);
+  expect(encoded).toContain('import_id');
+  expect(encoded).toContain('FileRecordFailure');
+  expect(encoded).toContain('StartFileAnalysis');
+  expect(file![1].Properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
 });
 
 describe('app', () => {
@@ -996,9 +1015,9 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of seven functions, three kinds of run, the API's 5xx, and the
+    // Errors and throttles of seven functions, four kinds of run, the API's 5xx, and the
     // answers' failed share, latency and model cost.
-    expect(alarms).toHaveLength(7 * 2 + 3 + 1 + 3);
+    expect(alarms).toHaveLength(7 * 2 + 4 + 1 + 3);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -1007,7 +1026,7 @@ describe('app', () => {
     );
     expect(functions.every((f) => f.Properties.TracingConfig?.Mode === 'Active')).toBe(true);
     const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
-    expect(machines).toHaveLength(3);
+    expect(machines).toHaveLength(4);
     for (const machine of machines) {
       expect(machine.Properties.TracingConfiguration).toEqual({ Enabled: true });
       expect(machine.Properties.LoggingConfiguration.Level).toBe('ERROR');

@@ -7,6 +7,7 @@ import { loadConfig } from './lib/config';
 import { setAnswerer } from './lib/answerStream';
 import { setStewardRuntime } from './lib/knowledgeChat';
 import { setEvaluatorRuntime } from './lib/evaluation-imports';
+import { setFileUploads } from './lib/sources';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/glass.css';
@@ -18,6 +19,7 @@ const root = createRoot(document.getElementById('root')!);
 
 Promise.all([loadConfig(), ready]).then(
   ([config]) => {
+    setFileUploads(config.fileUploads ?? config.auth === 'dev');
     setStewardRuntime(config.auth === 'cognito' ? config.stewardRuntimeArn : undefined);
     setAnswerer(config.answererRuntimeArn, config.answerStream);
     setEvaluatorRuntime(config.evaluatorRuntimeArn);

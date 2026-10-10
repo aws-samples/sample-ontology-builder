@@ -4,8 +4,17 @@ import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import i18n, { locale } from '../../i18n';
-import { connectionOf, csvApi, sourceSummary, sourcesApi, type Source } from '../../lib/sources';
+import {
+  connectionOf,
+  csvApi,
+  fileUploadsEnabled,
+  sourceSummary,
+  sourcesApi,
+  type Source,
+} from '../../lib/sources';
 import { CsvUploadDialog } from '../project/CsvUploadDialog';
+import { FileUploadDialog } from '../project/FileUploadDialog';
+import { FileImports } from './FileImports';
 import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
@@ -155,6 +164,9 @@ export function SourceDetail({
   }
   const data = source.data;
   const isCsv = data.kind === 'csv_upload';
+  const isFile = isCsv || data.kind === 'file_upload';
+  const UploadDialog =
+    fileUploadsEnabled() || data.kind === 'file_upload' ? FileUploadDialog : CsvUploadDialog;
   const known = knowledge.data?.snapshot.tables.some((table) => table.source_id === sourceId);
   const tab = chosen ?? (known ? 'knowledge' : 'analysis');
 
@@ -186,7 +198,7 @@ export function SourceDetail({
                 when: data.capture ? dateTime(new Date(data.capture.captured_at)) : '',
               })}
         </p>
-        {canEdit && isCsv && (
+        {canEdit && isFile && (isCsv || fileUploadsEnabled()) && (
           <Button
             variant="secondary"
             onClick={() => setAdding(true)}
@@ -244,6 +256,9 @@ export function SourceDetail({
               budget={data.analysis_budget}
             />
             {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}
+            {data.kind === 'file_upload' && (
+              <FileImports projectId={projectId} source={data} canEdit={canEdit} />
+            )}
           </>
         )}
         {tab === 'tables' && (
@@ -265,8 +280,8 @@ export function SourceDetail({
         canManage={canManage}
       />
 
-      {isCsv && (
-        <CsvUploadDialog
+      {isFile && (
+        <UploadDialog
           projectId={projectId}
           source={data}
           open={adding}

@@ -271,14 +271,16 @@ export function CsvUploadDialog({
   );
 }
 
-function TableEditor({
+export function TableEditor({
   preview,
   spec,
   onChange,
+  json = false,
 }: {
-  preview: CsvPreview;
+  preview: { delimiter: string; rows: (string | null)[][] };
   spec: CsvTableSpec;
   onChange: (spec: CsvTableSpec) => void;
+  json?: boolean;
 }) {
   const { t } = useTranslation('sources');
   const setColumn = (index: number, type: ColumnType) =>
@@ -288,11 +290,13 @@ function TableEditor({
     });
   return (
     <div className="csv-table-editor">
-      <p className="field-hint">
-        {t('csv.delimiter', {
-          delimiter: preview.delimiter === '\t' ? t('csv.tab') : `"${preview.delimiter}"`,
-        })}
-      </p>
+      {!json && (
+        <p className="field-hint">
+          {t('csv.delimiter', {
+            delimiter: preview.delimiter === '\t' ? t('csv.tab') : `"${preview.delimiter}"`,
+          })}
+        </p>
+      )}
       <table className="csv-columns">
         <thead>
           <tr>
@@ -320,6 +324,10 @@ function TableEditor({
                 <select
                   aria-label={t('csv.columnType', { column: column.name })}
                   value={column.type}
+                  disabled={
+                    json &&
+                    ['_record_id', '_parent_id', '_index', '_value_kind'].includes(column.name)
+                  }
                   onChange={(event) => setColumn(index, event.target.value as ColumnType)}
                 >
                   {TYPES.map((type) => (
@@ -338,7 +346,7 @@ function TableEditor({
 }
 
 /** "6 columns · integer 2 · text 2 · date 1": what a file's columns became, at a glance. */
-function columnSummary(spec: CsvTableSpec, t: TFunction<'sources'>): string {
+export function columnSummary(spec: CsvTableSpec, t: TFunction<'sources'>): string {
   const counts = new Map<ColumnType, number>();
   for (const c of spec.columns) counts.set(c.type, (counts.get(c.type) ?? 0) + 1);
   const types = TYPES.filter((type) => counts.has(type)).map(

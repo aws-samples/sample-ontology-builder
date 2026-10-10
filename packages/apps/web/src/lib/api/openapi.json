@@ -1306,6 +1306,382 @@
     }
    }
   },
+  "/projects/{project_id}/file-uploads": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Create Uploads",
+    "operationId": "create_uploads_projects__project_id__file_uploads_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UploadRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadTickets"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/file-uploads/{upload_id}/preview": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Prepare Upload",
+    "operationId": "prepare_upload_projects__project_id__file_uploads__upload_id__preview_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "upload_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Upload Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FilePreview"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Read Preview",
+    "operationId": "read_preview_projects__project_id__file_uploads__upload_id__preview_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "upload_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Upload Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FilePreview"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/file-sources": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Create Source",
+    "operationId": "create_source_projects__project_id__file_sources_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FileSourceInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Source"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/sources/{source_id}/file-tables": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Add Tables",
+    "operationId": "add_tables_projects__project_id__sources__source_id__file_tables_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FileTablesInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Source"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/sources/{source_id}/file-tables/retry": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Retry",
+    "operationId": "retry_projects__project_id__sources__source_id__file_tables_retry_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Source"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/sources/{source_id}/files/{upload_id}": {
+   "delete": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Delete File",
+    "operationId": "delete_file_projects__project_id__sources__source_id__files__upload_id__delete",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     },
+     {
+      "name": "upload_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Upload Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Source"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge": {
    "get": {
     "tags": [
@@ -8404,6 +8780,16 @@
        }
       ],
       "title": "Imported At"
+     },
+     "json_input": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonImport"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -10572,6 +10958,44 @@
     "title": "Figure",
     "description": "A picture on the page, as the model reads it: what it shows and what it says."
    },
+   "FileConfig": {
+    "properties": {
+     "glue_database": {
+      "type": "string",
+      "title": "Glue Database"
+     },
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/CsvTable"
+      },
+      "type": "array",
+      "title": "Tables"
+     },
+     "format_version": {
+      "type": "integer",
+      "const": 1,
+      "title": "Format Version"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 0
+     },
+     "import_id": {
+      "type": "string",
+      "title": "Import Id",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "glue_database",
+     "tables",
+     "format_version"
+    ],
+    "title": "FileConfig",
+    "description": "CSV and JSON share their owned Parquet tables and reader permissions.\n\nThe required marker distinguishes this config from legacy CSV on stored reads.\nOne upload may now have several tables; upload_id groups them."
+   },
    "FileInput": {
     "properties": {
      "revision": {
@@ -10618,6 +11042,204 @@
      "media_type"
     ],
     "title": "FileLink"
+   },
+   "FilePreview": {
+    "properties": {
+     "upload_id": {
+      "type": "string",
+      "title": "Upload Id"
+     },
+     "file_name": {
+      "type": "string",
+      "title": "File Name"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "preparing",
+       "ready",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "csv",
+       "json"
+      ],
+      "title": "Format"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     },
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/FileTablePreview"
+      },
+      "type": "array",
+      "title": "Tables",
+      "default": []
+     },
+     "encoding": {
+      "type": "string",
+      "title": "Encoding",
+      "default": ""
+     },
+     "delimiter": {
+      "type": "string",
+      "title": "Delimiter",
+      "default": ""
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "upload_id",
+     "file_name",
+     "status",
+     "format",
+     "size"
+    ],
+    "title": "FilePreview"
+   },
+   "FileSourceInput": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/FileTableInput"
+      },
+      "type": "array",
+      "maxItems": 512,
+      "minItems": 1,
+      "title": "Tables"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "tables"
+    ],
+    "title": "FileSourceInput"
+   },
+   "FileTableInput": {
+    "properties": {
+     "upload_id": {
+      "type": "string",
+      "title": "Upload Id"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/CsvTableSpec"
+     },
+     "json_input": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonSelection"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "upload_id",
+     "spec"
+    ],
+    "title": "FileTableInput"
+   },
+   "FileTablePreview": {
+    "properties": {
+     "spec": {
+      "$ref": "#/components/schemas/CsvTableSpec"
+     },
+     "rows": {
+      "items": {
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Rows"
+     },
+     "row_count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Row Count"
+     },
+     "parent_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Key"
+     },
+     "json_input": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonSelection"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "spec",
+     "rows"
+    ],
+    "title": "FileTablePreview"
+   },
+   "FileTablesInput": {
+    "properties": {
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/FileTableInput"
+      },
+      "type": "array",
+      "maxItems": 512,
+      "minItems": 1,
+      "title": "Tables"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tables"
+    ],
+    "title": "FileTablesInput"
    },
    "FileView": {
     "properties": {
@@ -11576,6 +12198,58 @@
      "join"
     ],
     "title": "JoinRemove"
+   },
+   "JsonImport": {
+    "properties": {
+     "table_key": {
+      "type": "string",
+      "pattern": "^t_[0-9a-f]{24}$",
+      "title": "Table Key"
+     },
+     "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Revision"
+     },
+     "manifest_key": {
+      "type": "string",
+      "title": "Manifest Key",
+      "default": ""
+     },
+     "prepared_prefix": {
+      "type": "string",
+      "title": "Prepared Prefix",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table_key",
+     "revision"
+    ],
+    "title": "JsonImport"
+   },
+   "JsonSelection": {
+    "properties": {
+     "table_key": {
+      "type": "string",
+      "pattern": "^t_[0-9a-f]{24}$",
+      "title": "Table Key"
+     },
+     "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Revision"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table_key",
+     "revision"
+    ],
+    "title": "JsonSelection"
    },
    "KnowledgeAdded": {
     "properties": {
@@ -16168,7 +16842,8 @@
       "enum": [
        "athena_glue",
        "csv_upload",
-       "warehouse_copy"
+       "warehouse_copy",
+       "file_upload"
       ],
       "title": "Kind"
      },
@@ -16180,6 +16855,9 @@
       "anyOf": [
        {
         "$ref": "#/components/schemas/AthenaGlueConfig"
+       },
+       {
+        "$ref": "#/components/schemas/FileConfig"
        },
        {
         "$ref": "#/components/schemas/CsvConfig"
@@ -16334,7 +17012,8 @@
       "enum": [
        "athena_glue",
        "csv_upload",
-       "warehouse_copy"
+       "warehouse_copy",
+       "file_upload"
       ],
       "title": "Kind"
      },
@@ -16346,6 +17025,9 @@
       "anyOf": [
        {
         "$ref": "#/components/schemas/AthenaGlueConfig"
+       },
+       {
+        "$ref": "#/components/schemas/FileConfig"
        },
        {
         "$ref": "#/components/schemas/CsvConfig"

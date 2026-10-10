@@ -1,7 +1,8 @@
 """Our own account's side of CSV sources: uploads, the data lake, Glue and Athena."""
 
+from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Protocol
+from typing import BinaryIO, Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -28,6 +29,28 @@ class Upload(BaseModel):
     encoding: str = ""
     delimiter: str = ""
     size: int = 0
+    json_status: Literal["", "queued", "preparing", "ready", "failed"] = ""
+    json_token: str = ""
+    json_started_at: datetime | None = None
+    json_manifest_key: str = ""
+    json_error: str = ""
+    json_prefix: str = ""
+    json_source_version: str = ""
+    json_source_etag: str = ""
+    json_owner: str = ""
+
+
+class ObjectVersion(BaseModel):
+    etag: str
+    version_id: str = ""
+    size: int
+
+
+class JsonWarehouse(Protocol):
+    def object_version(self, key: str) -> ObjectVersion: ...
+    def open_object(self, key: str, version: ObjectVersion) -> AbstractContextManager[BinaryIO]: ...
+    def put_file(self, key: str, stream: BinaryIO) -> None: ...
+    def delete_prefix(self, prefix: str) -> None: ...
 
 
 def project_output(output_root: str, project_id: str) -> str:

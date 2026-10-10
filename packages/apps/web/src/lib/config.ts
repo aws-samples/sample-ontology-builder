@@ -4,6 +4,7 @@ type Answering = {
   evaluatorRuntimeArn?: string;
   /** Questions are streamed from the answerer only when this is on; else the API polled. */
   answerStream?: boolean;
+  fileUploads?: boolean;
 };
 
 /** Runtime configuration served at /config.json: the local dev file, or written by the deployment. */
@@ -27,6 +28,7 @@ function answering(config: Record<string, unknown>): Answering {
   if (typeof config.evaluatorRuntimeArn === 'string' && config.evaluatorRuntimeArn)
     found.evaluatorRuntimeArn = config.evaluatorRuntimeArn;
   if (config.answerStream === true) found.answerStream = true;
+  if (typeof config.fileUploads === 'boolean') found.fileUploads = config.fileUploads;
   return found;
 }
 

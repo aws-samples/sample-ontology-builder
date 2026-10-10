@@ -1,7 +1,7 @@
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -11,6 +11,7 @@ from adapters.execution.analysis import StepFunctionsStarter, worker_query, work
 from adapters.execution.csv_import import StepFunctionsCsvImportStarter
 from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
 from adapters.execution.evaluations import evaluation_starter
+from adapters.execution.json_import import LambdaJsonPreparer
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.translation import translation_starter
@@ -28,6 +29,7 @@ from adapters.persistence.document_store import DynamoDocumentRepository, S3Docu
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.project_deletion import S3Prefixes
 from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
@@ -75,7 +77,8 @@ from application.projects.csv_import import (
     InlineCsvImportStarter,
     InMemoryUploadRepository,
 )
-from application.projects.csv_warehouse import CsvWarehouse
+from application.projects.csv_warehouse import CsvWarehouse, JsonWarehouse
+from application.projects.json_import import JsonPreparation
 from application.projects.project_deletion import InlineEraseStarter, InMemoryRecords, ProjectEraser
 from application.projects.repository import (
     InMemoryProjectRepository,
@@ -83,7 +86,7 @@ from application.projects.repository import (
     knowledge_languages,
 )
 from application.projects.source_catalog import AthenaGlueConnector
-from application.projects.source_store import InMemorySourceRepository
+from application.projects.source_store import InMemorySourceRepository, SourceChanged
 from application.questions import question_runner, question_starters
 from application.questions.question_store import (
     InMemoryConversationRepository,
@@ -100,6 +103,7 @@ from knoria_api import (
     documents,
     evaluation_imports,
     evaluations,
+    file_sources,
     knowledge,
     knowledge_changes,
     knowledge_chat,
@@ -133,6 +137,11 @@ def create_app(
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
         else InMemoryArtifactStore()
+    )
+    app.state.json_manifest_delete = (
+        S3Prefixes(settings.artifact_bucket).delete_prefix
+        if settings.artifact_bucket
+        else app.state.artifacts.delete
     )
     app.state.evaluations = (
         DynamoEvaluationRepository(settings.table_name, app.state.artifacts)
@@ -242,7 +251,7 @@ def create_app(
     )
     if settings.csv_import_state_machine_arn:
         app.state.csv_import_starter = StepFunctionsCsvImportStarter(
-            settings.csv_import_state_machine_arn
+            settings.csv_import_state_machine_arn, settings.file_import_state_machine_arn
         )
     elif app.state.csv_warehouse is not None:
         app.state.csv_import_starter = InlineCsvImportStarter(
@@ -258,6 +267,25 @@ def create_app(
         )
     else:
         app.state.csv_import_starter = None
+
+    app.state.file_uploads = settings.file_uploads or (
+        settings.auth_mode == "dev"
+        and not settings.table_name
+        and not settings.source_function_name
+    )
+    app.state.json_preparer = (
+        LambdaJsonPreparer(settings.source_function_name)
+        if settings.source_function_name
+        else JsonPreparation(
+            app.state.csv_uploads,
+            cast(JsonWarehouse, app.state.csv_warehouse),
+            app.state.artifacts,
+            lambda project_id: app.state.projects.get(project_id) is not None,
+            delete_manifest=app.state.json_manifest_delete,
+        )
+        if app.state.csv_warehouse is not None
+        else None
+    )
 
     app.state.graph_loader = graph_loader
     # After a person's change publishes a version: its graph, then its other languages'
@@ -385,6 +413,13 @@ def create_app(
             status_code=409,
         )
 
+    @app.exception_handler(SourceChanged)
+    def _source_changed(_request: Request, _error: SourceChanged) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "소스가 다른 작업으로 변경되었습니다. 새로 읽고 다시 시도해 주세요."},
+            status_code=409,
+        )
+
     @app.exception_handler(NewerKnowledge)
     def _newer(_request: Request, error: NewerKnowledge) -> JSONResponse:
         # Rolled back to: the knowledge stays as the newer release wrote it.
@@ -410,6 +445,7 @@ def create_app(
     app.include_router(sources.router)
     app.include_router(analyses.router)
     app.include_router(csv_sources.router)
+    app.include_router(file_sources.router)
     app.include_router(knowledge.router)
     app.include_router(questions.router)
     app.include_router(knowledge_changes.router)
