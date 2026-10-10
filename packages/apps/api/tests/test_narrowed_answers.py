@@ -182,3 +182,16 @@ def test_an_answer_keeps_the_scope_it_was_made_within_and_never_serves_it(app, c
     whole = app.state.questions.get(project_id, owners["id"])
     assert whole.answered_within is not None and whole.answered_within.tables is None
     assert "answered_within" not in json.dumps(question)
+
+
+def test_a_greeting_a_narrowed_viewer_was_replied_is_shown_again(client, as_user, asked):
+    """A greeting reads no data: the reply is within every scope, read again as it was
+    said, not withheld."""
+    project_id, _, _ = asked
+    vera = as_user("vera")
+    said = client.post(
+        f"/projects/{project_id}/questions", json={"question": "안녕하세요"}, headers=vera
+    )
+    assert said.status_code == 202 and said.json()["status"] == "chat"
+    again = client.get(f"/projects/{project_id}/questions/{said.json()['id']}", headers=vera)
+    assert again.json()["withheld"] == "" and again.json()["answer"]["message"]

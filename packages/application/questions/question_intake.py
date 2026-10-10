@@ -15,6 +15,7 @@ from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions.question_store import (
+    AnsweredScope,
     Conversation,
     ConversationRepository,
     Question,
@@ -111,7 +112,14 @@ def asked(
             knowledge_version=active.version if active else 0,
         )
         question = question.model_copy(
-            update={"status": "chat", "answer": replied_to, "error": said, "finished_at": now}
+            update={
+                "status": "chat",
+                "answer": replied_to,
+                "error": said,
+                "finished_at": now,
+                # A greeting replied to reads no data: within any reader's scope.
+                "answered_within": AnsweredScope(tables=[]),
+            }
         )
     questions.reserve(question)
     conversations.put(conversation.model_copy(update={"updated_at": now}))

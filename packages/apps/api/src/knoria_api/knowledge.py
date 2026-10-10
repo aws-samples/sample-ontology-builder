@@ -337,8 +337,10 @@ def start_translations(
     """Write what the project's other languages miss again (a round that failed, or a model
     that did not answer): an editor's retry; nothing of the sources is read."""
     project, _ = require(projects, project_id, principal.sub, Role.EDITOR)
-    if len(project.knowledge_languages) < 2:
-        raise HTTPException(409, "지식 언어가 하나뿐이라 만들 번역이 없습니다.")
+    # Translations are made in each language it is offered in but the base: "English
+    # alone" over a Korean base has one, though it is offered in one language.
+    if not set(project.knowledge_languages) - {project.base_language}:
+        raise HTTPException(409, "기본 언어 말고는 만들 언어가 없어 번역할 것이 없습니다.")
     if request.app.state.knowledge.active(project_id) is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     request.app.state.translations(project_id)
