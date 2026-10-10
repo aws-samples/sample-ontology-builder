@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -42,6 +43,12 @@ class JsonLimits:
 
 
 JSON_LIMITS = JsonLimits()
+# Python refuses an int of more than 4300 digits (sys.int_max_str_digits). Raised inside
+# yajl2_c's number callback, that ValueError kills the process (exit 139), so a run of
+# digits this long is refused in the bytes, before the parser sees it.
+MAX_DIGITS = 4000
+_LONG_DIGITS = re.compile(rb"[0-9]{%d}" % MAX_DIGITS)
+_LEADING_DIGITS = re.compile(rb"[0-9]*")
 
 
 class JsonImport(BaseModel):
@@ -112,6 +119,8 @@ class _Limited(_Prefix):
         self.limits = limits
         self.total = 0
         self.record = 0
+        # The digits the bytes read so far end with: a run goes on across reads.
+        self.digits = 0
 
     def read(self, size=-1):
         data = super().read(min(size, 65536) if size >= 0 else 65536)
@@ -121,7 +130,22 @@ class _Limited(_Prefix):
             raise JsonFormatError("압축을 해제한 JSON 파일이 크기 상한을 넘었습니다.")
         if self.record > self.limits.record_bytes:
             raise JsonFormatError("JSON 레코드 하나가 크기 상한을 넘었습니다.")
+        self._count_digits(data)
         return data
+
+    def _count_digits(self, data: bytes) -> None:
+        leading = _LEADING_DIGITS.match(data)
+        assert leading is not None  # [0-9]* matches every input
+        if self.digits + leading.end() >= MAX_DIGITS or _LONG_DIGITS.search(data):
+            # Bytes, not tokens: a run inside a string is refused too.
+            raise JsonFormatError(
+                f"JSON에 {MAX_DIGITS:,}자리 이상 이어진 숫자열이 있습니다."
+                " 문자열 안의 숫자열도 이 상한에 걸립니다."
+            )
+        if leading.end() == len(data):
+            self.digits += len(data)
+        else:
+            self.digits = len(data) - len(data.rstrip(b"0123456789"))
 
 
 def is_json(name: str, first: bytes) -> bool:
