@@ -26,6 +26,15 @@ export default {
     descriptionPlaceholder: '例: 製品ごとの売上、購入顧客、在庫の流れについて質問します。',
     descriptionHint:
       '何を知りたいかを書いておくと、同僚がこのプロジェクトを理解しやすくなります。あとで変更できます。',
+    languages: 'ナレッジの言語',
+    languagesHint:
+      '分析が名前・説明・別名を書く言語です。意味は一度だけ分析し、他の言語は同じナレッジの翻訳として持ちます。画面の言語は各自で選びます。',
+    languageAll: 'すべて (韓国語・英語・日本語)',
+    languageKo: '韓国語',
+    languageEn: '英語',
+    languageJa: '日本語',
+    baseLocked:
+      '分析を始めた後は基本言語({{language}})を変えられません。他の言語は追加・削除できます。',
     nextTitle: '作成したあとは',
     next: {
       connect: {

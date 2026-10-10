@@ -36,6 +36,7 @@ export const keys = {
     versionChanges: (projectId: string, version: number) =>
       [...knowledge(projectId), 'versions', version, 'changes'] as const,
     recent: (projectId: string) => [...knowledge(projectId), 'recent'] as const,
+    translations: (projectId: string) => [...knowledge(projectId), 'translations'] as const,
     changes: (projectId: string) => [...knowledge(projectId), 'changes'] as const,
     impact: (projectId: string, ...of: unknown[]) =>
       [...knowledge(projectId), 'impact', ...of] as const,

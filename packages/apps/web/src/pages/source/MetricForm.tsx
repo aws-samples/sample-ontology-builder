@@ -1,5 +1,5 @@
 import { Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AGGREGATION,
@@ -26,6 +26,7 @@ export function MetricForm({
   onClose,
   title,
   danger,
+  extra,
 }: {
   table: TableKnowledge;
   initial: MetricDraft;
@@ -34,6 +35,8 @@ export function MetricForm({
   onClose: () => void;
   title: string;
   danger?: { label: string; onClick: () => void };
+  /** More of the form, after its own fields (the metric's words in other languages). */
+  extra?: ReactNode;
 }) {
   const { t } = useTranslation('knowledge');
   const [label, setLabel] = useState(initial.label);
@@ -160,6 +163,7 @@ export function MetricForm({
       <Field label={t('editor.description')}>
         <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
+      {extra}
     </EditDialog>
   );
 }

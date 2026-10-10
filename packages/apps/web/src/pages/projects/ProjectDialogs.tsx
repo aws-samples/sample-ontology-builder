@@ -4,26 +4,48 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import type { KnowledgeLanguage } from '../../lib/knowledge';
 import { projectsApi, type Project } from '../../lib/projects';
-import { ProjectFields } from './CreateProjectDialog';
+import {
+  choiceOf,
+  LanguageFields,
+  languagesOf,
+  ProjectFields,
+  type LanguageChoice,
+} from './CreateProjectDialog';
 import { keys } from '../../lib/query-keys';
 
 /** A project's name and description, changed. */
 export function EditProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
   const { t } = useTranslation('projects');
+  const { t: tk } = useTranslation('knowledge');
   const queryClient = useQueryClient();
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
+  const languages = project.knowledge_languages ?? ['ko'];
+  const [choice, setChoice] = useState<LanguageChoice | null>(choiceOf(languages));
+  const base = languages[0] ?? 'ko';
+  const chosen = choice ? languagesOf(choice, base) : languages;
   const save = useMutation({
     mutationFn: () =>
-      projectsApi.rename(project.id, { name: name.trim(), description: description.trim() }),
+      projectsApi.rename(project.id, {
+        name: name.trim(),
+        description: description.trim(),
+        // Sent when changed: left out, they stay as they are.
+        ...(chosen.join() !== languages.join() && {
+          knowledge_languages: chosen as KnowledgeLanguage[],
+        }),
+      }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: keys.projects });
       await queryClient.invalidateQueries({ queryKey: keys.projectDetail(project.id) });
       onClose();
     },
   });
-  const unchanged = name.trim() === project.name && description.trim() === project.description;
+  const unchanged =
+    name.trim() === project.name &&
+    description.trim() === project.description &&
+    chosen.join() === languages.join();
   return (
     <Dialog open title={t('edit.title')} onClose={onClose}>
       <form
@@ -38,6 +60,13 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
           description={description}
           onName={setName}
           onDescription={setDescription}
+        />
+        <LanguageFields
+          choice={choice}
+          onChoice={setChoice}
+          note={t('create.baseLocked', {
+            language: tk(`languages.${base as KnowledgeLanguage}`),
+          })}
         />
         {save.isError && (
           <p className="create-project-error" role="alert">

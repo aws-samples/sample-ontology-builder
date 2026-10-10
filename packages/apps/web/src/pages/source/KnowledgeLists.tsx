@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import i18n, { locale } from '../../i18n';
 import { fullKo } from '../../lib/format';
 import {
+  shown,
+  shownLabel,
   columnName,
   describeMetric,
   proposalsOf,
@@ -112,7 +114,7 @@ export function KnowledgeList({
                   onClick={() => onFocus({ kind: 'concept', id: info.concept.name })}
                 >
                   <span>
-                    <strong>{info.concept.label}</strong>
+                    <strong>{shownLabel(info.concept, info.concept.name)}</strong>
                     <small>
                       {t('lists.counts', {
                         tables: info.tables.length,
@@ -145,13 +147,13 @@ export function KnowledgeList({
                   onClick={() => onFocus({ kind: 'concept', id: c.concept.name })}
                 >
                   <span>
-                    <strong>{c.concept.label}</strong>
+                    <strong>{shownLabel(c.concept, c.concept.name)}</strong>
                     <small>
                       {t('lists.counts', { tables: c.tables.length, metrics: c.metrics.length })}
                       {c.terms.length > 0 && t('lists.learnedTerms', { count: c.terms.length })}
                     </small>
-                    {c.concept.synonyms.length > 0 && (
-                      <code>{c.concept.synonyms.slice(0, 6).join(' · ')}</code>
+                    {shown(c.concept).synonyms.length > 0 && (
+                      <code>{shown(c.concept).synonyms.slice(0, 6).join(' · ')}</code>
                     )}
                   </span>
                   <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
@@ -333,7 +335,7 @@ function Metrics({ scope, words, onFocus }: { scope: KnowledgeScope; words: stri
                     }
                   >
                     <span>
-                      <strong>{metric.label}</strong>
+                      <strong>{shownLabel(metric, metric.name)}</strong>
                       <small>{describeMetric(metric, table, scope.snapshot.metrics)}</small>
                     </span>
                     <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
@@ -372,56 +374,65 @@ function Terms({
   }
   return (
     <ul className="item-list">
-      {[...terms].reverse().map((term) => (
-        <li key={term.term} className="item term">
-          <div className="item-body">
-            <span className="item-edit-row">
-              <strong className="term-word">{term.term}</strong>
-              <TermEdit term={term} />
-            </span>
-            <p>{term.meaning}</p>
-            {term.synonyms.length > 0 && (
-              <p className="chips">
-                {term.synonyms.map((s) => (
-                  <span key={s}>{s}</span>
-                ))}
-              </p>
-            )}
-            <div className="item-refs">
-              <h6>{t('lists.refersTo')}</h6>
-              {term.refers.map((ref, i) => {
-                const table = ref.table ? tables.get(ref.table) : undefined;
-                return (
-                  <button
-                    key={i}
-                    type="button"
-                    disabled={!table}
-                    onClick={() =>
-                      table &&
-                      onFocus(
-                        ref.column
-                          ? { kind: 'table', id: table.id, tab: 'columns', item: ref.column }
-                          : { kind: 'table', id: table.id },
-                      )
-                    }
-                  >
-                    {[
-                      table ? tableTitle(table) : ref.table,
-                      ref.column && columnName(table, ref.column),
-                      ref.values?.join(', '),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </button>
-                );
-              })}
+      {[...terms].reverse().map((term) => {
+        // The term is the project's own word; its meaning and other words in the reader's language.
+        const said = shown({
+          label: term.term,
+          description: term.meaning,
+          synonyms: term.synonyms,
+          i18n: term.i18n,
+        });
+        return (
+          <li key={term.term} className="item term">
+            <div className="item-body">
+              <span className="item-edit-row">
+                <strong className="term-word">{term.term}</strong>
+                <TermEdit term={term} />
+              </span>
+              <p>{said.description}</p>
+              {said.synonyms.length > 0 && (
+                <p className="chips">
+                  {said.synonyms.map((s) => (
+                    <span key={s}>{s}</span>
+                  ))}
+                </p>
+              )}
+              <div className="item-refs">
+                <h6>{t('lists.refersTo')}</h6>
+                {term.refers.map((ref, i) => {
+                  const table = ref.table ? tables.get(ref.table) : undefined;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={!table}
+                      onClick={() =>
+                        table &&
+                        onFocus(
+                          ref.column
+                            ? { kind: 'table', id: table.id, tab: 'columns', item: ref.column }
+                            : { kind: 'table', id: table.id },
+                        )
+                      }
+                    >
+                      {[
+                        table ? tableTitle(table) : ref.table,
+                        ref.column && columnName(table, ref.column),
+                        ref.values?.join(', '),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </button>
+                  );
+                })}
+              </div>
+              <small className="term-source">
+                {t('lists.fromConversation', { date: learnedAt().format(new Date(term.added_at)) })}
+              </small>
             </div>
-            <small className="term-source">
-              {t('lists.fromConversation', { date: learnedAt().format(new Date(term.added_at)) })}
-            </small>
-          </div>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }

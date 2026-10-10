@@ -16,6 +16,8 @@ import {
  * the draft is reviewed and applied (an editor) or sent as a proposal (a viewer).
  */
 export type Draft = {
+  /** The project the draft's changes are for. */
+  projectId?: string;
   changes: Change[];
   canApply: boolean;
   /** The knowledge version the draft was begun on; null before it has a change. */
@@ -70,6 +72,7 @@ export function DraftProvider({
   return (
     <DraftContext.Provider
       value={{
+        projectId,
         changes,
         canApply,
         base,

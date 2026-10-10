@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { KNOWLEDGE_LANGUAGES, type KnowledgeLanguage } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { keys } from '../../lib/query-keys';
 
@@ -17,6 +18,64 @@ const NEXT: { key: 'connect' | 'documents' | 'ask'; icon: LucideIcon }[] = [
   { key: 'documents', icon: FileText },
   { key: 'ask', icon: MessageSquareText },
 ];
+
+/** The choices of a project's knowledge languages: every language, or one alone. */
+export type LanguageChoice = 'all' | KnowledgeLanguage;
+const CHOICES: { value: LanguageChoice; key: string }[] = [
+  { value: 'all', key: 'create.languageAll' },
+  { value: 'ko', key: 'create.languageKo' },
+  { value: 'en', key: 'create.languageEn' },
+  { value: 'ja', key: 'create.languageJa' },
+];
+
+/** The choice a project's languages are; none when they are some other set. */
+export function choiceOf(languages: string[]): LanguageChoice | null {
+  if (languages.length === KNOWLEDGE_LANGUAGES.length) return 'all';
+  return languages.length === 1 ? (languages[0] as KnowledgeLanguage) : null;
+}
+
+/**
+ * The languages a choice makes, its base first: every language keeps `base` first (the
+ * one the analysis writes in, Korean for a new project); one alone is that one.
+ */
+export function languagesOf(choice: LanguageChoice, base: string = 'ko'): KnowledgeLanguage[] {
+  if (choice !== 'all') return [choice];
+  const first = KNOWLEDGE_LANGUAGES.find((l) => l === base) ?? 'ko';
+  return [first, ...KNOWLEDGE_LANGUAGES.filter((l) => l !== first)];
+}
+
+/** The project's knowledge languages: the analysis writes in the first, the rest are translations. */
+export function LanguageFields({
+  choice,
+  onChoice,
+  note,
+}: {
+  choice: LanguageChoice | null;
+  onChoice: (choice: LanguageChoice) => void;
+  note?: string;
+}) {
+  const { t } = useTranslation('projects');
+  return (
+    <fieldset className="field language-choice">
+      <legend className="create-project-label">{t('create.languages')}</legend>
+      <div className="language-choice-options" role="radiogroup">
+        {CHOICES.map(({ value, key }) => (
+          <label key={value} className="language-choice-option">
+            <input
+              type="radio"
+              name="knowledge-languages"
+              value={value}
+              checked={choice === value}
+              onChange={() => onChoice(value)}
+            />
+            <span>{t(key as 'create.languageAll')}</span>
+          </label>
+        ))}
+      </div>
+      <span className="field-hint">{note ?? t('create.languagesHint')}</span>
+    </fieldset>
+  );
+}
 
 /** A project's name and description, as it is made and as it is edited. */
 export function ProjectFields({
@@ -76,6 +135,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [choice, setChoice] = useState<LanguageChoice>('all');
   const create = useMutation({
     mutationFn: projectsApi.create,
     onSuccess: async (project) => {
@@ -88,13 +148,18 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
   function close() {
     setName('');
     setDescription('');
+    setChoice('all');
     create.reset();
     onClose();
   }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    create.mutate({ name: name.trim(), description: description.trim() });
+    create.mutate({
+      name: name.trim(),
+      description: description.trim(),
+      knowledge_languages: languagesOf(choice),
+    });
   }
 
   return (
@@ -112,6 +177,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
           onName={setName}
           onDescription={setDescription}
         />
+        <LanguageFields choice={choice} onChoice={setChoice} />
         <section className="create-project-next" aria-label={t('create.nextTitle')}>
           <h3>{t('create.nextTitle')}</h3>
           <ol>

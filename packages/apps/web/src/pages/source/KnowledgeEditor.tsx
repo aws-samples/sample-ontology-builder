@@ -25,11 +25,16 @@ import {
   tableUpdate,
   termUpdate,
 } from './knowledge-edits';
+import { LanguageForms, useLanguageForms } from './LanguageForms';
 import { MetricForm } from './MetricForm';
 
 // Where the knowledge is edited: each opens its form, and what is saved goes into the
 // draft (DraftContext) as the changes it means (knowledge-edits). The draft is reviewed
 // and sent in DraftBar; change sets waiting for an editor are PendingChanges.
+
+// The words a form of each kind holds (knowledge/forms.py FIELDS).
+const TABLE_FIELDS: ('label' | 'description')[] = ['label', 'description'];
+const WORD_FIELDS: ('label' | 'description' | 'synonyms')[] = ['label', 'description', 'synonyms'];
 
 export function TableEdit({ table }: { table: TableKnowledge }) {
   const { t } = useTranslation('knowledge');
@@ -37,6 +42,7 @@ export function TableEdit({ table }: { table: TableKnowledge }) {
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState(table.label);
   const [description, setDescription] = useState(table.description);
+  const forms = useLanguageForms(table, 'table', table.id, TABLE_FIELDS);
   if (!draft) return null;
   return (
     <>
@@ -48,7 +54,11 @@ export function TableEdit({ table }: { table: TableKnowledge }) {
         title={t('editor.tableTitle', { name: table.name })}
         open={open}
         onClose={() => setOpen(false)}
-        onSave={() => draft.add(tableUpdate(table, { label, description }))}
+        onSave={() => {
+          const own = tableUpdate(table, { label, description });
+          if (Object.keys(own).length > 2) draft.add(own);
+          forms.changes().forEach((change) => draft.add(change));
+        }}
       >
         <Field label={t('editor.name')}>
           <input value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -56,6 +66,7 @@ export function TableEdit({ table }: { table: TableKnowledge }) {
         <Field label={t('editor.description')}>
           <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
+        <LanguageForms item={table} forms={forms} fields={TABLE_FIELDS} />
       </EditDialog>
     </>
   );
@@ -70,6 +81,7 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
   const [description, setDescription] = useState(current.description);
   const [synonyms, setSynonyms] = useState(current.synonyms.join(', '));
   const [exclusion, setExclusion] = useState(current.excludes_rows_when ?? '');
+  const forms = useLanguageForms(current, 'column', `${table.id}.${column}`, WORD_FIELDS);
   if (!draft) return null;
   return (
     <>
@@ -86,9 +98,10 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
         open={open}
         onClose={() => setOpen(false)}
         onSave={() =>
-          columnChanges(table, column, { label, description, synonyms, exclusion }).forEach(
-            (change) => draft.add(change),
-          )
+          [
+            ...columnChanges(table, column, { label, description, synonyms, exclusion }),
+            ...forms.changes(),
+          ].forEach((change) => draft.add(change))
         }
       >
         <Field label={t('editor.name')}>
@@ -106,6 +119,7 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
           value={exclusion}
           onChange={setExclusion}
         />
+        <LanguageForms item={current} forms={forms} fields={WORD_FIELDS} />
       </EditDialog>
     </>
   );
@@ -115,6 +129,7 @@ export function MetricEdit({ metric, table }: { metric: MetricKnowledge; table: 
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const [open, setOpen] = useState(false);
+  const forms = useLanguageForms(metric, 'metric', metric.id, WORD_FIELDS);
   if (!draft) return null;
   return (
     <>
@@ -137,7 +152,11 @@ export function MetricEdit({ metric, table }: { metric: MetricKnowledge; table: 
             label: t('editor.removeMetric'),
             onClick: () => draft.add({ kind: 'metric.remove', metric: metric.id }),
           }}
-          onSave={(edited) => draft.add(metricUpdate(metric.id, edited))}
+          onSave={(edited) => {
+            draft.add(metricUpdate(metric.id, edited));
+            forms.changes().forEach((change) => draft.add(change));
+          }}
+          extra={<LanguageForms item={metric} forms={forms} fields={WORD_FIELDS} />}
         />
       )}
     </>
@@ -175,6 +194,12 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
   const [open, setOpen] = useState(false);
   const [meaning, setMeaning] = useState(term.meaning);
   const [synonyms, setSynonyms] = useState(term.synonyms.join(', '));
+  const forms = useLanguageForms(
+    { label: term.term, description: term.meaning, synonyms: term.synonyms, i18n: term.i18n },
+    'term',
+    term.term,
+    WORD_FIELDS,
+  );
   if (!draft) return null;
   return (
     <>
@@ -194,7 +219,10 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
           label: t('editor.removeTerm'),
           onClick: () => draft.add({ kind: 'term.remove', term: term.term }),
         }}
-        onSave={() => draft.add(termUpdate(term, { meaning, synonyms }))}
+        onSave={() => {
+          draft.add(termUpdate(term, { meaning, synonyms }));
+          forms.changes().forEach((change) => draft.add(change));
+        }}
       >
         <Field label={t('editor.meaning')}>
           <textarea rows={3} value={meaning} onChange={(e) => setMeaning(e.target.value)} />
@@ -202,6 +230,7 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
         <Field label={t('editor.otherWords')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
+        <LanguageForms item={term} forms={forms} fields={WORD_FIELDS} meaning />
       </EditDialog>
     </>
   );
@@ -221,6 +250,7 @@ export function ConceptEdit({
   const [synonyms, setSynonyms] = useState(concept.synonyms.join(', '));
   const [into, setInto] = useState('');
   const { t } = useTranslation('knowledge');
+  const forms = useLanguageForms(concept, 'concept', concept.name, WORD_FIELDS);
   if (!draft) return null;
   return (
     <>
@@ -237,7 +267,9 @@ export function ConceptEdit({
           onClick: () => draft.add({ kind: 'concept.remove', concept: concept.name }),
         }}
         onSave={() =>
-          conceptChanges(concept, { label, synonyms, into }).forEach((change) => draft.add(change))
+          [...conceptChanges(concept, { label, synonyms, into }), ...forms.changes()].forEach(
+            (change) => draft.add(change),
+          )
         }
       >
         <Field label={t('editor.name')}>
@@ -258,6 +290,7 @@ export function ConceptEdit({
               ))}
           </select>
         </Field>
+        <LanguageForms item={concept} forms={forms} fields={WORD_FIELDS} />
       </EditDialog>
     </>
   );

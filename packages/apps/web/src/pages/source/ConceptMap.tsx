@@ -6,7 +6,7 @@ import {
   type GraphEdge,
   type GraphNode,
 } from '../../lib/concept-graph';
-import { tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import { tableTitle, type TableKnowledge, shownLabel } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { useGraphLayout } from '../../lib/use-graph-layout';
 import { growthOrder } from '../../lib/growth-order';
@@ -211,7 +211,7 @@ export function ConceptMap({
             {edge.link && (
               <title>
                 {[
-                  `${info.get(edge.link.from)?.concept.label} → ${info.get(edge.link.to)?.concept.label}`,
+                  `${shownLabel(info.get(edge.link.from)?.concept ?? {})} → ${shownLabel(info.get(edge.link.to)?.concept ?? {})}`,
                   ...edge.link.relations.map(
                     (r) =>
                       `· ${r.label || r.columns.join(', ')} (${byTable.get(r.table)?.name ?? r.table}, ${
@@ -255,7 +255,7 @@ export function ConceptMap({
             <g
               key={node.id}
               {...common}
-              aria-label={t('conceptMap.concept', { label: c.concept.label })}
+              aria-label={t('conceptMap.concept', { label: shownLabel(c.concept, c.concept.name) })}
               className={`graph-concept${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
                 c.isolated ? ' isolated' : ''
               }`}
@@ -273,7 +273,7 @@ export function ConceptMap({
                 {c.tables.length}
               </text>
               <text y={node.r + 17} textAnchor="middle" className="graph-concept-label">
-                {c.concept.label}
+                {shownLabel(c.concept, c.concept.name)}
               </text>
               {(c.metrics.length > 0 || c.terms.length > 0) && (
                 <text y={node.r + 32} textAnchor="middle" className="graph-concept-meta">

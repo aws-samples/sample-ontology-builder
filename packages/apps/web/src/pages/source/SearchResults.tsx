@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { columnName, tableTitle } from '../../lib/knowledge';
+import { columnName, tableTitle, shownLabel } from '../../lib/knowledge';
 import type { Focus } from './knowledge-focus';
 import { FOUND_KINDS, foundCount, type Found } from './knowledge-search';
 
@@ -21,7 +21,7 @@ export function SearchResults({
   const items = {
     concepts: found.concepts.map((c) => ({
       key: c.concept.name,
-      title: c.concept.label,
+      title: shownLabel(c.concept, c.concept.name),
       detail: c.concept.synonyms.join(' · '),
       focus: { kind: 'concept', id: c.concept.name } as Focus,
     })),
@@ -33,7 +33,7 @@ export function SearchResults({
     })),
     metrics: found.metrics.map(({ metric, table }) => ({
       key: metric.id,
-      title: metric.label,
+      title: shownLabel(metric, metric.name),
       detail: table ? tableTitle(table) : metric.table,
       focus: { kind: 'table', id: metric.table, tab: 'metrics', item: metric.id } as Focus,
     })),

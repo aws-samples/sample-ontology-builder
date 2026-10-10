@@ -1,3 +1,4 @@
+import { shownLabel } from '../../lib/knowledge';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -39,9 +40,9 @@ export function ConceptFocusMap({
   return (
     <MapCanvas
       bounds={{ x: -20, y: -20, width: layout.width + 40, height: layout.height + 40 }}
-      label={t('conceptFocus.label', { concept: info.concept.label })}
+      label={t('conceptFocus.label', { concept: shownLabel(info.concept, info.concept.name) })}
       hint={t('conceptFocus.hint', {
-        concept: info.concept.label,
+        concept: shownLabel(info.concept, info.concept.name),
         tables: info.tables.length,
         columns: info.identifiers.length,
       })}
@@ -52,7 +53,7 @@ export function ConceptFocusMap({
             {t('view.graph')}
           </button>
           <ChevronRight size={13} aria-hidden="true" />
-          <strong>{info.concept.label}</strong>
+          <strong>{shownLabel(info.concept, info.concept.name)}</strong>
         </nav>
       }
       onBackground={onBackground}
@@ -68,7 +69,7 @@ export function ConceptFocusMap({
       <g className="graph-concept lit selected" transform={`translate(${centre.x} ${centre.y})`}>
         <circle r={centre.r} className="graph-concept-body" />
         <text y={-2} textAnchor="middle" className="focus-concept-label">
-          {info.concept.label}
+          {shownLabel(info.concept, info.concept.name)}
         </text>
         <text y={16} textAnchor="middle" className="graph-concept-meta">
           {info.concept.name}
