@@ -303,6 +303,66 @@ describe('app', () => {
     });
   });
 
+  test('JSON preparation has a bounded worker of its own, invoked by the API alone', () => {
+    const [id, json] = lambdaNamed('JsonPrepareWorker');
+    const [workerId, worker] = lambdaNamed('AnalysisWorker');
+    expect(json.Properties).toMatchObject({
+      Handler: 'knoria_worker.json_worker.handler',
+      ReservedConcurrentExecutions: 2,
+      Timeout: 900,
+      MemorySize: 2048,
+      EphemeralStorage: { Size: 4096 },
+    });
+    expect(id).not.toBe(workerId);
+    expect(json.Properties.Role).toEqual(worker.Properties.Role);
+    expect(json.Properties.LoggingConfig.LogGroup).not.toEqual(
+      worker.Properties.LoggingConfig.LogGroup,
+    );
+    app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      FunctionName: { Ref: id },
+      MaximumRetryAttempts: 0,
+      MaximumEventAgeInSeconds: 1200,
+    });
+    const [, api] = lambdaNamed('ApiFunction');
+    expect(api.Properties.Environment.Variables.KNORIA_JSON_FUNCTION_NAME).toEqual({ Ref: id });
+    // The settings it prepares with are the API's and the shared worker's.
+    for (const name of [
+      'KNORIA_TABLE_NAME',
+      'KNORIA_ARTIFACT_BUCKET',
+      'KNORIA_DATALAKE_BUCKET',
+      'KNORIA_CSV_WORKGROUP',
+      'KNORIA_CSV_QUERY_OUTPUT',
+    ]) {
+      expect(json.Properties.Environment.Variables[name], name).toEqual(
+        api.Properties.Environment.Variables[name],
+      );
+    }
+    // What it adds to IAM: the API's invoke of it, and the shared role's writes to its logs.
+    const naming = Object.entries(app.findResources('AWS::IAM::Policy')).flatMap(([policy, p]) =>
+      p.Properties.PolicyDocument.Statement.filter((s: { Resource: unknown }) =>
+        JSON.stringify(s.Resource).includes('"JsonPrepareWorker'),
+      ).map((s: object) => ({ policy: policy.replace(/[0-9A-F]{8}$/, ''), ...s })),
+    );
+    expect(naming).toEqual([
+      expect.objectContaining({
+        policy: 'DbAccessRolePolicy',
+        Action: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+      }),
+      {
+        policy: 'PrepareJsonFiles',
+        Action: 'lambda:InvokeFunction',
+        Effect: 'Allow',
+        Resource: { 'Fn::GetAtt': [id, 'Arn'] },
+      },
+    ]);
+    const [, invoke] = Object.entries(app.findResources('AWS::IAM::Policy')).find(([policy]) =>
+      policy.startsWith('PrepareJsonFiles'),
+    )!;
+    expect(invoke.Properties.Roles).toEqual([
+      { Ref: expect.stringMatching(/^ApiFunctionServiceRole/) },
+    ]);
+  });
+
   test('the user pool cannot be deleted with the stack by mistake', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', { DeletionProtection: 'ACTIVE' });
   });
@@ -679,7 +739,7 @@ describe('app', () => {
     expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
-  test('only the analysis, evaluation-only and question-only workers share the customer-trusted role', () => {
+  test('only the analysis, evaluation-only, question-only and JSON workers share the customer-trusted role', () => {
     const trusted = Object.entries(app.findResources('AWS::Lambda::Function'))
       .filter(([, fn]) => JSON.stringify(fn.Properties.Role).includes('role/text2sql-api-role'))
       .map(([id]) => id)
@@ -689,6 +749,7 @@ describe('app', () => {
         lambdaNamed('AnalysisWorker')[0],
         lambdaNamed('EvaluationWorker')[0],
         lambdaNamed('McpQuestionWorker')[0],
+        lambdaNamed('JsonPrepareWorker')[0],
       ].sort(),
     );
     const roles = Object.values(app.findResources('AWS::IAM::Role'));
