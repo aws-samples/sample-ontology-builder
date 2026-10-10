@@ -1,0 +1,48 @@
+{"id": "total_month_ko", "question": "7월 매출 합계"}
+{"id": "total_month_en", "question": "Total revenue in July"}
+{"id": "total_month_ja", "question": "7月の売上合計"}
+{"id": "breakdown_month_ko", "question": "7월 주문 채널별 매출"}
+{"id": "breakdown_month_en", "question": "July revenue by order channel"}
+{"id": "breakdown_month_ja", "question": "7月の注文チャネル別売上"}
+{"id": "top_n_code_ko", "question": "7월 매장별 매출 상위 5개"}
+{"id": "top_n_code_en", "question": "Top 5 stores by revenue in July"}
+{"id": "top_n_code_ja", "question": "7月の店舗別売上上位5件"}
+{"id": "trend_by_day_ko", "question": "7월 일별 구매 고객 수"}
+{"id": "trend_by_day_en", "question": "Daily number of buying customers in July"}
+{"id": "trend_by_day_ja", "question": "7月の日別購入顧客数"}
+{"id": "by_month_ko", "question": "월별 매출"}
+{"id": "by_month_en", "question": "Revenue by month"}
+{"id": "by_month_ja", "question": "月別売上"}
+{"id": "ratio_metric_ko", "question": "7월 ARPPU"}
+{"id": "ratio_metric_en", "question": "ARPPU for July"}
+{"id": "ratio_metric_ja", "question": "7月のARPPU"}
+{"id": "snapshot_count_ko", "question": "고객 등급별 활성 고객 수"}
+{"id": "snapshot_count_en", "question": "Active customers by customer tier"}
+{"id": "snapshot_count_ja", "question": "顧客ランク別のアクティブ顧客数"}
+{"id": "join_dimension_ko", "question": "7월 지역별 매출 상위 3개 지역"}
+{"id": "join_dimension_en", "question": "Top 3 regions by revenue in July"}
+{"id": "join_dimension_ja", "question": "7月の地域別売上上位3地域"}
+{"id": "filtered_ko", "question": "7월 앱 채널 매출"}
+{"id": "filtered_en", "question": "App channel revenue in July"}
+{"id": "filtered_ja", "question": "7月のアプリチャネル売上"}
+{"id": "count_month_ko", "question": "7월 주문 건수"}
+{"id": "count_month_en", "question": "Number of orders in July"}
+{"id": "count_month_ja", "question": "7月の注文件数"}
+{"id": "other_event_ko", "question": "7월 환불 금액 합계"}
+{"id": "other_event_en", "question": "Total refund amount in July"}
+{"id": "other_event_ja", "question": "7月の返金額合計"}
+{"id": "explicit_period_ko", "question": "6월 1일부터 7월 15일까지 결제 통화별 판매 수량"}
+{"id": "explicit_period_en", "question": "Units sold by payment currency from June 1 to July 15"}
+{"id": "explicit_period_ja", "question": "6月1日から7月15日までの決済通貨別販売数量"}
+{"id": "running_month_ko", "question": "월별 매출과 누적 매출"}
+{"id": "running_month_en", "question": "Monthly revenue and cumulative revenue"}
+{"id": "running_month_ja", "question": "月別売上と累計売上"}
+{"id": "running_day_ko", "question": "7월 일별 주문 건수와 7월 1일부터의 누적 주문 건수"}
+{"id": "running_day_en", "question": "Daily order count in July and the cumulative order count since July 1"}
+{"id": "running_day_ja", "question": "7月の日別注文件数と7月1日からの累計注文件数"}
+{"id": "each_day_unlisted_ko", "question": "7월 한 달 동안 날마다 매출이 어땠는지 보여줘", "gold_sql": "SELECT t.load_dt, SUM(t.amount) AS revenue FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1 ORDER BY 1"}
+{"id": "each_day_unlisted_en", "question": "Show me how revenue went each day during July", "gold_sql": "SELECT t.load_dt, SUM(t.amount) AS revenue FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1 ORDER BY 1"}
+{"id": "each_day_unlisted_ja", "question": "7月の1か月間、毎日の売上がどうだったか見せて", "gold_sql": "SELECT t.load_dt, SUM(t.amount) AS revenue FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1 ORDER BY 1"}
+{"id": "period_only_week_ko", "question": "지난주 구매 고객 수", "gold_sql": "SELECT COUNT(DISTINCT t.customer_id) AS buyers FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26'"}
+{"id": "period_only_week_en", "question": "Buying customers last week", "gold_sql": "SELECT COUNT(DISTINCT t.customer_id) AS buyers FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26'"}
+{"id": "period_only_week_ja", "question": "先週の購入顧客数", "gold_sql": "SELECT COUNT(DISTINCT t.customer_id) AS buyers FROM shop.orders t WHERE t.load_dt BETWEEN '2026-07-20' AND '2026-07-26'"}
