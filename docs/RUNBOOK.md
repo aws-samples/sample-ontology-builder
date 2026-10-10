@@ -6,9 +6,10 @@
 
 - API의 `/chat/...`과 answerer는 공통 MCP client를 사용한다. 기존 질문 서비스 라우트는
   외부 stdio와 MCP 내부 호출용으로 유지한다. 별도 로그인이나 MCP OAuth 설정 변경은 없다.
-- answerer는 기존 질문 전용 Lambda를 호출한다. 역할에서 Bedrock·일반 worker·graph reader·
+- answerer는 자기 질문 전용 Lambda(`ChatQuestionWorker`, 예약 동시성 20)를 호출한다.
+  원격 MCP의 `McpQuestionWorker`(4)는 외부 에이전트만 쓴다. 역할에서 Bedrock·일반 worker·graph reader·
   Ontop Invoke와 지식 객체 쓰기를 제거하므로 코드와 IAM을 같은 릴리스로 배포한다.
-  웹 파일 배포에는 API·MCP·answerer·질문 전용 worker 완료 의존성을 둔다.
+  웹 파일 배포에는 API·MCP·answerer·두 질문 전용 worker 완료 의존성을 둔다.
 - 질문의 `progress`는 선택적인 저장 필드다. 이전 버전도 질문과 답변을 읽지만,
   다시 저장할 때 이 진행 기록은 생략한다. 데이터 이전이나 writer 플래그는 필요 없다.
   되돌림 검사는 진행 기록이 들어 있는 질문, 큰 S3 질문, 기존 지식·평가를 함께 확인한다.
@@ -17,7 +18,10 @@
   조회, 사용자 상한 429, 권한 축소 뒤 응답 가림도 확인한다.
 - 모델 프롬프트·SQL 규칙은 변경하지 않았다. 실제 완료 시간에는 질문 전용 worker의
   대기 시간이 포함되므로 배포 후 throttle·queue·첫 응답·완료 시간을 확인한다.
-  질문 전용 worker의 동시성 4·900초 제한은 유지한다.
+  MCP 질문 worker의 동시성 4·900초 제한은 유지한다. 기본 챗봇 질문 worker는 20이다
+  (사용자당 실행 질문 2개, 동시에 묻는 10명). 스택의 예약 동시성 합은 83이므로 계정의
+  Lambda 동시성 한도가 183 이상이어야 한다(기본 1,000, `aws lambda get-account-settings`).
+  `ChatQuestionsThrottles`나 `ChatQuestionsDropped`가 울리면 동시성을 올리고 합을 다시 본다.
 
 ## MCP의 질문 상한·전용 역할 배포
 

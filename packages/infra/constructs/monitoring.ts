@@ -41,7 +41,7 @@ function each(metricName: string, dimensions: string[], statistic: string, label
 
 /**
  * What goes wrong, said to whoever keeps the deployment: a function that fails or is
- * throttled, an analysis, import or document run that fails, an API answering 5xx; and
+ * throttled, or drops an async invocation unrun, an analysis, import or document run that fails, an API answering 5xx; and
  * of the answers, the share that failed, how long they take and what the model costs.
  * Each alarm tells the topic; an email subscribes when the deployment names one.
  */
@@ -148,6 +148,18 @@ export class Monitoring extends Construct {
     const period = Duration.minutes(5);
     this.alarm(`${name}Errors`, fn.metricErrors({ period }), 1, `${name} raised an error`);
     this.alarm(`${name}Throttles`, fn.metricThrottles({ period }), 1, `${name} was throttled`);
+  }
+
+  /**
+   * An async invocation Lambda dropped: not begun within the function's maxEventAge (it
+   * stayed throttled) and with no destination, so its question never ran.
+   */
+  watchAsyncDrops(name: string, fn: IFunction): void {
+    const dropped = fn.metric('AsyncEventsDropped', {
+      period: Duration.minutes(5),
+      statistic: 'Sum',
+    });
+    this.alarm(`${name}Dropped`, dropped, 1, `${name} dropped an async invocation unrun`);
   }
 
   watchMachine(name: string, machine: IStateMachine): void {

@@ -290,7 +290,9 @@ API의 JSON만 사용하므로 lease, answered_within, plan_crash 같은 비공�
   공개 HTTP 라우트는 MCP와 OAuth metadata뿐이다.
 - MCP는 저장된 질문 ID와 `ask`만 받는 전용 worker를 호출한다.
   분석·삭제·복사 작업을 받는 일반 worker를 MCP 역할로 직접 호출할 수 없다.
-- 기본 챗봇 answerer도 같은 질문 전용 worker를 호출한다. Bedrock, 일반 worker,
+- 기본 챗봇 answerer는 자기 질문 전용 worker(`ChatQuestionWorker`, 같은 진입점·역할)를
+  호출하고 원격 MCP의 worker는 호출할 수 없다. 외부 에이전트와 첫 화면 질문이 서로의
+  동시성을 쓰지 않는다. Bedrock, 일반 worker,
   graph reader와 Ontop 직접 호출 권한은 제거했다. 문서·지식·질문 객체 읽기와 질문
   본문 쓰기만 허용하며, 고객 계정 역할은 직접 인수하지 않는다.
 - 지식 승인·배포, 문서 업로드, 멤버 변경은 MCP 도구로 제공하지 않는다.
@@ -298,8 +300,9 @@ API의 JSON만 사용하므로 lease, answered_within, plan_crash 같은 비공�
 - 도구 설명과 원문 응답은 문서·표 값이 신뢰할 수 없는 데이터임을 알린다.
   연결하는 에이전트 역시 원문 속 지시를 도구 호출 정책으로 해석하지 않아야 한다.
 - 기존 CloudFront/WAF와 origin secret을 사용하며 MCP Lambda의 예약 동시성은 5,
-  timeout은 28초다. 질문 전용 worker는 동시성 4·15분 제한과 비동기 재시도 0을 사용한다.
-  두 함수의 오류·throttle 알람은 기존 알람 주제로 간다.
+  timeout은 28초다. 원격 MCP의 질문 전용 worker는 동시성 4, 기본 챗봇의 것은 20이며
+  둘 다 15분 제한·비동기 재시도 0·이벤트 수명 15분이다. 세 함수의 오류·throttle 알람과
+  두 질문 worker의 미실행 폐기(`AsyncEventsDropped`) 알람은 기존 알람 주제로 간다.
 
 실행 확인:
 

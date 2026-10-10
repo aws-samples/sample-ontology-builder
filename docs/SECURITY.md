@@ -39,7 +39,8 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
 - 기본 챗봇은 로그인 뒤 서버 내부의 MCP SDK client를 사용한다. 사용자·프로젝트를
   요청마다 고정하며 bearer token 전달이나 공용 관리자 계정은 없다(`mcp_bridge.py`).
   `/chat/...`은 MCP를 소비하는 경계이고 MCP 내부에서는 원래 서비스 라우트만 부른다.
-  answerer는 질문 전용 worker만 호출하며 Bedrock·일반 worker 호출 권한이 없다.
+  answerer는 자기 질문 전용 worker(`ChatQuestionWorker`)만 호출하며 원격 MCP의 질문
+  worker·Bedrock·일반 worker 호출 권한이 없다.
   원본 데이터는 API의 공개 JSON만 전달하고, 큰 값은 페이지마다 권한·내용 revision을
   확인한다. 클라이언트 캐시는 끄고 데이터 변경 시 이전 조각은 폐기한다.
 - MCP는 지식·문서 조회와 질문·되묻기·중지만 제공한다. 공개 API 라우트를 다시 노출하거나
@@ -53,7 +54,7 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
 - callback과 CORS 목록은 배포 때 각각 명시한다. Knoria origin이나 localhost를
   자동 추가하지 않으며, 빈 CORS 목록은 브라우저 origin을 모두 거절한다.
   CloudFront 원점 비밀과 호스트 검증도 적용한다.
-  MCP는 예약 동시성 5·28초, 질문 worker는 4·900초다. 도구는 20초·96 KB,
+  MCP는 예약 동시성 5·28초, MCP 질문 worker는 4·900초, 기본 챗봇 질문 worker는 20·900초다. 도구는 20초·96 KB,
   원본 상세 조회만 응답당 1.4 MB로 제한한다(원본 조각 1 MB, API 전체 읽기 16 MiB).
 - 사용자당 최상위 실행 질문은 2개까지다. API·answerer·MCP·프로젝트가 자리를 공유하며
   DynamoDB의 조건부 쓰기로 확보한다. 질문 최초 저장도 같은 자리의 소유를 트랜잭션에서
@@ -106,7 +107,7 @@ owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨�
 
 ## 우리 계정의 권한
 
-- **최소 권한:** API, MCP, steward, answerer, evaluator, 그래프 로더는 각자 역할이 있다. 분석 worker·평가 전용 worker·질문 전용 worker는 고객 계정이 신뢰하는 worker 역할을 공유한다. 평가 전용 진입점(`knoria_worker.evaluation_worker.handler`)은 `evaluate_registered`와 프로젝트·실행 ID만 받고, 질문 전용 진입점(`knoria_worker.question_worker.handler`)은 `ask`와 프로젝트·질문 ID만 받으며 다른 작업이나 추가 필드를 거절한다. answerer는 고객 데이터를 읽는 모든 질의를 분석 worker에 맡긴다.
+- **최소 권한:** API, MCP, steward, answerer, evaluator, 그래프 로더는 각자 역할이 있다. 분석 worker·평가 전용 worker·질문 전용 worker 둘(원격 MCP용, 기본 챗봇용)은 고객 계정이 신뢰하는 worker 역할을 공유한다. 평가 전용 진입점(`knoria_worker.evaluation_worker.handler`)은 `evaluate_registered`와 프로젝트·실행 ID만 받고, 질문 전용 진입점(`knoria_worker.question_worker.handler`)은 `ask`와 프로젝트·질문 ID만 받으며 다른 작업이나 추가 필드를 거절한다. answerer는 고객 데이터를 읽는 모든 질의를 분석 worker에 맡긴다.
   - 모든 AWS 호출은 그 호출을 하는 코드 옆에 `RUNS_AS`로 누가 부르는지 적는다.
   - `docs/aws-calls.txt`는 호출마다 IAM 액션과 역할을 적는다.
   - steward, answerer, evaluator, 그래프 로더처럼 코드의 클래스보다 좁은 역할은 `docs/narrow-roles.json`에 손으로 적은 집합을 둔다. 그 역할이 닿지만 하지 않는 호출은 `not_made`로 둔다. evaluator는 등록 파일 접두사의 객체만 읽고 초안만 쓰며, 버킷 나열·SQL 실행·지식 반영 권한은 없다.
