@@ -119,3 +119,9 @@ def test_versioned_json_reads_are_pinned_and_cleanup_erases_all_versions(aws):
     warehouse.delete_prefix("json-prepared/project-one/")
     versions = s3.list_object_versions(Bucket="json-files", Prefix="json-prepared/project-one/")
     assert not versions.get("Versions") and not versions.get("DeleteMarkers")
+    # Every version goes, so a prefix that is no folder, or a top-level one, is refused.
+    warehouse.put_file(key, io.BytesIO(b'{"a":3}\n'))
+    for not_a_folder in ("", "json-prepared/project-one", "json-prepared/", "/", "json"):
+        with pytest.raises(ValueError, match="not a folder"):
+            warehouse.delete_prefix(not_a_folder)
+    assert s3.list_object_versions(Bucket="json-files", Prefix=key)["Versions"]

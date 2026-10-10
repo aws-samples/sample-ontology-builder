@@ -4596,10 +4596,7 @@ export interface components {
              * @default
              */
             manifest_key: string;
-            /**
-             * Prepared Prefix
-             * @default
-             */
+            /** Prepared Prefix */
             prepared_prefix: string;
         };
         /** JsonSelection */

@@ -39,7 +39,7 @@ def test_structural_candidates_and_descriptions_use_the_right_file_after_table_r
                         table_key=prepared.key,
                         revision=manifest.revision(),
                         manifest_key=key,
-                        prepared_prefix=f"prepared/{number}/",
+                        prepared_prefix=f"json-prepared/project/{number}/",
                     ),
                 )
             )

@@ -159,6 +159,9 @@ class FakeWarehouse:
         self.tables.pop((database, table), None)
 
     def delete_prefix(self, prefix):
+        # AwsCsvWarehouse's refusal: every version goes, so a folder below the top alone.
+        if not prefix.endswith("/") or prefix.strip("/").count("/") < 1:
+            raise ValueError(f"not a folder below the lake's top level: {prefix!r}")
         self.objects = {k: v for k, v in self.objects.items() if not k.startswith(prefix)}
 
     def capture(self, database):

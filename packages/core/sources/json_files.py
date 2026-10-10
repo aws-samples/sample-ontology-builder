@@ -60,7 +60,9 @@ class JsonImport(BaseModel):
     table_key: str = Field(pattern=r"^t_[0-9a-f]{24}$")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     manifest_key: str = ""
-    prepared_prefix: str = ""
+    # A folder of one upload's prepared data: deleted with all its versions when the file
+    # is (AwsCsvWarehouse.delete_prefix), so never empty and never json-prepared/ itself.
+    prepared_prefix: str = Field(pattern=r"^json-prepared/[^/]+/(?:[^/]+/)+$")
 
 
 class JsonTable(BaseModel):
