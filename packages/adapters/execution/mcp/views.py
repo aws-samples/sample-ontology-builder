@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from knoria_mcp.api import MAX_TOOL_BYTES, bounded, segment
+from adapters.execution.mcp.api import MAX_TOOL_BYTES, bounded, segment
 
 MAX_ROWS = 200
 MAX_CELL = 2000
@@ -41,6 +41,7 @@ def answer_view(
         "status": question["status"],
         "message": str(answer.get("message") or question.get("error", ""))[:8000],
         "uri": f"knoria://projects/{segment(project_id)}/questions/{segment(question['id'])}",
+        "detail_tool": "read_project_data",
     }
     if question.get("withheld"):
         # The API rechecks current scope. A stale answer must not survive in MCP either.

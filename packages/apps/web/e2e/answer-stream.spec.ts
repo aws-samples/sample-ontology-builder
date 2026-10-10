@@ -117,16 +117,16 @@ async function project(page: Page, config: Record<string, unknown>) {
   await page.route('**/api/projects/*/sources/s1', (route) =>
     route.fulfill({ json: { ...source, kind: 'athena_glue' } }),
   );
-  await page.route('**/api/projects/*/questions', (route) => {
+  await page.route('**/api/projects/*/chat/questions', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     asked.api += 1;
     stored = answered;
     return route.fulfill({ status: 202, json: running });
   });
-  await page.route('**/api/projects/*/questions/q1', (route) =>
+  await page.route('**/api/projects/*/chat/questions/q1', (route) =>
     route.fulfill({ json: stored ?? running }),
   );
-  await page.route('**/api/projects/*/conversations', (route) =>
+  await page.route('**/api/projects/*/chat/conversations', (route) =>
     route.fulfill({
       json: {
         conversations: stored
@@ -135,7 +135,7 @@ async function project(page: Page, config: Record<string, unknown>) {
       },
     }),
   );
-  await page.route('**/api/projects/*/conversations/c1/questions', (route) =>
+  await page.route('**/api/projects/*/chat/conversations/c1/questions', (route) =>
     route.fulfill({ json: { questions: stored ? [stored] : [] } }),
   );
   // The answerer's stream as AgentCore sends it: taken, a step, the answer, the end.

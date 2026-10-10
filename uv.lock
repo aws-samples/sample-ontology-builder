@@ -849,15 +849,19 @@ version = "0.1.0"
 source = { editable = "packages/adapters" }
 dependencies = [
     { name = "boto3" },
+    { name = "httpx" },
     { name = "knoria-application" },
     { name = "knoria-core" },
+    { name = "mcp" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.43.100" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
+    { name = "mcp", specifier = ">=2.1.1,<3" },
 ]
 
 [[package]]
@@ -1009,6 +1013,7 @@ version = "0.1.0"
 source = { editable = "packages/apps/mcp" }
 dependencies = [
     { name = "httpx" },
+    { name = "knoria-adapters" },
     { name = "knoria-api" },
     { name = "mangum" },
     { name = "mcp" },
@@ -1020,6 +1025,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "knoria-adapters", editable = "packages/adapters" },
     { name = "knoria-api", editable = "packages/apps/api" },
     { name = "mangum", specifier = ">=0.22.0" },
     { name = "mcp", specifier = ">=2.1.1,<3" },

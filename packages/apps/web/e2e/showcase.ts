@@ -647,7 +647,7 @@ export async function showcase(page: Page, projectId: string, { review = false }
     ),
   );
   await page.route(at('/sources/s1/analyses'), (r) => r.fulfill(json({ analyses: [] })));
-  await page.route(at('/conversations'), (r) =>
+  await page.route(at('/chat/conversations'), (r) =>
     r.fulfill(
       json({
         conversations: [
@@ -661,7 +661,7 @@ export async function showcase(page: Page, projectId: string, { review = false }
       }),
     ),
   );
-  await page.route(at('/conversations/c1/questions'), (r) =>
+  await page.route(at('/chat/conversations/c1/questions'), (r) =>
     r.fulfill(json({ questions: showcaseQuestions })),
   );
   await page.route(at('/fallthroughs**'), (r) =>

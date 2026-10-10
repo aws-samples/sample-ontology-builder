@@ -4,8 +4,8 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from knoria_mcp.api import Api, bounded, project_path
-from knoria_mcp.views import metric_view
+from adapters.execution.mcp.api import Api, bounded, project_path
+from adapters.execution.mcp.views import metric_view
 
 
 async def snapshot(

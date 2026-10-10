@@ -2714,6 +2714,407 @@
     }
    }
   },
+  "/projects/{project_id}/questions/{question_id}/progress": {
+   "get": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Get Progress",
+    "operationId": "get_progress_projects__project_id__questions__question_id__progress_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProgressResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/conversations": {
+   "get": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Conversations",
+    "operationId": "conversations_projects__project_id__chat_conversations_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConversationList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/conversations/{conversation_id}/questions": {
+   "get": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "History",
+    "operationId": "history_projects__project_id__chat_conversations__conversation_id__questions_get",
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Conversation Id"
+      }
+     },
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QuestionList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/question-options": {
+   "get": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Options",
+    "operationId": "options_projects__project_id__chat_question_options_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QuestionOptions"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/questions/{question_id}": {
+   "get": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Question",
+    "operationId": "question_projects__project_id__chat_questions__question_id__get",
+    "parameters": [
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     },
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/questions": {
+   "post": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Ask",
+    "operationId": "ask_projects__project_id__chat_questions_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/QuestionInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/questions/{question_id}/reply": {
+   "post": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Reply",
+    "operationId": "reply_projects__project_id__chat_questions__question_id__reply_post",
+    "parameters": [
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     },
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClarificationReply"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/questions/{question_id}/cancel": {
+   "post": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Cancel",
+    "operationId": "cancel_projects__project_id__chat_questions__question_id__cancel_post",
+    "parameters": [
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     },
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/application__questions__question_store__Question"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/changes": {
    "get": {
     "tags": [
@@ -14300,6 +14701,53 @@
     ],
     "title": "PreviewResponse"
    },
+   "ProgressResult": {
+    "properties": {
+     "question_id": {
+      "type": "string",
+      "title": "Question Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "answered",
+       "needs_clarification",
+       "clarified",
+       "not_answerable",
+       "failed",
+       "chat",
+       "split",
+       "cancelled"
+      ],
+      "title": "Status"
+     },
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/QuestionProgress"
+      },
+      "type": "array",
+      "title": "Events"
+     },
+     "first_sequence": {
+      "type": "integer",
+      "title": "First Sequence"
+     },
+     "withheld": {
+      "type": "string",
+      "title": "Withheld",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "question_id",
+     "status",
+     "events",
+     "first_sequence"
+    ],
+    "title": "ProgressResult"
+   },
    "ProjectInput": {
     "properties": {
      "name": {
@@ -14787,6 +15235,38 @@
     ],
     "title": "QuestionOptions",
     "description": "What the composer offers: the models a question may be answered with (the\ndefault first), and whether a running question may be stopped."
+   },
+   "QuestionProgress": {
+    "properties": {
+     "sequence": {
+      "type": "integer",
+      "title": "Sequence"
+     },
+     "stage": {
+      "type": "string",
+      "title": "Stage"
+     },
+     "step": {
+      "type": "string",
+      "title": "Step"
+     },
+     "tried": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Tried",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "sequence",
+     "stage",
+     "step"
+    ],
+    "title": "QuestionProgress",
+    "description": "A recorded progress transition, replayable without rerunning a model or query."
    },
    "Reached": {
     "properties": {

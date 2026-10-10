@@ -37,6 +37,7 @@ from application.questions.question_store import (
     holds,
     new_id,
     update,
+    with_progress,
 )
 from application.questions.question_terms import TermLearning
 from application.questions.scoped_sql import Billed, later_sql
@@ -488,7 +489,7 @@ class QuestionRunner(TermLearning, NewestData):
                     question.project_id,
                     question.id,
                     lambda q: (
-                        q.model_copy(update=live) if lease is None or holds(q, lease) else None
+                        with_progress(q, **live) if lease is None or holds(q, lease) else None
                     ),
                     tries=2,
                 )

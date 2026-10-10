@@ -16,7 +16,7 @@ from core.knowledge.model import STORED
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "DynamoChangeRepository": ("answerer", "api", "steward", "worker"),
+    "DynamoChangeRepository": ("api", "steward", "worker"),
     "index_pending": ("operator",),
 }
 

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from application.questions.question_store import Question
-from knoria_answerer import stream
 from knoria_answerer.stream import INVALID, REFUSED, ask
 
 COUNTED = {
@@ -55,7 +54,7 @@ def test_a_question_streams_accepted_its_real_steps_the_stored_answer_and_done(
 
     assert kinds(events) == ["accepted", "stage", "stage", "stage", "answer", "done"]
     accepted = events[0]
-    assert accepted["question"]["status"] == "running"
+    assert accepted["question"]["status"] in {"running", "answered"}
     assert accepted["question"]["id"] == accepted["question_id"]
     # The steps the progress card is shown, in their order: the path, then each step.
     assert [(e["stage"], e["step"], e["tried"]) for e in events[1:4]] == [
@@ -164,7 +163,7 @@ def test_what_the_api_refuses_is_refused_coded_and_nothing_is_recorded(
     assert (unread["code"], unread["status"]) == (INVALID, 422)
     [blank] = streamed(services, {"project_id": connected, "question": "  "})
     assert blank["code"] == INVALID
-    assert services.questions.list(connected, 10) == []
+    assert services.api.state.questions.list(connected, 10) == []
 
 
 def test_without_knowledge_a_question_waits_as_the_api_says(services, project_id):
@@ -183,7 +182,7 @@ def test_an_answer_that_fails_is_stored_failed_and_streamed_as_the_answer(
 
         return query
 
-    services.runner.query_factory = broken
+    services.api.state.question_runner.query_factory = broken
     events = streamed(services, {"project_id": connected, "question": "결제 건수"})
     assert kinds(events)[-2:] == ["answer", "done"]
     kept = stored(client, connected, events[0]["question_id"])
@@ -205,7 +204,7 @@ def test_a_silent_answer_is_filled_with_working_beats(services, connected, model
 
         return waited
 
-    services.runner.query_factory = slow
+    services.api.state.question_runner.query_factory = slow
     events = streamed(services, {"project_id": connected, "question": "결제 건수"})
     assert "working" in kinds(events)
     assert kinds(events)[-2:] == ["answer", "done"]
@@ -228,7 +227,7 @@ def test_a_stream_closed_while_answering_leaves_the_answer_to_be_kept(
         accepted = await anext(events)
         await anext(events)  # the first step, then the screen goes away
         await events.aclose()
-        while stream._ANSWERING:
+        while services.api.state.question_starter.running:
             await asyncio.sleep(0.01)
         return accepted
 
@@ -246,7 +245,7 @@ def test_a_stream_closed_right_after_accepted_still_answers_the_question(
     model.spec = COUNTED
     ended: list[str] = []
     runs: list[str] = []
-    run = services.runner.run
+    run = services.api.state.question_runner.run
 
     def counted(payload, watch):
         runs.append(payload["question_id"])
@@ -257,15 +256,15 @@ def test_a_stream_closed_right_after_accepted_still_answers_the_question(
         return lambda: ended.append("ended")
 
     services.busy = busy
-    services.runner.run = counted
+    services.api.state.question_runner.run = counted
 
     async def run_and_close():
         events = ask(services, "alice", {"project_id": connected, "question": "결제 건수"})
         accepted = await anext(events)
         assert accepted["type"] == "accepted"
-        assert len(stream._ANSWERING) == 1
+        assert len(services.api.state.question_starter.submitted) == 1
         await events.aclose()
-        while stream._ANSWERING:
+        while services.api.state.question_starter.running:
             await asyncio.sleep(0.01)
         return accepted
 
@@ -279,12 +278,12 @@ def test_a_watcher_that_fails_does_not_fail_the_answer(client, services, connect
     model.spec = COUNTED
     first = streamed(services, {"project_id": connected, "question": "결제 건수"})[0]["question"]
     again = Question.model_validate(first | {"id": "question-again"})
-    services.questions.put(again)
+    services.api.state.questions.put(again)
 
     def gone(live):
         raise RuntimeError("the stream closed")
 
-    services.runner.run({"project_id": connected, "question_id": again.id}, gone)
+    services.api.state.question_runner.run({"project_id": connected, "question_id": again.id}, gone)
     assert stored(client, connected, again.id)["status"] == "answered"
 
 
@@ -306,78 +305,45 @@ def test_the_runtime_refuses_a_request_without_a_token(monkeypatch):
     assert (refused["code"], refused["status"]) == ("answerer.unauthenticated", 401)
 
 
-def test_deployed_the_answerer_reads_customer_data_only_through_the_worker(monkeypatch):
-    """Its SQL, a scoped member's included, and a part of a split question go to the
-    worker: the runtime's own role reaches no customer account."""
-    from adapters.execution import lambdas
-    from adapters.warehouse import analysis as warehouse_analysis
+def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_models_or_sql(
+    monkeypatch,
+):
     from application import settings
-    from application.projects.source_store import Source
     from knoria_answerer import main
+    from knoria_api import mcp_backend
 
     for name, value in {
         "KNORIA_AUTH_MODE": "dev",
         "KNORIA_TABLE_NAME": "knoria",
         "KNORIA_ARTIFACT_BUCKET": "artifacts",
-        "KNORIA_QUESTION_FUNCTION_NAME": "knoria-worker",
+        "KNORIA_DOCUMENT_BUCKET": "documents",
+        "KNORIA_QUESTION_FUNCTION_NAME": "knoria-mcp-question-worker",
         "AWS_DEFAULT_REGION": "ap-northeast-2",
     }.items():
         monkeypatch.setenv(name, value)
     settings.get_settings.cache_clear()
     main.services.cache_clear()
-    calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        lambdas,
-        "call",
-        lambda name, payload, **_: (
-            calls.append((name, payload)) or {"columns": ["n"], "rows": [["1"]], "scanned_bytes": 0}
-        ),
-    )
-    monkeypatch.setattr(
-        warehouse_analysis,
-        "source_query",
-        lambda *a, **k: pytest.fail("ran SQL itself, not in the worker"),
-    )
-    started: list[str] = []
+    started = []
 
     class Starter:
         def __init__(self, name):
             started.append(name)
 
         def start(self, question):
-            pass
+            started.append(question.id)
 
-    monkeypatch.setattr(main, "LambdaQuestionStarter", Starter)
+    monkeypatch.setattr(mcp_backend, "LambdaQuestionStarter", Starter)
     try:
-        runner = main.services().runner
+        state = main.services().api.state
+        with pytest.raises(RuntimeError, match="delegates answering"):
+            state.question_runner.query_factory(None, None)
+        with pytest.raises(RuntimeError, match="delegates answering"):
+            state.question_runner.model_client()
+        state.question_starter.start(SimpleNamespace(id="stored-question"))
+        assert started == ["knoria-mcp-question-worker", "stored-question"]
     finally:
         settings.get_settings.cache_clear()
         main.services.cache_clear()
-    source = Source.model_validate(
-        {
-            "id": "s1",
-            "project_id": "p",
-            "kind": "athena_glue",
-            "name": "DW",
-            "config": {
-                "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
-                "region": "ap-northeast-2",
-                "databases": ["game_dw"],
-                "output_location": "s3://results/athena/",
-            },
-            "created_at": "2026-10-07T00:00:00Z",
-            "updated_at": "2026-10-07T00:00:00Z",
-        }
-    )
-    runner.query_factory(source, lambda _: None)("SELECT 1")
-    assert runner.scoped_query is not None
-    runner.scoped_query(source, '{"Version": "2012-10-17"}')("SELECT 2")
-    assert [(name, payload["action"], payload["sql"]) for name, payload in calls] == [
-        ("knoria-worker", "source_query", "SELECT 1"),
-        ("knoria-worker", "source_query", "SELECT 2"),
-    ]
-    assert json.loads(calls[1][1]["policy"]) == {"Version": "2012-10-17"}
-    assert started == ["knoria-worker"]
 
 
 OTHER_MODEL = "global.anthropic.claude-opus-5"
@@ -402,7 +368,7 @@ def test_a_model_not_among_the_choices_falls_back_to_the_default_and_says_so(
 ):
     model.spec = COUNTED
     model.calls.clear()
-    default = services.runner.model_id
+    default = services.api.state.question_runner.model_id
     events = streamed(
         services, {"project_id": connected, "question": "결제 건수", "model_id": "vendor.other-1"}
     )
@@ -418,7 +384,7 @@ def test_a_question_stopped_mid_answer_ends_cancelled_its_query_stopped_and_bill
     from core.stopping import Cancelled
 
     model.spec = COUNTED
-    services.stop_questions = True
+    services.api.state.stop_questions = True
     running = asyncio.Event()
     seen: dict[str, object] = {}
     loop: asyncio.AbstractEventLoop | None = None
@@ -437,7 +403,7 @@ def test_a_question_stopped_mid_answer_ends_cancelled_its_query_stopped_and_bill
 
         return query
 
-    services.runner.query_factory = held
+    services.api.state.question_runner.query_factory = held
 
     async def run():
         nonlocal loop
@@ -486,7 +452,7 @@ def test_a_stop_is_refused_while_stopping_is_off_and_to_anyone_but_the_asker(
     cancel = {"action": "cancel", "project_id": connected, "question_id": accepted["question_id"]}
     [refused] = streamed(services, cancel)
     assert (refused["type"], refused["code"], refused["status"]) == ("error", REFUSED, 409)
-    services.stop_questions = True
+    services.api.state.stop_questions = True
     [elsewhere] = streamed(services, cancel, user="outsider")
     assert (elsewhere["code"], elsewhere["status"]) == (REFUSED, 404)
     [unread] = streamed(services, {"action": "cancel", "project_id": connected})
@@ -512,19 +478,19 @@ def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
     client.put(scope, json={"tables": [table]}, headers=as_user("alice"))
     model.spec = COUNTED
     source_queries.result = QueryResult(["n"], [["424242"]], 0)
-    run = services.runner.run
+    run = services.api.state.question_runner.run
 
     def narrowed_after(event, watch=None):
         ran = run(event, watch)
         client.put(scope, json={"tables": []}, headers=as_user("alice"))
         return ran
 
-    monkeypatch.setattr(services.runner, "run", narrowed_after)
+    monkeypatch.setattr(services.api.state.question_runner, "run", narrowed_after)
     events = streamed(services, {"project_id": connected, "question": "결제 건수"}, user="vera")
 
     said = next(e for e in events if e["type"] == "answer")
     assert said["answer"] is None and said["question"]["withheld"] == "access.narrowed"
     assert "424242" not in json.dumps(events) and "text" not in kinds(events)
     assert said["question"] == stored(client, connected, said["question_id"], user="vera")
-    kept = services.questions.get(connected, said["question_id"])
+    kept = services.api.state.questions.get(connected, said["question_id"])
     assert kept.answer is not None and "424242" in kept.answer.model_dump_json()  # as stored

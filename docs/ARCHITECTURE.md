@@ -115,9 +115,10 @@ scripts/, docs/
 | 모듈 | 행선지 | 이유 |
 |---|---|---|
 | knoria_steward.main, agent, conversation, desk | stays | steward 한 앱만 쓴다. conversation은 지식 학습 흐름이므로 API가 steward 턴을 직접 돌리게 되면 application/knowledge로 |
-| knoria_answerer.main, stream | stays | 전송(AgentCore 스트림)과 조립. 흐름은 application/questions의 intake·runner다 |
-| knoria_mcp.server, knowledge, documents, views | stays | MCP 도구·리소스, 크기 제한·페이지·근거 형식. 업무 판단은 API가 한다 |
-| knoria_mcp.auth, backend, remote, lambda_handler | stays | 원격 OAuth 인증, 최소 저장소와 필요한 API 라우트만 조립, 요청별 Principal, Lambda 전송. stdio는 cli에서 사용자 토큰으로 HTTP API를 부른다 |
+| knoria_answerer.main, stream | stays | MCP client와 AgentCore 스트림. 접수·worker 시작은 MCP의 서비스 경계, 결과는 scoped 원본으로 읽는다 |
+| MCP server, knowledge, documents, views, data, client | adapters/execution/mcp | 기본 챗봇·원격·stdio가 공유하는 도구·리소스·원본 조회 계약. 새 LLM이나 업무 규칙을 두지 않는다 |
+| knoria_api.mcp_bridge, mcp_backend, chat | API | 허용한 서비스 라우트와 최소 저장소 조립, 요청별 사용자·프로젝트 고정, 기본 웹 채팅의 MCP client 경계 |
+| knoria_mcp.auth, remote, lambda_handler, cli | stays | 원격 OAuth·Lambda·stdio 전송. 원격은 공통 bridge, stdio는 사용자 토큰으로 HTTP 서비스 API를 부른다 |
 
 ## 포트와 구현
 

@@ -277,22 +277,23 @@ export type QuestionOptions = {
 };
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+const chat = (projectId: string) => `${base(projectId)}/chat`;
 
 export const questionsApi = {
   conversations: (projectId: string) =>
-    request<{ conversations: Conversation[] }>(`${base(projectId)}/conversations`),
+    request<{ conversations: Conversation[] }>(`${chat(projectId)}/conversations`),
   inConversation: async (projectId: string, conversationId: string) => {
     const read = await request<{ questions: Question[] }>(
-      `${base(projectId)}/conversations/${encodeURIComponent(conversationId)}/questions`,
+      `${chat(projectId)}/conversations/${encodeURIComponent(conversationId)}/questions`,
     );
     return { questions: read.questions.map(asShown) };
   },
   question: async (projectId: string, questionId: string) =>
     asShown(
-      await request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}`),
+      await request<Question>(`${chat(projectId)}/questions/${encodeURIComponent(questionId)}`),
     ),
   ask: (projectId: string, question: string, conversationId?: string, modelId?: string) =>
-    request<Question>(`${base(projectId)}/questions`, {
+    request<Question>(`${chat(projectId)}/questions`, {
       method: 'POST',
       body: JSON.stringify({
         question,
@@ -304,11 +305,11 @@ export const questionsApi = {
   cancel: async (projectId: string, questionId: string) =>
     asShown(
       await request<Question>(
-        `${base(projectId)}/questions/${encodeURIComponent(questionId)}/cancel`,
+        `${chat(projectId)}/questions/${encodeURIComponent(questionId)}/cancel`,
         { method: 'POST' },
       ),
     ),
-  options: (projectId: string) => request<QuestionOptions>(`${base(projectId)}/question-options`),
+  options: (projectId: string) => request<QuestionOptions>(`${chat(projectId)}/question-options`),
   compare: (projectId: string, questionId: string) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/compare`, {
       method: 'POST',
@@ -324,7 +325,7 @@ export const questionsApi = {
     }),
   /** A reply asks its question again, with the model it was asked with. */
   reply: (projectId: string, questionId: string, reply: ClarifyReply) =>
-    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {
+    request<Question>(`${chat(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {
       method: 'POST',
       body: JSON.stringify(reply),
     }),

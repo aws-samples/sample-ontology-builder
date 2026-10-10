@@ -107,14 +107,16 @@ export function Conversation({
     atEnd,
     toEnd,
   } = useStickToBottom<HTMLDivElement>([thread.length, last?.status, last?.answer]);
-  const ready = enabled && knowledge.isSuccess;
+  // Resolve the remembered model before the first send, including quick Enter or a
+  // suggestion click while MCP is still loading the available models.
+  const ready = enabled && knowledge.isSuccess && !options.isPending;
   // No source yet, or no knowledge applied from them yet.
   const starting = !enabled || (knowledge.isError && isAbsent(knowledge.error));
   // One question at a time: the next waits for this one's answer.
   const answering = ask.isPending || thread.some((q) => q.status === 'running');
   const stoppable = stoppableOf(thread, options.data?.stop);
   const send = (question: string) => {
-    if (question.trim() && !answering) {
+    if (ready && question.trim() && !answering) {
       toEnd();
       ask.mutate(question.trim());
     }

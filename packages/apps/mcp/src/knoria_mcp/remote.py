@@ -6,8 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, FastAPI, HTTPException
-from fastapi.routing import APIRoute
+from fastapi import FastAPI, HTTPException
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -16,34 +15,16 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 
-from knoria_api import documents, knowledge, projects, questions
-from knoria_api.auth import Principal, current_principal
-from knoria_mcp.api import KnoriaApi
+from adapters.execution.mcp.api import KnoriaApi
+from adapters.execution.mcp.server import build_server
+from knoria_api.auth import Principal
+from knoria_api.mcp_backend import backend
+from knoria_api.mcp_bridge import private_api as scoped_api
 from knoria_mcp.auth import AuthConfig, CognitoTokenVerifier
-from knoria_mcp.backend import backend
-from knoria_mcp.server import build_server
-
-ENDPOINTS = (
-    projects.list_projects,
-    knowledge.active_knowledge,
-    knowledge.list_versions,
-    knowledge.knowledge_version,
-    documents.list_documents,
-    documents.get_document,
-    documents.list_segments,
-    documents.get_analysis,
-    questions.ask,
-    questions.reply,
-    questions.get_question,
-    questions.cancel,
-)
 
 
 def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
     """Reuse API routes, stores and authorization rules without serving those routes publicly."""
-    private = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
-    private.state = api.state
-    private.exception_handlers.update(api.exception_handlers)
 
     async def principal() -> Principal:
         token = get_access_token()
@@ -63,19 +44,7 @@ def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
             username=str((token.claims or {}).get("username") or token.subject),
         )
 
-    # Static override, request-local value. Never set an identity on app.state.
-    private.dependency_overrides[current_principal] = principal
-    for router in (projects.router, knowledge.router, documents.router, questions.router):
-        private.include_router(
-            APIRouter(
-                routes=[
-                    route
-                    for route in router.routes
-                    if isinstance(route, APIRoute) and route.endpoint in ENDPOINTS
-                ]
-            )
-        )
-    return private
+    return scoped_api(api, principal)
 
 
 def create_app(

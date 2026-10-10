@@ -51,7 +51,7 @@ async function asking(page: Page, width?: number) {
       ],
     },
   };
-  await page.route(`**/api/projects/${id}/conversations/c1/questions`, (r) =>
+  await page.route(`**/api/projects/${id}/chat/conversations/c1/questions`, (r) =>
     r.fulfill({ json: { questions: [question] } }),
   );
   await page.setViewportSize({ width: width ?? 1280, height: 900 });

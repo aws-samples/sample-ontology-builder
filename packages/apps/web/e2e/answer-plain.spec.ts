@@ -85,7 +85,7 @@ async function opened(page: Page, questions: unknown[], config?: Record<string, 
   made.push(id);
   if (config) await page.route('**/config.json', (r) => r.fulfill({ json: config }));
   await showcase(page, id);
-  await page.route(`**/api/projects/${id}/conversations/c1/questions`, (r) =>
+  await page.route(`**/api/projects/${id}/chat/conversations/c1/questions`, (r) =>
     r.fulfill({ json: { questions } }),
   );
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -138,7 +138,7 @@ async function greetedLive(page: Page) {
   let stored: unknown[] = [];
   await opened(page, [], { auth: 'dev', answererRuntimeArn: ARN, answerStream: true });
   // The conversation holds the greeting once it is answered.
-  await page.route('**/api/projects/*/conversations/c1/questions', (r) =>
+  await page.route('**/api/projects/*/chat/conversations/c1/questions', (r) =>
     r.fulfill({ json: { questions: stored } }),
   );
   const running = { ...greeting, status: 'running', finished_at: null, answer: null };

@@ -9,7 +9,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from knoria_mcp.api import Api, bounded, project_path, segment
+from adapters.execution.mcp.api import Api, bounded, project_path, segment
 
 SCAN_SEGMENTS = 40
 SCAN_BATCHES = 12

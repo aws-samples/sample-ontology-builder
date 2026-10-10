@@ -12,6 +12,7 @@ from adapters.execution.csv_import import StepFunctionsCsvImportStarter
 from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
 from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.json_import import LambdaJsonPreparer
+from adapters.execution.mcp.client import McpCallError
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.translation import translation_starter
@@ -98,6 +99,7 @@ from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
 from knoria_api import (
     analyses,
+    chat,
     csp_reports,
     csv_sources,
     documents,
@@ -109,6 +111,7 @@ from knoria_api import (
     knowledge_chat,
     knowledge_impact,
     projects,
+    question_progress,
     questions,
     sources,
 )
@@ -438,6 +441,14 @@ def create_app(
             headers={"Retry-After": "5"} if error.status_code == 429 else None,
         )
 
+    @app.exception_handler(McpCallError)
+    def _mcp_refused(_request: Request, error: McpCallError) -> JSONResponse:
+        return JSONResponse(
+            {"detail": error.detail},
+            status_code=error.status,
+            headers={"Retry-After": "5"} if error.status == 429 else None,
+        )
+
     # Browsers report CSP violations without signing in; each address is rate limited.
     app.state.csp_reports = csp_reports.TokenBucket()
 
@@ -452,6 +463,8 @@ def create_app(
     app.include_router(file_sources.router)
     app.include_router(knowledge.router)
     app.include_router(questions.router)
+    app.include_router(question_progress.router)
+    app.include_router(chat.router)
     app.include_router(knowledge_changes.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)

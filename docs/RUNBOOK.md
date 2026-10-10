@@ -2,6 +2,23 @@
 
 운영자가 손으로 하는 절차. 명령은 모두 `mise exec --` 아래에서 돈다(프로필은 `~/.config/knoria/aws.env`).
 
+## 기본 챗봇의 MCP 전환
+
+- API의 `/chat/...`과 answerer는 공통 MCP client를 사용한다. 기존 질문 서비스 라우트는
+  외부 stdio와 MCP 내부 호출용으로 유지한다. 별도 로그인이나 MCP OAuth 설정 변경은 없다.
+- answerer는 기존 질문 전용 Lambda를 호출한다. 역할에서 Bedrock·일반 worker·graph reader·
+  Ontop Invoke와 지식 객체 쓰기를 제거하므로 코드와 IAM을 같은 릴리스로 배포한다.
+  웹 파일 배포에는 API·MCP·answerer·질문 전용 worker 완료 의존성을 둔다.
+- 질문의 `progress`는 선택적인 저장 필드다. 이전 버전도 질문과 답변을 읽지만,
+  다시 저장할 때 이 진행 기록은 생략한다. 데이터 이전이나 writer 플래그는 필요 없다.
+  되돌림 검사는 진행 기록이 들어 있는 질문, 큰 S3 질문, 기존 지식·평가를 함께 확인한다.
+- 배포 후 질문·모델 선택·후속 질문·되묻기·분할·중지, 스트림 연결 해제 후 이력 복구,
+  표·SQL·spec/read·디오라마·문서 근거를 확인한다. 원격 MCP의 로그인과 원본 페이지
+  조회, 사용자 상한 429, 권한 축소 뒤 응답 가림도 확인한다.
+- 모델 프롬프트·SQL 규칙은 변경하지 않았다. 실제 완료 시간에는 질문 전용 worker의
+  대기 시간이 포함되므로 배포 후 throttle·queue·첫 응답·완료 시간을 확인한다.
+  질문 전용 worker의 동시성 4·900초 제한은 유지한다.
+
 ## MCP의 질문 상한·전용 역할 배포
 
 - `KNORIA_MCP_CALLBACK_URLS`와 `KNORIA_MCP_ALLOWED_ORIGINS`를 각각 명시한다.

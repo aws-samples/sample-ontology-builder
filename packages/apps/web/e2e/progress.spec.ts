@@ -39,7 +39,7 @@ async function watching(page: Page, question: ReturnType<typeof running>) {
   made.push(id);
   await showcase(page, id);
   // The conversation's one question, still on its way, read again as the page polls it.
-  await page.route(`**/api/projects/${id}/conversations`, (r) =>
+  await page.route(`**/api/projects/${id}/chat/conversations`, (r) =>
     r.fulfill({
       json: {
         conversations: [
@@ -53,10 +53,10 @@ async function watching(page: Page, question: ReturnType<typeof running>) {
       },
     }),
   );
-  await page.route(`**/api/projects/${id}/conversations/c1/questions`, (r) =>
+  await page.route(`**/api/projects/${id}/chat/conversations/c1/questions`, (r) =>
     r.fulfill({ json: { questions: [question] } }),
   );
-  await page.route(`**/api/projects/${id}/questions/q1`, (r) => r.fulfill({ json: question }));
+  await page.route(`**/api/projects/${id}/chat/questions/q1`, (r) => r.fulfill({ json: question }));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/projects/${id}`);
   await page.getByRole('button', { name: /대화 이력/ }).click();

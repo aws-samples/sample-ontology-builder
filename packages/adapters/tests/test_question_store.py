@@ -13,7 +13,14 @@ from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
 )
-from application.questions.question_store import INLINE_MOST, Conversation, OntopRun, Question
+from application.questions.question_store import (
+    INLINE_MOST,
+    Conversation,
+    OntopRun,
+    Question,
+    QuestionChanged,
+    with_progress,
+)
 from core.query.answer import Answer
 
 TABLE = "knoria-test"
@@ -115,6 +122,38 @@ def test_an_answer_over_one_item_is_stored_and_reads_back_whole(repo):
 
     assert repo.get("p", "question-1") == question
     assert item()["body_key"] in bodies()
+
+
+def test_progress_is_kept_with_the_question_bounded_and_not_part_of_public_json(repo):
+    question = answered([["1"]])
+    for number in range(300):
+        question = with_progress(question, stage="queryspec", step=str(number), tried=[])
+    repo.put(question)
+    stored = repo.get("p", question.id)
+    assert stored.progress == question.progress
+    assert len(stored.progress) == 256
+    assert (stored.progress[0].sequence, stored.progress[-1].sequence) == (45, 300)
+    assert "progress" not in stored.model_dump(mode="json")
+    assert json.loads(item()["question"])["progress"][-1]["sequence"] == 300
+    repeated = with_progress(stored, stage="queryspec", step="299", tried=[])
+    assert repeated.progress == stored.progress
+
+
+def test_a_stale_progress_write_cannot_undo_cancellation_or_overwrite_new_history(repo):
+    first = with_progress(answered([["1"]]), stage="queryspec", step="interpret", tried=[])
+    repo.put(first)
+    stale = repo.get("p", first.id)
+    latest = with_progress(first, stage="queryspec", step="query", tried=[])
+    latest.cancel_requested = True
+    repo.put(latest)
+    with pytest.raises(QuestionChanged):
+        repo.put(with_progress(stale, stage="direct", step="", tried=["queryspec"]))
+    stored = repo.get("p", first.id)
+    assert stored.cancel_requested
+    assert [(event.stage, event.step) for event in stored.progress] == [
+        ("queryspec", "interpret"),
+        ("queryspec", "query"),
+    ]
 
 
 def test_a_release_that_reads_only_the_item_reads_the_question_without_its_rows(repo):

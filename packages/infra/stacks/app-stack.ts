@@ -1468,84 +1468,6 @@ export class AppStack extends Stack {
       }),
     );
 
-    // Data questions on AgentCore Runtime, streamed as they are answered: the worker's own
-    // answer loop, run here. AgentCore admits only this pool's access tokens for the web
-    // client. It runs as a role of its own, never the one customer accounts trust: every
-    // query of a customer's data runs in the worker, which it invokes, as the steward's
-    // measurements do; it assumes no role.
-    const answererEnvironment: Record<string, string> = {
-      ...environment,
-      KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
-      KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
-    };
-    if (props.ontopTranslator) {
-      answererEnvironment.KNORIA_ONTOP_FUNCTION_NAME = props.ontopTranslator.functionName;
-    }
-    const answerer = new Runtime(this, 'Answerer', {
-      runtimeName: 'knoria_answerer',
-      description: 'Knoria data questions, answered and streamed',
-      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
-        file: 'packages/apps/answerer/Dockerfile',
-        platform: Platform.LINUX_ARM64,
-        exclude: answererContext(props.repoRoot),
-      }),
-      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
-      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
-      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
-      environmentVariables: answererEnvironment,
-    });
-    // Exactly what it does (docs/narrow-roles.json): questions and conversations recorded
-    // and read through the API's code (DeleteItem and ConditionCheckItem: the question
-    // store's transaction), the knowledge and its stores read, a word taught kept waiting.
-    grantItems(props.table, answerer.role, [
-      'dynamodb:GetItem',
-      'dynamodb:BatchGetItem',
-      'dynamodb:Query',
-      'dynamodb:PutItem',
-      'dynamodb:UpdateItem',
-      'dynamodb:DeleteItem',
-      'dynamodb:ConditionCheckItem',
-    ]);
-    // The artifacts read; written only where an answer keeps something: a large question's
-    // body, and the newest data it measured.
-    grantReads([props.artifacts], answerer.role);
-    answerer.role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['s3:PutObject'],
-        resources: [
-          props.artifacts.arnForObjects('projects/*/questions/*'),
-          props.artifacts.arnForObjects('projects/*/knowledge/newest.json'),
-        ],
-      }),
-    );
-    // A question body another write replaced.
-    answerer.role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['s3:DeleteObject'],
-        resources: [props.artifacts.arnForObjects('projects/*/questions/*')],
-      }),
-    );
-    // The worker (its SQL, a split question's parts), the graph reader (what the
-    // documents say about an answer) and the Ontop translator, as the worker invokes them.
-    answerer.role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['lambda:InvokeFunction'],
-        resources: [
-          worker.functionArn,
-          graphReader.functionArn,
-          ...(props.ontopTranslator ? [props.ontopTranslator.functionArn] : []),
-        ],
-      }),
-    );
-    // Converse alone: the answer path does not stream from the model. Each model a person
-    // may pick for a question (questionModels), the default first.
-    answerer.role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['bedrock:InvokeModel'],
-        resources: this.modelArns(questionModels),
-      }),
-    );
-
     // MCP cannot invoke the general analysis worker's erase/import/analysis actions.
     // This entry point accepts only stored question IDs; parts use the existing bounded
     // question scheduler in the analysis worker.
@@ -1578,6 +1500,61 @@ export class AppStack extends Stack {
           : {}),
       },
     });
+
+    // The default chatbot is an MCP client. Intake uses the same scoped service
+    // routes; answering is a durable ask-only worker job, independent of the stream.
+    const answererEnvironment: Record<string, string> = {
+      ...environment,
+      KNORIA_QUESTION_FUNCTION_NAME: mcpQuestionWorker.functionName,
+    };
+    const answerer = new Runtime(this, 'Answerer', {
+      runtimeName: 'knoria_answerer',
+      description: 'Knoria MCP chatbot and answer stream',
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
+        file: 'packages/apps/answerer/Dockerfile',
+        platform: Platform.LINUX_ARM64,
+        exclude: answererContext(props.repoRoot),
+      }),
+      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
+      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
+      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
+      environmentVariables: answererEnvironment,
+    });
+    grantItems(props.table, answerer.role, [
+      'dynamodb:GetItem',
+      'dynamodb:BatchGetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+    ]);
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [
+          props.artifacts.arnForObjects('projects/*/knowledge/*'),
+          props.artifacts.arnForObjects('projects/*/questions/*'),
+          props.documents.arnForObjects('projects/*/documents/*'),
+        ],
+      }),
+    );
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:ListBucket'],
+        resources: [props.artifacts.bucketArn, props.documents.bucketArn],
+      }),
+    );
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject', 's3:DeleteObject'],
+        resources: [props.artifacts.arnForObjects('projects/*/questions/*')],
+      }),
+    );
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['lambda:InvokeFunction'],
+        resources: [mcpQuestionWorker.functionArn],
+      }),
+    );
 
     // The remote surface has its own role: no Glue, Step Functions, direct model call,
     // customer-role assumption, or writes to document/knowledge objects.
@@ -1627,7 +1604,7 @@ export class AppStack extends Stack {
       answerStream: props.answerStream ?? false,
       fileUploads: props.fileUploads ?? false,
     };
-    new BucketDeployment(this, 'DeploySite', {
+    const website = new BucketDeployment(this, 'DeploySite', {
       destinationBucket: site,
       sources: [
         // The local dev config.json is replaced by the deployed one below.
@@ -1637,6 +1614,8 @@ export class AppStack extends Stack {
       distribution,
       distributionPaths: ['/*'],
     });
+    // The new web client must not arrive before its chat routes and MCP workers.
+    website.node.addDependency(apiFunction, answerer, mcpQuestionWorker, mcp.function);
 
     const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
     monitoring.watchFunction('Api', apiFunction);
