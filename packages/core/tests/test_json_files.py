@@ -1,6 +1,8 @@
 import gzip
 import io
 import json
+import subprocess
+import sys
 from collections import defaultdict
 from dataclasses import replace
 from decimal import Decimal
@@ -8,7 +10,7 @@ from decimal import Decimal
 import pytest
 from sqlglot import parse_one
 
-from core.sources.json_files import JsonLimits, prepare_json
+from core.sources.json_files import MAX_DIGITS, JsonLimits, prepare_json
 from core.sources.json_sql import ctas, lossy_sql, validate_spec
 from core.sources.json_types import JsonFormatError, cell, extended
 
@@ -238,3 +240,48 @@ def test_null_empty_objects_and_literal_marker_keys_do_not_collapse():
 def test_extended_date_nanoseconds_are_not_truncated():
     value = "2026-01-01T00:00:00.123456789Z"
     assert cell(extended({"$date": value}))[:2] == (value, "string")
+
+
+# In a process of its own: yajl2_c died (exit 139) on Python's int digit limit, and a
+# crash would take the test run with it.
+LONG_NUMBER = """
+import io, sys
+from core.sources.json_files import prepare_json
+from core.sources.json_types import JsonFormatError
+data = sys.stdin.buffer.read()
+try:
+    prepare_json(io.BytesIO(data), "x.json", "ns", lambda key, row: None)
+    print("accepted")
+except JsonFormatError as error:
+    print("refused", error)
+"""
+
+
+@pytest.mark.parametrize("digits", [4301, MAX_DIGITS])
+def test_a_number_too_long_for_python_is_refused_not_a_crash(digits):
+    data = b'[{"a":' + b"9" * digits + b"}]"
+    done = subprocess.run(
+        [sys.executable, "-c", LONG_NUMBER], input=data, capture_output=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr.decode()[-2000:]
+    assert done.stdout.decode().startswith("refused") and "4,000" in done.stdout.decode()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        # A run across the 64 KiB reads, and one inside a string.
+        b'[{"pad":"' + b"x" * (65536 - 2000) + b'","a":' + b"1" * MAX_DIGITS + b"}]",
+        b'[{"a":"' + b"7" * MAX_DIGITS + b'"}]',
+        gzip.compress(b'[{"a":' + b"9" * MAX_DIGITS + b"}]"),
+    ],
+)
+def test_a_digit_run_is_counted_across_reads_and_strings(data):
+    with pytest.raises(JsonFormatError, match="4,000"):
+        prepare(data)
+
+
+def test_a_digit_run_just_under_the_limit_is_kept():
+    _, tables = prepare(b'[{"a":"' + b"7" * (MAX_DIGITS - 1) + b'","b":' + b"1" * 3999 + b"}]")
+    row = tables["records"][0]
+    assert len(row["a"]) == len(row["b"]) == MAX_DIGITS - 1
