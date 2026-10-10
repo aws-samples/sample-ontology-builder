@@ -213,9 +213,21 @@ def missing(snapshot: KnowledgeSnapshot, languages: Iterable[str]) -> list[tuple
             continue  # nothing to say in another language
         for lang in wanted:
             form = item.forms.get(lang)
-            if form is None or (form.origin == "generated" and form.basis != item.basis):
+            if form is None or (form.origin == "generated" and not _fits(form, item)):
                 found.append((item, lang))
     return found
+
+
+def _fits(form: TextForm, item: Item) -> bool:
+    """Whether a generated form says the item's words as they are: written for them (its
+    basis) and with each field they have (a label for a label, a description for a
+    description). Synonyms are the model's to give or not: an item may have none fitting
+    in another language."""
+    if form.basis != item.basis:
+        return False
+    if item.label and not form.label:
+        return False
+    return not (item.description and not form.description)
 
 
 @dataclass(frozen=True)
@@ -303,10 +315,15 @@ def edited(
 
 
 def question_language(question: str, base: str) -> str:
-    """The language a question is asked in, by its script (semantics.label_language); one
-    it does not tell (ideographs alone, digits) is taken as the base language."""
+    """The language a question is asked in, by its script (semantics.label_language).
+    Ideographs alone (月別売上) are no Korean question, Korean being written in Hangul:
+    Japanese where the base is not. One it does not tell (digits alone) is the base."""
     found = label_language(question)
-    return found if found in LANGUAGES else base
+    if found in LANGUAGES:
+        return found
+    if base != "ja" and any("\u4e00" <= ch <= "\u9fff" for ch in question):
+        return "ja"
+    return base
 
 
 def asked_in(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:

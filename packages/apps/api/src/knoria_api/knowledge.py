@@ -316,13 +316,17 @@ def translations(
     version = knowledge.active(project_id)
     if version is None:
         raise HTTPException(404, "아직 적용된 지식이 없습니다.")
-    _, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
+    scope = projects.scope_of(project_id, principal.sub)
+    _, seen = _seen(artifacts, version, scope)
     found = counts(seen, project.knowledge_languages)
     return Translations(
         languages=list(project.knowledge_languages),
         base_language=seen.base_language,
         counts={lang: LanguageCount(**c) for lang, c in found.items()},
-        last=last_record(artifacts, project_id),
+        # The last round is the project's whole: its counts and its error (a model's
+        # answer refused may name a column) are of items a member kept to part of the
+        # data may not see. Theirs are the counts above, of what they see.
+        last=last_record(artifacts, project_id) if scope == EVERYTHING else None,
     )
 
 

@@ -91,16 +91,21 @@ def test_an_editor_changes_the_languages_and_the_base_is_held_once_analysed(
     # Left out, they stay as they are.
     kept = client.patch(path, json={"name": "b"}, headers=as_user("alice")).json()
     assert kept["knowledge_languages"] == ["ko", "en", "ja"]
-    # Before any analysis the base may change; after one it may not.
+    # Before any analysis the first chosen is the base the analysis will write in.
     english = {"name": "b", "knowledge_languages": ["en"]}
     assert client.patch(path, json=english, headers=as_user("alice")).status_code == 200
+    assert client.app.state.projects.get(project["id"]).base_language == "en"
+    # After one, the base stays (its knowledge is written in it) and the languages it is
+    # offered in are any: every language, then one alone, not the base.
     monkeypatch.setattr(client.app.state.knowledge, "list", lambda project_id: [object()])
-    held = client.patch(
-        path, json={"name": "b", "knowledge_languages": ["ko"]}, headers=as_user("alice")
+    every = client.patch(
+        path,
+        json={"name": "b", "knowledge_languages": ["ko", "en", "ja"]},
+        headers=as_user("alice"),
     )
-    assert held.status_code == 409
-    assert held.json()["detail"]["code"] == "project.base_language_locked"
-    other = client.patch(
-        path, json={"name": "b", "knowledge_languages": ["en", "ja"]}, headers=as_user("alice")
+    assert every.status_code == 200 and every.json()["knowledge_languages"] == ["ko", "en", "ja"]
+    japanese = client.patch(
+        path, json={"name": "b", "knowledge_languages": ["ja"]}, headers=as_user("alice")
     )
-    assert other.json()["knowledge_languages"] == ["en", "ja"]
+    assert japanese.status_code == 200 and japanese.json()["knowledge_languages"] == ["ja"]
+    assert client.app.state.projects.get(project["id"]).base_language == "en"

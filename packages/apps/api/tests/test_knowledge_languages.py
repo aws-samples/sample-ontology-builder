@@ -18,10 +18,19 @@ CONFIG = {
 
 
 def echo_translate(items, base):
-    """Writes each item's words as `<label> [<lang>]`, without a model."""
+    """Writes each item's words as `<label> [<lang>]` (its description so too), without a
+    model."""
     return Batch(
         forms=[
-            Generated(item.kind, item.id, lang, item.basis, f"{item.label} [{lang}]"[:40], "", ())
+            Generated(
+                item.kind,
+                item.id,
+                lang,
+                item.basis,
+                f"{item.label} [{lang}]"[:40],
+                f"{item.description} [{lang}]" if item.description else "",
+                (),
+            )
             for item, languages in items
             for lang in languages
         ],
@@ -163,3 +172,16 @@ def test_an_editor_retries_and_a_viewer_cannot(app, client, as_user, echoed):
 def client(reviewed_client):
     """A client that has read each edit's impact before applying it (conftest)."""
     return reviewed_client
+
+
+def test_the_last_round_is_said_only_to_a_reader_of_all_the_data(app, client, as_user, echoed):
+    """The last round's record is the project's whole: its error may name a column a
+    member kept to part of the data may not see. Theirs are the counts of what they see."""
+    project = analysed(client, as_user, ["ko", "en", "ja"])
+    alice = as_user("alice")
+    app.state.projects.add_member(project, "vera", Role.VIEWER)
+    client.put(f"/projects/{project}/members/vera/scope", json={"tables": []}, headers=alice)
+    path = f"/projects/{project}/knowledge/translations"
+    assert client.get(path, headers=alice).json()["last"] is not None
+    kept = client.get(path, headers=as_user("vera")).json()
+    assert kept["last"] is None and set(kept["counts"]) == {"en", "ja"}

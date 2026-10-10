@@ -27,10 +27,14 @@ class Project:
     created_at: datetime
     updated_at: datetime
     knowledge_languages: tuple[str, ...] = STORED_LANGUAGES
+    # What its analysis writes in, kept apart from the languages it is offered in: fixed
+    # once it is analysed (its knowledge is written in it), while those may be any.
+    # None: a project stored before it was kept, whose first language it is.
+    base: str | None = None
 
     @property
     def base_language(self) -> str:
-        return self.knowledge_languages[0]
+        return self.base or self.knowledge_languages[0]
 
 
 @dataclass(frozen=True)
@@ -51,10 +55,10 @@ class ProjectRepository(Protocol):
         """The project with its new name and description; None when it does not exist."""
 
     def set_languages(
-        self, project_id: str, languages: tuple[str, ...], at: datetime
+        self, project_id: str, languages: tuple[str, ...], base: str, at: datetime
     ) -> Project | None:
-        """The project with its knowledge languages now `languages`; None when it does
-        not exist."""
+        """The project with its knowledge languages now `languages` and its base `base`;
+        None when it does not exist."""
 
     def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
 
@@ -112,12 +116,12 @@ class InMemoryProjectRepository:
         return renamed
 
     def set_languages(
-        self, project_id: str, languages: tuple[str, ...], at: datetime
+        self, project_id: str, languages: tuple[str, ...], base: str, at: datetime
     ) -> Project | None:
         project = self.get(project_id)
         if project is None:
             return None
-        changed = replace(project, knowledge_languages=languages, updated_at=at)
+        changed = replace(project, knowledge_languages=languages, base=base, updated_at=at)
         self._projects[project_id] = changed
         return changed
 
@@ -177,7 +181,11 @@ class InMemoryProjectRepository:
 
 
 def knowledge_languages(projects: ProjectRepository, project_id: str) -> tuple[str, ...]:
-    """The project's knowledge languages, its base first; one gone (being deleted) reads
-    as a stored project does, its job stopped elsewhere."""
+    """The languages the project's knowledge is written and offered in, its base first
+    (what an analysis writes in), then each it is offered in; one gone (being deleted)
+    reads as a stored project does, its job stopped elsewhere."""
     project = projects.get(project_id)
-    return project.knowledge_languages if project is not None else STORED_LANGUAGES
+    if project is None:
+        return STORED_LANGUAGES
+    base = project.base_language
+    return (base, *(lang for lang in project.knowledge_languages if lang != base))

@@ -64,6 +64,7 @@ def _to_project(item: dict[str, Any]) -> Project:
         updated_at=datetime.fromisoformat(item["updated_at"]),
         # A project stored before the setting: Korean alone, what its knowledge holds.
         knowledge_languages=tuple(item.get("knowledge_languages") or STORED_LANGUAGES),
+        base=item.get("base_language"),
     )
 
 
@@ -90,6 +91,7 @@ class DynamoProjectRepository:
                             "created_at": project.created_at.isoformat(),
                             "updated_at": project.updated_at.isoformat(),
                             "knowledge_languages": list(project.knowledge_languages),
+                            **({"base_language": project.base} if project.base else {}),
                         },
                         "ConditionExpression": "attribute_not_exists(PK)",
                     }
@@ -128,13 +130,19 @@ class DynamoProjectRepository:
         return _to_project(item)
 
     def set_languages(
-        self, project_id: str, languages: tuple[str, ...], at: datetime
+        self, project_id: str, languages: tuple[str, ...], base: str, at: datetime
     ) -> Project | None:
         try:
             item = self._table.update_item(
                 Key=_project_key(project_id),
-                UpdateExpression="SET knowledge_languages = :languages, updated_at = :at",
-                ExpressionAttributeValues={":languages": list(languages), ":at": at.isoformat()},
+                UpdateExpression=(
+                    "SET knowledge_languages = :languages, base_language = :base, updated_at = :at"
+                ),
+                ExpressionAttributeValues={
+                    ":languages": list(languages),
+                    ":base": base,
+                    ":at": at.isoformat(),
+                },
                 # Not one its owner deleted: a closed project is none (get).
                 ConditionExpression="attribute_exists(PK) AND attribute_not_exists(deleting_at)",
                 ReturnValues="ALL_NEW",

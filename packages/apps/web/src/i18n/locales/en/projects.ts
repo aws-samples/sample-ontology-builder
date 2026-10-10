@@ -34,7 +34,7 @@ export default {
     languageEn: 'English',
     languageJa: 'Japanese',
     baseLocked:
-      'Once an analysis has started the base language ({{language}}) stays. Other languages can be added or removed.',
+      'Analyses keep writing in the base language first set ({{language}}). The languages chosen are made from that knowledge and shown in each reader’s language.',
     nextTitle: 'Once it is made',
     next: {
       connect: {
