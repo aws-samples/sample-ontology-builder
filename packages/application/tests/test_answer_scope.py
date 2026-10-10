@@ -10,13 +10,14 @@ import pytest
 from application.questions.answer_scope import NARROWED, within_scope
 from application.questions.conversation_state import history_of
 from application.questions.question_store import (
+    AnsweredScope,
     InMemoryQuestionRepository,
     OntopRun,
     Question,
     stored_json,
 )
 from core.documents.evidence import DocumentEvidence
-from core.query.answer import Answer
+from core.query.answer import Answer, Fallthrough
 from core.query.firewall import EVERYTHING, DataScope
 
 ASKED = datetime(2026, 10, 1, tzinfo=UTC)
@@ -121,3 +122,78 @@ def test_a_turn_withheld_says_nothing_to_the_question_after_it():
     assert history_of([earlier, later], later)  # read in its light
     turns = [within_scope(q, kept_to()) for q in (earlier, later)]
     assert history_of(turns, later) == []
+
+
+def test_the_sql_of_a_path_passed_on_is_shown_only_while_it_reads_within_the_scope():
+    """The final SQL is within the scope; an earlier path's SQL (fallthrough) read a table
+    the reader no longer may: that SQL alone is taken out, the answer shown."""
+    question = answered(
+        f"SELECT n FROM {SALES}",
+        fallthrough=[
+            Fallthrough(
+                engine="queryspec", kind="refused", reason="r", sql="SELECT x FROM dw.secret"
+            )
+        ],
+    )
+    question = question.model_copy(update={"answered_within": AnsweredScope.of(kept_to(SALES))})
+    served = within_scope(question, kept_to(SALES))
+    assert served.withheld == "" and served.answer.fallthrough[0].sql == ""
+    assert "dw.secret" not in served.model_dump_json()
+    wider = within_scope(question, kept_to(SALES, "dw.secret"))
+    assert wider.answer.fallthrough[0].sql == "SELECT x FROM dw.secret"
+
+
+def said_without_sql(within: DataScope | None) -> Question:
+    return Question(
+        id="question-2",
+        project_id="p",
+        question="매출",
+        asked_by="vera",
+        asked_at=ASKED,
+        status="not_answerable",
+        answer=Answer(
+            question="매출",
+            status="not_answerable",
+            message="dw.secret.price 컬럼으로는 셀 수 없습니다",
+            knowledge_version=1,
+        ),
+        answered_within=None if within is None else AnsweredScope.of(within),
+    )
+
+
+def test_what_an_answer_says_without_sql_is_held_to_the_scope_it_was_made_within():
+    made_with_secret = said_without_sql(kept_to(SALES, "dw.secret"))
+    assert within_scope(made_with_secret, kept_to(SALES)).withheld == NARROWED
+    assert within_scope(made_with_secret, kept_to(SALES, "dw.secret")).withheld == ""
+    # Made within the reader's scope as it is now: shown.
+    made_now = said_without_sql(kept_to(SALES))
+    assert within_scope(made_now, kept_to(SALES)).withheld == ""
+    # A column denied since, in a table it could read then.
+    denied_since = kept_to(SALES, "dw.secret", denied=("dw.secret.price",))
+    assert within_scope(made_with_secret, denied_since).withheld == NARROWED
+
+
+def test_what_an_answer_said_without_sql_before_its_scope_was_kept_is_withheld():
+    assert within_scope(said_without_sql(None), kept_to(SALES)).withheld == NARROWED
+    assert within_scope(said_without_sql(None), EVERYTHING).withheld == ""
+
+
+def test_the_scope_an_answer_was_made_within_is_stored_but_never_served():
+    question = said_without_sql(kept_to(SALES, "dw.secret"))
+    assert "answered_within" not in question.model_dump_json()
+    assert "dw.secret" in stored_json(question).split('"answered_within"')[1]
+    kept = InMemoryQuestionRepository()
+    kept.put(question)
+    assert kept.get("p", "question-2").answered_within == question.answered_within
+
+
+def test_the_paths_passed_on_are_kept_only_where_the_scope_made_within_is_covered():
+    shown = answered(
+        f"SELECT n FROM {SALES}",
+        fallthrough=[
+            Fallthrough(engine="queryspec", kind="refused", reason="dw.secret 이 없어 넘김")
+        ],
+    )
+    assert within_scope(shown, kept_to(SALES)).answer.fallthrough == []
+    made = shown.model_copy(update={"answered_within": AnsweredScope.of(kept_to(SALES))})
+    assert within_scope(made, kept_to(SALES)).answer.fallthrough == made.answer.fallthrough
