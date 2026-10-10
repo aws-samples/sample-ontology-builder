@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Database, FileText, FolderPlus, MessageSquareText, type LucideIcon } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { Button } from '../../components/Button';
@@ -55,25 +55,26 @@ export function LanguageFields({
   note?: string;
 }) {
   const { t } = useTranslation('projects');
+  const id = useId();
   return (
-    <fieldset className="field language-choice">
-      <legend className="create-project-label">{t('create.languages')}</legend>
-      <div className="language-choice-options" role="radiogroup">
+    <div className="field">
+      <label className="create-project-label" htmlFor={id}>
+        {t('create.languages')}
+      </label>
+      <select
+        id={id}
+        value={choice ?? ''}
+        onChange={(event) => onChoice(event.target.value as LanguageChoice)}
+      >
+        {choice === null && <option value="" disabled />}
         {CHOICES.map(({ value, key }) => (
-          <label key={value} className="language-choice-option">
-            <input
-              type="radio"
-              name="knowledge-languages"
-              value={value}
-              checked={choice === value}
-              onChange={() => onChoice(value)}
-            />
-            <span>{t(key as 'create.languageAll')}</span>
-          </label>
+          <option key={value} value={value}>
+            {t(key as 'create.languageAll')}
+          </option>
         ))}
-      </div>
+      </select>
       <span className="field-hint">{note ?? t('create.languagesHint')}</span>
-    </fieldset>
+    </div>
   );
 }
 

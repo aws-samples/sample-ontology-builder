@@ -14,9 +14,9 @@ test('a project made in English alone is widened to every language, English its 
     .first()
     .click();
   const create = page.getByRole('dialog');
-  const languages = create.getByRole('group', { name: '지식 언어' });
-  await expect(languages.getByLabel('전부 (한국어·영어·일본어)')).toBeChecked();
-  await languages.getByLabel('영어', { exact: true }).check();
+  const languages = create.getByLabel('지식 언어');
+  await expect(languages).toHaveValue('all');
+  await languages.selectOption('en');
   await create.getByLabel('이름').fill(NAME);
   await create.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page).toHaveURL(/\/projects\/[^/?]+$/);
@@ -28,8 +28,8 @@ test('a project made in English alone is widened to every language, English its 
   await page.goto('/');
   await page.getByRole('button', { name: `${NAME} 수정` }).click();
   const edit = page.getByRole('dialog', { name: '프로젝트 수정' });
-  await expect(edit.getByLabel('영어', { exact: true })).toBeChecked();
-  await edit.getByLabel('전부 (한국어·영어·일본어)').check();
+  await expect(edit.getByLabel('지식 언어')).toHaveValue('en');
+  await edit.getByLabel('지식 언어').selectOption('all');
   await edit.getByRole('button', { name: '저장' }).click();
   await expect(edit).toHaveCount(0);
   expect((await (await request.get(`/api/projects/${id}`)).json()).knowledge_languages).toEqual([
