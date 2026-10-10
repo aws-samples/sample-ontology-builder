@@ -287,6 +287,7 @@ export default {
   },
   languages: { ko: 'Korean', en: 'English', ja: 'Japanese' },
   forms: {
+    base: 'The name and description above are in the base language ({{language}}).',
     title: 'Other languages',
     hint: 'The meaning is one. Only the name, description and other words shown in this language are kept apart. Clear them all and translation fills them again.',
     generated: 'Translated',

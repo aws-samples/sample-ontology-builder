@@ -279,6 +279,7 @@ export default {
   },
   languages: { ko: '한국어', en: '영어', ja: '일본어' },
   forms: {
+    base: '위의 이름·설명은 기본 언어({{language}})입니다.',
     title: '다른 언어',
     hint: '의미는 하나입니다. 이 언어로 보일 이름·설명·다른 말만 따로 둡니다. 모두 비우면 자동 번역이 다시 채웁니다.',
     generated: '자동 번역',

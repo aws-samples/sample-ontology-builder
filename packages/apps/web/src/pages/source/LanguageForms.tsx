@@ -30,13 +30,15 @@ export function useKnowledgeLanguages(projectId: string | undefined) {
   });
 }
 
-/** The languages an item's forms are written in: the project's, but the base one. */
-function useOtherLanguages(): KnowledgeLanguage[] {
+/** The languages an item's forms are written in (the project's, but the base one), and
+ * the base one its own words are. */
+function useOtherLanguages(): { base: string; others: KnowledgeLanguage[] } {
   const draft = useDraft();
   const languages = useKnowledgeLanguages(draft?.projectId);
   const data = languages.data;
-  if (!data?.languages) return [];
-  return data.languages.filter((l) => l !== data.base_language) as KnowledgeLanguage[];
+  if (!data?.languages) return { base: '', others: [] };
+  const others = data.languages.filter((l) => l !== data.base_language) as KnowledgeLanguage[];
+  return { base: data.base_language, others };
 }
 
 type Fields = 'label' | 'description' | 'synonyms';
@@ -50,7 +52,7 @@ const typedOf = (form: TextForm | undefined): Typed => ({
 
 /** What a person typed for an item's other languages, and the changes it makes. */
 export function useLanguageForms(item: Worded, target: FormTarget, id: string, fields: Fields[]) {
-  const languages = useOtherLanguages();
+  const { base, others: languages } = useOtherLanguages();
   const [typed, setTyped] = useState<Record<string, Typed>>({});
   const value = (lang: string) => typed[lang] ?? typedOf(item.i18n?.[lang]);
   const set = (lang: string, field: keyof Typed, text: string) =>
@@ -76,6 +78,7 @@ export function useLanguageForms(item: Worded, target: FormTarget, id: string, f
       ];
     });
   return {
+    base,
     languages,
     value,
     set,
@@ -106,7 +109,10 @@ export function LanguageForms({
         <Languages size={13} aria-hidden="true" />
         {t('forms.title')}
       </h4>
-      <p className="edit-note">{t('forms.hint')}</p>
+      <p className="edit-note">
+        {t('forms.base', { language: t(`languages.${forms.base as KnowledgeLanguage}`) })}{' '}
+        {t('forms.hint')}
+      </p>
       {forms.languages.map((lang) => {
         const held = item.i18n?.[lang];
         const now = forms.value(lang);
