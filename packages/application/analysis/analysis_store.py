@@ -49,6 +49,10 @@ class AnalysisRun(BaseModel):
     # Tables done so far in the stages that run per table, counted as each one ends.
     profiled_done: int = 0
     interpreted_done: int = 0
+    # Per-table workers keep these IDs alongside the counters, before finalize fills tables.
+    # None means an older run did not record IDs for that stage.
+    profiled_tables: list[str] | None = None
+    interpreted_tables: list[str] | None = None
     tables: list[TableResult] = []
     # Relationships found by the link stage, by status (join / shared_domain / failed).
     relationships: dict[str, int] = {}
@@ -211,6 +215,8 @@ class InMemoryAnalysisRepository:
                         "scanned_by_stage",
                         "profiled_done",
                         "interpreted_done",
+                        "profiled_tables",
+                        "interpreted_tables",
                     )
                 }
             )
@@ -248,6 +254,7 @@ class InMemoryAnalysisRepository:
         done.add(table)
         run = self._runs[(project_id, run_id)]
         setattr(run, f"{stage}_done", getattr(run, f"{stage}_done") + 1)
+        setattr(run, f"{stage}_tables", sorted(done))
 
 
 def as_json(record: BaseModel, **fields: str) -> dict[str, str]:

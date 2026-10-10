@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Files, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { Dialog } from '../../components/Dialog';
 import i18n, { locale } from '../../i18n';
 import {
   connectionOf,
@@ -49,8 +50,8 @@ function CsvTables({
   });
   const failed = source.config.tables.filter((table) => table.status === 'failed').length;
   return (
-    <details className="csv-imports" open={failed > 0}>
-      <summary className="csv-imports-head">
+    <section className="csv-imports">
+      <header className="csv-imports-head">
         <h2>
           {t('detail.files')} <span>{source.config.tables.length}</span>
         </h2>
@@ -60,7 +61,7 @@ function CsvTables({
             {t('detail.retryFailed', { count: failed })}
           </Button>
         )}
-      </summary>
+      </header>
       <ul>
         {source.config.tables.map((table) => (
           <li key={table.table_name} data-status={table.status}>
@@ -104,7 +105,7 @@ function CsvTables({
           {remove.error.message}
         </p>
       )}
-    </details>
+    </section>
   );
 }
 
@@ -143,6 +144,7 @@ export function SourceDetail({
   const running = latest?.status === 'running' ? latest : undefined;
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
+  const [managingFiles, setManagingFiles] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const source = useQuery({
     queryKey: keys.source(projectId, sourceId),
@@ -198,6 +200,12 @@ export function SourceDetail({
                 when: data.capture ? dateTime(new Date(data.capture.captured_at)) : '',
               })}
         </p>
+        {isFile && (
+          <Button variant="secondary" onClick={() => setManagingFiles(true)}>
+            <Files size={15} aria-hidden="true" />
+            {t('detail.manageFiles')}
+          </Button>
+        )}
         {canEdit && isFile && (isCsv || fileUploadsEnabled()) && (
           <Button
             variant="secondary"
@@ -240,11 +248,17 @@ export function SourceDetail({
       <div
         role="tabpanel"
         className="source-tab-panel"
+        data-tab={tab}
         id={panelId(tabsId, tab)}
         aria-labelledby={tabId(tabsId, tab)}
       >
         {tab === 'knowledge' && (
-          <KnowledgeView projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
+          <KnowledgeView
+            projectId={projectId}
+            sourceId={sourceId}
+            canEdit={canEdit}
+            running={running}
+          />
         )}
         {tab === 'analysis' && (
           <>
@@ -255,10 +269,6 @@ export function SourceDetail({
               source={data}
               budget={data.analysis_budget}
             />
-            {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}
-            {data.kind === 'file_upload' && (
-              <FileImports projectId={projectId} source={data} canEdit={canEdit} />
-            )}
           </>
         )}
         {tab === 'tables' && (
@@ -280,6 +290,24 @@ export function SourceDetail({
         canManage={canManage}
       />
 
+      {isFile && (
+        <Dialog
+          open={managingFiles}
+          title={t('detail.manageFiles')}
+          onClose={() => setManagingFiles(false)}
+          wide
+          className="file-management-dialog"
+        >
+          <div className="file-management-content">
+            {data.kind === 'csv_upload' && (
+              <CsvTables projectId={projectId} source={data} canEdit={canEdit} />
+            )}
+            {data.kind === 'file_upload' && (
+              <FileImports projectId={projectId} source={data} canEdit={canEdit} />
+            )}
+          </div>
+        </Dialog>
+      )}
       {isFile && (
         <UploadDialog
           projectId={projectId}

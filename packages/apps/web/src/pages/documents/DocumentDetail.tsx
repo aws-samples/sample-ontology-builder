@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
-import { useEffect, useState, useId } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ExternalLink,
+  LoaderCircle,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useEffect, useState, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
@@ -17,19 +26,20 @@ import {
   type DocumentEntity,
   type DocumentRecord,
   type Evidence,
+  type PageAnalysis,
 } from '../../lib/documents';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DraftProvider } from '../source/DraftContext';
 import { PendingChanges } from '../source/PendingChanges';
 import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
-import { DocumentViewer, type Mark } from './DocumentViewer';
+import { DocumentViewer, PageReading, type Mark } from './DocumentViewer';
 import { DocumentWorking } from './DocumentWorking';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 
-type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
+type Tab = 'summary' | 'page' | 'entities' | 'relations' | 'statements' | 'proposals';
 /** What is chosen on the right; its words light up on the left. */
 type Chosen = { kind: 'entity' | 'relation' | 'statement' | 'proposal'; id: string } | null;
 
@@ -124,6 +134,7 @@ export function DocumentDetail({
   canEdit,
   onBack,
   closeable = false,
+  history,
 }: {
   projectId: string;
   documentId: string;
@@ -131,11 +142,13 @@ export function DocumentDetail({
   onBack: () => void;
   /** Beside the list, as a panel of its own: it closes rather than going back. */
   closeable?: boolean;
+  history?: ReactNode;
 }) {
   const { t } = useTranslation('documents');
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [tab, setTab] = useState<Tab>('summary');
+  const [sourceFocused, setSourceFocused] = useState(false);
   const [chosen, setChosen] = useState<Chosen>(null);
   const openSteward = useSteward();
   const [confirming, setConfirming] = useState(false);
@@ -199,7 +212,30 @@ export function DocumentDetail({
   };
 
   if (!doc.data) {
-    return <p className="page-status">{doc.isError ? doc.error.message : t('detail.loading')}</p>;
+    return (
+      <div className="document-detail-loading">
+        {closeable && (
+          <button
+            type="button"
+            className="document-panel-close"
+            aria-label={t('detail.close')}
+            onClick={onBack}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        )}
+        {doc.isError ? (
+          <p className="form-error" role="alert">
+            {doc.error.message}
+          </p>
+        ) : (
+          <div role="status">
+            <LoaderCircle size={22} aria-hidden="true" />
+            <p>{t('detail.loading')}</p>
+          </div>
+        )}
+      </div>
+    );
   }
   const d = doc.data;
   const working = d.status === 'processing' || d.status === 'uploaded';
@@ -278,6 +314,23 @@ export function DocumentDetail({
               )}
             </>
           )}
+          {analysis.data && (
+            <Button
+              variant="secondary"
+              className="document-discuss"
+              title={t('analysis.discussNote')}
+              onClick={() =>
+                openSteward({
+                  about: { kind: 'document', id: documentId, title: d.name },
+                  seed: t('detail.stewardSeed'),
+                })
+              }
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              {t('analysis.discussTitle')}
+            </Button>
+          )}
+          {history}
         </div>
         {(reanalyze.isError || remove.isError) && (
           <p className="form-error" role="alert">
@@ -311,7 +364,7 @@ export function DocumentDetail({
         </div>
       )}
       {(!working || showPrevious) && analysis.data && outline.data && at !== null && (
-        <div className="document-body">
+        <div className="document-body" data-source-focused={sourceFocused || undefined}>
           <DocumentViewer
             projectId={projectId}
             documentId={documentId}
@@ -320,13 +373,17 @@ export function DocumentDetail({
             segment={segment.data}
             mediaType={d.media_type}
             marks={marksFor(analysis.data, chosen)}
+            sourceFocused={sourceFocused}
+            onFocusSource={() => setSourceFocused((value) => !value)}
             onGo={setPage}
             onPick={(id) => {
+              setSourceFocused(false);
               const [kind, rest] = id.split(':') as [NonNullable<Chosen>['kind'], string];
               choose({ kind, id: rest }, kind === 'entity' ? 'entities' : undefined);
             }}
           />
           <aside
+            hidden={sourceFocused}
             className="knowledge-inspector document-analysis"
             aria-label={t('detail.analysisResult')}
           >
@@ -334,18 +391,13 @@ export function DocumentDetail({
               projectId={projectId}
               documentId={documentId}
               analysis={analysis.data}
+              pageAnalysis={segment.data?.analysis}
               snapshot={knowledge.data?.snapshot}
               canEdit={canEdit}
               tab={tab}
               chosen={chosen}
               onTab={setTab}
               onChoose={choose}
-              onDiscuss={() =>
-                openSteward({
-                  about: { kind: 'document', id: documentId, title: d.name },
-                  seed: t('detail.stewardSeed'),
-                })
-              }
             />
           </aside>
         </div>
@@ -358,25 +410,24 @@ function Analysis({
   projectId,
   documentId,
   analysis,
+  pageAnalysis,
   snapshot,
   canEdit,
   tab,
   chosen,
   onTab,
   onChoose,
-  onDiscuss,
 }: {
   projectId: string;
   documentId: string;
   analysis: DocumentAnalysis;
+  pageAnalysis?: PageAnalysis | null;
   snapshot: KnowledgeSnapshot | undefined;
   canEdit: boolean;
   tab: Tab;
   chosen: Chosen;
   onTab: (tab: Tab) => void;
   onChoose: (chosen: Chosen, tab?: Tab) => void;
-  /** Talks the proposals through with the knowledge steward. */
-  onDiscuss: () => void;
 }) {
   const { t } = useTranslation('documents');
   const tabsId = useId();
@@ -393,6 +444,7 @@ function Analysis({
   const proposals = analysis.class_proposals.length + analysis.relation_proposals.length;
   const tabs: { tab: Tab; title: string; count?: number }[] = [
     { tab: 'summary', title: t('analysis.tabs.summary') },
+    { tab: 'page', title: t('analysis.tabs.page') },
     { tab: 'entities', title: t('analysis.tabs.entities'), count: analysis.entities.length },
     { tab: 'relations', title: t('analysis.tabs.relations'), count: analysis.relations.length },
     { tab: 'statements', title: t('analysis.tabs.statements'), count: analysis.statements.length },
@@ -434,6 +486,12 @@ function Analysis({
         id={panelId(tabsId, tab)}
         aria-labelledby={tabId(tabsId, tab)}
       >
+        {tab === 'page' &&
+          (pageAnalysis ? (
+            <PageReading analysis={pageAnalysis} />
+          ) : (
+            <p className="inspector-lead">{t('reading.noAnalysis')}</p>
+          ))}
         {tab === 'summary' && (
           <>
             <p className="inspector-lead">{analysis.summary}</p>
@@ -624,13 +682,6 @@ function Analysis({
         {tab === 'proposals' && (
           <>
             <p className="inspector-note">{t('analysis.proposalsIntro')}</p>
-            <button type="button" className="document-discuss" onClick={onDiscuss}>
-              <Sparkles size={15} aria-hidden="true" />
-              <span>
-                <strong>{t('analysis.discussTitle')}</strong>
-                <small>{t('analysis.discussNote')}</small>
-              </span>
-            </button>
             <ul className="item-list">
               {analysis.class_proposals.map((p) => (
                 <li key={p.name} className="item proposal" data-open={isChosen('proposal', p.name)}>

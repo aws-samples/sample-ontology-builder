@@ -21,6 +21,8 @@ export type AnalysisRun = {
   table_count: number;
   profiled_done: number;
   interpreted_done: number;
+  profiled_tables?: string[] | null;
+  interpreted_tables?: string[] | null;
   tables: TableResult[];
   relationships: Record<string, number>;
   interpreted: number;

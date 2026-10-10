@@ -79,6 +79,13 @@ export default {
       '아직 올린 문서가 없습니다. 문서를 올리면 원문을 조각으로 나눠 읽고, 개체·관계·정의를 원문 근거와 함께 뽑아 데이터의 개념에 잇습니다.',
     panel: '문서',
   },
+  history: {
+    label: '문서 기록',
+    search: '날짜로 기록 찾기',
+    count: '기록 {{count}}개',
+    current: '현재 기록',
+    viewingEarlier: '이전 기록 보는 중',
+  },
   detail: {
     loading: '문서를 불러오는 중',
     close: '문서 닫기',
@@ -99,6 +106,7 @@ export default {
   },
   analysis: {
     tabs: {
+      page: '분석',
       summary: '요약',
       entities: '개체',
       relations: '관계',
@@ -131,6 +139,12 @@ export default {
     pendingTitle: '이 문서에서 온 검토 대기 제안',
   },
   viewer: {
+    zoom: '원문 배율',
+    zoomIn: '확대',
+    zoomOut: '축소',
+    fitWidth: '너비 맞춤',
+    focusSource: '원문 크게 보기',
+    showAnalysis: '분석 함께 보기',
     imageMissing: '이 쪽의 원본 이미지를 불러오지 못했습니다.',
     imageAlt: '{{place}} 원본',
     previous: '이전 쪽',
@@ -143,6 +157,7 @@ export default {
     readText: '판독한 글자',
   },
   reading: {
+    noAnalysis: '이 쪽의 AI 분석이 없습니다.',
     blank: '빈 쪽입니다 · 읽을 내용이 없습니다',
     decorative: '장식 쪽입니다 · 읽을 내용이 없습니다',
     title: 'AI 분석',

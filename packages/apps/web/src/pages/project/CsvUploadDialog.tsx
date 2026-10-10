@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FileSpreadsheet, Upload, X } from 'lucide-react';
+import { Columns3, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { useState, type DragEvent, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { Select } from '../../components/Select';
 import {
   csvApi,
   type ColumnType,
@@ -50,15 +51,7 @@ export function CsvUploadDialog({
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
   const [dragging, setDragging] = useState(false);
-  // Files fold to one line each; their columns open only to check or change types.
-  const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
-  const toggle = (key: string) =>
-    setUnfolded((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const [inspecting, setInspecting] = useState<string | null>(null);
 
   const update = (key: string, change: Partial<Item>) =>
     setItems((current) =>
@@ -87,6 +80,7 @@ export function CsvUploadDialog({
   }
 
   const ready = items.filter((item) => item.preview && item.spec);
+  const inspected = items.find((item) => item.key === inspecting);
   const busy = items.some((item) => !item.preview && !item.error);
   const submit = useMutation({
     mutationFn: () => {
@@ -108,7 +102,7 @@ export function CsvUploadDialog({
   function close() {
     setItems([]);
     setName('');
-    setUnfolded(new Set());
+    setInspecting(null);
     setDragging(false);
     submit.reset();
     onClose();
@@ -124,7 +118,13 @@ export function CsvUploadDialog({
   }
 
   return (
-    <Dialog open={open} title={source ? t('detail.addFile') : t('csv.title')} onClose={close} wide>
+    <Dialog
+      open={open}
+      title={source ? t('detail.addFile') : t('csv.title')}
+      onClose={close}
+      wide
+      className="file-upload-dialog"
+    >
       <form className="csv-upload" onSubmit={onSubmit}>
         <p className="connect-intro">
           <FileSpreadsheet size={16} aria-hidden="true" />
@@ -166,43 +166,19 @@ export function CsvUploadDialog({
         )}
         <ul className="csv-files">
           {items.map((item) => {
-            const open = unfolded.has(item.key);
             return (
               <li key={item.key} className="csv-file" aria-label={item.file.name}>
                 <div className="csv-file-row">
                   <FileSpreadsheet size={16} aria-hidden="true" />
                   <span className="csv-file-name">
-                    <strong>{item.file.name}</strong>
+                    <strong title={item.file.name}>{item.file.name}</strong>
                     {item.spec && item.preview && (
                       <small>
-                        {columnSummary(item.spec, t)} ·{' '}
+                        {t('csv.columnCount', { count: item.spec.columns.length })} ·{' '}
                         {item.preview.encoding === 'cp949' ? 'CP949' : 'UTF-8'}
                       </small>
                     )}
                   </span>
-                  {item.spec && (
-                    <input
-                      className="csv-table-name"
-                      aria-label={t('csv.tableNameOf', { file: item.file.name })}
-                      value={item.spec.table_name}
-                      pattern="[a-z_][a-z0-9_]*"
-                      title={t('csv.tableNamePattern')}
-                      onChange={(event) =>
-                        setSpec(item.key, { ...item.spec!, table_name: event.target.value })
-                      }
-                    />
-                  )}
-                  {item.spec && (
-                    <button
-                      type="button"
-                      className="csv-toggle"
-                      aria-expanded={open}
-                      onClick={() => toggle(item.key)}
-                    >
-                      {open ? t('csv.hideColumns') : t('csv.showColumns')}
-                      <ChevronDown size={13} aria-hidden="true" />
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="csv-remove"
@@ -212,6 +188,35 @@ export function CsvUploadDialog({
                     <X size={15} aria-hidden="true" />
                   </button>
                 </div>
+                {item.spec && (
+                  <div className="file-output">
+                    <div className="file-output-heading">
+                      <label className="file-output-name">
+                        <span>{t('csv.tableName')}</span>
+                        <input
+                          className="csv-table-name"
+                          required
+                          aria-label={t('csv.tableNameOf', { file: item.file.name })}
+                          value={item.spec.table_name}
+                          pattern="[a-z_][a-z0-9_]*"
+                          title={t('csv.tableNamePattern')}
+                          onChange={(event) =>
+                            setSpec(item.key, { ...item.spec!, table_name: event.target.value })
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="csv-toggle"
+                        aria-haspopup="dialog"
+                        onClick={() => setInspecting(item.key)}
+                      >
+                        <Columns3 size={14} aria-hidden="true" />
+                        {t('csv.showColumns')}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {item.error ? (
                   <p className="form-error" role="alert">
                     {item.error}
@@ -222,15 +227,7 @@ export function CsvUploadDialog({
                     max={1}
                     aria-label={t('csv.upload', { file: item.file.name })}
                   />
-                ) : (
-                  open && (
-                    <TableEditor
-                      preview={item.preview}
-                      spec={item.spec}
-                      onChange={(spec) => setSpec(item.key, spec)}
-                    />
-                  )
-                )}
+                ) : null}
               </li>
             );
           })}
@@ -267,6 +264,53 @@ export function CsvUploadDialog({
           </Button>
         </div>
       </form>
+      {inspected?.preview && inspected.spec && (
+        <TableEditorDialog
+          fileName={inspected.file.name}
+          preview={inspected.preview}
+          spec={inspected.spec}
+          onClose={() => setInspecting(null)}
+          onChange={(spec) => setSpec(inspected.key, spec)}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+export function TableEditorDialog({
+  fileName,
+  onClose,
+  ...editor
+}: {
+  fileName: string;
+  onClose: () => void;
+  preview: { delimiter: string; rows: (string | null)[][] };
+  spec: CsvTableSpec;
+  onChange: (spec: CsvTableSpec) => void;
+  json?: boolean;
+}) {
+  const { t } = useTranslation('sources');
+  return (
+    <Dialog
+      open
+      title={t('csv.showColumns')}
+      onClose={onClose}
+      wide
+      className="file-columns-dialog"
+    >
+      <div className="file-columns-content">
+        <div className="file-columns-context">
+          <strong>{editor.spec.table_name}</strong>
+          <span>{fileName}</span>
+          <span>{columnSummary(editor.spec, t)}</span>
+        </div>
+        <TableEditor {...editor} />
+        <div className="connect-actions">
+          <Button variant="secondary" onClick={onClose}>
+            {t('csv.columnsDone')}
+          </Button>
+        </div>
+      </div>
     </Dialog>
   );
 }
@@ -298,6 +342,12 @@ export function TableEditor({
         </p>
       )}
       <table className="csv-columns">
+        <colgroup>
+          <col style={{ width: '26%' }} />
+          <col style={{ width: '24%' }} />
+          <col style={{ width: '30%' }} />
+          <col style={{ width: '20%' }} />
+        </colgroup>
         <thead>
           <tr>
             <th>{t('detail.column')}</th>
@@ -321,7 +371,7 @@ export function TableEditor({
                   .join(', ')}
               </td>
               <td>
-                <select
+                <Select
                   aria-label={t('csv.columnType', { column: column.name })}
                   value={column.type}
                   disabled={
@@ -335,7 +385,7 @@ export function TableEditor({
                       {t(`csv.type.${type}`)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </td>
             </tr>
           ))}

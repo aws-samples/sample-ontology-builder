@@ -9,6 +9,7 @@ export default {
     link: '関係の発見',
     interpret: '意味の解釈',
     publish: '検証・反映',
+    done: '完了',
   },
   summary: {
     catalog: 'カタログ {{name}}',
@@ -42,7 +43,7 @@ export default {
     flow: {
       failed: '失敗',
       label: 'テーブルがナレッジになる過程',
-      key: '1マスが1テーブルです。分析が進むと右へ移っていきます。',
+      key: '一覧はすべてのテーブルです。各段階に到達したテーブルは、次の段階に進んでも累積して表示します。',
       catalog: '一覧',
       read: '読み取り済み',
       interpreted: '解釈済み',
@@ -146,6 +147,7 @@ export default {
       '会話でほかの質問と同じチェック、権限、コスト上限を通って答えます。質問は書き換えられます。',
   },
   detail: {
+    manageFiles: 'ファイル管理',
     retryFailed: '失敗したファイル {{count}} 件を再取り込み',
     profile: {
       profiled: 'プロファイル完了',
@@ -326,6 +328,7 @@ export default {
     files: 'ファイル {{count}} 件 · 取り込み準備完了 {{ready}} 件',
     columnCount: 'カラム {{count}}',
     showColumns: 'カラムを見る',
+    columnsDone: '確認',
     hideColumns: 'カラムを閉じる',
     tableNameOf: '{{file}} のテーブル名',
     title: 'CSV アップロード',

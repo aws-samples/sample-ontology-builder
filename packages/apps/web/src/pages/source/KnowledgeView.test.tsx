@@ -5,6 +5,8 @@ import { afterEach, vi } from 'vitest';
 import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import { KnowledgeView } from './KnowledgeView';
 import { sideKnowledge } from '../../test-knowledge';
+import type { AnalysisRun } from '../../lib/analyses';
+import { keys } from '../../lib/query-keys';
 
 function column(name: string, label: string, role: ColumnKnowledge['role']): ColumnKnowledge {
   return {
@@ -498,6 +500,52 @@ test('a count opened lights what it counts on the map, and says so', async () =>
   expect(screen.getByRole('status')).toHaveTextContent('테이블 2개를 밝혔습니다');
   await user.click(screen.getByRole('button', { name: '밝힌 것 지우기' }));
   expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('an analysis without published knowledge shows live progress until the graph arrives', async () => {
+  let ready = false;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/knowledge')) {
+        return ready
+          ? Response.json({ version: { version: 4 }, snapshot })
+          : Response.json({ detail: 'No knowledge yet' }, { status: 404 });
+      }
+      return sideKnowledge(url) ?? Response.json({ versions: [], documents: [], changes: [] });
+    }),
+  );
+  const client = new QueryClient();
+  const running: AnalysisRun = {
+    id: 'r1',
+    source_id: 's1',
+    status: 'running',
+    stage: 'interpret',
+    budget_bytes: 0,
+    scanned_bytes: 0,
+    table_count: 17,
+    profiled_done: 17,
+    interpreted_done: 8,
+    tables: [],
+    relationships: {},
+    interpreted: 0,
+    metrics: 0,
+    knowledge_version: null,
+    started_at: '',
+    finished_at: null,
+    error: '',
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <KnowledgeView projectId="p1" mode="graph" running={running} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('분석 중 · 의미 해석 8/17')).toBeInTheDocument();
+  expect(screen.getByText('지식을 연결하고 있습니다')).toBeInTheDocument();
+  ready = true;
+  await client.invalidateQueries({ queryKey: keys.knowledge.active('p1') });
+  expect(await screen.findByRole('button', { name: '배운 용어 1' })).toBeInTheDocument();
+  expect(screen.queryByText('지식을 연결하고 있습니다')).not.toBeInTheDocument();
 });
 
 test('knowledge not applied yet is empty; knowledge that failed to load says it failed', async () => {

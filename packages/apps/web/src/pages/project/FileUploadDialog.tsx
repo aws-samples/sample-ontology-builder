@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FileSpreadsheet, Upload, X } from 'lucide-react';
+import { Columns3, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { fileApi, type FilePreview, type Source } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
-import { TableEditor, columnSummary } from './CsvUploadDialog';
+import { TableEditorDialog } from './CsvUploadDialog';
 
 type Item = {
   key: string;
@@ -35,7 +35,7 @@ export function FileUploadDialog({
   const cache = useQueryClient();
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
-  const [unfolded, setUnfolded] = useState(new Set<string>());
+  const [inspecting, setInspecting] = useState<{ key: string; index: number } | null>(null);
   const controllers = useRef(new Map<string, AbortController>());
   useEffect(() => {
     const active = controllers.current;
@@ -103,6 +103,8 @@ export function FileUploadDialog({
     }
   }
   const ready = items.filter((item) => item.preview);
+  const inspectedItem = items.find((item) => item.key === inspecting?.key);
+  const inspectedTable = inspectedItem?.preview?.tables[inspecting?.index ?? -1];
   const busy = items.some((item) => !item.preview && !item.error);
   const tableCount = ready.reduce((count, item) => count + item.preview!.tables.length, 0);
   const submit = useMutation({
@@ -129,7 +131,7 @@ export function FileUploadDialog({
     controllers.current.clear();
     setItems([]);
     setName('');
-    setUnfolded(new Set());
+    setInspecting(null);
     submit.reset();
     onClose();
   }
@@ -143,6 +145,7 @@ export function FileUploadDialog({
       title={source ? t('detail.addFile') : t('files.title')}
       onClose={close}
       wide
+      className="file-upload-dialog"
     >
       <form className="csv-upload" onSubmit={onSubmit}>
         <p className="connect-intro">
@@ -181,7 +184,7 @@ export function FileUploadDialog({
               <div className="csv-file-row">
                 <FileSpreadsheet size={16} aria-hidden="true" />
                 <span className="csv-file-name">
-                  <strong>{item.file.name}</strong>
+                  <strong title={item.file.name}>{item.file.name}</strong>
                   {item.preview && (
                     <small>
                       {t('summary.tables', { count: item.preview.tables.length })} ·{' '}
@@ -218,77 +221,62 @@ export function FileUploadDialog({
               ) : (
                 item.preview.tables.map((table, index) => {
                   const key = `${item.key}:${index}`;
-                  const expanded = unfolded.has(key);
                   const parent = item.preview!.tables.find(
                     (other) => other.json_input?.table_key === table.parent_key,
                   );
                   return (
-                    <div key={key} className="file-output">
-                      <div className="csv-file-row">
-                        <span className="csv-file-name">
-                          <small>{columnSummary(table.spec, t)}</small>
-                          {table.row_count !== null && (
-                            <small>{t('files.rows', { count: table.row_count })}</small>
-                          )}
-                          {parent && (
-                            <small>{t('files.childOf', { table: parent.spec.table_name })}</small>
-                          )}
-                        </span>
-                        <input
-                          className="csv-table-name"
-                          required
-                          aria-label={t('csv.tableNameOf', { file: table.spec.table_name })}
-                          value={table.spec.table_name}
-                          pattern="[a-z_][a-z0-9_]*"
-                          onChange={(event) =>
-                            update(item.key, {
-                              preview: {
-                                ...item.preview!,
-                                tables: item.preview!.tables.map((old, i) =>
-                                  i === index
-                                    ? {
-                                        ...old,
-                                        spec: { ...old.spec, table_name: event.target.value },
-                                      }
-                                    : old,
-                                ),
-                              },
-                            })
-                          }
-                        />
+                    <div
+                      key={key}
+                      className="file-output"
+                      data-child={Boolean(parent) || undefined}
+                    >
+                      <div className="file-output-heading">
+                        <label className="file-output-name">
+                          <span>{t('csv.tableName')}</span>
+                          <input
+                            className="csv-table-name"
+                            required
+                            aria-label={t('csv.tableNameOf', { file: table.spec.table_name })}
+                            value={table.spec.table_name}
+                            pattern="[a-z_][a-z0-9_]*"
+                            title={table.spec.table_name}
+                            onChange={(event) =>
+                              update(item.key, {
+                                preview: {
+                                  ...item.preview!,
+                                  tables: item.preview!.tables.map((old, i) =>
+                                    i === index
+                                      ? {
+                                          ...old,
+                                          spec: { ...old.spec, table_name: event.target.value },
+                                        }
+                                      : old,
+                                  ),
+                                },
+                              })
+                            }
+                          />
+                        </label>
                         <button
                           type="button"
                           className="csv-toggle"
-                          aria-expanded={expanded}
-                          onClick={() =>
-                            setUnfolded((old) => {
-                              const next = new Set(old);
-                              if (next.has(key)) next.delete(key);
-                              else next.add(key);
-                              return next;
-                            })
-                          }
+                          aria-haspopup="dialog"
+                          onClick={() => setInspecting({ key: item.key, index })}
                         >
-                          {expanded ? t('csv.hideColumns') : t('csv.showColumns')}
-                          <ChevronDown size={13} aria-hidden="true" />
+                          <Columns3 size={14} aria-hidden="true" />
+                          {t('csv.showColumns')}
                         </button>
                       </div>
-                      {expanded && (
-                        <TableEditor
-                          json={item.preview!.format === 'json'}
-                          preview={{ rows: table.rows, delimiter: item.preview!.delimiter }}
-                          spec={table.spec}
-                          onChange={(spec) =>
-                            update(item.key, {
-                              preview: {
-                                ...item.preview!,
-                                tables: item.preview!.tables.map((old, i) =>
-                                  i === index ? { ...old, spec } : old,
-                                ),
-                              },
-                            })
-                          }
-                        />
+                      <p className="file-output-meta">
+                        <span>{t('csv.columnCount', { count: table.spec.columns.length })}</span>
+                        {table.row_count !== null && (
+                          <span>{t('files.rows', { count: table.row_count })}</span>
+                        )}
+                      </p>
+                      {parent && (
+                        <p className="file-output-parent">
+                          {t('files.childOf', { table: parent.spec.table_name })}
+                        </p>
                       )}
                     </div>
                   );
@@ -328,6 +316,25 @@ export function FileUploadDialog({
           </Button>
         </div>
       </form>
+      {inspectedItem?.preview && inspectedTable && inspecting && (
+        <TableEditorDialog
+          fileName={inspectedItem.file.name}
+          json={inspectedItem.preview.format === 'json'}
+          preview={{ rows: inspectedTable.rows, delimiter: inspectedItem.preview.delimiter }}
+          spec={inspectedTable.spec}
+          onClose={() => setInspecting(null)}
+          onChange={(spec) =>
+            update(inspectedItem.key, {
+              preview: {
+                ...inspectedItem.preview!,
+                tables: inspectedItem.preview!.tables.map((old, i) =>
+                  i === inspecting.index ? { ...old, spec } : old,
+                ),
+              },
+            })
+          }
+        />
+      )}
     </Dialog>
   );
 }

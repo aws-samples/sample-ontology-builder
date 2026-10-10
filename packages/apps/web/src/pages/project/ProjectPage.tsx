@@ -140,6 +140,7 @@ export function ProjectPage() {
           knowledgeAt={modal?.knowledgeAt}
           knowledgeVersion={modal?.knowledgeVersion}
           knowledgeTrace={modal?.knowledgeTrace}
+          running={activity.running[0]}
           sourceId={modal?.sourceId}
           origin={modal?.origin ?? {}}
           items={items}

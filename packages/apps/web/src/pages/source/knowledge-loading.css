@@ -1,0 +1,105 @@
+.knowledge-loading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  padding: 24px 16px 48px;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 40%, rgb(var(--teal-rgb) / 10%), transparent 60%);
+}
+
+.knowledge-loading > svg {
+  width: min(400px, 75%);
+  max-height: 32dvh;
+  overflow: visible;
+}
+
+.knowledge-loading line {
+  stroke: var(--brand);
+  stroke-width: 1;
+  stroke-dasharray: 1;
+  animation: knowledge-link-form 4s var(--ease-out) var(--delay) infinite both;
+}
+
+.knowledge-loading-node {
+  fill: var(--brand);
+  stroke: rgb(var(--shine-rgb) / 65%);
+  stroke-width: 1;
+}
+
+.knowledge-loading-halo {
+  fill: rgb(var(--teal-rgb) / 12%);
+  stroke: rgb(var(--teal-rgb) / 24%);
+}
+
+.knowledge-loading g {
+  animation: knowledge-node-glow 4s ease-in-out var(--delay) infinite both;
+}
+
+.knowledge-loading-center {
+  filter: drop-shadow(0 0 12px rgb(var(--teal-rgb) / 60%));
+}
+
+.knowledge-loading-copy h3 {
+  margin: 16px 0 10px;
+  font-size: clamp(18px, 2vw, 24px);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.knowledge-loading-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.knowledge-loading-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 7px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 25%);
+  border-radius: var(--radius-pill);
+  background: rgb(var(--teal-rgb) / 8%);
+  color: var(--brand);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes knowledge-link-form {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.15;
+  }
+  45%,
+  75% {
+    stroke-dashoffset: 0;
+    opacity: 0.55;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.15;
+  }
+}
+
+@keyframes knowledge-node-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-loading line,
+  .knowledge-loading g {
+    animation: none;
+    opacity: 0.65;
+  }
+}

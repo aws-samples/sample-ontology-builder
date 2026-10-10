@@ -44,6 +44,8 @@ import { keys } from '../../lib/query-keys';
 import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 import { KnowledgeVersionPicker } from './KnowledgeVersionPicker';
 import { TranslationStatus } from './LanguageForms';
+import { KnowledgeLoading } from './KnowledgeLoading';
+import type { AnalysisRun } from '../../lib/analyses';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -117,6 +119,7 @@ export function KnowledgeView({
   initial,
   initialVersion,
   trace,
+  running,
 }: {
   projectId: string;
   sourceId?: string;
@@ -131,6 +134,7 @@ export function KnowledgeView({
   initialVersion?: number;
   /** Opened on what an answer was counted from, lit on the map. */
   trace?: AnswerTrace;
+  running?: AnalysisRun;
 }) {
   const { t } = useTranslation('concepts');
   const active = useKnowledge(projectId);
@@ -211,15 +215,17 @@ export function KnowledgeView({
     [scope, searching],
   );
 
-  if (knowledge.isPending) return <p className="page-status">{t('view.loading')}</p>;
+  if (knowledge.isPending) return <KnowledgeLoading running={past ? undefined : running} />;
   // No knowledge applied yet is empty; a read that failed is said as a failure.
   if (knowledge.isError && !isAbsent(knowledge.error)) {
     return <LoadError error={knowledge.error} onRetry={() => void knowledge.refetch()} />;
   }
   if (knowledge.isError || !scope) {
+    if (!past && running) return <KnowledgeLoading running={running} />;
     return <p className="sources-empty-copy">{t('view.empty')}</p>;
   }
   if (!scope.tables.length) {
+    if (!past && running) return <KnowledgeLoading running={running} />;
     return <p className="sources-empty-copy">{t('view.noTables')}</p>;
   }
   const words = search.trim().toLocaleLowerCase(locale());

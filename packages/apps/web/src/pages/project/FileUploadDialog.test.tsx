@@ -65,7 +65,12 @@ test('mixed input files show all child tables and submit them to one source', as
   expect(screen.getByText('orders에 연결된 하위 테이블')).toBeInTheDocument();
   const row = screen.getByRole('listitem', { name: 'orders.json' });
   await user.click(within(row).getAllByRole('button', { name: /컬럼 보기/ })[0]);
-  expect(within(row).getByLabelText('_record_id 타입')).toBeDisabled();
+  const columns = screen.getByRole('dialog', { name: '컬럼 보기' });
+  expect(within(columns).getByLabelText('_record_id 타입')).toBeDisabled();
+  await user.selectOptions(within(columns).getByLabelText('amount 타입'), 'double');
+  await user.click(within(columns).getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('dialog', { name: '컬럼 보기' })).not.toBeInTheDocument();
+  expect(within(row).queryByRole('table')).not.toBeInTheDocument();
   await user.type(screen.getByLabelText('소스 이름'), 'Mixed files');
   await user.click(screen.getByRole('button', { name: '테이블 3개 가져오기' }));
   await waitFor(() => expect(saved).toHaveBeenCalledWith('source-created'));
@@ -74,6 +79,9 @@ test('mixed input files show all child tables and submit them to one source', as
   expect(call[2]).toHaveLength(3);
   expect(new Set(call[2].map((table) => table.upload_id)).size).toBe(2);
   expect(call[2].filter((table) => table.json_input)).toHaveLength(2);
+  expect(call[2].find((table) => table.spec.table_name === 'orders')?.spec.columns[1].type).toBe(
+    'double',
+  );
 });
 
 test('default table names do not collide when two files have the same basename', async () => {

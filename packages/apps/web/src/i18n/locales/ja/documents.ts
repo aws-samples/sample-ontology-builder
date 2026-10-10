@@ -81,6 +81,13 @@ export default {
       'まだアップロードされた文書はありません。文書をアップロードすると、原文をセグメントに分けて読み取り、エンティティ・関係・定義を原文の根拠とともに抽出して、データの概念に結び付けます。',
     panel: '文書',
   },
+  history: {
+    label: 'ドキュメント履歴',
+    search: '日付で履歴を検索',
+    count: '履歴 {{count}}件',
+    current: '現在の記録',
+    viewingEarlier: '過去の記録を表示中',
+  },
   detail: {
     loading: '文書を読み込み中',
     close: '文書を閉じる',
@@ -101,6 +108,7 @@ export default {
   },
   analysis: {
     tabs: {
+      page: '分析',
       summary: '概要',
       entities: 'エンティティ',
       relations: '関係',
@@ -134,6 +142,12 @@ export default {
     pendingTitle: 'この文書からの保留中の変更',
   },
   viewer: {
+    zoom: '原文の表示倍率',
+    zoomIn: '拡大',
+    zoomOut: '縮小',
+    fitWidth: '幅に合わせる',
+    focusSource: '原文を大きく表示',
+    showAnalysis: '分析も表示',
     imageMissing: 'このページの原本画像を読み込めませんでした。',
     imageAlt: '{{place}}の原本',
     previous: '前のページ',
@@ -146,6 +160,7 @@ export default {
     readText: '認識した文字',
   },
   reading: {
+    noAnalysis: 'このページの AI 分析はありません。',
     blank: '空白のページです · 読み取る内容はありません',
     decorative: '装飾ページです · 読み取る内容はありません',
     title: 'AI 分析',

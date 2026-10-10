@@ -5380,6 +5380,34 @@
       "title": "Interpreted Done",
       "default": 0
      },
+     "profiled_tables": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Profiled Tables"
+     },
+     "interpreted_tables": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Interpreted Tables"
+     },
      "tables": {
       "items": {
        "$ref": "#/components/schemas/TableResult"

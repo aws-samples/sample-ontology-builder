@@ -1,5 +1,6 @@
 import { ReviewWorkbench } from './ReviewWorkbench';
-import { ArrowUpRight, Clock3, Search, Undo2, MessageSquareText } from 'lucide-react';
+import { Select } from '../../components/Select';
+import { ArrowUpRight, Clock3, Info, Search, Undo2, MessageSquareText } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -156,7 +157,7 @@ export function ProposalWorkspace({
             }}
           />
         </label>
-        <select
+        <Select
           aria-label={t('allKinds')}
           value={kind}
           onChange={(e) => {
@@ -170,8 +171,8 @@ export function ProposalWorkspace({
               {t(`kinds.${k}`)}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label={t('allTables')}
           value={table}
           onChange={(e) => {
@@ -185,7 +186,7 @@ export function ProposalWorkspace({
               {label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
       <div className="decision-states" role="group" aria-label={t('filters')}>
         {(['waiting', 'selected', 'deferred', 'all'] as const).map((state) => (
@@ -213,7 +214,7 @@ export function ProposalWorkspace({
           <>
             <p className="decision-count">{t('decisions', { count: visible.length })}</p>
             {page.length === 0 && <p className="field-hint">{t('empty')}</p>}
-            <ul ref={listRef}>
+            <ul ref={listRef} className="decision-compact-list">
               {page.map((d, index) => (
                 <li key={d.id}>
                   {(index === 0 || page[index - 1].group !== d.group) && (
@@ -230,8 +231,7 @@ export function ProposalWorkspace({
                       setReading(true);
                     }}
                   >
-                    <strong>{d.title}</strong>
-                    <span>{d.kinds.map((k) => t(`kinds.${k}`)).join(' · ')}</span>
+                    <strong title={d.title}>{d.title}</strong>
                     <small data-state={answered(d) || stateOf(d)}>
                       {answered(d) ? t(`choice.${answered(d)!}`) : t(`status.${stateOf(d)}`)}
                     </small>
@@ -302,7 +302,17 @@ export function ProposalWorkspace({
                   </div>
                 </header>
                 <div className="decision-meaning">
-                  <strong>{t('decision')}</strong>
+                  <div className="decision-meaning-head">
+                    <strong>{t('decision')}</strong>
+                    <button
+                      type="button"
+                      className="decision-info"
+                      title={t('modelEvidence')}
+                      aria-label={t('modelEvidence')}
+                    >
+                      <Info size={14} aria-hidden="true" />
+                    </button>
+                  </div>
                   {selected.kinds.map((k) => (
                     <p key={k}>{t(`why.${k}`)}</p>
                   ))}
@@ -310,7 +320,6 @@ export function ProposalWorkspace({
                 {deferred[selected.id] && !isDeferred(selected) && (
                   <p className="field-hint">{t('renewed')}</p>
                 )}
-                <p className="field-hint">{t('modelEvidence')}</p>
                 <Proposals
                   projectId={projectId}
                   proposals={[selected.proposal]}

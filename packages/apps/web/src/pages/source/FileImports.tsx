@@ -40,8 +40,8 @@ export function FileImports({
   });
   const failed = files.filter((file) => file.status === 'failed').length;
   return (
-    <details className="csv-imports" open={failed > 0}>
-      <summary className="csv-imports-head">
+    <section className="csv-imports">
+      <header className="csv-imports-head">
         <h2>
           {t('detail.files')} <span>{files.length}</span>
         </h2>
@@ -51,7 +51,7 @@ export function FileImports({
             {t('detail.retryFailed', { count: failed })}
           </Button>
         )}
-      </summary>
+      </header>
       <ul>
         {files.map((file) => (
           <li key={file.id} data-status={file.status}>
@@ -99,6 +99,6 @@ export function FileImports({
           {remove.error?.message ?? retry.error?.message}
         </p>
       )}
-    </details>
+    </section>
   );
 }

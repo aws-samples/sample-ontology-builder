@@ -1,5 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -95,7 +103,7 @@ const figureKind = (kind: string): Figure =>
   (FIGURES as readonly string[]).includes(kind) ? (kind as Figure) : 'other';
 
 /** What the model read on the page as a whole: a summary, and each figure with its facts. */
-function PageReading({ analysis }: { analysis: PageAnalysis }) {
+export function PageReading({ analysis }: { analysis: PageAnalysis }) {
   const { t } = useTranslation('documents');
   if (analysis.kind === 'blank' || analysis.kind === 'decorative') {
     return (
@@ -155,7 +163,7 @@ function PageReading({ analysis }: { analysis: PageAnalysis }) {
 
 /**
  * The document one page at a time: a strip showing where the evidence is, the page
- * with its image and what the model read on it, and its text with every mention marked.
+ * with its original image or text and every mention marked.
  * Only the page shown and its neighbours are fetched.
  */
 export function DocumentViewer({
@@ -168,6 +176,8 @@ export function DocumentViewer({
   marks,
   onGo,
   onPick,
+  sourceFocused = false,
+  onFocusSource,
 }: {
   projectId: string;
   documentId: string;
@@ -180,10 +190,14 @@ export function DocumentViewer({
   marks: Mark[];
   onGo: (index: number) => void;
   onPick: (id: string) => void;
+  sourceFocused?: boolean;
+  onFocusSource?: () => void;
 }) {
   const { t } = useTranslation('documents');
   const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState(false);
+  const [zoom, setZoom] = useState(100);
   const position = outline.findIndex((item) => item.index === at);
   const go = (step: number) => {
     const next = outline[position + step];
@@ -246,11 +260,62 @@ export function DocumentViewer({
         >
           <ChevronRight size={16} aria-hidden="true" />
         </button>
+      </div>
+      <div className="viewer-tools">
+        <div className="viewer-zoom" role="group" aria-label={t('viewer.zoom')}>
+          <button
+            type="button"
+            aria-label={t('viewer.zoomOut')}
+            title={t('viewer.zoomOut')}
+            disabled={zoom <= 50}
+            onClick={() => setZoom((value) => Math.max(50, value - 25))}
+          >
+            <Minus size={15} aria-hidden="true" />
+          </button>
+          <output aria-live="polite">{zoom}%</output>
+          <button
+            type="button"
+            aria-label={t('viewer.zoomIn')}
+            title={t('viewer.zoomIn')}
+            disabled={zoom >= 300}
+            onClick={() => setZoom((value) => Math.min(300, value + 25))}
+          >
+            <Plus size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="viewer-fit"
+            onClick={() => {
+              setZoom(100);
+              if (canvas.current) {
+                canvas.current.scrollLeft = 0;
+                canvas.current.scrollTop = 0;
+              }
+            }}
+          >
+            {t('viewer.fitWidth')}
+          </button>
+        </div>
         {segment?.blocks.some((b) => b.box) && (
           <label className="segment-lines-toggle">
             <input type="checkbox" checked={lines} onChange={(e) => setLines(e.target.checked)} />
             {t('viewer.showLines')}
           </label>
+        )}
+        {onFocusSource && (
+          <button
+            type="button"
+            className="viewer-focus"
+            aria-pressed={sourceFocused}
+            onClick={onFocusSource}
+          >
+            {sourceFocused ? (
+              <Minimize2 size={15} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={15} aria-hidden="true" />
+            )}
+            {t(sourceFocused ? 'viewer.showAnalysis' : 'viewer.focusSource')}
+          </button>
         )}
       </div>
       {outline.length > 1 && (
@@ -275,50 +340,60 @@ export function DocumentViewer({
           ))}
         </div>
       )}
-      {!segment ? (
-        <div className="segment loading" aria-hidden="true" />
-      ) : (
-        <section className="segment" aria-label={segmentPlace(segment)}>
-          <header>
-            <span>{segmentPlace(segment)}</span>
-            {segment.title && <strong>{segment.title}</strong>}
-          </header>
-          {segment.image_key ? (
-            <div className={`segment-page${segment.analysis ? ' with-reading' : ''}`}>
-              <PageImage
-                projectId={projectId}
-                documentId={documentId}
-                segment={segment}
-                marks={own}
-                lines={lines}
-                onPick={onPick}
-              />
-              {segment.analysis && <PageReading analysis={segment.analysis} />}
-            </div>
-          ) : (
-            // A written document is its own source: shown as written, beside the reading.
-            <div className={`segment-page${segment.analysis ? ' with-reading' : ''}`}>
-              <SourceText
-                text={segment.text}
-                plain={mediaType === 'text/plain' || mediaType === 'text/csv'}
-                marks={own}
-                onPick={onPick}
-              />
-              {segment.analysis && <PageReading analysis={segment.analysis} />}
-            </div>
-          )}
-          {segment.image_key && (
-            // The page is the source; the words read from it are there to check. A claim
-            // read from a figure has no box: its words are in the text, so the text opens.
-            <details key={`${at}:${litWithoutBox}`} className="segment-read" open={litWithoutBox}>
-              <summary>{t('viewer.readText')}</summary>
-              <p className="segment-text">
-                {marked({ start: 0, text: segment.text }, own, onPick)}
-              </p>
-            </details>
-          )}
-        </section>
-      )}
+      <div className="viewer-canvas" ref={canvas}>
+        {!segment ? (
+          <div className="segment loading" aria-hidden="true" />
+        ) : (
+          <div className="viewer-scaled-page" style={{ width: `${zoom}%` }}>
+            <section
+              className="segment"
+              style={{ zoom: zoom / 100 }}
+              aria-label={segmentPlace(segment)}
+            >
+              <header>
+                <span>{segmentPlace(segment)}</span>
+                {segment.title && <strong>{segment.title}</strong>}
+              </header>
+              {segment.image_key ? (
+                <div className="segment-page">
+                  <PageImage
+                    projectId={projectId}
+                    documentId={documentId}
+                    segment={segment}
+                    marks={own}
+                    lines={lines}
+                    onPick={onPick}
+                  />
+                </div>
+              ) : (
+                // A written document is its own source, shown as written.
+                <div className="segment-page">
+                  <SourceText
+                    text={segment.text}
+                    plain={mediaType === 'text/plain' || mediaType === 'text/csv'}
+                    marks={own}
+                    onPick={onPick}
+                  />
+                </div>
+              )}
+              {segment.image_key && (
+                // The page is the source; the words read from it are there to check. A claim
+                // read from a figure has no box: its words are in the text, so the text opens.
+                <details
+                  key={`${at}:${litWithoutBox}`}
+                  className="segment-read"
+                  open={litWithoutBox}
+                >
+                  <summary>{t('viewer.readText')}</summary>
+                  <p className="segment-text">
+                    {marked({ start: 0, text: segment.text }, own, onPick)}
+                  </p>
+                </details>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

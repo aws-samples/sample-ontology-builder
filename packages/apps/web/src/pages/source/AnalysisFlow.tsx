@@ -1,38 +1,82 @@
-import { X } from 'lucide-react';
+import { Check, FileText, LoaderCircle, Table2, X } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
 import type { AnalysisRun } from '../../lib/analyses';
+import type { CsvTable } from '../../lib/sources';
 import { FLOW_COLUMNS, flowOf } from '../../lib/analysis-flow';
 import './analysis-flow.css';
 
-/** Past this many tables, each is a square without its name (the name is its title). */
-const NAMED_UP_TO = 48;
-
 /**
- * Tables becoming knowledge: one square for each table of the source, in the column of how
- * far the analysis has taken it (lib/analysis-flow). As the run goes on a table moves
- * across, from the catalog to read, interpreted and into the knowledge, by the same shape
- * moving. What is in each column is a list with its count, for a screen reader too.
+ * Each column keeps the tables that have reached it, including those now further along.
+ * The catalog remains the full inventory; failures are marked only at the stage reached.
  */
 export function AnalysisFlow({
   tables,
   run,
+  files,
 }: {
   /** The source's tables, as database.table. */
   tables: string[];
   run: AnalysisRun | undefined;
+  files?: Pick<CsvTable, 'upload_id' | 'file_name' | 'status'>[];
 }) {
   const { t } = useTranslation('sources');
   const flow = flowOf(tables, run);
-  const named = tables.length <= NAMED_UP_TO;
   return (
     <section className="analysis-flow" aria-label={t('analysis.flow.label')}>
       <p className="analysis-flow-key">{t('analysis.flow.key')}</p>
       <LayoutGroup>
-        <div className="analysis-flow-columns" data-named={named || undefined}>
+        <div className="analysis-flow-columns" data-files={files !== undefined || undefined}>
+          {files && (
+            <section
+              className="analysis-flow-column"
+              data-column="files"
+              aria-label={t('analysis.files')}
+            >
+              <h4 id="flow-files">
+                {t('stage.import')} <span>{files.length}</span>
+              </h4>
+              <ul aria-labelledby="flow-files">
+                {files.map((file) => (
+                  <li
+                    key={file.upload_id}
+                    data-state={
+                      file.status === 'importing'
+                        ? 'active'
+                        : file.status === 'ready'
+                          ? 'done'
+                          : 'failed'
+                    }
+                    data-failed={file.status === 'failed' || undefined}
+                    title={file.file_name}
+                  >
+                    <FileText className="analysis-flow-table-icon" size={14} aria-hidden="true" />
+                    <code>{file.file_name}</code>
+                    {file.status === 'importing' ? (
+                      <LoaderCircle
+                        className="analysis-file-spinner"
+                        size={14}
+                        aria-label={t('detail.importing')}
+                      />
+                    ) : file.status === 'ready' ? (
+                      <Check
+                        className="analysis-flow-check"
+                        size={13}
+                        aria-label={t('detail.imported')}
+                      />
+                    ) : (
+                      <X size={13} aria-label={t('detail.importFailed')} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {FLOW_COLUMNS.map((column) => {
-            const here = flow.filter((f) => f.column === column);
+            const here = flow.filter(
+              (f) => FLOW_COLUMNS.indexOf(f.column) >= FLOW_COLUMNS.indexOf(column),
+            );
             return (
               <div key={column} className="analysis-flow-column" data-column={column}>
                 <h4 id={`flow-${column}`}>
@@ -41,30 +85,34 @@ export function AnalysisFlow({
                 <ul aria-labelledby={`flow-${column}`}>
                   {here.map((f) => {
                     const name = f.id.split('.').slice(1).join('.') || f.id;
-                    const why = f.failed ? t(`analysis.tableStatus.${f.status ?? 'failed'}`) : '';
+                    const failed = f.failed && f.column === column;
+                    const why = failed ? t(`analysis.tableStatus.${f.status ?? 'failed'}`) : '';
                     return (
                       <motion.li
                         key={f.id}
                         layout
-                        layoutId={`flow-${f.id}`}
+                        layoutId={`flow-${column}-${f.id}`}
                         transition={spring.gentle}
-                        data-failed={f.failed || undefined}
-                        title={f.failed ? `${f.id} · ${why}` : f.id}
+                        data-failed={failed || undefined}
+                        title={failed ? `${f.id} · ${why}` : f.id}
                         // Failed is said in words and a mark, never by its color alone; the
                         // reason is its name, and it can be reached to read it.
-                        aria-label={f.failed ? `${name} · ${why}` : undefined}
-                        tabIndex={f.failed ? 0 : undefined}
+                        aria-label={failed ? `${name} · ${why}` : undefined}
+                        tabIndex={failed ? 0 : undefined}
                       >
-                        {f.failed && <X size={named ? 11 : 8} strokeWidth={3} aria-hidden="true" />}
-                        {named ? (
-                          <code>{name}</code>
+                        <Table2 className="analysis-flow-table-icon" size={14} aria-hidden="true" />
+                        <code>{name}</code>
+                        {failed ? (
+                          <>
+                            <X size={12} aria-hidden="true" />
+                            <span className="analysis-flow-failed" aria-hidden="true">
+                              {t('analysis.flow.failed')}
+                            </span>
+                          </>
                         ) : (
-                          <span className="visually-hidden">{name}</span>
-                        )}
-                        {f.failed && named && (
-                          <span className="analysis-flow-failed" aria-hidden="true">
-                            {t('analysis.flow.failed')}
-                          </span>
+                          column !== 'catalog' && (
+                            <Check className="analysis-flow-check" size={13} aria-hidden="true" />
+                          )
                         )}
                       </motion.li>
                     );

@@ -29,7 +29,7 @@ vi.mock('../../lib/sources', async (original) => {
   };
 });
 
-test('files dropped fold to one line each, their columns open only when asked', async () => {
+test('files stay compact while columns are edited in a separate dialog', async () => {
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -42,12 +42,20 @@ test('files dropped fold to one line each, their columns open only when asked', 
 
   expect(await screen.findByText('파일 2개 · 가져올 준비 2개')).toBeInTheDocument();
   const row = screen.getByRole('listitem', { name: 'ad_campaigns.csv' });
-  expect(within(row).getByText(/컬럼 3 · 문자열 1 · 정수 1 · 날짜 1/)).toBeInTheDocument();
+  expect(within(row).getByText(/컬럼 3/)).toBeInTheDocument();
   expect(within(row).getByLabelText('ad_campaigns.csv의 테이블 이름')).toHaveValue('ad_campaigns');
-  // Folded: no column table until opened.
+  // Columns never expand inside the upload list.
   expect(within(row).queryByRole('table')).toBeNull();
   await user.click(within(row).getByRole('button', { name: /컬럼 보기/ }));
-  expect(within(row).getByRole('table')).toBeInTheDocument();
-  expect(within(row).getByLabelText('day 타입')).toHaveValue('date');
+  const columns = screen.getByRole('dialog', { name: '컬럼 보기' });
+  expect(within(columns).getByRole('table')).toBeInTheDocument();
+  expect(within(columns).getByText(/컬럼 3 · 문자열 1 · 정수 1 · 날짜 1/)).toBeInTheDocument();
+  expect(within(columns).getByLabelText('day 타입')).toHaveValue('date');
+  await user.selectOptions(within(columns).getByLabelText('day 타입'), 'timestamp');
+  await user.click(within(columns).getByRole('button', { name: '확인' }));
+  expect(screen.queryByRole('dialog', { name: '컬럼 보기' })).not.toBeInTheDocument();
+  await user.click(within(row).getByRole('button', { name: /컬럼 보기/ }));
+  expect(screen.getByLabelText('day 타입')).toHaveValue('timestamp');
+  await user.click(screen.getByRole('button', { name: '확인' }));
   expect(screen.getByRole('button', { name: '테이블 2개 가져오기' })).toBeDisabled();
 });
