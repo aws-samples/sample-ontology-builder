@@ -47,6 +47,9 @@ class JsonLimits:
 
 
 JSON_LIMITS = JsonLimits()
+# A column's JSON path as its source name, cut to this: 32 levels of 1 KiB names would
+# otherwise go whole into the preview, the manifest and the catalog's description.
+SOURCE_NAME_CHARS = 512
 # Python refuses an int of more than 4300 digits (sys.int_max_str_digits). Raised inside
 # yajl2_c's number callback, that ValueError kills the process (exit 139), so a run of
 # digits this long is refused in the bytes, before the parser sees it.
@@ -431,7 +434,11 @@ def prepare_json(
                 origin += " (array length)"
             elif path[-1] == "[empty-object]":
                 origin += " (empty object)"
-            specs.append(CsvColumn(name=candidate, type=column.kind(), source_name=origin))
+            specs.append(
+                CsvColumn(
+                    name=candidate, type=column.kind(), source_name=origin[:SOURCE_NAME_CHARS]
+                )
+            )
             raw_columns.append(raw)
         result.append(
             JsonTable(

@@ -7,7 +7,7 @@ from application.projects.source_store import CsvConfig, CsvTable, Source
 from core.analysis.link_relationships import Pair, Relationship
 from core.analysis.profile import TableProfile
 from core.sources.catalog import Catalog
-from core.sources.json_files import PARENT_ID, ROW_ID, JsonManifest
+from core.sources.json_files import PARENT_ID, ROW_ID, SOURCE_NAME_CHARS, JsonManifest
 
 STRUCTURAL_COLUMNS = {
     "_record_id": "Generated JSON row key for nesting, not a business identifier.",
@@ -34,7 +34,9 @@ def annotated_catalog(
         manifest = manifests[selection.manifest_key]
         prepared = next(t for t in manifest.tables if t.key == selection.table_key)
         descriptions[table.table_name] = {
-            c.name: STRUCTURAL_COLUMNS.get(c.name, "JSON path " + c.source_name)
+            c.name: STRUCTURAL_COLUMNS.get(
+                c.name, ("JSON path " + c.source_name)[:SOURCE_NAME_CHARS]
+            )
             for c in prepared.spec.columns
         }
     return catalog.model_copy(

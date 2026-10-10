@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 from sqlglot import parse_one
 
-from core.sources.json_files import MAX_DIGITS, JsonLimits, prepare_json
+from core.sources.json_files import MAX_DIGITS, SOURCE_NAME_CHARS, JsonLimits, prepare_json
 from core.sources.json_sql import ctas, lossy_sql, validate_spec
 from core.sources.json_types import JsonFormatError, cell, extended
 
@@ -330,3 +330,13 @@ def test_a_digit_run_just_under_the_limit_is_kept():
     _, tables = prepare(b'[{"a":"' + b"7" * (MAX_DIGITS - 1) + b'","b":' + b"1" * 3999 + b"}]")
     row = tables["records"][0]
     assert len(row["a"]) == len(row["b"]) == MAX_DIGITS - 1
+
+
+def test_a_long_json_path_is_cut_in_the_source_name():
+    deep: dict = {"leaf": 1}
+    for level in range(8):
+        deep = {f"{level}" + "k" * 900: deep}
+    manifest, _ = prepare([deep])
+    [column] = [c for c in manifest.tables[0].spec.columns if c.name != "_record_id"]
+    assert len(column.source_name) == SOURCE_NAME_CHARS
+    assert column.source_name.startswith('["7kkk')
