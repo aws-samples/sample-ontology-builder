@@ -273,8 +273,12 @@ def create_app(
         and not settings.table_name
         and not settings.source_function_name
     )
+    # Deployed, preparation runs on its own worker (KNORIA_JSON_FUNCTION_NAME), never on
+    # the shared one whose questions and imports a 1 GiB file would crowd out.
     app.state.json_preparer = (
-        LambdaJsonPreparer(settings.source_function_name)
+        LambdaJsonPreparer(settings.json_function_name)
+        if settings.json_function_name
+        else None
         if settings.source_function_name
         else JsonPreparation(
             app.state.csv_uploads,

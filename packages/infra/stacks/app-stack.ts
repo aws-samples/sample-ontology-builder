@@ -327,6 +327,39 @@ export class AppStack extends Stack {
       retryAttempts: 0,
       reservedConcurrentExecutions: 2,
     });
+    // Preparing an uploaded JSON file reads up to 1 GiB for up to 15 minutes, on a
+    // concurrency of its own: a few large files cannot take the analysis worker's
+    // questions and imports. Its entry admits only json_prepare with stored IDs.
+    const jsonPrepareLogs = new LogGroup(this, 'JsonPrepareWorkerLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    jsonPrepareLogs.grantWrite(workerRole);
+    const jsonPrepareWorker = new PythonFunction(this, 'JsonPrepareWorker', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.json_worker.handler',
+      role: workerRole,
+      logGroup: jsonPrepareLogs,
+      timeout: Duration.minutes(15),
+      // The prepared tables are staged in temporary files before their upload.
+      ephemeralStorageSize: Size.gibibytes(4),
+      memorySize: 2048,
+      retryAttempts: 0,
+      // A preparation not begun by then is past its deadline (json_import.PREPARE_DEADLINE).
+      maxEventAge: Duration.minutes(20),
+      reservedConcurrentExecutions: 2,
+    });
+    new Policy(this, 'PrepareJsonFiles', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [jsonPrepareWorker.functionArn],
+        }),
+      ],
+    });
     new Policy(this, 'RunReferenceEvaluation', {
       roles: [apiRole, workerRole],
       statements: [
@@ -1245,7 +1278,7 @@ export class AppStack extends Stack {
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
     };
-    for (const fn of [apiFunction, worker, evaluationWorker, graphLoader]) {
+    for (const fn of [apiFunction, worker, evaluationWorker, jsonPrepareWorker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
     }
     // Only the API starts runs; the worker referring to its own state machine is a cycle.
@@ -1256,6 +1289,7 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_FILE_UPLOADS', props.fileUploads ? '1' : '0');
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     apiFunction.addEnvironment('KNORIA_EVALUATION_FUNCTION_NAME', evaluationWorker.functionName);
+    apiFunction.addEnvironment('KNORIA_JSON_FUNCTION_NAME', jsonPrepareWorker.functionName);
     // Connection tests, catalog captures and measured edits reach customer accounts
     // through the worker.
     apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);

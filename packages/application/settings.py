@@ -112,6 +112,9 @@ class Settings(BaseSettings):
     question_function_name: str = ""
     # Registered evaluations have a separate concurrency pool from interactive questions.
     evaluation_function_name: str = ""
+    # Prepares an uploaded JSON file, on a concurrency of its own; empty means in this
+    # process (local development), unless a source worker is configured: then none.
+    json_function_name: str = ""
     # The Ontop translator, when the Ontop comparison is deployed.
     ontop_function_name: str = ""
     # Loads a published version into the graph; empty when there is no graph (locally).

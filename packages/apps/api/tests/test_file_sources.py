@@ -410,3 +410,22 @@ def test_a_retry_past_the_prepared_days_fails_the_table_instead_of_an_empty_one(
         del warehouse.objects[key]
     retried = client.post(path, headers=as_user("alice")).json()
     assert all("보존 기간" in t["error"] for t in retried["config"]["tables"])
+
+
+@pytest.mark.parametrize(
+    "functions,invoked",
+    [
+        ({"source_function_name": "worker", "json_function_name": "json-worker"}, "json-worker"),
+        # Deployed without its own worker: no preparation, not the shared worker's.
+        ({"source_function_name": "worker"}, None),
+    ],
+)
+def test_deployed_json_preparation_runs_on_its_own_worker(
+    monkeypatch, settings, warehouse, functions, invoked
+):
+    from knoria_api.app import create_app
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    built = create_app(settings=settings.model_copy(update=functions), csv_warehouse=warehouse)
+    preparer = built.state.json_preparer
+    assert (preparer and preparer._function) == invoked

@@ -43,7 +43,7 @@ JSON은 업로드 뒤 worker에서 전체 구조를 조사한다. 화면에는 �
 
 순수 로컬 개발(`auth_mode=dev`, 메모리 저장소, 원격 worker 없음)은 파일 업로드가 활성화된다. 배포된 데이터에 연결하는 `backend-live`는 운영의 활성화 값을 따른다. 웹 개발 설정의 `fileUploads`도 연결 대상과 맞춘다.
 
-새 `FileImport` 상태 머신은 import ID를 단계마다 전달한다. 기존 `CsvImport` 상태 머신과 입력 계약을 유지해 이전 CSV 실행을 섞지 않는다. JSON 준비는 worker의 `json_prepare` 동작으로 실행하며 입력은 프로젝트·업로드·작업 ID뿐이다. 원문 행은 상태 머신 payload와 로그에 넣지 않는다.
+새 `FileImport` 상태 머신은 import ID를 단계마다 전달한다. 기존 `CsvImport` 상태 머신과 입력 계약을 유지해 이전 CSV 실행을 섞지 않는다. JSON 준비는 전용 worker(`JsonPrepareWorker`, 동시 실행 2, API의 `KNORIA_JSON_FUNCTION_NAME`)의 `json_prepare` 동작으로 실행하며 입력은 프로젝트·업로드·작업 ID뿐이다. 큰 파일의 준비가 분석 worker의 질문·가져오기 동시성을 쓰지 않는다. 원문 행은 상태 머신 payload와 로그에 넣지 않는다.
 
 새 파일 소스를 만들거나 기존 CSV 소스를 전환한 뒤에는 `file_upload`를 읽지 못하는 릴리스로 되돌리지 않는다. 활성화 플래그를 끄는 것만으로 저장된 소스 형식이 바뀌지는 않는다. rollback 검사는 항상 기존 CSV 저장본을 읽고, writer가 켜진 검사에서는 JSON manifest를 가진 파일 소스도 저장·읽는다.
 

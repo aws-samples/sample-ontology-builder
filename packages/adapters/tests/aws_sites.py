@@ -38,6 +38,7 @@ ENTRY = {
         "knoria_worker/analysis_worker.py",
         "knoria_worker/evaluation_worker.py",
         "knoria_worker/question_worker.py",
+        "knoria_worker/json_worker.py",
     ),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
     "answerer": ("knoria_answerer/main.py",),
