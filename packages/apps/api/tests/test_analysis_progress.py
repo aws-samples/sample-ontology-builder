@@ -76,12 +76,12 @@ def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
     crashed = "profile_fn" if stage == "profile" else "interpret_fn"
     kept = getattr(pipeline, crashed)
 
-    def crashes(*args):
+    def crashes(*args, **kwargs):
         # profile_fn(source, table, meter); interpret_fn(table, profile, ...)
         table = args[1] if stage == "profile" else args[0]
         if table.name == "user_mst":
             raise TimeoutError("Task timed out after 900.00 seconds")
-        return kept(*args)
+        return kept(*args, **kwargs)
 
     monkeypatch.setattr(pipeline, crashed, crashes)
     alice = as_user("alice")
@@ -112,9 +112,9 @@ def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
     pipeline = app.state.analysis_starter._pipeline
     interpret_fn = pipeline.interpret_fn
 
-    def explained(table, *rest):
+    def explained(table, *rest, **kwargs):
         # The first analysis says what the table is: what a bare table would lose.
-        result = interpret_fn(table, *rest)
+        result = interpret_fn(table, *rest, **kwargs)
         if table.name != "user_mst" or not first:
             return result
         meaning = TableInterpretation(
@@ -145,11 +145,11 @@ def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
     crashed = "profile_fn" if stage == "profile" else "interpret_fn"
     kept = getattr(pipeline, crashed)
 
-    def crashes(*args):
+    def crashes(*args, **kwargs):
         table = args[1] if stage == "profile" else args[0]
         if table.name == "user_mst":
             raise TimeoutError("Task timed out after 900.00 seconds")
-        return kept(*args)
+        return kept(*args, **kwargs)
 
     monkeypatch.setattr(pipeline, crashed, crashes)
     [source] = app.state.sources.list(project)

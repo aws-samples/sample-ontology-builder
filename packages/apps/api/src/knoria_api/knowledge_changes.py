@@ -78,8 +78,9 @@ def _changes(request: Request) -> ChangeRepository:
     return kept
 
 
-def _graph(request: Request) -> Callable[[str, int], None]:
-    kept: Callable[[str, int], None] = request.app.state.graph_loader
+def _published(request: Request) -> Callable[[str, int], None]:
+    """What follows a version a change published (app.py: its graph, its other languages)."""
+    kept: Callable[[str, int], None] = request.app.state.published
     return kept
 
 
@@ -151,7 +152,7 @@ def _verify(request: Request, projects: ProjectRepo, project_id: str, user: str)
 
 
 def apply_sets(
-    load_graph: Callable[[str, int], None],
+    published: Callable[[str, int], None],
     knowledge: KnowledgeRepository,
     artifacts: ArtifactStore,
     sets: list[ChangeSet],
@@ -159,7 +160,8 @@ def apply_sets(
     verify: Verify,
     expected_base: int | None = None,
 ) -> list[ChangeSet]:
-    """Apply `sets` in order as one new version, loaded into the graph by `load_graph`;
+    """Apply `sets` in order as one new version, followed by `published` (its graph loaded,
+    its words in the project's other languages started);
     each is marked applied in it. What they add or redefine is verified first
     (edit_verification): refused, nothing is applied."""
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
@@ -193,7 +195,7 @@ def apply_sets(
         replaces=snapshot.version,
     )
     if version.version != snapshot.version:
-        load_graph(edited.project_id, version.version)
+        published(edited.project_id, version.version)
     return [
         change.model_copy(
             update={
@@ -261,7 +263,7 @@ def propose(
             request, project_id, impact_token(project_id, snapshot.version, body.changes), body
         )
         [change] = apply_sets(
-            _graph(request),
+            _published(request),
             knowledge,
             artifacts,
             [change],
@@ -284,7 +286,7 @@ def applied_in(knowledge: KnowledgeRepository, project_id: str) -> dict[str, int
 
 
 def applied_once(
-    load_graph: Callable[[str, int], None],
+    published: Callable[[str, int], None],
     knowledge: KnowledgeRepository,
     artifacts: ArtifactStore,
     sets: list[ChangeSet],
@@ -311,7 +313,7 @@ def applied_once(
     ]
     rest = [c for c in sets if c.id not in before]
     applied = (
-        apply_sets(load_graph, knowledge, artifacts, rest, user, verify, expected_base)
+        apply_sets(published, knowledge, artifacts, rest, user, verify, expected_base)
         if rest
         else []
     )
@@ -386,7 +388,7 @@ def apply(
             )
         checked_evaluation(request, project_id, expected, review)
         [change] = applied_once(
-            _graph(request),
+            _published(request),
             knowledge,
             artifacts,
             [pending],
@@ -439,7 +441,7 @@ def apply_together(
             )
         checked_evaluation(request, project_id, expected, body)
         applied = applied_once(
-            _graph(request),
+            _published(request),
             knowledge,
             artifacts,
             pending,

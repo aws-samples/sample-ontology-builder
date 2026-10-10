@@ -190,7 +190,7 @@ class FakeSourceQueries:
         return query
 
 
-def fake_interpret(table, profile, relationships, neighbours):
+def fake_interpret(table, profile, relationships, neighbours, *, language="ko"):
     """Proposes one row-count metric per table, without a model."""
     return InterpretationResult(
         database=table.database,
@@ -256,6 +256,14 @@ def settings() -> Settings:
     return Settings(auth_mode="dev", stop_questions=False)
 
 
+def fake_translate(items, base):
+    """Writes no form: a test's versions are those its edits make (test_knowledge_languages
+    writes them)."""
+    from core.knowledge.translate import Batch
+
+    return Batch()
+
+
 @pytest.fixture
 def app(settings, connector, profiler, warehouse, source_queries, model):
     built = create_app(
@@ -267,6 +275,7 @@ def app(settings, connector, profiler, warehouse, source_queries, model):
         interpret_fn=fake_interpret,
         csv_warehouse=warehouse,
         model_client=lambda: model,
+        translate_fn=fake_translate,
     )
     # The fake model answers every call with one spec; the review is tested in core.
     built.state.question_runner.review = False

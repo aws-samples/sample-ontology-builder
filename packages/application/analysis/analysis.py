@@ -37,6 +37,8 @@ from application.knowledge.knowledge_store import (
     next_version,
     publish_version,
 )
+from application.knowledge.translation import TranslationStarter
+from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_store import Source, SourceRepository, load_catalog
 from application.questions import cost_metrics
 from application.questions.question_store import QuestionRepository
@@ -61,6 +63,7 @@ from core.knowledge.code_sets import by_scope
 from core.knowledge.definitions import measure_definition_pairs
 from core.knowledge.discriminator import measure_scope_values
 from core.knowledge.edit import replay
+from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
 from core.knowledge.merge import replace_source
 from core.knowledge.row_identity import measure_row_identities
@@ -85,9 +88,21 @@ from core.stopping import Stopped
 log = logging.getLogger(__name__)
 
 ProfileFn = Callable[[Source, Table, ScanMeter], TableProfile]
-InterpretFn = Callable[
-    [Table, TableProfile, list[Relationship], dict[str, Table]], InterpretationResult
-]
+
+
+class InterpretFn(Protocol):
+    """A table interpreted, its words written in `language` (the project's base language)."""
+
+    def __call__(
+        self,
+        table: Table,
+        profile: TableProfile,
+        relationships: list[Relationship],
+        neighbours: dict[str, Table],
+        /,
+        *,
+        language: str = "ko",
+    ) -> InterpretationResult: ...
 
 
 @dataclass(frozen=True)
@@ -193,6 +208,13 @@ class Pipeline:
     semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
     # The project's questions, whose answers' scans are samples of the scan floor.
     questions: QuestionRepository | None = None
+    # The project's knowledge languages, its base first (application.projects.repository
+    # .knowledge_languages): the analysis writes its words in the base one. None given:
+    # Korean, as every project stored before the setting.
+    languages: Callable[[str], tuple[str, ...]] = lambda _: STORED_LANGUAGES
+    # Starts the forms of the other languages for a project whose version this run made
+    # active (application.knowledge.translation); none given, none are started.
+    translations: TranslationStarter | None = None
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
         run = self.runs.get(event["project_id"], event["run_id"])
@@ -350,7 +372,11 @@ class Pipeline:
         ]
         neighbours = {name: tables[name] for name in dict.fromkeys(related) if name in tables}
         result = self.interpret_fn(
-            table, profile, relationships, dict(list(neighbours.items())[:3])
+            table,
+            profile,
+            relationships,
+            dict(list(neighbours.items())[:3]),
+            language=self.languages(run.project_id)[0],
         )
         # What the table's interpretation cost (each try's call; its prompt is not cached).
         tokens = {"input": result.input_tokens, "output": result.output_tokens}
@@ -452,7 +478,7 @@ class Pipeline:
             interpretations=interpretations,
             dictionary_rows=linked.get("dictionary_rows", {}),
             shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
-        )
+        ).model_copy(update={"base_language": self.languages(run.project_id)[0]})
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
         # A query the engine turned away for its load is asked again: a failure that
         # stood would stand as a verdict (a metric invalid, a key not unique) until the
@@ -560,6 +586,9 @@ class Pipeline:
             )
             # People's corrections come after the analysis: they win where both speak.
             snapshot, skipped = replay(snapshot)
+            # Each item's words in the other languages, as the version before held them:
+            # those that still fit its words stay (settled where it is published).
+            snapshot = carried(snapshot, previous)
             # What the analysis did not verify itself (a published metric it kept, an edit
             # that redefined one) is checked against the tables as they now are.
             snapshot = verify_changed(snapshot, fresh, planned, holds_time_on(catalog, profiles))
@@ -629,6 +658,14 @@ class Pipeline:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
         if version.status == "candidate":
             self._supersede(run, version.version)
+        elif (
+            self.translations is not None
+            and (active is None or version.version != active.version)
+            and len(self.languages(run.project_id)) > 1
+        ):
+            # The words of what it added or changed, in the project's other languages: after
+            # it, apart from it (a model call's failure leaves the knowledge as published).
+            self.translations(run.project_id)
         # A republish moves the run's version too, so its record names what is active;
         # one that changed nothing keeps the active version.
         self.runs.put(

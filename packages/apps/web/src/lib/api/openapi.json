@@ -133,7 +133,7 @@
      "projects"
     ],
     "summary": "Rename Project",
-    "description": "A new name and description, and the knowledge's languages; editors and owners may\ngive them. A language taken away keeps its forms.",
+    "description": "A new name and description, and the knowledge's languages; editors and owners may\ngive them. A language added is written from the knowledge there is (its forms\ngenerated in the worker, no source read again); one taken away keeps its forms.",
     "operationId": "rename_project_projects__project_id__patch",
     "parameters": [
      {
@@ -1582,6 +1582,87 @@
         "schema": {
          "$ref": "#/components/schemas/Recent"
         }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/translations": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Translations",
+    "operationId": "translations_projects__project_id__knowledge_translations_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Translations"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Start Translations",
+    "description": "Write what the project's other languages miss again (a round that failed, or a model\nthat did not answer): an editor's retry; nothing of the sources is read.",
+    "operationId": "start_translations_projects__project_id__knowledge_translations_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
        }
       }
      },
@@ -11886,6 +11967,30 @@
     ],
     "title": "KnowledgeVersion"
    },
+   "LanguageCount": {
+    "properties": {
+     "done": {
+      "type": "integer",
+      "title": "Done"
+     },
+     "missing": {
+      "type": "integer",
+      "title": "Missing"
+     },
+     "review": {
+      "type": "integer",
+      "title": "Review"
+     }
+    },
+    "type": "object",
+    "required": [
+     "done",
+     "missing",
+     "review"
+    ],
+    "title": "LanguageCount",
+    "description": "Of the items with words: how many have a form in the language that fits them, have\nnone, and hold a person's form to read again (its base words changed since)."
+   },
    "Measure": {
     "properties": {
      "metric": {
@@ -17605,6 +17710,112 @@
     ],
     "title": "TopShare",
     "description": "Of an inner query's rows, those in the top percents by an inner figure, within each\nouter group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표\n`over.top_share`): the measures ranked_by that figure count only them."
+   },
+   "TranslationRecord": {
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "round": {
+      "type": "integer",
+      "title": "Round"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     },
+     "written": {
+      "type": "integer",
+      "title": "Written"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "fenced": {
+      "type": "integer",
+      "title": "Fenced"
+     },
+     "missing": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Missing"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     },
+     "more": {
+      "type": "boolean",
+      "title": "More",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "at",
+     "round",
+     "version",
+     "written",
+     "failed",
+     "fenced",
+     "missing"
+    ],
+    "title": "TranslationRecord",
+    "description": "What the project's last translation round did, for its people to read: the version\nit published (None: none), what is still missing per language after it, the forms it\ncould not use (a batch the model did not answer, or words changed since it asked)."
+   },
+   "Translations": {
+    "properties": {
+     "languages": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Languages"
+     },
+     "base_language": {
+      "type": "string",
+      "title": "Base Language"
+     },
+     "counts": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/LanguageCount"
+      },
+      "type": "object",
+      "title": "Counts"
+     },
+     "last": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TranslationRecord"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "languages",
+     "base_language",
+     "counts",
+     "last"
+    ],
+    "title": "Translations",
+    "description": "The knowledge's languages, its base first, what each but the base holds of the active\nversion as the reader sees it, and what the last translation round did."
    },
    "Trust": {
     "properties": {

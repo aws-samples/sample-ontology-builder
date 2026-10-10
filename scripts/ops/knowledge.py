@@ -27,12 +27,28 @@ def add(commands: Commands) -> None:
     applying.set_defaults(handler=apply_edits)
 
 
+def published(settings: Any) -> Any:
+    """What follows a version these edits publish, as in the API: its graph loaded, its words
+    in the project's other languages started in the worker."""
+    from adapters.execution.question_starters import graph_loader
+    from adapters.execution.translation import translation_starter
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.knowledge.translation import after_publish
+    from application.projects.repository import knowledge_languages
+
+    projects = DynamoProjectRepository(settings.table_name)
+    return after_publish(
+        graph_loader(settings.graph_loader_function_name),
+        translation_starter(settings.source_function_name),
+        lambda project_id: knowledge_languages(projects, project_id),
+    )
+
+
 def accept_proposal(args: argparse.Namespace) -> None:
     """Take the definition an analysis proposed for a metric, as an editor's change set
     applied through the same code as the API: a new version, loaded into the graph."""
     from knoria_ops import deployed_settings
 
-    from adapters.execution.question_starters import graph_loader
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.change_store import DynamoChangeRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -63,7 +79,7 @@ def accept_proposal(args: argparse.Namespace) -> None:
     )
     changes.put(change)
     [applied] = apply_sets(
-        graph_loader(settings.graph_loader_function_name),
+        published(settings),
         knowledge,
         artifacts,
         [change],
@@ -85,7 +101,6 @@ def apply_edits(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_settings
     from pydantic import TypeAdapter
 
-    from adapters.execution.question_starters import graph_loader
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.change_store import DynamoChangeRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -128,7 +143,7 @@ def apply_edits(args: argparse.Namespace) -> None:
     )
     changes.put(change)
     [applied] = apply_sets(
-        graph_loader(settings.graph_loader_function_name),
+        published(settings),
         knowledge,
         artifacts,
         [change],

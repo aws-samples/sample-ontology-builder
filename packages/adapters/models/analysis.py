@@ -23,14 +23,17 @@ def interpret_with_bedrock(
     profile: TableProfile,
     relationships: list[Relationship],
     neighbours: dict[str, Table],
+    *,
+    language: str = "ko",
 ) -> InterpretationResult:
+    """`language`: the project's base language, the one its words are written in."""
     model_id = get_settings().llm_model_id
     return interpret(
         table,
         profile,
         relationships,
         neighbours,
-        bedrock_invoke(_bedrock(), model_id),
+        bedrock_invoke(_bedrock(), model_id, language),
         model_id,
     )
 

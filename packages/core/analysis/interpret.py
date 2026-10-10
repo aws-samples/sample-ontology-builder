@@ -204,6 +204,19 @@ Rules:
 """
 
 
+# The base language a project's knowledge is written in (core.knowledge.model.LANGUAGES),
+# as the prompt and the tool's schema name it. Korean's prompt is the one written above.
+_NAMED = {"ko": ("Korean", "한국어"), "en": ("English", "영어"), "ja": ("Japanese", "일본어")}
+
+
+def system_for(language: str) -> str:
+    """The rules for an analysis writing its words in `language`."""
+    english, _ = _NAMED[language]
+    return SYSTEM.replace("descriptions in Korean.", f"descriptions in {english}.").replace(
+        "2-5 Korean\n  synonyms", f"2-5 {english}\n  synonyms"
+    )
+
+
 def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
     values = [v.value for v in profile.values[:limit]]
     summary: dict[str, Any] = {
@@ -280,8 +293,12 @@ def evidence(
     }
 
 
-def tool_spec() -> dict[str, Any]:
+def tool_spec(language: str = "ko") -> dict[str, Any]:
     schema = TableInterpretation.model_json_schema()
+    if language != "ko":
+        # Each field's language, said in the schema's own words (한국어 -> 영어, 일본어).
+        said = json.dumps(schema, ensure_ascii=False).replace("한국어", _NAMED[language][1])
+        schema = json.loads(said)
     # A top-level title invites the model to nest its answer under that name.
     schema.pop("title", None)
     # The table's name is asked for, always: its default is for interpretations stored
@@ -380,15 +397,21 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
 Invoke = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def bedrock_invoke(client: Any, model_id: str) -> Invoke:
+def bedrock_invoke(client: Any, model_id: str, language: str = "ko") -> Invoke:
+    """The model asked to interpret a table, its words written in `language` (the project's
+    base language)."""
+
     def invoke(payload: dict[str, Any]) -> dict[str, Any]:
         return client.converse(
             modelId=model_id,
-            system=[{"text": SYSTEM}, BLOCK],
+            system=[{"text": system_for(language)}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],
-            toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_table"}}},
+            toolConfig={
+                "tools": [tool_spec(language)],
+                "toolChoice": {"tool": {"name": "record_table"}},
+            },
             inferenceConfig={"maxTokens": 16000},
         )
 

@@ -61,7 +61,8 @@ export interface paths {
         /**
          * Rename Project
          * @description A new name and description, and the knowledge's languages; editors and owners may
-         *     give them. A language taken away keeps its forms.
+         *     give them. A language added is written from the knowledge there is (its forms
+         *     generated in the worker, no source read again); one taken away keeps its forms.
          */
         patch: operations["rename_project_projects__project_id__patch"];
         trace?: never;
@@ -505,6 +506,28 @@ export interface paths {
         get: operations["recent_knowledge_projects__project_id__knowledge_recent_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Translations */
+        get: operations["translations_projects__project_id__knowledge_translations_get"];
+        put?: never;
+        /**
+         * Start Translations
+         * @description Write what the project's other languages miss again (a round that failed, or a model
+         *     that did not answer): an editor's retry; nothing of the sources is read.
+         */
+        post: operations["start_translations_projects__project_id__knowledge_translations_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4556,6 +4579,19 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * LanguageCount
+         * @description Of the items with words: how many have a form in the language that fits them, have
+         *     none, and hold a person's form to read again (its base words changed since).
+         */
+        LanguageCount: {
+            /** Done */
+            done: number;
+            /** Missing */
+            missing: number;
+            /** Review */
+            review: number;
+        };
+        /**
          * Measure
          * @description A published metric, an ad-hoc aggregate over one mapped column, or a figure
          *     derived from the other measures.
@@ -7194,6 +7230,59 @@ export interface components {
              */
             label: string;
         };
+        /**
+         * TranslationRecord
+         * @description What the project's last translation round did, for its people to read: the version
+         *     it published (None: none), what is still missing per language after it, the forms it
+         *     could not use (a batch the model did not answer, or words changed since it asked).
+         */
+        TranslationRecord: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Round */
+            round: number;
+            /** Version */
+            version: number | null;
+            /** Written */
+            written: number;
+            /** Failed */
+            failed: number;
+            /** Fenced */
+            fenced: number;
+            /** Missing */
+            missing: {
+                [key: string]: number;
+            };
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * More
+             * @default false
+             */
+            more: boolean;
+        };
+        /**
+         * Translations
+         * @description The knowledge's languages, its base first, what each but the base holds of the active
+         *     version as the reader sees it, and what the last translation round did.
+         */
+        Translations: {
+            /** Languages */
+            languages: string[];
+            /** Base Language */
+            base_language: string;
+            /** Counts */
+            counts: {
+                [key: string]: components["schemas"]["LanguageCount"];
+            };
+            last: components["schemas"]["TranslationRecord"] | null;
+        };
         /** Trust */
         Trust: {
             /** External Id */
@@ -8671,6 +8760,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Recent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    translations_projects__project_id__knowledge_translations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Translations"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_translations_projects__project_id__knowledge_translations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
