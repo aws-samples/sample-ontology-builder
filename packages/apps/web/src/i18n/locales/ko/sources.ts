@@ -6,6 +6,7 @@ export default {
     link: '관계 발견',
     interpret: '의미 해석',
     publish: '검증·적용',
+    done: '완료',
   },
   summary: {
     catalog: '카탈로그 {{name}}',
@@ -38,7 +39,7 @@ export default {
     flow: {
       failed: '실패',
       label: '테이블이 지식이 되는 과정',
-      key: '한 칸이 테이블 하나입니다. 분석이 진행되면 오른쪽으로 옮겨 갑니다.',
+      key: '목록은 전체 테이블입니다. 각 단계에 도달한 테이블은 다음 단계로 진행해도 누적해서 표시합니다.',
       catalog: '목록',
       read: '읽음',
       interpreted: '해석됨',
@@ -141,6 +142,7 @@ export default {
       '대화에서 다른 질문과 같은 검사와 권한, 비용 한도를 거쳐 답합니다. 질문은 고쳐 써도 됩니다.',
   },
   detail: {
+    manageFiles: '파일 관리',
     retryFailed: '실패한 파일 {{count}}개 다시 가져오기',
     profile: {
       profiled: '프로파일 완료',
@@ -318,6 +320,7 @@ export default {
     files: '파일 {{count}}개 · 가져올 준비 {{ready}}개',
     columnCount: '컬럼 {{count}}',
     showColumns: '컬럼 보기',
+    columnsDone: '확인',
     hideColumns: '컬럼 접기',
     tableNameOf: '{{file}}의 테이블 이름',
     title: 'CSV 업로드',

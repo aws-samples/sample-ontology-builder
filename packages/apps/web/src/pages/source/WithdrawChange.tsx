@@ -17,9 +17,14 @@ export function WithdrawChange({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => setOpen(true)}>
+      <Button
+        variant="danger"
+        className="withdraw-change"
+        disabled={busy}
+        onClick={() => setOpen(true)}
+      >
         {t('withdraw')}
-      </button>
+      </Button>
       <Dialog open={open} onClose={() => setOpen(false)} title={t('withdraw')}>
         <div className="edit-form">
           <p>{t('withdrawConfirm', { title })}</p>

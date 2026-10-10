@@ -55,6 +55,22 @@ def test_a_table_done_twice_is_counted_once(runs):
 
     run = runs.get("p", "analysis-1")
     assert (run.profiled_done, run.interpreted_done) == (2, 1)
+    assert run.profiled_tables == ["dw.sales", "dw.users"]
+    assert run.interpreted_tables == ["dw.sales"]
+
+    # A stage transition must not overwrite worker progress with an earlier snapshot.
+    runs.put(
+        run.model_copy(
+            update={
+                "stage": "interpret",
+                "profiled_tables": None,
+                "interpreted_tables": None,
+            }
+        )
+    )
+    [listed] = runs.list("p", "s")
+    assert listed.profiled_tables == ["dw.sales", "dw.users"]
+    assert listed.interpreted_tables == ["dw.sales"]
 
 
 CONFIG = {

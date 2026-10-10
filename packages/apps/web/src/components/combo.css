@@ -1,0 +1,56 @@
+.combo-control {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background:
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent 70%),
+    rgb(var(--surface-rgb) / 34%);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 7%);
+  transition: border-color var(--dur-quick) var(--ease-out);
+}
+
+.combo-control:hover,
+.combo-control:has([aria-expanded='true']) {
+  border-color: rgb(var(--teal-rgb) / 45%);
+}
+
+.select-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.select-control > select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 30px 0 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.select-control > select:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.select-control > select:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.select-control option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.select-control > svg {
+  position: absolute;
+  right: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}

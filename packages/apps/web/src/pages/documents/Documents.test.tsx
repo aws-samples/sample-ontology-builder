@@ -105,7 +105,7 @@ const analysis: DocumentAnalysis = {
 afterEach(() => vi.unstubAllGlobals());
 
 function renderDocuments(
-  served?: (url: string, init?: RequestInit) => Response | null | undefined,
+  served?: (url: string, init?: RequestInit) => Response | Promise<Response> | null | undefined,
 ) {
   vi.stubGlobal(
     'fetch',
@@ -122,6 +122,8 @@ function renderDocuments(
           ],
         });
       if (url.endsWith('/documents/d-new')) return Response.json(record('d-new', 'analyzed', ''));
+      if (url.endsWith('/documents/d-old'))
+        return Response.json(record('d-old', 'failed', '2026-09-24T08:00:00Z'));
       if (url.includes('/documents/d-new/segments')) {
         const start = Number(new URL(url, 'http://x').searchParams.get('start'));
         return Response.json({ segments: [pages[start]], total: pages.length });
@@ -183,14 +185,61 @@ function renderDocuments(
   );
 }
 
-test('a document of one name is listed once, its failed earlier try folded under it', async () => {
+test('a document stays one list row while its earlier records are selected in the detail panel', async () => {
   const user = userEvent.setup();
   renderDocuments();
   const rows = await screen.findAllByRole('button', { name: /memo\.md/ });
   expect(rows).toHaveLength(1);
   expect(rows[0]).toHaveTextContent('분석 완료');
-  await user.click(screen.getByRole('button', { name: '이전 기록 1' }));
-  expect(screen.getAllByRole('button', { name: /memo\.md/ })[1]).toHaveTextContent('분석 실패');
+  expect(screen.queryByRole('button', { name: '이전 기록 1' })).not.toBeInTheDocument();
+  await user.click(rows[0]);
+  const panel = await screen.findByRole('region', { name: '문서' });
+  await user.click(await within(panel).findByRole('button', { name: '이전 기록 1' }));
+  const history = within(panel).getByRole('region', { name: '문서 기록' });
+  await user.click(within(history).getByRole('button', { name: /분석 실패/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('추출 결과를 읽지 못했습니다');
+  expect(screen.getAllByRole('button', { name: /memo\.md/ })).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /memo\.md/ })).toHaveAttribute('aria-current', 'true');
+  await user.click(screen.getByRole('button', { name: '이전 기록 보는 중' }));
+  await user.click(
+    within(screen.getByRole('region', { name: '문서 기록' })).getByRole('button', {
+      name: /현재 기록/,
+    }),
+  );
+  expect(await screen.findByRole('complementary', { name: '분석 결과' })).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('switching documents keeps the open panel and loads only its contents', async () => {
+  const user = userEvent.setup();
+  const next = {
+    ...record('d-next', 'failed', '2026-09-24T10:00:00Z'),
+    name: 'guide.md',
+  };
+  let finish!: (response: Response) => void;
+  const loading = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  renderDocuments((url) => {
+    if (url.endsWith('/documents')) {
+      return Response.json({
+        documents: [record('d-new', 'analyzed', '2026-09-24T09:00:00Z'), next],
+      });
+    }
+    if (url.endsWith('/documents/d-next')) return loading;
+    return null;
+  });
+  await user.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  const panel = screen.getByRole('region', { name: '문서' });
+  await within(panel).findByRole('heading', { name: 'memo.md' });
+  await user.click(screen.getByRole('button', { name: /guide\.md/ }));
+  expect(screen.getByRole('region', { name: '문서' })).toBe(panel);
+  expect(within(panel).getByRole('status')).toBeInTheDocument();
+  expect(within(panel).queryByRole('heading', { name: 'memo.md' })).not.toBeInTheDocument();
+  expect(within(panel).getByRole('button', { name: '문서 닫기' })).toBeEnabled();
+  finish(Response.json(next));
+  expect(await within(panel).findByRole('heading', { name: 'guide.md' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: '문서' })).toBe(panel);
 });
 
 test('a document reads beside its analysis: a claim lights its words, a proposal waits for review', async () => {
@@ -198,6 +247,8 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
   renderDocuments();
   await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
   const analysisPanel = await screen.findByRole('complementary', { name: '분석 결과' });
+  const discuss = screen.getByRole('button', { name: 'Knoria AI와 검토하기' });
+  expect(discuss.closest('.document-head')).not.toBeNull();
 
   await user.click(within(analysisPanel).getByRole('tab', { name: /개체/ }));
   // The data confirmed a name the model read as a known one: said so, apart from a data match.
@@ -219,9 +270,45 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
 
   await user.click(within(analysisPanel).getByRole('tab', { name: /제안/ }));
   expect(
+    within(analysisPanel).queryByRole('button', { name: 'Knoria AI와 검토하기' }),
+  ).not.toBeInTheDocument();
+  expect(
     await within(analysisPanel).findByText('이 문서에서 온 검토 대기 제안 1'),
   ).toBeInTheDocument();
   expect(within(analysisPanel).getByText('개념 추가: 팀')).toBeInTheDocument();
+});
+
+test('page reading is separate from the original and the reader can expand and restore it', async () => {
+  const user = userEvent.setup();
+  renderDocuments((url) => {
+    if (!url.includes('/documents/d-new/segments')) return null;
+    const start = Number(new URL(url, 'http://x').searchParams.get('start'));
+    return Response.json({
+      segments: [
+        {
+          ...pages[start],
+          analysis: { summary: '현재 원문에 대한 분석입니다.', figures: [], model: 'm' },
+        },
+      ],
+      total: pages.length,
+    });
+  });
+  await user.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  const results = await screen.findByRole('complementary', { name: '분석 결과' });
+  await user.click(within(results).getByRole('tab', { name: '분석' }));
+  expect(await within(results).findByText('현재 원문에 대한 분석입니다.')).toBeInTheDocument();
+  expect(document.querySelector('.document-viewer')).not.toHaveTextContent(
+    '현재 원문에 대한 분석입니다.',
+  );
+  await user.click(screen.getByRole('button', { name: '원문 크게 보기' }));
+  expect(results).toHaveAttribute('hidden');
+  expect(screen.getByRole('button', { name: '분석 함께 보기' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await user.click(screen.getByRole('button', { name: '분석 함께 보기' }));
+  expect(results).not.toHaveAttribute('hidden');
+  expect(within(results).getByText('현재 원문에 대한 분석입니다.')).toBeInTheDocument();
 });
 
 test('on a page image every mention is a box in place, the chosen one lit', async () => {
@@ -298,12 +385,14 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
   expect(lit).toHaveStyle({ left: '10%', width: '30%' });
   await userEvent.click(screen.getByRole('button', { name: '라이브운영팀' }));
   expect(picked).toEqual(['entity:e2']);
-  // What the model read on the page as a whole sits beside it.
-  const reading = screen.getByRole('complementary', { name: 'AI 분석' });
-  expect(reading).toHaveTextContent('3분기 매출 막대그래프');
-  expect(reading).toHaveTextContent('9월 매출이 가장 높다');
-  expect(reading).toHaveTextContent('보고서');
-  expect(reading).toHaveTextContent('연도가 없어 어느 해인지 불확실');
+  // The original fills its viewer; AI reading is shown separately in the analysis panel.
+  expect(screen.queryByRole('complementary', { name: 'AI 분석' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '확대' }));
+  expect(screen.getByText('125%')).toBeInTheDocument();
+  expect(document.querySelector('.viewer-scaled-page')).toHaveStyle({ width: '125%' });
+  expect(lit).toHaveStyle({ left: '10%', width: '30%' });
+  await userEvent.click(screen.getByRole('button', { name: '너비 맞춤' }));
+  expect(screen.getByText('100%')).toBeInTheDocument();
   // The lines read on the page are drawn on request.
   expect(document.querySelector('.segment-line')).toBeNull();
   await userEvent.click(screen.getByLabelText('판독한 줄 보기'));

@@ -16,6 +16,7 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   page,
   request,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const made = await request.post('/api/projects', { data: { name: 'e2e file sources' } });
   const { id } = await made.json();
   projectToRemove = id;
@@ -56,8 +57,15 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
       delimiter: json ? '' : ',',
       error: '',
       tables: (json ? ['orders', 'orders_items'] : ['accounts']).map((name, index) => ({
-        spec: { table_name: name, columns: [{ name: 'id', type: 'string', source_name: 'id' }] },
-        rows: [['one']],
+        spec: {
+          table_name: name,
+          columns: Array.from({ length: 30 }, (_, column) => ({
+            name: column ? `long_column_${column}_${'name_'.repeat(8)}` : 'id',
+            type: 'string',
+            source_name: `source_${column}_${'original_'.repeat(12)}`,
+          })),
+        },
+        rows: [Array.from({ length: 30 }, () => 'unbroken_sample_'.repeat(30))],
         row_count: 1,
         parent_key: index ? 'parent' : null,
         json_input: json ? { table_key: index ? 'child' : 'parent', revision: 'checked' } : null,
@@ -138,9 +146,36 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
     { name: 'accounts.csv', mimeType: 'text/csv', buffer: Buffer.from('id\none\n') },
   ]);
   await expect(dialog.getByText('orders에 연결된 하위 테이블')).toBeVisible();
+  await dialog
+    .getByLabel('orders의 테이블 이름', { exact: true })
+    .fill(`orders_${'long_'.repeat(20)}`);
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(dialog.getByRole('button', { name: '테이블 3개 가져오기' })).toBeInViewport();
+  await dialog.getByRole('button', { name: '컬럼 보기', exact: true }).first().click();
+  const columns = page.getByRole('dialog', { name: '컬럼 보기', exact: true });
+  await expect(columns).toBeVisible();
+  expect(await columns.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const editor = columns.locator('.csv-table-editor');
+  expect(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await columns.getByLabel('id 타입').selectOption('bigint');
+  await columns.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(columns).not.toBeVisible();
+  await expect(dialog.locator('.csv-files table')).toHaveCount(0);
   await dialog.getByLabel('소스 이름').fill('Files together');
   await dialog.getByRole('button', { name: '테이블 3개 가져오기' }).click();
   await expect.poll(() => submitted?.tables.length).toBe(3);
   expect(submitted!.tables.filter((table) => table.json_input)).toHaveLength(2);
+  expect(submitted!.tables[0].spec.columns[0].type).toBe('bigint');
   await expect(page.getByText(/파일 2개.*테이블 3개/)).toBeVisible();
+  await page.getByRole('tab', { name: '분석', exact: true }).click();
+  await expect(page.locator('.analysis-flow-column')).toHaveCount(5);
+  await expect(page.locator('[data-column="files"] li')).toHaveCount(2);
+  await expect(page.locator('.source-tab-panel > .csv-imports')).toHaveCount(0);
+  await page.getByRole('button', { name: '파일 관리', exact: true }).click();
+  const management = page.getByRole('dialog', { name: '파일 관리', exact: true });
+  await expect(management.getByText('orders.json', { exact: true })).toBeVisible();
+  await expect(management.getByText('accounts.csv', { exact: true })).toBeVisible();
+  await management.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(management).not.toBeVisible();
+  await expect(page.locator('.analysis-flow-column')).toHaveCount(5);
 });

@@ -55,6 +55,12 @@
   background: color-mix(in srgb, var(--danger-ink) 26%, transparent);
 }
 
+.button.withdraw-change {
+  min-height: 30px;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
 .dialog {
   width: min(520px, calc(100vw - 32px));
   padding: 0;
@@ -87,6 +93,7 @@
 /* The close button comes last in the dialog (Dialog.tsx) and sits at its top right. */
 .dialog > .dialog-close {
   position: absolute;
+  z-index: 2;
   top: 14px;
   right: 14px;
 }

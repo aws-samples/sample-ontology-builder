@@ -26,6 +26,31 @@ test('before any run every table is in the catalog', () => {
   });
 });
 
+test('worker IDs move the actual tables before final table results arrive', () => {
+  const progress = run({
+    stage: 'interpret',
+    profiled_done: 3,
+    interpreted_done: 1,
+    profiled_tables: ['db.a', 'db.b', 'db.c'],
+    interpreted_tables: ['db.c'],
+    tables: [],
+  });
+  expect(columns(flowOf(tables, progress))).toEqual({
+    'db.a': 'read',
+    'db.b': 'read',
+    'db.c': 'interpreted',
+    'db.d': 'catalog',
+  });
+});
+
+test('progress matches full table IDs and does not move tables from another database', () => {
+  expect(
+    columns(
+      flowOf(['db.a', 'other.a'], run({ profiled_tables: ['other.a'], interpreted_tables: [] })),
+    ),
+  ).toEqual({ 'db.a': 'catalog', 'other.a': 'read' });
+});
+
 test('the tables read are the ones the run names, a table it could not read going no further', () => {
   const profiling = run({
     tables: read(['a', 'profiled'], ['b', 'failed']) as AnalysisRun['tables'],

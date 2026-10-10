@@ -659,7 +659,7 @@
   backdrop-filter: blur(8px) saturate(90%);
 }
 
-.dialog.sources-modal .dialog-header {
+.dialog.sources-modal > .dialog-header {
   padding: 24px 28px 4px;
 }
 
@@ -1154,12 +1154,41 @@
 }
 
 /* CSV upload */
+.dialog.file-upload-dialog[open],
+.dialog.file-columns-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 90dvh;
+  overflow: hidden;
+}
+
+.dialog.file-upload-dialog {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.dialog.file-columns-dialog {
+  width: min(960px, calc(100vw - 32px));
+}
+
 .csv-upload {
-  display: grid;
-  gap: 14px;
-  max-height: 70dvh;
-  overflow-y: auto;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
   padding: 6px 20px 20px;
+}
+
+.csv-upload > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.csv-upload .connect-intro {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .csv-drop {
@@ -1167,7 +1196,7 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 22px;
+  padding: 16px;
   border: 1px dashed var(--line);
   border-radius: 12px;
   color: var(--muted);
@@ -1190,33 +1219,88 @@
 
 .csv-files {
   display: grid;
-  gap: 6px;
+  flex: 1 1 auto;
+  gap: 10px;
+  min-height: 0;
+  max-height: 44dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
   margin: 0;
-  padding: 0;
+  padding: 2px 6px 2px 2px;
   list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--pearl-rgb) / 35%) transparent;
+}
+
+.csv-files:empty {
+  display: none;
 }
 
 .csv-file {
   display: grid;
   gap: 8px;
-  padding: 9px 10px 9px 12px;
+  min-width: 0;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 11px;
 }
 
 .file-output {
-  padding-block: var(--space-3, 12px);
-  border-top: 1px solid var(--glass-border);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 10%);
 }
 
-.file-output .csv-table-editor {
-  overflow-x: auto;
+.file-output[data-child] {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 2px solid rgb(var(--teal-rgb) / 25%);
+}
+
+.file-output-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.file-output-name {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.file-output-name > span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.file-output-meta,
+.file-output-parent {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.file-output-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.file-output-parent {
+  overflow-wrap: anywhere;
 }
 
 .csv-file-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   color: var(--muted);
 }
 
@@ -1242,8 +1326,9 @@
 }
 
 .csv-table-name {
-  width: 170px;
-  padding: 5px 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bg);
@@ -1260,13 +1345,25 @@
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(var(--surface-rgb) / 40%);
   color: var(--link);
-  font-size: 12px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
-.csv-toggle[aria-expanded='true'] svg {
-  transform: rotate(180deg);
+.csv-toggle:hover {
+  background: var(--hover);
+}
+
+.csv-toggle:focus-visible,
+.csv-remove:focus-visible,
+.csv-table-name:focus-visible {
+  outline-offset: -2px;
 }
 
 .csv-file progress {
@@ -1279,6 +1376,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
+  flex-shrink: 0;
   border-radius: 7px;
   color: var(--muted);
 }
@@ -1300,6 +1398,7 @@
 
 .csv-columns {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -1309,28 +1408,82 @@
   padding: 6px 8px;
   border-top: 1px solid var(--line);
   text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
 .csv-columns th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
   color: var(--muted);
   font-weight: 550;
 }
 
-.csv-columns select {
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 12px;
+.csv-columns .select-control {
+  width: 100%;
+}
+
+.csv-columns code {
+  white-space: normal;
 }
 
 .csv-sample {
-  max-width: 180px;
-  overflow: hidden;
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+}
+
+.file-columns-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
+  padding: 10px 20px 20px;
+}
+
+.file-columns-context {
+  display: grid;
+  gap: 5px;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+
+.file-columns-context strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.file-columns-context span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.file-columns-content .csv-table-editor {
+  flex: 1;
+  min-height: 0;
+  max-height: 58dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--pearl-rgb) / 35%) transparent;
+}
+
+.file-columns-content > .connect-actions {
+  flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .file-output-heading {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .file-output-heading .csv-toggle {
+    justify-self: end;
+  }
 }
 
 /* Questions and answers */
@@ -2060,6 +2213,43 @@ button.sources-panel-preview:hover .mini-graph circle {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Keep the analysis overview still while each table column scrolls independently.
+   Short and narrow windows retain page scrolling so every control stays reachable. */
+@media (min-width: 800px) and (min-height: 720px) {
+  .sources-modal-wide .source-tab-panel[data-tab='analysis'] {
+    overflow: hidden;
+  }
+
+  .sources-modal-wide .analysis-progress {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .sources-modal-wide .analysis-progress > * {
+    flex-shrink: 0;
+  }
+
+  .sources-modal-wide .analysis-flow {
+    flex: 1;
+    min-height: 110px;
+  }
+
+  .sources-modal-wide .analysis-flow-column ul {
+    max-height: none;
+  }
+
+  .sources-modal-wide .analysis-problems,
+  .sources-modal-wide .analysis-progress > .form-error {
+    flex-shrink: 1;
+    min-height: 0;
+    max-height: 140px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
 }
 
 .dialog,

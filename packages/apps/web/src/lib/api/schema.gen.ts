@@ -1616,6 +1616,10 @@ export interface components {
              * @default 0
              */
             interpreted_done: number;
+            /** Profiled Tables */
+            profiled_tables?: string[] | null;
+            /** Interpreted Tables */
+            interpreted_tables?: string[] | null;
             /**
              * Tables
              * @default []

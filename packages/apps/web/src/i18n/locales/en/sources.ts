@@ -9,6 +9,7 @@ export default {
     link: 'Finding relationships',
     interpret: 'Interpreting',
     publish: 'Checking and publishing',
+    done: 'Done',
   },
   summary: {
     catalog: 'Catalog {{name}}',
@@ -45,7 +46,7 @@ export default {
     flow: {
       failed: 'failed',
       label: 'How the tables become knowledge',
-      key: 'Each square is one table; it moves right as the analysis goes on.',
+      key: 'The catalog contains all tables. Each stage keeps the tables that have reached it, even as they progress further.',
       catalog: 'Catalog',
       read: 'Read',
       interpreted: 'Interpreted',
@@ -149,6 +150,7 @@ export default {
       'Answered in the conversation, through the same checks, access and cost limit as any question. The question can be written over.',
   },
   detail: {
+    manageFiles: 'Manage files',
     retryFailed: 'Import the {{count}} failed files again',
     retryFailed_one: 'Import the failed file again',
     profile: {
@@ -336,6 +338,7 @@ export default {
     columnCount: '{{count}} columns',
     columnCount_one: '{{count}} column',
     showColumns: 'Columns',
+    columnsDone: 'Done',
     hideColumns: 'Fold columns',
     tableNameOf: 'Table name of {{file}}',
     title: 'Upload CSV',

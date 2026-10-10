@@ -32,6 +32,9 @@ export default {
     document: 'Document',
     join: 'Join',
     loading: 'Loading the knowledge',
+    building: 'Connecting your knowledge',
+    buildingNote:
+      'Finding concepts and relationships in your data. The graph appears when analysis finishes.',
     empty: 'The map appears here once an analysis finishes and its knowledge is applied.',
     noTables: 'This source’s tables are not in the knowledge yet.',
     searchGraph: 'Search concepts, tables and columns',

@@ -115,6 +115,10 @@ class DynamoAnalysisRepository:
                     name: int(item.get(name, 0))
                     for name in ("scanned_bytes", "profiled_done", "interpreted_done")
                 },
+                **{
+                    name: sorted(item[name]) if name in item else getattr(run, name)
+                    for name in ("profiled_tables", "interpreted_tables")
+                },
                 "scanned_by_stage": {
                     stage: int(item[f"scanned_{stage}"])
                     for stage in SCAN_STAGES

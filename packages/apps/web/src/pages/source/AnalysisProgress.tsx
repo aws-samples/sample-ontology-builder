@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, RefreshCw, X } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { sinceText, useNow } from '../../components/useNow';
 import { Button } from '../../components/Button';
+import { Dialog } from '../../components/Dialog';
 import i18n, { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
@@ -151,6 +153,7 @@ export function AnalysisProgress({
 }) {
   const { t } = useTranslation(['sources', 'common']);
   const queryClient = useQueryClient();
+  const [rawError, setRawError] = useState<{ table: string; message: string } | null>(null);
   const latest = useLatestAnalysis(projectId, sourceId);
   const start = useMutation({
     mutationFn: () => analysesApi.start(projectId, sourceId),
@@ -190,14 +193,6 @@ export function AnalysisProgress({
   const startedAt = run?.started_at ?? source?.updated_at;
   const problems = run?.tables.filter((table) => table.status !== 'profiled') ?? [];
 
-  // While importing, one tile per file; once read, the tables flow (AnalysisFlow).
-  const tiles = (files ?? []).map((f) => ({
-    key: f.table_name,
-    name: f.table_name,
-    state: f.status === 'importing' ? 'active' : f.status === 'ready' ? 'done' : 'failed',
-    title: f.file_name,
-  }));
-
   return (
     <section className="analysis-progress" aria-label={t('analysis.label')}>
       <div className="analysis-hero" data-status={status ?? 'none'}>
@@ -214,7 +209,7 @@ export function AnalysisProgress({
                     ? t('analysis.runningStage', {
                         stage: t(`stage.${stages[activeIndex]}`),
                         step: activeIndex + 1,
-                        steps: stages.length,
+                        steps: stages.length + 1,
                       })
                     : t('analysis.running')
                   : status === 'succeeded'
@@ -313,7 +308,10 @@ export function AnalysisProgress({
         </p>
       )}
       {status && (
-        <ol className="analysis-pipeline">
+        <ol
+          className="analysis-pipeline"
+          style={{ ['--pipeline-stages' as string]: stages.length }}
+        >
           {stages.map((stage, index) => {
             const state = states[index];
             const fraction = stageFraction(stage, state, run, files);
@@ -341,6 +339,15 @@ export function AnalysisProgress({
               </li>
             );
           })}
+          <li
+            className="pipeline-complete"
+            data-state={status === 'succeeded' ? 'done' : 'waiting'}
+          >
+            <span className="pipeline-mark" aria-hidden="true">
+              {status === 'succeeded' ? <Check size={15} /> : stages.length + 1}
+            </span>
+            <strong>{t('stage.done')}</strong>
+          </li>
         </ol>
       )}
       {run?.error && (
@@ -348,52 +355,68 @@ export function AnalysisProgress({
           {jobError(run.error)}
         </p>
       )}
-      {!importing && (catalog.data?.tables.length ?? 0) > 0 && (
+      {(files || (!importing && (catalog.data?.tables.length ?? 0) > 0)) && (
         <AnalysisFlow
-          tables={catalog.data!.tables.map((table) => `${table.database}.${table.name}`)}
+          tables={
+            importing
+              ? []
+              : (catalog.data?.tables ?? []).map((table) => `${table.database}.${table.name}`)
+          }
           run={run}
+          files={files}
         />
       )}
-      {importing && tiles.length > 0 && (
-        <section className="analysis-tiles" aria-label={t('analysis.files')}>
-          <h4>
-            {t('analysis.files')} <span>{tiles.length}</span>
-          </h4>
-          <ul>
-            {tiles.map((tile) => (
-              <li key={tile.key} data-state={tile.state} title={tile.title}>
-                <span className="tile-mark" aria-hidden="true">
-                  {tile.state === 'done' ? (
-                    <Check size={11} />
-                  ) : tile.state === 'failed' ? (
-                    <X size={11} />
-                  ) : null}
-                </span>
-                <code>{tile.name}</code>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       {problems.length > 0 && (
-        <div className="analysis-problems">
-          <h4>{t('analysis.problems')}</h4>
+        <details className="analysis-problems">
+          <summary>
+            <AlertTriangle size={15} aria-hidden="true" />
+            <strong>{t('analysis.problems')}</strong>
+            <span className="analysis-problem-count">{problems.length}</span>
+            <ChevronDown className="analysis-problem-chevron" size={15} aria-hidden="true" />
+          </summary>
           <ul>
             {problems.map((table) => (
               <li key={`${table.database}.${table.table}`} data-status={table.status}>
-                <code>{table.table}</code> {t(`analysis.tableStatus.${table.status}`)}
+                <div className="analysis-problem-title">
+                  <code>{table.table}</code>
+                  <span>{t(`analysis.tableStatus.${table.status}`)}</span>
+                </div>
                 <span>{explain(table.status, table.error)}</span>
                 {table.error && (
-                  <details>
-                    <summary>{t('analysis.rawError')}</summary>
-                    <small>{table.error}</small>
-                  </details>
+                  <Button
+                    variant="secondary"
+                    className="analysis-error-button"
+                    onClick={() =>
+                      setRawError({
+                        table: `${table.database}.${table.table}`,
+                        message: table.error,
+                      })
+                    }
+                  >
+                    {t('analysis.rawError')}
+                  </Button>
                 )}
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
+      <Dialog
+        open={rawError !== null}
+        title={t('analysis.rawError')}
+        onClose={() => setRawError(null)}
+        wide
+        className="analysis-error-dialog"
+      >
+        {rawError && (
+          <div className="analysis-error-content">
+            <code>{rawError.table}</code>
+            <pre className="analysis-error-text" tabIndex={0} aria-label={t('analysis.rawError')}>
+              {rawError.message}
+            </pre>
+          </div>
+        )}
+      </Dialog>
     </section>
   );
 }

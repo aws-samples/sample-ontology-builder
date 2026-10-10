@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { showcaseSnapshot } from './showcase';
 
 // A document analysed again, in a real browser, over an API whose reads trail its writes
 // (the answer to the start and the reads after it still say "analyzed" as before).
@@ -11,6 +12,34 @@ test('a document analysed again shows as running at once, without a reload', asy
 }) => {
   const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
   const { id } = await made.json();
+  await page.route(`**/api/projects/${id}/knowledge`, (r) =>
+    r.fulfill({
+      json: {
+        version: { version: 1, applied: 'approved' },
+        snapshot: { ...showcaseSnapshot, project_id: id, version: 1 },
+      },
+    }),
+  );
+  await page.route(`**/api/projects/${id}/knowledge/changes?status=pending`, (r) =>
+    r.fulfill({
+      json: {
+        changes: [
+          {
+            id: 'document-proposal',
+            title: '문서 검토 제안',
+            changes: [{ kind: 'concept.add', name: 'policy', label: '정책', synonyms: [] }],
+            status: 'pending',
+            author: 'u1',
+            created_at: '2026-10-01T00:12:00Z',
+            base_version: 1,
+            applied_version: null,
+            decided_by: null,
+            origin: 'document:d1',
+          },
+        ],
+      },
+    }),
+  );
   const doc = {
     id: 'd1',
     project_id: id,
@@ -74,6 +103,23 @@ test('a document analysed again shows as running at once, without a reload', asy
     .getByRole('button', { name: /policy\.pdf/ })
     .first()
     .click();
+  await expect(page.getByRole('heading', { name: 'policy.pdf' })).toBeVisible();
+  // Nested dialogs must not inherit the document list header's slide or cover their X.
+  await page.getByRole('button', { name: '문서 추가', exact: true }).click();
+  const upload = page.getByRole('dialog', { name: '문서 추가', exact: true });
+  await expect(upload).toBeVisible();
+  await expect(upload.locator(':scope > .dialog-header')).toHaveCSS('animation-name', 'none');
+  await upload.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(upload).not.toBeVisible();
+
+  await page.getByRole('tab', { name: /^제안/ }).click();
+  await page.getByRole('button', { name: '제안 철회', exact: true }).click();
+  const withdraw = page.getByRole('dialog', { name: '제안 철회', exact: true });
+  await expect(withdraw).toBeVisible();
+  await expect(withdraw.locator(':scope > .dialog-header')).toHaveCSS('animation-name', 'none');
+  await withdraw.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(withdraw).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: 'policy.pdf' })).toBeVisible();
   const again = page.getByRole('button', { name: '다시 분석' });
   await again.click();
   await expect(again).toBeDisabled();

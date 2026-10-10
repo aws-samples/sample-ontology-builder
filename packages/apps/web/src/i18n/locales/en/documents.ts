@@ -87,6 +87,13 @@ export default {
       'No documents yet. Once you upload one, Knoria reads it in segments, extracts entities, relations and definitions with their source evidence, and links them to the concepts in your data.',
     panel: 'Document',
   },
+  history: {
+    label: 'Document history',
+    search: 'Find a record by date',
+    count: '{{count}} records',
+    current: 'Current record',
+    viewingEarlier: 'Viewing an earlier record',
+  },
   detail: {
     loading: 'Loading the document',
     close: 'Close document',
@@ -107,6 +114,7 @@ export default {
   },
   analysis: {
     tabs: {
+      page: 'Analysis',
       summary: 'Summary',
       entities: 'Entities',
       relations: 'Relations',
@@ -142,6 +150,12 @@ export default {
     pendingTitle: 'Pending changes from this document',
   },
   viewer: {
+    zoom: 'Document zoom',
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
+    fitWidth: 'Fit width',
+    focusSource: 'Expand original',
+    showAnalysis: 'Show analysis',
     imageMissing: "Could not load this page's original image.",
     imageAlt: '{{place}} original',
     previous: 'Previous page',
@@ -154,6 +168,7 @@ export default {
     readText: 'Recognized text',
   },
   reading: {
+    noAnalysis: 'No AI analysis is available for this page.',
     blank: 'Blank page · nothing to read',
     decorative: 'Decorative page · nothing to read',
     title: 'AI analysis',

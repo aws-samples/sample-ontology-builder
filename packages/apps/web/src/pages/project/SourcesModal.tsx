@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { WindowBoundary } from '../../components/WindowBoundary';
-import { runProgress } from '../../lib/analyses';
+import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import { connectionOf, sourceSummary, type Connection, type SourceView } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { DocumentsView } from '../documents/DocumentsView';
@@ -131,6 +131,7 @@ export function SourcesModal({
   knowledgeAt,
   knowledgeVersion,
   knowledgeTrace,
+  running,
   sourceId,
   origin,
   items,
@@ -152,6 +153,7 @@ export function SourcesModal({
   knowledgeVersion?: number;
   /** The knowledge opens lit with what an answer was counted from. */
   knowledgeTrace?: AnswerTrace;
+  running?: AnalysisRun;
   /** A source opened from the database list. */
   sourceId: string | undefined;
   origin: CSSProperties;
@@ -215,6 +217,7 @@ export function SourcesModal({
             <KnowledgeView
               projectId={projectId}
               mode="graph"
+              running={running}
               canEdit={canEdit}
               initial={knowledgeAt}
               initialVersion={knowledgeVersion}

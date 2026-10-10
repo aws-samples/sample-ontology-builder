@@ -29,6 +29,7 @@ export function HistoryPicker({
   disabled = false,
   icon = <MessagesSquare size={15} aria-hidden="true" />,
   fallbackTitle,
+  triggerTitle,
   className = '',
 }: {
   items: HistoryItem[];
@@ -47,6 +48,7 @@ export function HistoryPicker({
   disabled?: boolean;
   icon?: ReactNode;
   fallbackTitle?: string;
+  triggerTitle?: string;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -57,7 +59,7 @@ export function HistoryPicker({
   const panelId = useId();
   const countId = useId();
   const selected = items.find((item) => item.id === value);
-  const title = selected?.title ?? fallbackTitle;
+  const title = triggerTitle ?? selected?.title ?? fallbackTitle;
   const finding = items.length >= 8;
   const words = query.trim().toLocaleLowerCase(locale());
   const shown = words
@@ -157,7 +159,7 @@ export function HistoryPicker({
   };
   return (
     <div className={`history-picker ${className}`} ref={box}>
-      <div className="history-switch">
+      <div className="history-switch combo-control">
         <button
           ref={trigger}
           type="button"
