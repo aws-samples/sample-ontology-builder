@@ -21,9 +21,21 @@ class HeaderAuthenticator:
         return Principal(user, user)
 
 
+def no_translation(items, base):
+    """Writes no form. Without it a version would be translated by the model, in a thread
+    that outlives the test (and its network guard)."""
+    from core.knowledge.translate import Batch
+
+    return Batch()
+
+
 @pytest.fixture
 def api_app():
-    app = create_app(Settings(auth_mode="dev"), authenticator=HeaderAuthenticator())
+    app = create_app(
+        Settings(auth_mode="dev"),
+        authenticator=HeaderAuthenticator(),
+        translate_fn=no_translation,
+    )
     now = datetime.now(UTC)
     app.state.projects.create(Project("alpha", "Alpha", "", now, now), "alice")
     app.state.projects.create(Project("beta", "Beta", "", now, now), "bob")
