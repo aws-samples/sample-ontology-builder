@@ -15,11 +15,36 @@ const BUNDLING = 'uv-no-cache-2';
 // The libraries every app's bundle installs beside the app: packages/<name>, each its
 // folder (docs/ARCHITECTURE.md).
 const LIBRARIES = ['core', 'application', 'adapters'];
+// A library only the apps that name it install (workspacePackages): the MCP contract, so
+// that the MCP SDK and its server stack stay out of every other bundle.
+const NAMED_LIBRARIES = ['mcp_contract'];
 
 /** Where a uv workspace package lives: a library in packages/<name>, an app's in packages/apps. */
 function packageDir(pkg: string): string {
   const name = pkg.replace('knoria-', '');
-  return LIBRARIES.includes(name) ? name : `apps/${name}`;
+  const library = name.replaceAll('-', '_');
+  return [...LIBRARIES, ...NAMED_LIBRARIES].includes(library) ? library : `apps/${name}`;
+}
+
+/** The workspace packages a package depends on, and theirs ([tool.uv.sources] workspace). */
+export function workspaceDependencies(repoRoot: string, pkg: string): Set<string> {
+  const found = new Set<string>();
+  const visit = (name: string) => {
+    const text = readFileSync(
+      path.join(repoRoot, 'packages', packageDir(name), 'pyproject.toml'),
+      'utf-8',
+    );
+    for (const [, dependency] of text.matchAll(
+      /^(knoria-[a-z-]+)\s*=\s*\{\s*workspace\s*=\s*true/gm,
+    )) {
+      if (!found.has(dependency)) {
+        found.add(dependency);
+        visit(dependency);
+      }
+    }
+  };
+  visit(pkg);
+  return found;
 }
 
 // A package that is its folder (a library): what it ships is the folder but these (its wheel's
@@ -114,6 +139,16 @@ export class PythonFunction extends Function {
   constructor(scope: Construct, id: string, props: PythonFunctionProps) {
     const { repoRoot, uvPackage, workspacePackages = [], ...rest } = props;
     const dir = packageDir(uvPackage);
+    // A workspace package the app imports but its bundle leaves out fails at import, in
+    // the deployed function: refuse it here instead.
+    const shipped = new Set([...LIBRARIES.map((name) => `knoria-${name}`), ...workspacePackages]);
+    const unshipped = [...workspaceDependencies(repoRoot, uvPackage)].filter(
+      (d) => !shipped.has(d),
+    );
+    if (unshipped.length)
+      throw new Error(
+        `${uvPackage}'s bundle leaves out ${unshipped.join(', ')}: name it in workspacePackages`,
+      );
     super(scope, id, {
       runtime: RUNTIME,
       architecture: Architecture.ARM_64,

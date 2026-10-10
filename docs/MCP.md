@@ -20,8 +20,8 @@ MCP를 지원하는 클라이언트나 에이전트 프레임워크에서 연결
 ## 기본 챗봇도 같은 MCP를 사용한다
 
 웹의 질문·되묻기·취소·모델 선택·대화 이력은 `/projects/{id}/chat/...`으로 요청한다.
-이 API와 AgentCore answerer는 `adapters/execution/mcp`의 같은 MCP 서버를 SDK client로
-호출한다. 기본 챗봇은 서버 안의 전송을 사용하므로 원격 MCP에 재로그인하거나
+이 API와 AgentCore answerer는 `packages/mcp_contract`(`knoria-mcp-contract`)의 같은 MCP
+서버를 SDK client로 호출한다. 기본 챗봇은 서버 안의 전송을 사용하므로 원격 MCP에 재로그인하거나
 웹 토큰을 넘길 필요가 없다. 외부 에이전트는 같은 계약을 stdio/HTTP로 사용한다.
 
 인증된 사용자와 선택 프로젝트는 요청마다 `knoria_api/mcp_bridge.py`가 고정한다.

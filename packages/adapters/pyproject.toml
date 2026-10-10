@@ -5,10 +5,8 @@ description = "Knoria's ports implemented on AWS: DynamoDB, S3, Neptune, Athena,
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.43.100",
-    "httpx>=0.28.1",
     "knoria-application",
     "knoria-core",
-    "mcp>=2.1.1,<3",
 ]
 
 [tool.uv.sources]

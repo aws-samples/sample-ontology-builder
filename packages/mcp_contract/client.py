@@ -11,9 +11,9 @@ from mcp.client import Client
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 
-from adapters.execution.mcp.api import MAX_API_BYTES
-from adapters.execution.mcp.data import DataKind, data_uri
 from application.questions.question_intake import ClarificationReply, QuestionInput
+from mcp_contract.api import MAX_API_BYTES
+from mcp_contract.data import DataKind, data_uri
 
 STATUS = re.compile(r"Knoria (\d{3}): (.*)", re.DOTALL)
 

@@ -19,6 +19,7 @@ SOURCES = [
     ROOT / "packages/core",
     ROOT / "packages/application",
     ROOT / "packages/adapters",
+    ROOT / "packages/mcp_contract",
     ROOT / "packages/apps/steward/src",
     ROOT / "packages/apps/answerer/src",
     ROOT / "packages/apps/evaluator/src",

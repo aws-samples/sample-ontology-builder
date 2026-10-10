@@ -1,0 +1,27 @@
+[project]
+name = "knoria-mcp-contract"
+version = "0.1.0"
+description = "Knoria's MCP tools and resources, shared by the first-party chatbot and the remote and stdio servers"
+requires-python = ">=3.14"
+dependencies = [
+    "httpx>=0.28.1",
+    "knoria-application",
+    "mcp>=2.1.1,<3",
+    "pydantic>=2.13.0",
+]
+
+[tool.uv.sources]
+knoria-application = { workspace = true }
+
+# The folder is the package: `import mcp_contract` is packages/mcp_contract, as core is
+# packages/core (packages/core/pyproject.toml says why hatchling). Its own package, so
+# only what serves or consumes MCP (the API, the answerer, the MCP app) installs the SDK.
+[build-system]
+requires = ["hatchling>=1.32.4,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+include = ["*"]
+exclude = ["/tests", "/pyproject.toml", "**/__pycache__", "**/.hypothesis"]
+sources = { "" = "mcp_contract" }
+dev-mode-dirs = [".."]

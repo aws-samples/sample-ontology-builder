@@ -2,8 +2,8 @@ import asyncio
 import json
 
 import pytest
+from mcp_contract.client import McpCallError
 
-from adapters.execution.mcp.client import McpCallError
 from application.projects.access import Role
 from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client

@@ -1,5 +1,5 @@
 # The answerer on Bedrock AgentCore Runtime (linux/arm64). Built from the repo root: it
-# uses the common MCP contract in knoria-adapters and the scoped API services. Answers
+# uses the common MCP contract (knoria-mcp-contract) and the scoped API services. Answers
 # run in the question worker. Packages are installed from the workspace lock, as
 # (packages/apps/steward/Dockerfile).
 # Both images by digest: a build takes what was reviewed, not what the tag says today.
@@ -12,6 +12,7 @@ COPY pyproject.toml uv.lock ./
 COPY packages/core packages/core
 COPY packages/application packages/application
 COPY packages/adapters packages/adapters
+COPY packages/mcp_contract packages/mcp_contract
 COPY packages/apps/api packages/apps/api
 COPY packages/apps/answerer packages/apps/answerer
 RUN uv sync --frozen --no-dev --package knoria-answerer --no-editable

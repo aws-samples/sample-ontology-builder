@@ -8,9 +8,9 @@ import boto3
 import httpx
 import pytest
 from botocore.client import BaseClient
+from mcp_contract.client import McpCallError
 from moto import mock_aws
 
-from adapters.execution.mcp.client import McpCallError
 from application.knowledge.knowledge_store import KnowledgeVersion
 from application.projects.repository import Project
 from application.questions.question_intake import QuestionInput

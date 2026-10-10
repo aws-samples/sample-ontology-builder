@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from adapters.execution.mcp.api import MAX_TOOL_BYTES, bounded, segment
+from mcp_contract.api import MAX_TOOL_BYTES, bounded, segment
 
 MAX_ROWS = 200
 MAX_CELL = 2000

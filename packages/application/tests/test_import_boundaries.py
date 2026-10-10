@@ -1,7 +1,9 @@
 """The layers' boundaries (docs/ARCHITECTURE.md), read from the sources: every import, a
 lazy one inside a function included. core imports none of application, adapters, an app
 or the AWS SDK; application imports neither adapters nor an app, nor the AWS SDK (their
-ports are Protocols, their AWS implementations adapters'); adapters import no app. An app
+ports are Protocols, their AWS implementations adapters'); adapters import no app, nor the
+MCP contract or the MCP SDK (the workers' bundles hold neither); the MCP contract imports
+no adapters, no app and no AWS SDK (it reaches Knoria through the scoped API alone). An app
 (knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_evaluator, knoria_mcp)
 may import anything."""
 
@@ -26,7 +28,8 @@ REFUSED = {
     "core": ("application", "adapters", *APPS, *AWS_SDK),
     # A refusal is application.refusals.Refused; the apps answer it on the web.
     "application": ("adapters", *APPS, *AWS_SDK, "fastapi", "starlette"),
-    "adapters": APPS,
+    "adapters": (*APPS, "mcp_contract", "mcp", "httpx"),
+    "mcp_contract": ("adapters", *APPS, *AWS_SDK),
 }
 
 

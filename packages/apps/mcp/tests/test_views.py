@@ -1,6 +1,6 @@
 import json
 
-from adapters.execution.mcp.views import answer_view
+from mcp_contract.views import answer_view
 
 
 def question(rows, **answer):

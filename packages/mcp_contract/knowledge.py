@@ -4,8 +4,8 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from adapters.execution.mcp.api import Api, bounded, project_path
-from adapters.execution.mcp.views import metric_view
+from mcp_contract.api import Api, bounded, project_path
+from mcp_contract.views import metric_view
 
 
 async def snapshot(

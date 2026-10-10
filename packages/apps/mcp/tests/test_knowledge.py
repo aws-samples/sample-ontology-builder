@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_contract.api import ApiError, KnoriaApi
+from mcp_contract.knowledge import definition, describe, metrics
+from mcp_contract.server import build_server
 
-from adapters.execution.mcp.api import ApiError, KnoriaApi
-from adapters.execution.mcp.knowledge import definition, describe, metrics
-from adapters.execution.mcp.server import build_server
 from application.knowledge.knowledge_store import KnowledgeVersion
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 

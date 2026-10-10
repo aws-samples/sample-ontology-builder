@@ -12,10 +12,10 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from mcp.client import Client
+from mcp_contract.api import KnoriaApi
+from mcp_contract.client import ProjectClient
+from mcp_contract.server import build_server
 
-from adapters.execution.mcp.api import KnoriaApi
-from adapters.execution.mcp.client import ProjectClient
-from adapters.execution.mcp.server import build_server
 from knoria_api import documents, knowledge, projects, question_progress, questions
 from knoria_api.auth import Principal, current_principal
 
