@@ -3,6 +3,8 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { ClarifyReply, Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerCard } from './AnswerCard';
+import type { AgentTurn } from '../../lib/agentChat';
+import { AgentTurnPanel } from './AgentTurnPanel';
 
 /** What a card does, through one stable object (Conversation keeps it stable). */
 export type SlotActions = {
@@ -28,6 +30,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   suggestions,
   snapshot,
   act,
+  turn,
+  onResume,
 }: {
   question: Question;
   picked: boolean;
@@ -37,6 +41,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   suggestions: string[];
   snapshot: KnowledgeSnapshot | undefined;
   act: SlotActions;
+  turn?: AgentTurn;
+  onResume?: () => void;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -58,6 +64,11 @@ export const AnswerSlot = memo(function AnswerSlot({
     >
       <AnswerCard
         question={question}
+        progress={
+          turn && (
+            <AgentTurnPanel turn={turn} onResume={() => onResume?.()} onResult={act.openDesk} />
+          )
+        }
         canReply
         replying={replying}
         replyFailed={replyFailed}
@@ -72,6 +83,9 @@ export const AnswerSlot = memo(function AnswerSlot({
         snapshot={snapshot}
         onDiscuss={(seed) => act.discuss(question, seed)}
       />
+      {turn && question.status !== 'running' && (
+        <AgentTurnPanel turn={turn} onResume={() => onResume?.()} onResult={act.openDesk} />
+      )}
     </div>
   );
 });

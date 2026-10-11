@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     # Whether a person may stop a question while it is answered (status cancelled). Off
     # until the release before it reads a cancelled question, as split_questions.
     stop_questions: bool = False
+    # Opt-in only after paired accuracy/latency/cost evaluation of the same references.
+    agent_chat: bool = False
     # Who writes the QuerySpec from a question (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
     # Whether a question asking independent computations is answered as its parts

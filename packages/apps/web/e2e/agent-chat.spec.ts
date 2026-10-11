@@ -1,0 +1,117 @@
+import { expect, test } from '@playwright/test';
+import { showcase } from './showcase';
+
+test('an agent turn shows its tool history and stored text without a data-query POST', async ({
+  page,
+}) => {
+  const created = await page.request.post('/api/projects', { data: { name: 'agent UI test' } });
+  const { id } = await created.json();
+  try {
+    await showcase(page, id);
+    await page.route('**/config.json', (route) =>
+      route.fulfill({
+        json: {
+          auth: 'dev',
+          agentChat: true,
+          answererRuntimeArn: 'test-runtime',
+        },
+      }),
+    );
+    const question = {
+      id: 'agent-turn-1',
+      conversation_id: 'agent-conversation',
+      question: '매출 정의를 알려줘',
+      status: 'running',
+      asked_at: new Date().toISOString(),
+      finished_at: null,
+      answer: null,
+      error: '',
+      term_answer: null,
+      knowledge_added: null,
+    };
+    const turn = {
+      id: question.id,
+      conversation_id: question.conversation_id,
+      status: 'running',
+      cancel_requested: false,
+      created_at: question.asked_at,
+      finished_at: null,
+      model_id: 'claude',
+      calls: [],
+      question_ids: [],
+      model_calls: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      model_usd: 0,
+      withheld: '',
+    };
+    let currentQuestion: unknown = question;
+    let currentTurn: unknown = turn;
+    let dataPosts = 0;
+    await page.route(`**/api/projects/${id}/chat/questions`, (route) => {
+      if (route.request().method() === 'POST') dataPosts++;
+      return route.fallback();
+    });
+    await page.route(`**/api/projects/${id}/chat/turns`, (route) =>
+      route.fulfill({ status: 202, json: { turn, question } }),
+    );
+    await page.route(
+      `**/api/projects/${id}/chat/conversations/agent-conversation/questions`,
+      (route) => route.fulfill({ json: { questions: [currentQuestion] } }),
+    );
+    await page.route(`**/api/projects/${id}/chat/conversations/agent-conversation/turns`, (route) =>
+      route.fulfill({ json: { turns: [currentTurn] } }),
+    );
+    await page.route('**/answerer/**', async (route) => {
+      expect(route.request().postDataJSON()).toEqual({
+        action: 'agent_run',
+        project_id: id,
+        turn_id: question.id,
+      });
+      currentTurn = {
+        ...turn,
+        status: 'completed',
+        calls: [{ id: 'call-1', name: 'get_metric', status: 'completed', elapsed_ms: 40 }],
+      };
+      currentQuestion = {
+        ...question,
+        status: 'chat',
+        answer: {
+          question: question.question,
+          status: 'chat',
+          message: '매출은 결제 완료 거래의 금액 합계입니다.',
+          columns: [],
+          rows: [],
+          sql: '',
+          spec: null,
+          notes: [],
+          elapsed_ms: {},
+          scanned_bytes: 0,
+          knowledge_version: 1,
+          clarification: null,
+        },
+      };
+      await route.fulfill({
+        contentType: 'text/event-stream',
+        body: [
+          { type: 'agent_turn', turn: currentTurn },
+          { type: 'answer', question_id: question.id, question: currentQuestion, answer: null },
+          { type: 'done', question_id: question.id },
+        ]
+          .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+          .join(''),
+      });
+    });
+    await page.goto(`/projects/${id}`);
+    const box = page.getByLabel('질문', { exact: true });
+    await expect(box).toBeEnabled();
+    await box.fill(question.question);
+    await box.press('Enter');
+    await expect(page.locator('.question-thread')).toContainText('결제 완료 거래의 금액 합계');
+    await page.getByText('확인한 과정', { exact: false }).click();
+    await expect(page.getByText('지표 정의 확인', { exact: true })).toBeVisible();
+    expect(dataPosts).toBe(0);
+  } finally {
+    await page.request.delete(`/api/projects/${id}`, { data: { confirm: 'agent UI test' } });
+  }
+});

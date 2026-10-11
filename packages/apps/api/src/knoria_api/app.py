@@ -98,6 +98,8 @@ from application.refusals import Refused
 from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
 from knoria_api import (
+    agent_setup,
+    agent_turns,
     analyses,
     chat,
     csp_reports,
@@ -465,6 +467,8 @@ def create_app(
     app.include_router(questions.router)
     app.include_router(question_progress.router)
     app.include_router(chat.router)
+    agent_setup.attach(app, settings)
+    app.include_router(agent_turns.router)
     app.include_router(knowledge_changes.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)

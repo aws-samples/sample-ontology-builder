@@ -610,6 +610,7 @@ export function AnswerCard({
   suggestions = [],
   onAsk,
   snapshot,
+  progress,
 }: {
   question: Question;
   canReply?: boolean;
@@ -632,6 +633,7 @@ export function AnswerCard({
   onAsk?: (question: string) => void;
   /** The knowledge: what a ratio's parts count (metrics, concepts), for how it reads. */
   snapshot?: KnowledgeSnapshot;
+  progress?: ReactNode;
 }) {
   const { t } = useTranslation('project');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
@@ -698,13 +700,15 @@ export function AnswerCard({
         }
       >
         {question.status === 'running' ? (
-          <QuestionProgress
-            since={question.asked_at}
-            label={repeated ? t('answer.relearning') : undefined}
-            stage={question.stage}
-            step={question.step}
-            tried={question.tried}
-          />
+          (progress ?? (
+            <QuestionProgress
+              since={question.asked_at}
+              label={repeated ? t('answer.relearning') : undefined}
+              stage={question.stage}
+              step={question.step}
+              tried={question.tried}
+            />
+          ))
         ) : question.withheld ? (
           // What it read is beyond the reader's data access now: the question alone.
           <p className="answer-withheld">

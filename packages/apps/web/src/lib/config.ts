@@ -4,6 +4,7 @@ type Answering = {
   evaluatorRuntimeArn?: string;
   /** Questions are streamed from the answerer only when this is on; else the API polled. */
   answerStream?: boolean;
+  agentChat?: boolean;
   fileUploads?: boolean;
 };
 
@@ -28,6 +29,7 @@ function answering(config: Record<string, unknown>): Answering {
   if (typeof config.evaluatorRuntimeArn === 'string' && config.evaluatorRuntimeArn)
     found.evaluatorRuntimeArn = config.evaluatorRuntimeArn;
   if (config.answerStream === true) found.answerStream = true;
+  if (typeof config.agentChat === 'boolean') found.agentChat = config.agentChat;
   if (typeof config.fileUploads === 'boolean') found.fileUploads = config.fileUploads;
   return found;
 }
@@ -47,6 +49,7 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   const settings = { ...config };
   delete settings.answererRuntimeArn;
   delete settings.answerStream;
+  delete settings.agentChat;
   delete settings.evaluatorRuntimeArn;
   return { ...(settings as RuntimeConfig), ...answering(config) };
 }

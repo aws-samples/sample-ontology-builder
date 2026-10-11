@@ -298,3 +298,15 @@ push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인
 8. **Activated**를 켠 채로 **Create pipeline schedule**(저장)을 누른다.
 9. 확인: 목록에서 그 예약의 ▶(Run pipeline schedule)를 한 번 누른다. 파이프라인 목록에 `scheduled` 표시와 함께 `oracle-10k`와 `mutation: [...]` 7개만 생겨야 한다. 게이트 job이 같이 생기면 main에 이 규칙이 아직 없는 것이다.
 10. 예약은 만든 사람(소유자)의 권한으로 돈다. 소유자가 프로젝트를 떠나면 예약이 멈춘다. 그때 다른 사람이 **Take ownership**을 누른다.
+
+## LLM 도구 선택 챗봇
+
+`KNORIA_AGENT_CHAT` 기본값은 0이다. API의 턴 접수와 웹의 기본 경로가 같은 플래그를 따른다.
+기존 챗봇과 동일한 기준 질문/모델/지식/데이터의 정확도·지연·비용을 비교한 뒤 켠다.
+`scripts/agent_compare.py --live --out docs/local/agent.json`은 실제 Claude와 합성 데이터로
+두 경로를 비교한다. 운영 프로젝트에는 쓰지 않는다. 이 작은 합성 보고서와 고객 사례의
+판정을 혼동하지 않는다. 아직 고객 사례 검증을 생략하고 기본으로 켜지 않는다.
+
+턴은 기존 Question 표시 기록과 별도 AGENTTURN checkpoint를 갖는다. 이전 릴리스도
+질문·최종 설명·데이터 결과 참조를 읽을 수 있고, 재저장은 checkpoint를 건드리지 않는다.
+롤백 전 활성 턴을 중지/완료하고, rollback_check에 agent turn + result refs가 통과했는지 본다.

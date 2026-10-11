@@ -615,14 +615,21 @@ describe('app', () => {
       profile('global.anthropic.claude-opus-5'),
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
     ]);
-    // The MCP chatbot dispatches answering; it cannot call a model itself.
+    // The opt-in orchestrator can call only the same Claude question models.
     const answerer = policies
       .filter(([, p]) => JSON.stringify(p.Properties.Roles).includes('AnswererExecutionRole'))
       .flatMap(([, p]) => p.Properties.PolicyDocument.Statement)
       .filter((s: { Action: string | string[] }) =>
         [s.Action].flat().includes('bedrock:InvokeModel'),
       );
-    expect(answerer).toEqual([]);
+    expect(answerer).toHaveLength(1);
+    expect(answerer[0].Resource).toEqual([
+      profile('global.anthropic.claude-sonnet-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
+      profile('global.anthropic.claude-opus-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
+    ]);
+    expect([answerer[0].Action].flat()).toEqual(['bedrock:InvokeModel']);
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
@@ -795,7 +802,7 @@ describe('app', () => {
     ];
     expect(new Set(writes).size).toBe(1);
     for (const resource of writes) expect(resource).toMatch(/\/projects\/\*\/questions\/\*"/);
-    expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual([]);
+    expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual(['bedrock:InvokeModel']);
     expect(actions).not.toContain('dynamodb:DeleteItem');
     expect(actions).not.toContain('dynamodb:ConditionCheckItem');
     // It reads knowledge, questions and documents, not the whole artifacts bucket the

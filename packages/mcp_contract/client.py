@@ -37,6 +37,17 @@ class ProjectClient:
     def __init__(self, client: Client, project_id: str) -> None:
         self._client, self.project_id = client, project_id
 
+    async def tool_schemas(self) -> list[dict[str, Any]]:
+        listed = await self._client.list_tools()
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description or "",
+                "inputSchema": tool.input_schema,
+            }
+            for tool in listed.tools
+        ]
+
     async def call(self, name: str, **arguments: Any) -> dict[str, Any]:
         # Bound by the authenticated UI request, not an argument supplied by a model.
         arguments["project_id"] = self.project_id

@@ -1,0 +1,95 @@
+"""Durable user turns, exposed through existing filtered Question records."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from application.questions.agent_models import TurnInput, TurnView, view
+from application.questions.agent_service import AgentService
+from application.questions.question_intake import conversation_or_404
+from application.questions.question_store import Question
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.projects import Repository as Projects
+from knoria_api.questions import Questions, get_question
+
+router = APIRouter(prefix="/projects/{project_id}/chat", tags=["agent-turns"])
+
+
+def service(request: Request) -> AgentService:
+    found: AgentService = request.app.state.agent_service
+    return found
+
+
+Service = Annotated[AgentService, Depends(service)]
+
+
+class TurnResponse(BaseModel):
+    turn: TurnView
+    question: Question
+
+
+class TurnsResponse(BaseModel):
+    turns: list[TurnView]
+
+
+@router.get("/turns/{turn_id}")
+def get_turn(
+    project_id: str,
+    turn_id: str,
+    principal: CurrentPrincipal,
+    agent: Service,
+    projects: Projects,
+    questions: Questions,
+) -> TurnResponse:
+    turn = agent.get(project_id, turn_id, principal.sub)
+    question = get_question(project_id, turn_id, principal, projects, questions)
+    return TurnResponse(turn=view(turn, withheld=question.withheld), question=question)
+
+
+@router.post("/turns", status_code=202)
+def create_turn(
+    project_id: str,
+    body: TurnInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    agent: Service,
+    projects: Projects,
+    questions: Questions,
+) -> TurnResponse:
+    if not request.app.state.agent_chat:
+        raise HTTPException(409, "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.")
+    turn = agent.create(project_id, principal.sub, body)
+    return get_turn(project_id, turn.id, principal, agent, projects, questions)
+
+
+@router.get("/conversations/{conversation_id}/turns")
+def list_turns(
+    project_id: str,
+    conversation_id: str,
+    principal: CurrentPrincipal,
+    agent: Service,
+) -> TurnsResponse:
+    from application.projects.access import Role, require
+
+    require(agent.projects, project_id, principal.sub, Role.VIEWER)
+    conversation_or_404(agent.conversations, project_id, conversation_id, principal.sub)
+    return TurnsResponse(
+        turns=[
+            view(t, withheld="" if agent.readable(t) else "access.narrowed")
+            for t in agent.turns.list(project_id, conversation_id, principal.sub)
+        ]
+    )
+
+
+@router.post("/turns/{turn_id}/cancel")
+def cancel_turn(
+    project_id: str,
+    turn_id: str,
+    principal: CurrentPrincipal,
+    agent: Service,
+    projects: Projects,
+    questions: Questions,
+) -> TurnResponse:
+    agent.cancel(project_id, turn_id, principal.sub)
+    return get_turn(project_id, turn_id, principal, agent, projects, questions)

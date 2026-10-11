@@ -1,0 +1,58 @@
+"""Claude Converse only; orchestration does not need InvokeModelWithResponseStream."""
+
+import asyncio
+from typing import Any
+
+from botocore.config import Config
+
+from adapters.models.bedrock import model_client
+from application.questions.agent_loop import SYSTEM, ModelReply
+from application.questions.cost_metrics import spent
+from application.questions.question_models import claude_only
+from core.bedrock import tokens_of, usd
+
+RUNS_AS = {"ClaudeAgentModel": ("answerer",)}
+
+
+class ClaudeAgentModel:
+    def __init__(self, allowed: tuple[str, ...], client: Any = None) -> None:
+        self.allowed = claude_only(allowed)
+        self.client = client or model_client(
+            Config(
+                connect_timeout=5,
+                read_timeout=60,
+                retries={"total_max_attempts": 1, "mode": "standard"},
+            )
+        )
+
+    async def complete(
+        self,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        output_tokens: int,
+    ) -> ModelReply:
+        if model_id not in self.allowed:
+            raise ValueError("허용된 Claude 모델만 사용할 수 있습니다.")
+        response = await asyncio.to_thread(
+            self._invoke,
+            {
+                "modelId": model_id,
+                "system": SYSTEM,
+                "messages": messages,
+                "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
+                "inferenceConfig": {"maxTokens": output_tokens},
+            },
+        )
+        tokens = tokens_of(response.get("usage", {}))
+        spent(tokens, model_id, "agent_chat")
+        return ModelReply(
+            content=response["output"]["message"]["content"],
+            input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
+            output_tokens=tokens["output"],
+            usd=usd(tokens, model_id),
+            stop=response.get("stopReason", "end_turn"),
+        )
+
+    def _invoke(self, request: dict[str, Any]) -> Any:
+        return self.client.converse(**request)

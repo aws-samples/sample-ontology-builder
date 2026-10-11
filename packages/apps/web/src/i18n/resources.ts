@@ -8,8 +8,10 @@ import koProjects from './locales/ko/projects';
 import koReview from './locales/ko/review';
 import koEvaluation from './locales/ko/evaluation';
 import koSources from './locales/ko/sources';
+import koAgent from './locales/ko/agent';
 
 export const ko = {
+  agent: koAgent,
   common: koCommon,
   projects: koProjects,
   project: koProject,

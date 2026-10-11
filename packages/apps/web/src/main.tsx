@@ -5,6 +5,7 @@ import i18n, { ready } from './i18n';
 import { AuthBoundary, clearKeptTokens } from './app/auth';
 import { loadConfig } from './lib/config';
 import { setAnswerer } from './lib/answerStream';
+import { setAgentChat } from './lib/agentChat';
 import { setStewardRuntime } from './lib/knowledgeChat';
 import { setEvaluatorRuntime } from './lib/evaluation-imports';
 import { setFileUploads } from './lib/sources';
@@ -22,6 +23,7 @@ Promise.all([loadConfig(), ready]).then(
     setFileUploads(config.fileUploads ?? config.auth === 'dev');
     setStewardRuntime(config.auth === 'cognito' ? config.stewardRuntimeArn : undefined);
     setAnswerer(config.answererRuntimeArn, config.answerStream);
+    setAgentChat(config.answererRuntimeArn, config.agentChat);
     setEvaluatorRuntime(config.evaluatorRuntimeArn);
     root.render(
       <StrictMode>

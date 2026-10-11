@@ -16,10 +16,13 @@ from typing import Any
 
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
+from adapters.models.agent_chat import ClaudeAgentModel
 from application.settings import get_settings
+from knoria_answerer.agent_stream import AgentServices
+from knoria_answerer.agent_stream import stream as agent_stream
 from knoria_answerer.stream import Services, ask
+from knoria_api.agent_setup import agent_backend
 from knoria_api.auth import Authenticator, Unauthenticated, build_authenticator
-from knoria_api.mcp_backend import backend
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 
@@ -38,7 +41,12 @@ def _busy() -> Callable[[], None]:
 
 @cache
 def services() -> Services:
-    return Services(api=backend(), busy=_busy)
+    return Services(api=agent_backend(get_settings()), busy=_busy)
+
+
+@cache
+def agent_services() -> AgentServices:
+    return AgentServices(services(), ClaudeAgentModel(get_settings().model_choices))
 
 
 @cache
@@ -58,6 +66,15 @@ async def invoke(payload: dict[str, Any], context: RequestContext) -> AsyncItera
             "message": "로그인이 필요합니다.",
             "status": 401,
         }
+        return
+    if payload.get("action") == "agent_run":
+        async for event in agent_stream(
+            agent_services(),
+            principal.sub,
+            str(payload.get("project_id", "")),
+            str(payload.get("turn_id", "")),
+        ):
+            yield event
         return
     async for event in ask(services(), principal.sub, payload):
         yield event
