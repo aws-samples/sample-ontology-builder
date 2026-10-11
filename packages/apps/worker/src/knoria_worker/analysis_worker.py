@@ -68,7 +68,13 @@ from application.questions.paths import sparql_path
 from application.questions.probe import probe
 from application.questions.question_runner import FINISH_TRIES, QuestionRunner
 from application.questions.question_starters import comparing
-from application.questions.question_store import OntopRun, Question, QuestionChanged, update
+from application.questions.question_store import (
+    AnsweredScope,
+    OntopRun,
+    Question,
+    QuestionChanged,
+    update,
+)
 from application.questions.replay import ReplayCase, replay
 from application.questions.scoped_sql import later_sql
 from application.settings import get_settings
@@ -460,10 +466,14 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
         return {"status": "skipped"}
     question = started
     started = time.monotonic()
+    # The scope it is asked within, kept with it: what it says is shown again only while
+    # its reader's scope covers this one (answer_scope). None: refused before it was read.
+    within: AnsweredScope | None = None
     try:
         if runner.translate is None:
             raise LookupError("Ontop이 배포되지 않았습니다.")
         scope = runner.scopes(question.project_id, question.asked_by)
+        within = AnsweredScope.of(scope)
         snapshot = runner.snapshot(question.project_id, question.asked_by)
         engine = sparql_path(
             project_id=question.project_id,
@@ -501,6 +511,7 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
         run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     run.elapsed_ms = int((time.monotonic() - started) * 1000)
     run.started_at = begun.started_at
+    run.compared_within = within
     # The comparison's field alone, over the question as it is now (its answer is not
     # this step's to write), read again as often as an answer's is.
     try:

@@ -13,8 +13,9 @@ One whose SQL reads within the scope, made within a wider one the scope no longe
 covers, is served as computed alone, field by field (COMPUTED_* and SAID_* below): its
 rows, its SQL and the notes that say what that SQL computed; not what was said in the
 wider scope beside them (the model's reasons and words, a note naming another
-definition or table, a word taught from the answer, the comparison's SPARQL and its
-message).
+definition or table, a word taught from the answer). A comparison, asked after the
+answer, is held to the scope it was asked within: its SPARQL and its message are served
+only while that one is covered too.
 
 Every read of a stored question for a person goes through `within_scope`: the API's
 question routes, the conversation's history, the answerer's stream, the steward's
@@ -27,7 +28,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from application.projects.access import reads_within
-from application.questions.question_store import OntopRun, Question
+from application.questions.question_store import AnsweredScope, OntopRun, Question
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
@@ -91,11 +92,15 @@ def _covers(now: DataScope, then: DataScope) -> bool:
     return True
 
 
-def _made_within(question: Question, scope: DataScope) -> bool:
-    """Whether the question's answer was made within a scope `scope` covers; False when
-    that scope was not kept (answered before it was)."""
-    then = question.answered_within
+def _within(then: AnsweredScope | None, scope: DataScope) -> bool:
+    """Whether what was made within `then` was made within a scope `scope` covers; False
+    when that scope was not kept (made before it was)."""
     return then is not None and _covers(scope, then.as_scope())
+
+
+def _made_within(question: Question, scope: DataScope) -> bool:
+    """Whether the question's answer was made within a scope `scope` covers."""
+    return _within(question.answered_within, scope)
 
 
 def _says(question: Question) -> bool:
@@ -228,10 +233,10 @@ SAID_QUESTION = frozenset(
         "remembered",
     }
 )
-# The comparison: its SQL is checked as the answer's is (_sql_said), and its rows,
-# columns and whether they agree are what that SQL read. Its SPARQL (read by no check: a
-# prefix or a class may name any table) and its message (the model's words, or an
-# error's) are not served.
+# The comparison, where the scope it was asked within (compared_within) is not covered:
+# its SQL is checked as the answer's is (_sql_said), and its rows, columns and whether
+# they agree are what that SQL read. Its SPARQL (read by no check: a prefix or a class
+# may name any table) and its message (the model's words, or an error's) are not served.
 COMPUTED_ONTOP = frozenset(
     {
         "status",
@@ -243,6 +248,7 @@ COMPUTED_ONTOP = frozenset(
         "truncated",
         "same_as_answer",
         "elapsed_ms",
+        "compared_within",  # never served at all (OntopRun: exclude)
     }
 )
 SAID_ONTOP = frozenset({"sparql", "message"})
@@ -488,9 +494,10 @@ def within_scope(question: Question, scope: DataScope) -> Question:
     """`question` as its reader, held to `scope` now, may see it. Its rows while every
     SQL showing them reads within `scope`; what it says beside them (a message, an error,
     its reading of the question, a note of other knowledge, a word taught from it, the
-    comparison's SPARQL and message, the paths passed on) while the scope it was made
-    within is covered by `scope`, else without it; the documents' evidence never, for a
-    member kept to part of the data. Withheld whole (NARROWED) when neither holds. Served,
+    paths passed on) while the scope it was made within is covered by `scope`, else
+    without it; what its comparison said (its SPARQL, its message) while the scope that
+    was asked within is; the documents' evidence never, for a member kept to part of the
+    data. Withheld whole (NARROWED) when neither holds. Served,
     never stored (question_store.stored_json refuses it)."""
     if scope == EVERYTHING:
         return question
@@ -499,30 +506,33 @@ def within_scope(question: Question, scope: DataScope) -> Question:
         return question.model_copy(
             update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
+    held: dict[str, object] = {}
+    compared = question.ontop
+    if compared is not None and not _within(compared.compared_within, scope):
+        # Compared within a scope of its own (asked after the answer, the asker's then):
+        # what it said is held to that one.
+        held["ontop"] = _uncompared(compared)
     if not _made_within(question, scope):
         # Its rows read within the scope, and nothing else of it is known to.
-        answer, compared = question.answer, question.ontop
+        answer = question.answer
         return question.model_copy(
-            update={
-                **unsaid,
-                "answer": _unsaid(answer) if answer is not None else None,
-                "ontop": _uncompared(compared) if compared is not None else None,
-            }
+            update={**unsaid, **held, "answer": _unsaid(answer) if answer is not None else None}
         )
     answer = question.answer
-    if answer is None:
-        return question
-    held: dict[str, object] = {}
-    if answer.evidence:
-        held["evidence"] = []
-    # A path passed on whose SQL (one the firewall refused, or one read before the scope
-    # narrowed) reads outside `scope` is shown without it.
-    passed = [
-        f if not f.sql or _reads_within(f.sql, scope) else f.model_copy(update={"sql": ""})
-        for f in answer.fallthrough
-    ]
-    if passed != answer.fallthrough:
-        held["fallthrough"] = passed
+    if answer is not None:
+        kept: dict[str, object] = {}
+        if answer.evidence:
+            kept["evidence"] = []
+        # A path passed on whose SQL (one the firewall refused, or one read before the
+        # scope narrowed) reads outside `scope` is shown without it.
+        passed = [
+            f if not f.sql or _reads_within(f.sql, scope) else f.model_copy(update={"sql": ""})
+            for f in answer.fallthrough
+        ]
+        if passed != answer.fallthrough:
+            kept["fallthrough"] = passed
+        if kept:
+            held["answer"] = answer.model_copy(update=kept)
     if not held:
         return question
-    return question.model_copy(update={"answer": answer.model_copy(update=held)})
+    return question.model_copy(update=held)
