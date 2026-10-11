@@ -3,16 +3,11 @@
 from dataclasses import dataclass
 from typing import Any
 
-from application.analysis.analysis import AlreadyRunning, Starter, start_run
+from application.analysis.analysis import AlreadyRunning, Deferred, Starter, start_run
 from application.analysis.analysis_store import AnalysisRepository, AnalysisRun
 from application.projects.source_context import ContextService
 from application.projects.source_context_store import ContextDraft
 from application.projects.source_store import Source
-
-
-class DeferredAnalysis:
-    def start(self, run: AnalysisRun) -> None:
-        """The workflow starts the analysis machine after the run and its pin are stored."""
 
 
 @dataclass
@@ -25,7 +20,7 @@ class ContextJobs:
         def begin(source: Source, run_id: str, candidate: bool) -> AnalysisRun:
             return start_run(
                 self.runs,
-                DeferredAnalysis(),
+                Deferred(),
                 source,
                 self.default_budget,
                 candidate=candidate,
