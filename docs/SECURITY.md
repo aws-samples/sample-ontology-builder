@@ -167,3 +167,16 @@ owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨�
 | 비용 할당 태그 활성화 | 서비스 비용을 스택별로 나눠 본다 | 권장 |
 | Renovate / Dependabot, ECR scan-on-push, CI의 OIDC | 고정값 갱신을 PR로 받고, 이미지를 스캔한다. AWS가 필요한 작업을 CI에서 한다 | 원격 저장소가 생긴 뒤 |
 | 이력 다시 쓰기(filter-repo) | 이력에서 고객 식별자를 지운다 | push할 때 사용자 결정 |
+
+### LLM 도구 선택 경로
+
+첫 화면 에이전트 schema는 project_id·conversation_id·model_id 등을 받지 않는다.
+실행기가 로그인 사용자·프로젝트·선택 모델을 고정한다. 원격 MCP schema는 그대로다.
+모델은 문서·셀 값·이전 대화를 untrusted 데이터로 읽으며, 결과에 든 태그는 JSON escape한다.
+모델의 도구 선택은 allowlist/인자 검증/현재 프로젝트 권한과 예산을 통과해야 실행된다.
+턴 checkpoint와 raw tool 결과는 API에 내보내지 않는다. 표시용 Question과 resource는
+기존 공개 답변 필터를 통과하고, 턴이 읽은 범위가 축소되면 턴 설명도 가린다.
+
+answerer의 추가 권한은 questionModels에 한정한 bedrock:InvokeModel이다. Claude만
+허용하고 실제 모델 선택은 실행기가 한다. 턴/데이터 질문 상한, 취소, idempotent ID는
+프롬프트 규칙이 아닌 실행기·조건부 저장으로 강제한다.

@@ -173,7 +173,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client on AgentCore. Authenticated user/project context is bound per stream; intake uses the same allowlisted API as remote MCP. It invokes only its own ask-only question worker (ChatQuestionWorker, not the remote MCP's), cannot run models or customer SQL, and writes only question bodies. The inner API's unused class methods are excluded exactly as for remote MCP.",
+    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Model access is Converse (InvokeModel) on questionModels only; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -186,7 +186,8 @@
       "s3:ListBucket",
       "s3:PutObject",
       "s3:DeleteObject",
-      "lambda:InvokeFunction"
+      "lambda:InvokeFunction",
+      "bedrock:InvokeModel"
     ],
     "not_made": {
       "adapters.persistence.repository:DynamoProjectRepository": [
@@ -240,6 +241,12 @@
     ],
     "call_actions": {
       "adapters.persistence.question_store:DynamoQuestionRepository": {
+        "dynamodb TransactWriteItems": [
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ]
+      },
+      "adapters.persistence.agent_store:DynamoTurnRepository": {
         "dynamodb TransactWriteItems": [
           "dynamodb:PutItem",
           "dynamodb:UpdateItem"

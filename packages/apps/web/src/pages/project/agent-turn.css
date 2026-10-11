@@ -1,0 +1,66 @@
+.agent-turn {
+  margin-block: 0.75rem;
+  border-inline-start: 2px solid var(--accent, #a4c7cf);
+  padding: 0.25rem 0 0.25rem 1rem;
+  font-size: 0.875rem;
+}
+.agent-turn-current {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.7rem;
+}
+.agent-turn summary {
+  cursor: pointer;
+}
+.agent-turn summary > span {
+  margin-inline-start: 0.8rem;
+  opacity: 0.65;
+  font-size: 0.8rem;
+}
+.agent-turn ol {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0;
+}
+.agent-turn li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-block: 0.6rem;
+}
+.agent-turn li small {
+  margin-inline-start: auto;
+  opacity: 0.6;
+}
+.agent-turn-results {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.agent-turn-results button,
+.agent-turn-resume {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--border, #44535a);
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  cursor: pointer;
+}
+.agent-turn-resume {
+  margin-top: 0.6rem;
+}
+.agent-turn-current svg {
+  animation: agent-turn-spin 1.5s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes agent-turn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-turn-current svg {
+    animation: none;
+  }
+}

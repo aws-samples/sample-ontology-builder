@@ -17,6 +17,14 @@ import {
   type Question,
 } from '../../lib/questions';
 import { threadOf } from './question-thread';
+import {
+  agentChat,
+  agentTurns,
+  askAgent,
+  resumeAgent,
+  turnActive,
+  type AgentTurn,
+} from '../../lib/agentChat';
 
 /**
  * The questions of the conversation open, from asked to settled: the conversations and
@@ -49,6 +57,12 @@ export function useQuestionLifecycle({
     queryKey: keys.conversation(projectId, current),
     queryFn: () => questionsApi.inConversation(projectId, current!),
     enabled: enabled && current !== null,
+  });
+  const turns = useQuery({
+    queryKey: keys.agentTurns(projectId, current),
+    queryFn: () => agentTurns.list(projectId, current!),
+    enabled: enabled && current !== null,
+    refetchInterval: (q) => (q.state.data?.turns?.some(turnActive) ? 1000 : false),
   });
   // The questions the answerer is streaming to this screen: their steps and their answer
   // come as they happen, so they are not read again while the stream lasts.
@@ -87,6 +101,7 @@ export function useQuestionLifecycle({
   const refresh = (conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: keys.conversation(projectId, conversationId) });
     void queryClient.invalidateQueries({ queryKey: keys.conversations(projectId) });
+    void queryClient.invalidateQueries({ queryKey: keys.agentTurns(projectId, conversationId) });
   };
   // The question just sent, shown at once until the conversation read back holds it.
   const [sent, setSent] = useState<Question | null>(null);
@@ -98,6 +113,15 @@ export function useQuestionLifecycle({
   // reads the question (its conversation, the one just sent); once the stream ends, from
   // the API again, read as any other.
   const following: Following = {
+    agent: (turn) => {
+      queryClient.setQueryData<{ turns: AgentTurn[] }>(
+        keys.agentTurns(projectId, turn.conversation_id),
+        (kept) => ({ turns: [...(kept?.turns ?? []).filter((t) => t.id !== turn.id), turn] }),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: keys.conversation(projectId, turn.conversation_id),
+      });
+    },
     accepted: (taken) => setStreaming((held) => new Set(held).add(taken.id)),
     changed: (taken, event: AnswerEvent) => {
       const step = (q: Question) => (q.id === taken.id ? streamed(q, event) : q);
@@ -114,9 +138,11 @@ export function useQuestionLifecycle({
   };
   const ask = useMutation({
     mutationFn: (question: string) =>
-      answersStream()
-        ? askStreamed({ projectId, question, conversationId: current, modelId: model }, following)
-        : questionsApi.ask(projectId, question, current ?? undefined, model),
+      agentChat()
+        ? askAgent({ projectId, question, conversationId: current, modelId: model }, following)
+        : answersStream()
+          ? askStreamed({ projectId, question, conversationId: current, modelId: model }, following)
+          : questionsApi.ask(projectId, question, current ?? undefined, model),
     onMutate: (question) => {
       setText('');
       const shown = sending(question, current);
@@ -138,9 +164,20 @@ export function useQuestionLifecycle({
   });
   const reply = useMutation({
     mutationFn: ({ id, answer }: { id: string; answer: ClarifyReply }) =>
-      answersStream()
-        ? askStreamed({ projectId, replyTo: id, reply: answer }, following)
-        : questionsApi.reply(projectId, id, answer),
+      agentChat()
+        ? askAgent(
+            {
+              projectId,
+              question: (questions.data?.questions ?? []).find((q) => q.id === id)?.question ?? '',
+              conversationId: current,
+              replyTo: id,
+              reply: answer,
+            },
+            following,
+          )
+        : answersStream()
+          ? askStreamed({ projectId, replyTo: id, reply: answer }, following)
+          : questionsApi.reply(projectId, id, answer),
     onSuccess: (asked) => {
       refresh(asked.conversation_id);
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
@@ -157,7 +194,12 @@ export function useQuestionLifecycle({
     setSent((kept) => kept && step(kept));
   };
   const stop = useMutation({
-    mutationFn: (id: string) => questionsApi.cancel(projectId, id),
+    mutationFn: async (id: string) => {
+      const turn = turns.data?.turns?.find((t) => t.id === id || t.question_ids.includes(id));
+      return turn
+        ? (await agentTurns.cancel(projectId, turn.id)).question
+        : questionsApi.cancel(projectId, id);
+    },
     onMutate: (id) =>
       held(id, (q) => ({ ...q, status: 'cancelled', cancel_requested: true, stage: '', step: '' })),
     onSuccess: (question) => held(question.id, () => question),
@@ -182,6 +224,14 @@ export function useQuestionLifecycle({
     if (learned) void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
   }, [learned, projectId, queryClient]);
   return {
+    turns: turns.data?.turns ?? [],
+    resume: (id: string) => {
+      const question = thread.find((q) => q.id === id);
+      if (question)
+        void resumeAgent(projectId, question, following).catch(() =>
+          refresh(question.conversation_id),
+        );
+    },
     conversations,
     questions,
     thread,

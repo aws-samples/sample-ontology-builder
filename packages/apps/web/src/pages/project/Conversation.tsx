@@ -92,6 +92,8 @@ export function Conversation({
     remember,
     compare,
     verify,
+    turns,
+    resume,
   } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText });
   const last = thread.at(-1);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
@@ -227,6 +229,8 @@ export function Conversation({
               <AnswerSlot
                 key={cards[question.id] ?? question.id}
                 question={question}
+                turn={turns.find((turn) => turn.id === question.id)}
+                onResume={() => resume(question.id)}
                 picked={question.id === onDesk?.id}
                 replying={reply.isPending}
                 replyFailed={reply.isError && reply.variables?.id === question.id}

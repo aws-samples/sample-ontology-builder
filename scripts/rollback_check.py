@@ -40,6 +40,7 @@ LARGE_QUESTION = "q-20260920-000002"
 LARGE_ROWS = 6_000
 # A question the plan compiler answered, on the answer path as a question is answered.
 PLAN_QUESTION = "q-20260920-000003"
+AGENT_TURN = "q-20260920-000004"
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
@@ -574,6 +575,7 @@ def _write() -> dict[str, Any]:
             QuestionRunner,
             TablePin,
         )
+    from adapters.persistence.agent_store import DynamoTurnRepository
     from adapters.persistence.question_store import (
         DynamoConversationRepository,
         DynamoQuestionRepository,
@@ -581,6 +583,7 @@ def _write() -> dict[str, Any]:
     from adapters.persistence.source_store import DynamoSourceRepository
     from adapters.persistence.verified_store import DynamoVerifiedRepository
     from application.projects.source_store import Source, catalog_key, save_catalog
+    from application.questions.agent_models import AgentTurn
     from application.questions.question_store import (
         AnsweredScope,
         Conversation,
@@ -698,6 +701,24 @@ def _write() -> dict[str, Any]:
         )
     )
     questions = DynamoQuestionRepository(TABLE, artifacts)
+    agent = AgentTurn(
+        id=AGENT_TURN,
+        project_id=PROJECT,
+        user=USER,
+        request_id="rollback-agent-request",
+        conversation_id=CONVERSATION,
+        question="매출 정의와 결과를 함께 알려줘",
+        model_id="global.anthropic.claude-sonnet-5",
+        created_at=AT + timedelta(minutes=3),
+        deadline=AT + timedelta(minutes=18),
+        scope=AnsweredScope(),
+        status="completed",
+        finished_at=AT + timedelta(minutes=4),
+        text="확인한 정의에 따른 결과입니다.",
+        question_ids=[QUESTION],
+    )
+    agent = DynamoTurnRepository(TABLE).create(agent)
+    questions.put(agent.display())
     questions.put(
         Question(
             id=QUESTION,
@@ -1287,10 +1308,16 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         repo = questions()
         got = repo.get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
-        assert [q.id for q in repo.list(PROJECT, 50)] == [PLAN_QUESTION, LARGE_QUESTION, QUESTION]
+        assert [q.id for q in repo.list(PROJECT, 50)] == [
+            AGENT_TURN,
+            PLAN_QUESTION,
+            LARGE_QUESTION,
+            QUESTION,
+        ]
         assert [q.id for q in repo.in_conversation(PROJECT, CONVERSATION)] == [
             QUESTION,
             LARGE_QUESTION,
+            AGENT_TURN,
         ]
         # Written back and sent to the screen; a note read as its words keeps only them.
         lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
@@ -1313,6 +1340,19 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         # All its rows where the body is read from S3; none where only the item is read.
         assert len(got.answer.rows) in {0, LARGE_ROWS}
         return f"{len(got.answer.rows)} of {LARGE_ROWS} rows"
+
+    def agent_turn() -> str:
+        # No import of the new turn model: the prior release reads its ordinary Question
+        # projection and result IDs, and writing that projection never erases checkpoints.
+        repo = questions()
+        got = repo.get(PROJECT, AGENT_TURN)
+        assert got is not None and got.status == "chat" and got.answer is not None
+        assert got.answer.message == "확인한 정의에 따른 결과입니다."
+        assert got.parts == [QUESTION] and repo.get(PROJECT, got.parts[0]) is not None
+        checkpoint = _item(PROJECT, f"AGENTTURN#{AGENT_TURN}")
+        repo.put(got)
+        assert _item(PROJECT, f"AGENTTURN#{AGENT_TURN}") == checkpoint
+        return "turn text and result reference read; private checkpoint preserved"
 
     def plan_answered() -> str:
         got = questions().get(PROJECT, PLAN_QUESTION)
@@ -1517,6 +1557,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("question", question),
         ("question kept in S3", large_question),
         ("question the plan answered", plan_answered),
+        ("agent turn + result refs", agent_turn),
         ("question notes (words)", note_words),
         ("conversation", conversation),
         ("steward chat + transcript", steward_chat),

@@ -121,6 +121,8 @@ export interface AppStackProps extends StackProps {
    * off by default: the API's POST, the worker, and the web polling.
    */
   answerStream?: boolean;
+  /** Default remains the existing chatbot until a paired agent comparison is reviewed. */
+  agentChat?: boolean;
   /** Writers turn on after all deployed apps can read file_upload sources. */
   fileUploads?: boolean;
   /** Where alarms are emailed; none: they go to the topic only. */
@@ -1563,7 +1565,9 @@ export class AppStack extends Stack {
     const answererEnvironment: Record<string, string> = {
       ...environment,
       KNORIA_QUESTION_FUNCTION_NAME: chatQuestionWorker.functionName,
+      KNORIA_AGENT_CHAT: props.agentChat ? '1' : '0',
     };
+    apiFunction.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
     const answerer = new Runtime(this, 'Answerer', {
       runtimeName: 'knoria_answerer',
       description: 'Knoria MCP chatbot and answer stream',
@@ -1577,6 +1581,12 @@ export class AppStack extends Stack {
       requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
       environmentVariables: answererEnvironment,
     });
+    answerer.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['bedrock:InvokeModel'],
+        resources: this.modelArns(questionModels),
+      }),
+    );
     grantItems(props.table, answerer.role, [
       'dynamodb:GetItem',
       'dynamodb:BatchGetItem',
@@ -1658,6 +1668,7 @@ export class AppStack extends Stack {
       // KNORIA_ANSWER_STREAM=1), the API's POST and poll until then.
       answererRuntimeArn: answerer.agentRuntimeArn,
       answerStream: props.answerStream ?? false,
+      agentChat: props.agentChat ?? false,
       fileUploads: props.fileUploads ?? false,
     };
     const website = new BucketDeployment(this, 'DeploySite', {

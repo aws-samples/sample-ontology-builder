@@ -69,6 +69,7 @@ new AppStack(app, 'Knoria-App', {
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   splitQuestions: splitQuestions(process.env.KNORIA_SPLIT_QUESTIONS),
   answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),
+  agentChat: agentChat(process.env.KNORIA_AGENT_CHAT),
   fileUploads: fileUploads(process.env.KNORIA_FILE_UPLOADS),
   stopQuestions: stopQuestions(process.env.KNORIA_STOP_QUESTIONS),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
@@ -143,6 +144,12 @@ function answerStream(value: string | undefined): boolean {
   if (value === '1') return true;
   // A misspelt value would deploy the web on the path it was meant to leave.
   throw new Error(`KNORIA_ANSWER_STREAM is 0 or 1, not ${value}`);
+}
+
+function agentChat(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  throw new Error(`KNORIA_AGENT_CHAT is 0 or 1, not ${value}`);
 }
 
 function fileUploads(value: string | undefined): boolean {

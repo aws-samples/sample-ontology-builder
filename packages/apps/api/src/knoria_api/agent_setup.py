@@ -1,0 +1,32 @@
+"""Agent services are installed only in the API and answerer, not remote MCP."""
+
+from fastapi import FastAPI
+
+from adapters.persistence.agent_store import DynamoTurnRepository
+from application.questions.agent_service import AgentService
+from application.questions.agent_store import InMemoryTurnRepository
+from application.settings import Settings
+from knoria_api.mcp_backend import backend
+
+
+def attach(app: FastAPI, settings: Settings) -> None:
+    turns = (
+        DynamoTurnRepository(settings.table_name)
+        if settings.table_name
+        else InMemoryTurnRepository()
+    )
+    app.state.agent_chat = settings.agent_chat
+    app.state.agent_service = AgentService(
+        turns,
+        app.state.projects,
+        app.state.knowledge,
+        app.state.conversations,
+        app.state.questions,
+        settings.model_choices,
+    )
+
+
+def agent_backend(settings: Settings) -> FastAPI:
+    app = backend(settings)
+    attach(app, settings)
+    return app

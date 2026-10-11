@@ -1,0 +1,244 @@
+"""Turn intake, leases, cancellation and the existing readers' Question projection."""
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from application.knowledge.knowledge_store import KnowledgeRepository
+from application.projects.access import Role, require
+from application.projects.repository import ProjectRepository
+from application.questions.agent_models import ENDED, AgentLimits, AgentTurn, TurnInput
+from application.questions.agent_store import TurnChanged, TurnRepository
+from application.questions.answer_scope import within_scope
+from application.questions.question_intake import conversation_or_404
+from application.questions.question_models import claude_only, picked
+from application.questions.question_store import (
+    AnsweredScope,
+    Conversation,
+    ConversationRepository,
+    QuestionRepository,
+    new_id,
+    update,
+)
+from application.refusals import Refused
+from core.query.answer import Answer
+
+LEASE_SECONDS = 120
+
+
+class AgentService:
+    def __init__(
+        self,
+        turns: TurnRepository,
+        projects: ProjectRepository,
+        knowledge: KnowledgeRepository,
+        conversations: ConversationRepository,
+        questions: QuestionRepository,
+        models: tuple[str, ...],
+        limits: AgentLimits | None = None,
+    ) -> None:
+        self.turns, self.projects, self.knowledge = turns, projects, knowledge
+        self.conversations, self.questions = conversations, questions
+        self.models, self.limits = claude_only(models), limits or AgentLimits()
+
+    def get(self, project: str, turn_id: str, user: str) -> AgentTurn:
+        require(self.projects, project, user, Role.VIEWER)
+        turn = self.turns.get(project, turn_id)
+        if turn is None or turn.user != user:
+            raise Refused(404, "턴을 찾을 수 없습니다.")
+        return turn
+
+    def readable(self, turn: AgentTurn) -> bool:
+        # Even a running turn has read context; check a message against the scope captured
+        # at intake, through the same filter that serves every question.
+        probe = turn.display().model_copy(
+            update={
+                "answer": Answer(
+                    question=turn.question,
+                    status="chat",
+                    message="scope check",
+                    knowledge_version=turn.knowledge_version or 0,
+                )
+            }
+        )
+        return not within_scope(probe, self.projects.scope_of(turn.project_id, turn.user)).withheld
+
+    def create(self, project: str, user: str, body: TurnInput) -> AgentTurn:
+        require(self.projects, project, user, Role.VIEWER)
+        old = self.turns.requested(project, user, body.request_id)
+        if old:
+            if (
+                old.question != body.question
+                or old.reply_to != body.reply_to
+                or old.reply != body.reply
+                or (
+                    body.conversation_id is not None and old.conversation_id != body.conversation_id
+                )
+                or (
+                    body.model_id is not None
+                    and old.model_id != picked(self.models, body.model_id).model_id
+                )
+            ):
+                raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
+            self.project(old)
+            return old
+        now = datetime.now(UTC)
+        if body.conversation_id:
+            conversation = conversation_or_404(
+                self.conversations, project, body.conversation_id, user
+            )
+        else:
+            conversation = Conversation(
+                id=new_id("conversation"),
+                project_id=project,
+                title=body.question[:60],
+                created_by=user,
+                created_at=now,
+                updated_at=now,
+            )
+        selected_model = body.model_id
+        if body.reply_to:
+            original = self.questions.get(project, body.reply_to)
+            if (
+                original is None
+                or original.asked_by != user
+                or original.conversation_id != conversation.id
+                or original.status != "needs_clarification"
+                or body.reply is None
+                or within_scope(original, self.projects.scope_of(project, user)).withheld
+            ):
+                raise Refused(409, "이 대화에서 답할 수 있는 되묻기가 아닙니다.")
+            selected_model = selected_model or original.model_id
+        active = self.knowledge.active(project)
+        turn = AgentTurn(
+            id=new_id("question"),
+            project_id=project,
+            user=user,
+            request_id=body.request_id,
+            conversation_id=conversation.id,
+            question=body.question,
+            model_id=picked(self.models, selected_model).model_id,
+            created_at=now,
+            deadline=now + timedelta(seconds=self.limits.seconds),
+            scope=AnsweredScope.of(self.projects.scope_of(project, user)),
+            knowledge_version=active.version if active else None,
+            limits=self.limits,
+            reply_to=body.reply_to,
+            reply=body.reply,
+        )
+        turn = self.turns.create(turn)
+        if (
+            turn.question != body.question
+            or turn.reply_to != body.reply_to
+            or turn.reply != body.reply
+        ):
+            raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
+        if turn.conversation_id != conversation.id:
+            # A simultaneous retry may have won with a different generated conversation.
+            # Materialize its canonical conversation, never an orphan from this retry.
+            conversation = self.conversations.get(project, turn.conversation_id) or Conversation(
+                id=turn.conversation_id,
+                project_id=project,
+                title=turn.question[:60],
+                created_by=user,
+                created_at=turn.created_at,
+                updated_at=turn.created_at,
+            )
+        # Agent orchestration has its own per-user slot. Only its data questions reserve
+        # the existing two data-query slots; two parent turns cannot deadlock that book.
+        self.conversations.put(conversation.model_copy(update={"updated_at": now}))
+        self.project(turn)
+        return turn
+
+    def project(self, turn: AgentTurn) -> None:
+        if self.projects.get(turn.project_id) is None:
+            return
+        projection = turn.display()
+        old = self.questions.get(turn.project_id, turn.id)
+        if old is None:
+            self.questions.put(projection)
+            return
+        update(
+            self.questions,
+            turn.project_id,
+            turn.id,
+            lambda current: projection.model_copy(
+                update={"cancel_requested": current.cancel_requested or turn.cancel_requested}
+            ).at_rev(current.rev),
+        )
+
+    def claim(self, turn: AgentTurn) -> AgentTurn | None:
+        now = datetime.now(UTC)
+        if turn.status in ENDED or (turn.lease_until and turn.lease_until > now):
+            return None
+        turn.lease, turn.lease_until = uuid4().hex, now + timedelta(seconds=LEASE_SECONDS)
+        turn.status = "running"
+        try:
+            self.turns.save(turn)
+        except TurnChanged:
+            return None
+        self.project(turn)
+        return turn
+
+    def save(self, turn: AgentTurn) -> None:
+        # Reload cancellation, but do not let an old lease merge over a newer writer.
+        latest = self.turns.get(turn.project_id, turn.id)
+        if latest is None or latest.lease != turn.lease:
+            raise TurnChanged()
+        turn.cancel_requested |= latest.cancel_requested
+        if turn.cancel_requested:
+            turn.status, turn.text, turn.error = "cancelled", "", ""
+            turn.finished_at = turn.finished_at or datetime.now(UTC)
+        turn.revision = latest.revision
+        turn.lease_until = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
+        self.turns.save(turn)
+        self.project(turn)
+
+    def cancel_children(self, turn: AgentTurn) -> None:
+        pending = list(
+            dict.fromkeys(
+                [*turn.question_ids, *(c.question_id for c in turn.calls if c.question_id)]
+            )
+        )
+        seen: set[str] = set()
+        while pending:
+            question_id = pending.pop()
+            if question_id in seen:
+                continue
+            seen.add(question_id)
+            q = self.questions.get(turn.project_id, question_id)
+            if q is None:
+                continue  # Intake rechecks cancellation after recording this fixed ID.
+            if q.asked_by != turn.user:
+                raise Refused(403, "다른 사용자의 질문은 중지할 수 없습니다.")
+            pending.extend(q.parts)
+            # Cleanup still stops owned work after its user's membership was revoked.
+            # IDs come only from this persisted turn, and ownership was checked above.
+            update(
+                self.questions,
+                turn.project_id,
+                question_id,
+                lambda current: (
+                    current.model_copy(update={"cancel_requested": True})
+                    if current.status == "running" and not current.cancel_requested
+                    else None
+                ),
+            )
+
+    def cancel(self, project: str, turn_id: str, user: str) -> AgentTurn:
+        for _ in range(5):
+            turn = self.get(project, turn_id, user)
+            if turn.status in ENDED:
+                return turn
+            turn.cancel_requested = True
+            if turn.lease_until is None:
+                turn.status, turn.finished_at = "cancelled", datetime.now(UTC)
+            try:
+                self.turns.save(turn)
+                break
+            except TurnChanged:
+                continue
+        else:
+            raise Refused(409, "턴 상태가 바뀌었습니다. 다시 중지해 주세요.")
+        self.cancel_children(turn)
+        self.project(turn)
+        return turn

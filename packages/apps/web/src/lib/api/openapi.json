@@ -3115,6 +3115,211 @@
     }
    }
   },
+  "/projects/{project_id}/chat/turns/{turn_id}": {
+   "get": {
+    "tags": [
+     "agent-turns"
+    ],
+    "summary": "Get Turn",
+    "operationId": "get_turn_projects__project_id__chat_turns__turn_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "turn_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Turn Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TurnResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/turns": {
+   "post": {
+    "tags": [
+     "agent-turns"
+    ],
+    "summary": "Create Turn",
+    "operationId": "create_turn_projects__project_id__chat_turns_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TurnInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TurnResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/conversations/{conversation_id}/turns": {
+   "get": {
+    "tags": [
+     "agent-turns"
+    ],
+    "summary": "List Turns",
+    "operationId": "list_turns_projects__project_id__chat_conversations__conversation_id__turns_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Conversation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TurnsResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/chat/turns/{turn_id}/cancel": {
+   "post": {
+    "tags": [
+     "agent-turns"
+    ],
+    "summary": "Cancel Turn",
+    "operationId": "cancel_turn_projects__project_id__chat_turns__turn_id__cancel_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "turn_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Turn Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TurnResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/changes": {
    "get": {
     "tags": [
@@ -6581,6 +6786,41 @@
     ],
     "title": "Box",
     "description": "A region of a page, as fractions of its width and height."
+   },
+   "CallView": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "planned",
+       "waiting",
+       "running",
+       "completed",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "elapsed_ms": {
+      "type": "integer",
+      "title": "Elapsed Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "status",
+     "elapsed_ms"
+    ],
+    "title": "CallView"
    },
    "CancelImport": {
     "properties": {
@@ -19020,6 +19260,209 @@
      "external_id"
     ],
     "title": "Trust"
+   },
+   "TurnInput": {
+    "properties": {
+     "question": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Question"
+     },
+     "conversation_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conversation Id"
+     },
+     "model_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Id"
+     },
+     "request_id": {
+      "type": "string",
+      "maxLength": 80,
+      "minLength": 16,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Request Id"
+     },
+     "reply_to": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Reply To",
+      "default": ""
+     },
+     "reply": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ClarificationReply"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "question",
+     "request_id"
+    ],
+    "title": "TurnInput"
+   },
+   "TurnResponse": {
+    "properties": {
+     "turn": {
+      "$ref": "#/components/schemas/TurnView"
+     },
+     "question": {
+      "$ref": "#/components/schemas/application__questions__question_store__Question"
+     }
+    },
+    "type": "object",
+    "required": [
+     "turn",
+     "question"
+    ],
+    "title": "TurnResponse"
+   },
+   "TurnView": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "conversation_id": {
+      "type": "string",
+      "title": "Conversation Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "running",
+       "waiting",
+       "completed",
+       "cancelled",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "cancel_requested": {
+      "type": "boolean",
+      "title": "Cancel Requested"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id"
+     },
+     "calls": {
+      "items": {
+       "$ref": "#/components/schemas/CallView"
+      },
+      "type": "array",
+      "title": "Calls"
+     },
+     "question_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Question Ids"
+     },
+     "model_calls": {
+      "type": "integer",
+      "title": "Model Calls"
+     },
+     "input_tokens": {
+      "type": "integer",
+      "title": "Input Tokens"
+     },
+     "output_tokens": {
+      "type": "integer",
+      "title": "Output Tokens"
+     },
+     "model_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Usd"
+     },
+     "withheld": {
+      "type": "string",
+      "title": "Withheld",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "conversation_id",
+     "status",
+     "cancel_requested",
+     "created_at",
+     "finished_at",
+     "model_id",
+     "calls",
+     "question_ids",
+     "model_calls",
+     "input_tokens",
+     "output_tokens",
+     "model_usd"
+    ],
+    "title": "TurnView"
+   },
+   "TurnsResponse": {
+    "properties": {
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/TurnView"
+      },
+      "type": "array",
+      "title": "Turns"
+     }
+    },
+    "type": "object",
+    "required": [
+     "turns"
+    ],
+    "title": "TurnsResponse"
    },
    "UnconfirmedPair": {
     "properties": {

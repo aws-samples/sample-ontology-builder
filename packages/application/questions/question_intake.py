@@ -20,6 +20,7 @@ from application.questions.question_store import (
     Conversation,
     ConversationRepository,
     Question,
+    QuestionChanged,
     QuestionRepository,
     TermAnswer,
     new_id,
@@ -73,12 +74,23 @@ def asked(
     user: str,
     body: QuestionInput,
     model_id: str = "",
+    *,
+    question_id: str = "",
 ) -> Question:
     """The question recorded, running, in its conversation (a new one without it); a
     greeting or a thanks alone recorded replied to, no worker, no model, no catalog.
     `model_id`: the model it is answered with, picked among the choices
     (QuestionRunner.pick) by the caller."""
     require(projects, project_id, user, Role.VIEWER)
+    if question_id and (old := questions.get(project_id, question_id)) is not None:
+        if (old.asked_by, old.question, old.conversation_id, old.model_id) != (
+            user,
+            body.question,
+            body.conversation_id or "",
+            model_id,
+        ):
+            raise Refused(409, "이 실행 ID는 다른 질문에 사용되었습니다.")
+        return old
     if knowledge.active(project_id) is None:
         raise Refused(409, "아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
     now = datetime.now(UTC)
@@ -94,7 +106,7 @@ def asked(
             updated_at=now,
         )
     question = Question(
-        id=new_id("question"),
+        id=question_id or new_id("question"),
         project_id=project_id,
         conversation_id=conversation.id,
         question=body.question,
@@ -124,7 +136,22 @@ def asked(
         )
     questions.reserve(question)
     conversations.put(conversation.model_copy(update={"updated_at": now}))
-    questions.put(question)
+    try:
+        questions.put(question)
+    except QuestionChanged:
+        if not question_id:
+            raise
+        return asked(
+            projects,
+            knowledge,
+            conversations,
+            questions,
+            project_id,
+            user,
+            body,
+            model_id,
+            question_id=question_id,
+        )
     return question
 
 
@@ -137,6 +164,8 @@ def replied(
     user: str,
     body: ClarificationReply,
     model_id: str = "",
+    *,
+    again_id: str = "",
 ) -> Question:
     """A clarification answered: the question asked back marked clarified, and the same
     question recorded again, running, with the answer it is to be answered with: by
@@ -146,6 +175,14 @@ def replied(
     viewer may teach one too.
     """
     require(projects, project_id, user, Role.VIEWER)
+    if again_id and (old := questions.get(project_id, again_id)) is not None:
+        if (
+            old.asked_by != user
+            or old.term_answer is None
+            or old.term_answer.question_id != question_id
+        ):
+            raise Refused(409, "이 실행 ID는 다른 질문에 사용되었습니다.")
+        return old
     asked_back = questions.get(project_id, question_id)
     if asked_back is None or asked_back.asked_by != user:
         raise Refused(404, "질문을 찾을 수 없습니다.")
@@ -164,7 +201,7 @@ def replied(
         raise Refused(422, "없는 선택지입니다.")
     now = datetime.now(UTC)
     again = Question(
-        id=new_id("question"),
+        id=again_id or new_id("question"),
         project_id=project_id,
         conversation_id=asked_back.conversation_id,
         question=asked_back.question,

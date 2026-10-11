@@ -16,7 +16,7 @@ from mcp_contract.api import KnoriaApi
 from mcp_contract.client import ProjectClient
 from mcp_contract.server import build_server
 
-from knoria_api import documents, knowledge, projects, question_progress, questions
+from knoria_api import agent_intake, documents, knowledge, projects, question_progress, questions
 from knoria_api.auth import Principal, current_principal
 
 ENDPOINTS = (
@@ -40,12 +40,17 @@ ENDPOINTS = (
 
 
 def private_api(
-    api: FastAPI, principal: Callable[[], Awaitable[Principal]], project_id: str | None = None
+    api: FastAPI,
+    principal: Callable[[], Awaitable[Principal]],
+    project_id: str | None = None,
+    agent: agent_intake.AgentBinding | None = None,
 ) -> FastAPI:
     private = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     private.state = api.state
     private.exception_handlers.update(api.exception_handlers)
     private.dependency_overrides[current_principal] = principal
+    if agent is not None:
+        private.dependency_overrides[agent_intake.binding] = lambda: agent
 
     async def selected_project(project_id: str) -> None:
         if project_id != selected:
@@ -58,13 +63,27 @@ def private_api(
         documents.router,
         questions.router,
         question_progress.router,
+        *([agent_intake.router] if agent is not None else []),
     ):
         private.include_router(
             APIRouter(
                 routes=[
                     route
                     for route in router.routes
-                    if isinstance(route, APIRoute) and route.endpoint in ENDPOINTS
+                    if isinstance(route, APIRoute)
+                    and (
+                        (
+                            route.endpoint in ENDPOINTS
+                            and not (
+                                agent is not None
+                                and route.endpoint in (questions.ask, questions.reply)
+                            )
+                        )
+                        or (
+                            agent is not None
+                            and route.endpoint in (agent_intake.ask, agent_intake.reply)
+                        )
+                    )
                 ],
             ),
             dependencies=[Depends(selected_project)] if selected is not None else [],
@@ -74,12 +93,16 @@ def private_api(
 
 @asynccontextmanager
 async def project_client(
-    api: FastAPI, principal: Principal, project_id: str
+    api: FastAPI,
+    principal: Principal,
+    project_id: str,
+    *,
+    agent: agent_intake.AgentBinding | None = None,
 ) -> AsyncIterator[ProjectClient]:
     async def authenticated() -> Principal:
         return principal
 
-    internal = private_api(api, authenticated, project_id)
+    internal = private_api(api, authenticated, project_id, agent)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=internal, raise_app_exceptions=False),
         base_url="http://knoria.internal",
