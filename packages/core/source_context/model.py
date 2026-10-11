@@ -113,7 +113,8 @@ class Dataset(ContextModel):
     origin: UploadOrigin = UploadOrigin()
     root_table: str
     tables: list[str]
-    # The collection was chosen by its person, not inferred from similar names.
+    # Chosen by its person, or automatically on clear name and field evidence
+    # (source_context.match); never on a similar name alone.
     collection_id: str | None = None
     suggested_collections: list[str] = []
 
@@ -160,6 +161,58 @@ class CollectionChoice(ContextModel):
     collection: str | None
     service: str | None = Field(default=None, max_length=120)
     region: str | None = Field(default=None, max_length=120)
+    # False: only the scope (service, region) is the person's; the collection stays the
+    # one chosen automatically, and follows the evidence when it changes.
+    pin: bool = True
+
+
+NameRelation = Literal["exact", "service", "suffix", "prefix", "none"]
+MatchBasis = Literal["auto", "person", "ambiguous", "suggested", "none"]
+
+
+class CollectionEvidence(ContextModel):
+    """Why a collection may describe a dataset: what a reviewer is shown, and what decided."""
+
+    collection: str
+    # exact: the file is the collection's name; service: the collection's name after a
+    # prefix that ends with its service or group (`jai_` for JAI); suffix/prefix: the
+    # name at either end of the file's name, on a word boundary.
+    name: NameRelation = "none"
+    # The collection's declared fields found at the same paths in the dataset, of them.
+    matched: int = 0
+    declared: int = 0
+    # The dataset's value fields a declaration names exactly, of them.
+    covered: int = 0
+    fields: int = 0
+    # Matched fields whose declared type is another kind than the column's.
+    incompatible: int = 0
+    # The same as matched/declared, over the fields few collections declare (not `id`).
+    distinct_matched: int = 0
+    distinct_declared: int = 0
+    # The file's name or upload names another service than the collection's.
+    other_service: bool = False
+    score: float = 0
+
+
+class DatasetMatch(ContextModel):
+    dataset: str
+    basis: MatchBasis
+    collection: str | None = None
+    # Best first; for `ambiguous` the close ones, for `suggested` the one proposed.
+    candidates: list[CollectionEvidence] = []
+
+
+class ContextMatches(ContextModel):
+    """How each dataset's collection was chosen, beside the bound context it describes.
+
+    Kept in an artifact of its own: a release that reads the bound context reads it
+    unchanged, and one that does not know this file ignores it."""
+
+    format_version: Literal[1] = FORMAT
+    body_digest: str
+    # The person's own choices, carried into every later binding of this draft.
+    choices: list[CollectionChoice] = []
+    datasets: list[DatasetMatch] = []
 
 
 class TermChoice(ContextModel):

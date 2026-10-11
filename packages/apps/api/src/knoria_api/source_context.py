@@ -15,17 +15,20 @@ from application.projects.source_context import ContextService
 from application.projects.source_context_objects import load_revisions
 from application.projects.source_context_store import ContextChanged, ContextDraft, Phase
 from core.query.firewall import EVERYTHING, visible
+from core.source_context.bind import open_conflicts
 from core.source_context.model import (
     Binding,
     BindingStatus,
     Collection,
     CollectionChoice,
     Dataset,
+    DatasetMatch,
     MaterialInput,
     MaterialRef,
     TermChoice,
 )
 from core.source_context.project import runtime_view
+from core.source_context.terms import disputed
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 
@@ -82,10 +85,18 @@ class SourceContextDraftView(BaseModel):
 class ContextReview(BaseModel):
     draft: SourceContextDraftView
     datasets: list[Dataset] = []
+    # How each dataset's collection was chosen. Empty for a body bound before this was
+    # kept (`matched` false): binding it again chooses anew.
+    matches: list[DatasetMatch] = []
+    matched: bool = False
     collections: list[Collection] = []
     terms: list[TermChoice] = []
+    # Terms two materials define differently: a person states the meaning.
+    disputed_terms: list[str] = []
     counts: dict[str, int] = {}
     accepted: int = 0
+    # Declarations that contradict each other on a column, with none chosen yet.
+    open_conflicts: int = 0
     warnings: list[str] = []
     analysis: AnalysisRun | None = None
 
@@ -142,7 +153,12 @@ def review_view(request: Request, draft: ContextDraft) -> ContextReview:
         mapped = {d.collection_id for d in context.datasets if d.collection_id}
         view.counts = dict(Counter(b.status for b in context.bindings if b.collection.id in mapped))
         view.accepted = sum(b.accepted for b in context.bindings)
+        view.open_conflicts = len(open_conflicts(context.bindings))
         view.warnings = context.warnings
+        view.disputed_terms = disputed(context.terms)
+        kept = service(request).matches(draft)
+        if kept is not None:
+            view.matches, view.matched = kept.datasets, True
     if draft.analysis_id:
         view.analysis = request.app.state.analyses.get(draft.project_id, draft.analysis_id)
         if view.analysis:
@@ -245,6 +261,8 @@ def bindings(
     query: Annotated[str, Query(max_length=200)] = "",
     accepted: bool | None = None,
     include_unmapped: bool = False,
+    # Only the declarations a person has to choose between.
+    conflicting: bool = False,
 ) -> BindingPage:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     draft = get(request, project_id, draft_id)
@@ -252,10 +270,12 @@ def bindings(
         raise ContextChanged(draft_id)
     context = service(request).body(draft)
     mapped = {d.collection_id for d in context.datasets if d.collection_id}
+    choosing = open_conflicts(context.bindings) if conflicting else set()
     values = [
         b
         for b in context.bindings
         if (include_unmapped or b.collection.id in mapped)
+        and (not conflicting or b.id in choosing)
         and (status is None or b.status == status)
         and (accepted is None or b.accepted == accepted)
         and (

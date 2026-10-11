@@ -3078,6 +3078,70 @@ export interface components {
             service?: string | null;
             /** Region */
             region?: string | null;
+            /**
+             * Pin
+             * @default true
+             */
+            pin: boolean;
+        };
+        /**
+         * CollectionEvidence
+         * @description Why a collection may describe a dataset: what a reviewer is shown, and what decided.
+         */
+        CollectionEvidence: {
+            /** Collection */
+            collection: string;
+            /**
+             * Name
+             * @default none
+             * @enum {string}
+             */
+            name: "exact" | "service" | "suffix" | "prefix" | "none";
+            /**
+             * Matched
+             * @default 0
+             */
+            matched: number;
+            /**
+             * Declared
+             * @default 0
+             */
+            declared: number;
+            /**
+             * Covered
+             * @default 0
+             */
+            covered: number;
+            /**
+             * Fields
+             * @default 0
+             */
+            fields: number;
+            /**
+             * Incompatible
+             * @default 0
+             */
+            incompatible: number;
+            /**
+             * Distinct Matched
+             * @default 0
+             */
+            distinct_matched: number;
+            /**
+             * Distinct Declared
+             * @default 0
+             */
+            distinct_declared: number;
+            /**
+             * Other Service
+             * @default false
+             */
+            other_service: boolean;
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
         };
         /** Column */
         Column: {
@@ -3519,6 +3583,16 @@ export interface components {
              */
             datasets: components["schemas"]["Dataset"][];
             /**
+             * Matches
+             * @default []
+             */
+            matches: components["schemas"]["DatasetMatch"][];
+            /**
+             * Matched
+             * @default false
+             */
+            matched: boolean;
+            /**
              * Collections
              * @default []
              */
@@ -3528,6 +3602,11 @@ export interface components {
              * @default []
              */
             terms: components["schemas"]["TermChoice"][];
+            /**
+             * Disputed Terms
+             * @default []
+             */
+            disputed_terms: string[];
             /**
              * Counts
              * @default {}
@@ -3540,6 +3619,11 @@ export interface components {
              * @default 0
              */
             accepted: number;
+            /**
+             * Open Conflicts
+             * @default 0
+             */
+            open_conflicts: number;
             /**
              * Warnings
              * @default []
@@ -3731,6 +3815,23 @@ export interface components {
              * @default []
              */
             suggested_collections: string[];
+        };
+        /** DatasetMatch */
+        DatasetMatch: {
+            /** Dataset */
+            dataset: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "auto" | "person" | "ambiguous" | "suggested" | "none";
+            /** Collection */
+            collection?: string | null;
+            /**
+             * Candidates
+             * @default []
+             */
+            candidates: components["schemas"]["CollectionEvidence"][];
         };
         /**
          * DatePoint
@@ -10399,6 +10500,7 @@ export interface operations {
                 query?: string;
                 accepted?: boolean | null;
                 include_unmapped?: boolean;
+                conflicting?: boolean;
             };
             header?: never;
             path: {

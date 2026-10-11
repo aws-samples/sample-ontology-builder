@@ -5,7 +5,8 @@ from dataclasses import replace
 import pytest
 from openpyxl import Workbook
 
-from core.source_context.bind import accept, bind, carry_resolved, compatible, resolve
+from core.source_context.bind import accept, bind, carry_resolved, resolve
+from core.source_context.match import compatible
 from core.source_context.model import ContextError, Dataset, MaterialRef
 from core.source_context.schema_sheet import SheetLimits, read_schema
 from core.sources.catalog import Column, Table

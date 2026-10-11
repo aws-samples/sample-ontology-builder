@@ -1,0 +1,370 @@
+"""Which spec collection describes each dataset: chosen without a person on clear evidence.
+
+A collection is chosen for a dataset automatically when
+- its name is the file's name, or what follows a prefix ending with the collection's
+  service or group (`aiready_jai_agent_errors` for JAI's `agent_errors`), and the
+  declared fields do not contradict the data (STRONG_NAME_FIELDS); or
+- its name is at either end of the file's name on a word boundary, most of its declared
+  fields are in the data and they explain much of it (WEAK_NAME_*);
+and no other candidate scores within MARGIN of it. Fields alone never choose: they only
+propose. A file or upload that names another service rules a collection out.
+
+Why this is safe: choosing a collection only proposes its declarations. Each one still
+binds through exact path checks (bind._targets) and type compatibility; one that fails
+binds to nothing, and no declaration changes a physical column's type. A person's choice
+always wins over this one, and the review shows each automatic choice with its evidence.
+"""
+
+import re
+from collections import defaultdict
+from collections.abc import Iterable
+
+from core.source_context.model import (
+    Claim,
+    Collection,
+    CollectionChoice,
+    CollectionEvidence,
+    Dataset,
+    DatasetMatch,
+    Material,
+    NameRelation,
+    TableOrigin,
+)
+
+NAME_POINTS: dict[NameRelation, float] = {
+    "exact": 1.0,
+    "service": 1.0,
+    "suffix": 0.6,
+    "prefix": 0.5,
+    "none": 0.0,
+}
+# The lead the chosen collection needs over every other candidate, on a 0-2 score.
+MARGIN = 0.25
+# A name that is the collection's own still needs this share of fields to agree (of the
+# collection's declared fields, or of the dataset's) when both have fields.
+STRONG_NAME_FIELDS = 0.3
+# A name at one end of the file's needs most of the declared fields, explaining much of
+# the dataset, and at least a few of them.
+WEAK_NAME_DECLARED = 0.6
+WEAK_NAME_COVERED = 0.4
+WEAK_NAME_MATCHED = 3
+# Proposed with no name relation: half the collection's own fields (not the ones most
+# collections declare, COMMON_SHARE), explaining a third of the dataset's.
+PROPOSE_DECLARED = 0.5
+PROPOSE_COVERED = 0.3
+PROPOSE_MATCHED = 2
+# A field path declared by more than this share of the collections (`id`, `createdAt`)
+# tells none of them apart.
+COMMON_SHARE = 0.25
+
+
+def collection_name(file_name: str) -> str:
+    name = file_name.rsplit("/", 1)[-1]
+    for suffix in (".gz", ".jsonl", ".ndjson", ".json", ".csv", ".tsv", ".txt"):
+        if name.casefold().endswith(suffix):
+            name = name[: -len(suffix)]
+    return name
+
+
+def paths_of(claim: Claim) -> set[tuple[str, ...]]:
+    paths = {tuple(claim.path)}
+    if (
+        claim.physical_name
+        and claim.path
+        and claim.path[-1].startswith("k:")
+        and not any(char in claim.physical_name for char in ".[]")
+    ):
+        paths.add((*claim.path[:-1], "k:" + claim.physical_name))
+    return paths
+
+
+def _type_kind(value: str) -> str:
+    text = value.casefold().strip()
+    if text.startswith(("array", "list", "set", "map", "object")) or text.endswith("[]"):
+        return "structure"
+    if any(word in text for word in ("timestamp", "datetime", "date")):
+        return "time"
+    if text.startswith(("decimal(", "numeric(", "int(", "number(")) or text in {
+        "int",
+        "integer",
+        "long",
+        "bigint",
+        "short",
+        "double",
+        "float",
+        "decimal",
+        "number",
+    }:
+        return "number"
+    if text in {"boolean", "bool"}:
+        return "boolean"
+    if not text or text in {"-", "any", "unknown"}:
+        return "unknown"
+    return "text"
+
+
+def compatible(declared: str, actual: str) -> bool:
+    expected, found = _type_kind(declared), _type_kind(actual)
+    return expected == "unknown" or expected == found
+
+
+def _words(text: str) -> list[str]:
+    found = []
+    for part in re.split(r"[\W_]+", text):
+        found.extend(
+            word.casefold()
+            for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^\W\d_A-Za-z]+", part)
+        )
+    return found
+
+
+class _Name:
+    """A name joined without separators, with the offsets where its words begin and end."""
+
+    def __init__(self, text: str) -> None:
+        words = _words(text)
+        self.text = "".join(words)
+        self.bounds = {0}
+        at = 0
+        for word in words:
+            at += len(word)
+            self.bounds.add(at)
+
+    def runs(self, part: str, within: int | None = None) -> list[int]:
+        """Where `part` starts as whole words, before `within` when given."""
+        end = len(self.text) if within is None else within
+        found, at = [], self.text.find(part)
+        while at >= 0 and at + len(part) <= end:
+            if at in self.bounds and at + len(part) in self.bounds:
+                found.append(at)
+            at = self.text.find(part, at + 1)
+        return found
+
+
+def stem(dataset: Dataset) -> str:
+    return (
+        dataset.origin.collection
+        or collection_name(dataset.file_name)
+        or dataset.root_table.rsplit(".", 1)[-1]
+    )
+
+
+def _tags(collection: Collection) -> set[str]:
+    """The collection's service and group, as they would be written in a file's name."""
+    found = {"".join(_words(collection.service)), "".join(_words(collection.group))}
+    return {t for t in found if len(t) >= 2}
+
+
+def relation(name: _Name, own: str, tags: set[str]) -> tuple[NameRelation, tuple[int, int]]:
+    """How a collection's name (`own`, its words joined) stands in the file's name, and
+    where: the rest of the file's name may name a service. `tags`: its service and group."""
+    nowhere = (0, 0)
+    if not own or own not in name.text:
+        return "none", nowhere
+    if name.text == own:
+        return "exact", (0, len(own))
+    best: tuple[NameRelation, tuple[int, int]] = ("none", nowhere)
+    order = list(NAME_POINTS)
+    for at in name.runs(own):
+        end = at + len(own)
+        before, after = name.text[:at], name.text[end:]
+        served = any(before.endswith(t) and at - len(t) in name.bounds for t in tags)
+        if not after:
+            found: NameRelation = "service" if served else "suffix"
+        elif not before or served:
+            found = "prefix"
+        else:
+            continue
+        if order.index(found) < order.index(best[0]):
+            best = (found, (at, end))
+    return best
+
+
+def _names_outside(name: _Name, tags: Iterable[str], span: tuple[int, int]) -> bool:
+    """Whether the file's name holds one of `tags` as whole words, apart from `span`."""
+    return any(
+        start + len(tag) <= span[0] or start >= span[1] for tag in tags for start in name.runs(tag)
+    )
+
+
+def _physical(dataset: Dataset, origins: Iterable[TableOrigin]) -> dict[tuple[str, ...], str]:
+    return {
+        tuple(field.path): field.type
+        for origin in origins
+        if origin.table in dataset.tables
+        for field in origin.fields
+        if field.kind == "value" and field.path
+    }
+
+
+def _fields(
+    claims: list[Claim],
+    physical: dict[tuple[str, ...], str],
+    prefixes: set[tuple[str, ...]],
+    common: set[tuple[str, ...]],
+) -> dict[str, int]:
+    """How one collection's declared fields meet the dataset's value fields."""
+    seen: set[tuple[str, ...]] = set()
+    covered: set[tuple[str, ...]] = set()
+    found = dict.fromkeys(["matched", "incompatible", "distinct_matched", "distinct_declared"], 0)
+    for claim in claims:
+        key = tuple(claim.path)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        paths = paths_of(claim)
+        exact = [physical[p] for p in paths if p in physical]
+        covered.update(p for p in paths if p in physical)
+        # An array or object declared as a whole is there when a value lies under it.
+        there = bool(exact) or any(p in prefixes for p in paths)
+        found["matched"] += there
+        if exact and not any(compatible(claim.declared_type, kind) for kind in exact):
+            found["incompatible"] += 1
+        if key not in common:
+            found["distinct_declared"] += 1
+            found["distinct_matched"] += there
+    return found | {"declared": len(seen), "covered": len(covered)}
+
+
+def score(evidence: CollectionEvidence) -> float:
+    field = 0.0
+    if evidence.declared and evidence.fields:
+        typed = (evidence.matched - evidence.incompatible) / evidence.declared
+        field = 0.7 * typed + 0.3 * evidence.covered / evidence.fields
+    return round(NAME_POINTS[evidence.name] + field, 4)
+
+
+def _shares(evidence: CollectionEvidence) -> tuple[float, float]:
+    return (
+        evidence.matched / evidence.declared if evidence.declared else 0.0,
+        evidence.covered / evidence.fields if evidence.fields else 0.0,
+    )
+
+
+def decisive(evidence: CollectionEvidence) -> bool:
+    """Enough on its own to choose the collection, given no rival within MARGIN."""
+    if evidence.other_service:
+        return False
+    declared, covered = _shares(evidence)
+    if evidence.name in {"exact", "service"}:
+        known = evidence.declared and evidence.fields
+        return not known or max(declared, covered) >= STRONG_NAME_FIELDS
+    if evidence.name in {"suffix", "prefix"}:
+        return (
+            evidence.matched >= WEAK_NAME_MATCHED
+            and declared >= WEAK_NAME_DECLARED
+            and covered >= WEAK_NAME_COVERED
+        )
+    return False
+
+
+def relevant(evidence: CollectionEvidence) -> bool:
+    """Worth proposing to a person: a name relation, or fields that largely agree beyond
+    the ones most collections declare."""
+    _, covered = _shares(evidence)
+    return evidence.name != "none" or (
+        evidence.distinct_matched >= PROPOSE_MATCHED
+        and evidence.distinct_matched >= PROPOSE_DECLARED * evidence.distinct_declared
+        and covered >= PROPOSE_COVERED
+    )
+
+
+class Matcher:
+    """The collections of the materials, indexed once for every dataset of a source."""
+
+    def __init__(self, materials: list[Material]) -> None:
+        self.collections = {c.id: c for m in materials for c in m.collections}
+        self.claims: dict[str, list[Claim]] = defaultdict(list)
+        declaring: dict[tuple[str, ...], set[str]] = defaultdict(set)
+        for material in materials:
+            for claim in material.claims:
+                if claim.kind == "field" and claim.collection in self.collections:
+                    self.claims[claim.collection].append(claim)
+                    declaring[tuple(claim.path)].add(claim.collection)
+        many = max(2, COMMON_SHARE * len(self.collections))
+        self.common = {path for path, ids in declaring.items() if len(ids) > many}
+        # Only a path few collections declare makes one a candidate by its fields.
+        self.by_path: dict[tuple[str, ...], set[str]] = defaultdict(set)
+        for id, claims in self.claims.items():
+            for claim in claims:
+                if tuple(claim.path) not in self.common:
+                    for path in paths_of(claim):
+                        for depth in range(1, len(path) + 1):
+                            self.by_path[path[:depth]].add(id)
+        self.names = {id: ("".join(_words(c.name)), _tags(c)) for id, c in self.collections.items()}
+        self.services = {t for _, tags in self.names.values() for t in tags}
+
+    def evidence(self, dataset: Dataset, origins: list[TableOrigin]) -> list[CollectionEvidence]:
+        """Every candidate with some evidence, best first."""
+        name = _Name(stem(dataset))
+        physical = _physical(dataset, origins)
+        prefixes = {path[:depth] for path in physical for depth in range(1, len(path))}
+        overlapping = {c for path in physical for c in self.by_path.get(path, ())}
+        upload = "".join(_words(dataset.origin.service))
+        found = []
+        for id, (own, tags) in self.names.items():
+            kind, span = relation(name, own, tags)
+            if kind == "none" and id not in overlapping:
+                continue
+            fields = _fields(self.claims[id], physical, prefixes, self.common)
+            other = bool(tags) and (
+                bool(upload and upload not in tags)
+                or (
+                    not _names_outside(name, tags, span)
+                    and _names_outside(name, self.services - tags, span)
+                )
+            )
+            item = CollectionEvidence(
+                collection=id, name=kind, fields=len(physical), other_service=other, **fields
+            )
+            item.score = score(item)
+            found.append(item)
+        order = list(NAME_POINTS)
+        return sorted(found, key=lambda e: (-e.score, order.index(e.name), e.collection))
+
+    def match(
+        self, dataset: Dataset, origins: list[TableOrigin], choice: CollectionChoice | None = None
+    ) -> tuple[DatasetMatch, list[CollectionEvidence]]:
+        """How the dataset's collection is chosen, and every candidate's evidence. A
+        collection the person pinned is theirs; otherwise the evidence decides."""
+        every = self.evidence(dataset, origins)
+        found = decide(dataset.id, every)
+        if choice is None or not choice.pin:
+            return found, every
+        first = [e for e in every if e.collection == choice.collection]
+        return (
+            DatasetMatch(
+                dataset=dataset.id,
+                basis="person",
+                collection=choice.collection,
+                candidates=[*first, *[e for e in found.candidates if e not in first]][:3],
+            ),
+            every,
+        )
+
+
+def decide(dataset: str, every: list[CollectionEvidence]) -> DatasetMatch:
+    """`every` best first: chosen when one is decisive and MARGIN ahead of the others."""
+    ranked = [e for e in every if relevant(e)]
+    # Ruled out by another service: offered last, never a rival or a choice.
+    open_ = [e for e in ranked if not e.other_service]
+    chosen = next((e for e in open_ if decisive(e)), None)
+    if chosen is not None:
+        rival = max((e.score for e in open_ if e is not chosen), default=0.0)
+        if chosen.score - rival >= MARGIN:
+            return DatasetMatch(
+                dataset=dataset,
+                basis="auto",
+                collection=chosen.collection,
+                candidates=[chosen, *[e for e in ranked if e is not chosen][:2]],
+            )
+    if not open_:
+        # Nothing, or only another service's collections: kept to say so, not proposed.
+        return DatasetMatch(dataset=dataset, basis="none", candidates=ranked[:3])
+    lead = open_[0]
+    close = [e for e in open_ if lead.score - e.score < MARGIN]
+    return DatasetMatch(
+        dataset=dataset,
+        basis="ambiguous" if len(close) > 1 else "suggested",
+        candidates=(close + [e for e in ranked if e not in close])[:3],
+    )

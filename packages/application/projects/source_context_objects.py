@@ -26,6 +26,10 @@ def material_key(project: str, ref: MaterialRef) -> str:
     )
 
 
+def matches_key(project: str, draft: str, digest: str) -> str:
+    return f"projects/{project}/source-context/drafts/{draft}/matches/{digest}.json"
+
+
 def revision_key(project: str, source: str, revision: str) -> str:
     if not re.fullmatch(r"[a-f0-9]{64}", revision) or "/" in source or "/" in project:
         raise ContextError("설명 자료 revision의 형식이 올바르지 않습니다.")

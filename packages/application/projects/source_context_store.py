@@ -49,6 +49,10 @@ class ContextDraft(BaseModel):
     attempt: int = 0
     catalog_key: str = ""
     body_key: str = ""
+    # How each dataset's collection was chosen (ContextMatches), beside body_key. A release
+    # that does not know it writes the draft back without it: read as chosen by the person
+    # where a collection is set (application.projects.source_context.person_choices).
+    match_key: str = ""
     confirmed_revision: str = ""
     confirmed_at: datetime | None = None
     confirmed_by: str = ""

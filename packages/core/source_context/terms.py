@@ -3,10 +3,20 @@
 from core.source_context.bind import normalized
 from core.source_context.model import Material, TermChoice
 
+# How a second material's different definition is added to the first's, for a person to
+# state the term's meaning.
+OTHER_DEFINITION = "\n\n다른 자료의 정의: "
+
+
+def disputed(terms: list[TermChoice]) -> list[str]:
+    """The terms whose meaning still holds two materials' different definitions."""
+    return [t.term for t in terms if OTHER_DEFINITION in t.meaning]
+
 
 def suggest_terms(materials: list[Material]) -> list[TermChoice]:
-    """The terms a reviewer starts from: each declared word once, its meaning as declared;
-    a word two materials define differently waits for a definition."""
+    """The terms a reviewer starts from: each declared word once, its meaning as declared,
+    on the collection it is declared in; a word two materials define differently waits
+    for a definition."""
     collections = {c.id: c for m in materials for c in m.collections}
     result = {}
     for material in materials:
@@ -24,16 +34,18 @@ def suggest_terms(materials: list[Material]) -> list[TermChoice]:
                             "requirement": "definition_required",
                             "meaning": (
                                 previous.meaning[:1800]
-                                + "\n\n다른 자료의 정의: "
+                                + OTHER_DEFINITION
                                 + claim.description[:1800]
                             ),
                         }
                     )
                 continue
+            # The collection a dictionary row declares the term in, then the ones it names.
             targets = [
                 c.id
                 for c in collections.values()
-                if word in {normalized(c.name), normalized(c.service), normalized(c.group)}
+                if c.id == claim.collection
+                or word in {normalized(c.name), normalized(c.service), normalized(c.group)}
             ]
             result[word] = TermChoice(
                 term=claim.term,
