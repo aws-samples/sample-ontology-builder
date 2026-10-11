@@ -200,6 +200,36 @@ def test_turn_scope_change_hides_generated_text_and_never_exposes_checkpoint(
     assert response.json()["question"]["withheld"] == "access.narrowed"
 
 
+def test_turn_text_is_held_to_the_widest_scope_it_read_within(
+    app, client, as_user, connected, enabled
+):
+    narrow = DataScope(tables=frozenset({"sales.orders"}))
+    app.state.projects.set_scope(connected, "alice", narrow)
+
+    class Widened(Model):
+        async def complete(self, model_id, messages, tools, output_tokens):
+            if not self.requests:
+                # Widened while the turn runs: what it reads from here is beyond `narrow`.
+                app.state.projects.set_scope(connected, "alice", DataScope())
+            return await super().complete(model_id, messages, tools, output_tokens)
+
+    routing = Widened(tool("list_metrics", {}), ModelReply([{"text": "wide-figure-8765"}]))
+    receipt = create(client, as_user, connected)
+    run(app, routing, connected, receipt["turn"]["id"])
+    url = f"/projects/{connected}/chat/turns/{receipt['turn']['id']}"
+    assert "wide-figure-8765" in client.get(url, headers=as_user("alice")).text
+    # Narrowed back to the scope it was asked within: not the scope it said this within.
+    app.state.projects.set_scope(connected, "alice", narrow)
+    response = client.get(url, headers=as_user("alice"))
+    assert "wide-figure-8765" not in response.text
+    assert response.json()["question"]["withheld"] == "access.narrowed"
+    listed = client.get(
+        f"/projects/{connected}/chat/conversations/{receipt['turn']['conversation_id']}/turns",
+        headers=as_user("alice"),
+    ).json()
+    assert [t["withheld"] for t in listed["turns"]] == ["access.narrowed"]
+
+
 def test_429_is_waited_by_host_without_another_model_call(
     app, client, as_user, connected, enabled, model
 ):
