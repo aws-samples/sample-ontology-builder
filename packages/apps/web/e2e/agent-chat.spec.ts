@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { showcase, showcaseQuestions } from './showcase';
 
-test('an agent turn shows its tool history and stored text without a data-query POST', async ({
+test('an agent turn shows its tool history and its markdown, with no starters and no data-query POST', async ({
   page,
 }) => {
   const created = await page.request.post('/api/projects', { data: { name: 'agent UI test' } });
@@ -71,7 +71,11 @@ test('an agent turn shows its tool history and stored text without a data-query 
       currentTurn = {
         ...turn,
         status: 'completed',
-        calls: [{ id: 'call-1', name: 'get_metric', status: 'completed', elapsed_ms: 40 }],
+        calls: [
+          { id: 'call-1', name: 'list_metrics', status: 'completed', elapsed_ms: 30 },
+          { id: 'call-2', name: 'list_metrics', status: 'completed', elapsed_ms: 30 },
+          { id: 'call-3', name: 'get_metric', status: 'completed', elapsed_ms: 40 },
+        ],
       };
       currentQuestion = {
         ...question,
@@ -79,7 +83,8 @@ test('an agent turn shows its tool history and stored text without a data-query 
         answer: {
           question: question.question,
           status: 'chat',
-          message: '매출은 결제 완료 거래의 금액 합계입니다.',
+          message:
+            '**매출**은 결제 완료 거래의 금액 합계입니다.\n\n- 환불 거래는 제외합니다.\n- 결제일 기준으로 집계합니다.',
           columns: [],
           rows: [],
           sql: '',
@@ -107,9 +112,19 @@ test('an agent turn shows its tool history and stored text without a data-query 
     await expect(box).toBeEnabled();
     await box.fill(question.question);
     await box.press('Enter');
-    await expect(page.locator('.question-thread')).toContainText('결제 완료 거래의 금액 합계');
+    const reply = page.locator('.question-thread .answer-chat-text');
+    await expect(reply).toContainText('결제 완료 거래의 금액 합계');
+    await expect(reply.locator('strong')).toHaveText('매출');
+    await expect(reply.getByRole('listitem')).toHaveText([
+      '환불 거래는 제외합니다.',
+      '결제일 기준으로 집계합니다.',
+    ]);
+    await expect(reply).not.toContainText('**');
+    // The project's starters are about other metrics: not offered under an answer that read one.
+    await expect(page.locator('.question-thread .answer-suggestions')).toHaveCount(0);
     await page.getByText('확인한 과정', { exact: false }).click();
     await expect(page.getByText('지표 정의 확인', { exact: true })).toBeVisible();
+    await expect(page.locator('.agent-turn li').first()).toContainText('관련 지표 찾기2회');
     expect(dataPosts).toBe(0);
   } finally {
     await page.request.delete(`/api/projects/${id}`, { data: { confirm: 'agent UI test' } });

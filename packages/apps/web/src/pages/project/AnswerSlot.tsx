@@ -22,6 +22,17 @@ export type SlotActions = {
   resume: (id: string) => void;
 };
 
+const NONE: string[] = [];
+
+/**
+ * The project's starter questions under a reply in words alone: a greeting's, or an agent
+ * turn's that read nothing. An agent turn that read the knowledge answered something in
+ * particular; starters about other metrics under it read as though it had not.
+ */
+function offered(suggestions: string[], turn: AgentTurn | undefined): string[] {
+  return turn && turn.calls.length > 0 ? NONE : suggestions;
+}
+
 /** One answer in the thread, drawn again only when what it shows changes. */
 export const AnswerSlot = memo(function AnswerSlot({
   question,
@@ -82,8 +93,9 @@ export const AnswerSlot = memo(function AnswerSlot({
         onVerify={canEdit ? () => act.verify(question.id) : undefined}
         onOpenKnowledge={act.openKnowledge}
         onOpenDesk={answered ? () => act.openDesk(question.id) : undefined}
-        suggestions={suggestions}
+        suggestions={offered(suggestions, turn)}
         onAsk={act.ask}
+        markdown={Boolean(turn)}
         snapshot={snapshot}
         onDiscuss={(seed) => act.discuss(question, seed)}
       />

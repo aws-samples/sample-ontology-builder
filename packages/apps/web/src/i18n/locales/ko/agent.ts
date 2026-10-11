@@ -8,6 +8,7 @@ export default {
   resume: '연결 다시 열기',
   result: '데이터 결과 {{number}} 보기',
   calls: '도구 {{count}}회',
+  repeated: '{{count}}회',
   models: '모델 {{count}}회',
   cost: '추정 모델 비용',
   tools: {

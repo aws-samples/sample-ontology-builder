@@ -10,6 +10,7 @@ export default {
   resume: 'Reconnect',
   result: 'Open data result {{number}}',
   calls: '{{count}} tool calls',
+  repeated: '×{{count}}',
   models: '{{count}} model calls',
   cost: 'Estimated model cost',
   tools: {
