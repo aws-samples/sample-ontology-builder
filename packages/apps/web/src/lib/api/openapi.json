@@ -2134,6 +2134,16 @@
        "default": false,
        "title": "Include Unmapped"
       }
+     },
+     {
+      "name": "conflicting",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Conflicting"
+      }
      }
     ],
     "responses": {
@@ -9477,6 +9487,11 @@
        }
       ],
       "title": "Region"
+     },
+     "pin": {
+      "type": "boolean",
+      "title": "Pin",
+      "default": true
      }
     },
     "additionalProperties": false,
@@ -9486,6 +9501,78 @@
      "collection"
     ],
     "title": "CollectionChoice"
+   },
+   "CollectionEvidence": {
+    "properties": {
+     "collection": {
+      "type": "string",
+      "title": "Collection"
+     },
+     "name": {
+      "type": "string",
+      "enum": [
+       "exact",
+       "service",
+       "suffix",
+       "prefix",
+       "none"
+      ],
+      "title": "Name",
+      "default": "none"
+     },
+     "matched": {
+      "type": "integer",
+      "title": "Matched",
+      "default": 0
+     },
+     "declared": {
+      "type": "integer",
+      "title": "Declared",
+      "default": 0
+     },
+     "covered": {
+      "type": "integer",
+      "title": "Covered",
+      "default": 0
+     },
+     "fields": {
+      "type": "integer",
+      "title": "Fields",
+      "default": 0
+     },
+     "incompatible": {
+      "type": "integer",
+      "title": "Incompatible",
+      "default": 0
+     },
+     "distinct_matched": {
+      "type": "integer",
+      "title": "Distinct Matched",
+      "default": 0
+     },
+     "distinct_declared": {
+      "type": "integer",
+      "title": "Distinct Declared",
+      "default": 0
+     },
+     "other_service": {
+      "type": "boolean",
+      "title": "Other Service",
+      "default": false
+     },
+     "score": {
+      "type": "number",
+      "title": "Score",
+      "default": 0
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "collection"
+    ],
+    "title": "CollectionEvidence",
+    "description": "Why a collection may describe a dataset: what a reviewer is shown, and what decided."
    },
    "Column": {
     "properties": {
@@ -10525,6 +10612,19 @@
       "title": "Datasets",
       "default": []
      },
+     "matches": {
+      "items": {
+       "$ref": "#/components/schemas/DatasetMatch"
+      },
+      "type": "array",
+      "title": "Matches",
+      "default": []
+     },
+     "matched": {
+      "type": "boolean",
+      "title": "Matched",
+      "default": false
+     },
      "collections": {
       "items": {
        "$ref": "#/components/schemas/Collection"
@@ -10541,6 +10641,14 @@
       "title": "Terms",
       "default": []
      },
+     "disputed_terms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Disputed Terms",
+      "default": []
+     },
      "counts": {
       "additionalProperties": {
        "type": "integer"
@@ -10552,6 +10660,11 @@
      "accepted": {
       "type": "integer",
       "title": "Accepted",
+      "default": 0
+     },
+     "open_conflicts": {
+      "type": "integer",
+      "title": "Open Conflicts",
       "default": 0
      },
      "warnings": {
@@ -11009,6 +11122,51 @@
      "tables"
     ],
     "title": "Dataset"
+   },
+   "DatasetMatch": {
+    "properties": {
+     "dataset": {
+      "type": "string",
+      "title": "Dataset"
+     },
+     "basis": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "person",
+       "ambiguous",
+       "suggested",
+       "none"
+      ],
+      "title": "Basis"
+     },
+     "collection": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Collection"
+     },
+     "candidates": {
+      "items": {
+       "$ref": "#/components/schemas/CollectionEvidence"
+      },
+      "type": "array",
+      "title": "Candidates",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "dataset",
+     "basis"
+    ],
+    "title": "DatasetMatch"
    },
    "DatePoint": {
     "properties": {

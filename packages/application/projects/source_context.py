@@ -19,6 +19,7 @@ from application.documents.document_store import (
 )
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.projects.source_context_objects import (
+    matches_key,
     material_key,
     missing,
     read_revision,
@@ -33,14 +34,16 @@ from application.projects.source_context_store import (
 )
 from application.projects.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from core.documents.model import Document
-from core.source_context.bind import accept, bind, carry_resolved, normalized, resolve
+from core.source_context.bind import accept, bind_matched, carry_resolved, normalized, resolve
 from core.source_context.model import (
     BoundContext,
     Citation,
     Claim,
     CollectionChoice,
     ContextError,
+    ContextMatches,
     Dataset,
+    DatasetMatch,
     Material,
     MaterialInput,
     MaterialRef,
@@ -61,6 +64,24 @@ PREPARE_FOR = timedelta(minutes=45)
 LEASE_FOR = timedelta(minutes=3)
 JOB_DEADLINE = timedelta(hours=2, minutes=10)
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def carried_acceptance(before: BoundContext | None, context: BoundContext) -> list[str]:
+    """What applies without a person: each exact or structural declaration, except one the
+    person left out of an earlier binding that binds the same claim to the same targets."""
+    old = {b.id: b for b in before.bindings} if before else {}
+    return [
+        b.id
+        for b in context.bindings
+        if b.status in {"exact", "structural"}
+        and (
+            b.id not in old
+            or old[b.id].accepted
+            or old[b.id].targets != b.targets
+            or old[b.id].claim != b.claim
+            or old[b.id].status != b.status
+        )
+    ]
 
 
 @dataclass
@@ -521,23 +542,10 @@ class ContextService:
         before = self.body(draft) if draft.body_key else None
         if choices is None:
             ids = {d.id for d in datasets}
-            choices = (
-                [
-                    CollectionChoice(
-                        dataset=d.id,
-                        collection=d.collection_id,
-                        service=d.origin.service,
-                        region=d.origin.region,
-                    )
-                    for d in before.datasets
-                    if d.id in ids
-                ]
-                if before
-                else []
-            )
+            choices = [c for c in self.person_choices(draft, before) if c.dataset in ids]
         if terms is None:
             terms = before.terms if before else suggest_terms(materials)
-        context = bind(
+        context, matched = bind_matched(
             source.id,
             source.capture.catalog_key,
             materials,
@@ -547,30 +555,53 @@ class ContextService:
             terms,
         )
         if before:
-            old = {b.id: b for b in before.bindings}
-            same = {
-                b.id
-                for b in context.bindings
-                if b.id in old and b.targets == old[b.id].targets and b.claim == old[b.id].claim
-            }
             context = carry_resolved(before, context)
-            context = accept(
-                context,
-                [
-                    b.id
-                    for b in context.bindings
-                    if b.id in same and old[b.id].accepted and b.status in {"exact", "structural"}
-                ],
+        context = accept(context, carried_acceptance(before, context))
+        return self._write_body(draft, source, context, choices, matched)
+
+    def matches(self, draft: ContextDraft) -> ContextMatches | None:
+        """How the draft's datasets were chosen; None for a body bound before this was kept,
+        or one written since by a release that does not keep it."""
+        if not draft.match_key or not draft.body_key:
+            return None
+        found = ContextMatches.model_validate_json(self.artifacts.get_json(draft.match_key))
+        return found if found.body_digest == draft.body_key.rsplit("/", 1)[-1] else None
+
+    def person_choices(
+        self, draft: ContextDraft, before: BoundContext | None
+    ) -> list[CollectionChoice]:
+        """The collections the person chose, to choose again on every later binding. A body
+        from before choices were kept apart: each collection it holds, as a choice."""
+        if before is None:
+            return []
+        kept = self.matches(draft)
+        if kept is not None:
+            return kept.choices
+        return [
+            CollectionChoice(
+                dataset=d.id,
+                collection=d.collection_id,
+                service=d.origin.service,
+                region=d.origin.region,
             )
-        return self._write_body(draft, source, context)
+            for d in before.datasets
+            if d.collection_id
+        ]
 
     def _write_body(
-        self, draft: ContextDraft, source: Source, context: BoundContext
+        self,
+        draft: ContextDraft,
+        source: Source,
+        context: BoundContext,
+        choices: list[CollectionChoice],
+        matched: list[DatasetMatch],
     ) -> ContextDraft:
-        key = (
-            f"projects/{draft.project_id}/source-context/drafts/{draft.id}/{context.digest()}.json"
-        )
+        name = f"{context.digest()}.json"
+        key = f"projects/{draft.project_id}/source-context/drafts/{draft.id}/{name}"
         self.artifacts.put_json(key, context.model_dump_json())
+        matches = ContextMatches(body_digest=name, choices=choices, datasets=matched)
+        match_key = matches_key(draft.project_id, draft.id, digest(matches.model_dump(mode="json")))
+        self.artifacts.put_json(match_key, matches.model_dump_json())
         active = self.knowledge.active(draft.project_id)
         head = self.records.head(draft.project_id, source.id)
         return self._save(
@@ -578,6 +609,7 @@ class ContextService:
             source_id=source.id,
             catalog_key=context.catalog_key,
             body_key=key,
+            match_key=match_key,
             phase="review",
             base_version=active.version if active else None,
             head_version=head.version if head else None,
@@ -608,51 +640,30 @@ class ContextService:
         ):
             raise ContextError("데이터 구조가 바뀌었습니다. 자료를 다시 대조해 주세요.")
         before = self.body(draft)
+        kept = self.matches(draft)
+        person = choices if choices is not None else self.person_choices(draft, before)
         if choices is not None or terms is not None:
-            kept_choices = (
-                choices
-                if choices is not None
-                else [
-                    CollectionChoice(
-                        dataset=d.id,
-                        collection=d.collection_id,
-                        service=d.origin.service,
-                        region=d.origin.region,
-                    )
-                    for d in before.datasets
-                ]
-            )
             materials = [self.material(project, r) for r in draft.material_refs]
             datasets, origins = self.origins(source)
-            context = bind(
+            context, matched = bind_matched(
                 source.id,
                 draft.catalog_key,
                 materials,
                 datasets,
                 origins,
-                kept_choices,
+                person,
                 before.terms if terms is None else terms,
             )
-        else:
-            context = before
-        if before is not context:
             context = carry_resolved(before, context)
+        else:
+            context, matched = before, kept.datasets if kept else []
         if resolved:
             context = resolve(context, resolved)
-        wanted = (
-            accepted
-            if accepted is not None
-            else [
-                b.id
-                for b in before.bindings
-                if b.accepted
-                and any(
-                    n.id == b.id and n.status in {"exact", "structural"} for n in context.bindings
-                )
-            ]
-        )
-        context = accept(context, wanted)
-        return self._write_body(draft, source, context)
+        if accepted is None:
+            accepted = carried_acceptance(before, context)
+        # A description the person chose between conflicting ones is the one to apply.
+        context = accept(context, [*accepted, *(resolved or [])])
+        return self._write_body(draft, source, context, person, matched)
 
     def confirm(self, project: str, id: str, version: int, user: str | None = None) -> ContextDraft:
         draft = self.get(project, id)
@@ -816,6 +827,7 @@ class ContextService:
                     draft,
                     material_refs=previous.material_refs,
                     body_key=previous.body_key,
+                    match_key=previous.match_key,
                     phase="ready",
                 )
             if draft.phase == "ready":

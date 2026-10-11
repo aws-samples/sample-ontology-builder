@@ -445,3 +445,91 @@ def test_recapture_preserves_reviewed_mappings_but_requires_a_new_revision(
     assert len(context.terms) == 1
     assert sum(b.accepted for b in context.bindings) == 2
     assert app.state.knowledge.active(project).version == active
+
+
+def connected(app, client, as_user, project):
+    view = attach(app, client, as_user, project)
+    call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    return path, client.get(path, headers=as_user("alice")).json()
+
+
+def test_collections_bind_and_their_exact_descriptions_apply_without_a_person(
+    app, client, as_user, project
+):
+    path, view = connected(app, client, as_user, project)
+    assert view["matched"]
+    named = {c["id"]: c["name"] for c in view["collections"]}
+    assert {named[m["collection"]]: m["basis"] for m in view["matches"]} == {
+        "sales_txn": "auto",
+        "user_mst": "auto",
+    }
+    assert view["matches"][0]["candidates"][0]["name"] == "exact"
+    assert view["accepted"] == 2 and view["open_conflicts"] == 0
+    # Applying needs nothing more from the person.
+    confirmed = call(client, as_user, "post", path + "/confirm", version=view["draft"]["version"])
+    assert confirmed["draft"]["phase"] == "confirmed"
+    assert confirmed["matched"]
+
+
+def test_a_persons_choice_and_left_out_description_survive_binding_again(
+    app, client, as_user, project
+):
+    path, view = connected(app, client, as_user, project)
+    sales = next(d for d in view["datasets"] if d["root_table"].endswith("sales_txn"))
+    users = next(d for d in view["datasets"] if d["root_table"].endswith("user_mst"))
+    left_out = next(
+        b["id"]
+        for b in client.get(
+            path + f"/bindings?version={view['draft']['version']}", headers=as_user("alice")
+        ).json()["bindings"]
+        if b["collection"]["name"] == "sales_txn"
+    )
+    view = call(
+        client, as_user, "patch", path, version=view["draft"]["version"], accept_remove=[left_out]
+    )
+    view = call(
+        client,
+        as_user,
+        "patch",
+        path,
+        version=view["draft"]["version"],
+        choices=[{"dataset": users["id"], "collection": None}],
+    )
+    basis = {m["dataset"]: (m["basis"], m["collection"]) for m in view["matches"]}
+    assert basis[users["id"]] == ("person", None)
+    assert basis[sales["id"]][0] == "auto"
+    assert view["accepted"] == 0
+    view = call(client, as_user, "post", path + "/rebind", version=view["draft"]["version"])
+    basis = {m["dataset"]: (m["basis"], m["collection"]) for m in view["matches"]}
+    assert basis[users["id"]] == ("person", None)
+    assert view["accepted"] == 0
+    # Back to the evidence: the person's choice dropped, the collection binds again and
+    # its exact description applies; the one left out stays out.
+    view = call(client, as_user, "patch", path, version=view["draft"]["version"], choices=[])
+    assert {m["basis"] for m in view["matches"]} == {"auto"}
+    assert view["accepted"] == 1
+
+
+def test_a_body_bound_before_choices_were_kept_reads_its_collections_as_chosen(
+    app, client, as_user, project
+):
+    path, view = connected(app, client, as_user, project)
+    records = app.state.source_context_records
+    draft = records.get(project, view["draft"]["id"])
+    # As a release before this one wrote it: no match_key.
+    records.put(draft.model_copy(update={"match_key": ""}), draft.version)
+    view = client.get(path, headers=as_user("alice")).json()
+    assert not view["matched"] and view["matches"] == []
+    assert view["datasets"][0]["collection_id"]
+    view = call(client, as_user, "post", path + "/rebind", version=view["draft"]["version"])
+    assert view["matched"]
+    assert {m["basis"] for m in view["matches"]} == {"person"}

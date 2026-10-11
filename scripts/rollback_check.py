@@ -1202,8 +1202,10 @@ def _write() -> dict[str, Any]:
         newest = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
     newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
 
+    context_revision = _source_context(artifacts, key)
     return {
         "source_checks": source_checks,
+        "context_revision": context_revision,
         "codes": sorted(KO),
         "notes": [n.text for n in notes],
         "note_codes": [n.code for n in notes],
@@ -1211,6 +1213,110 @@ def _write() -> dict[str, Any]:
         "evaluation": evaluation,
         "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
     }
+
+
+CONTEXT_DRAFT = "context-rollback"
+
+
+def _source_context(artifacts: Any, catalog: str) -> str:
+    """A reviewed source-context draft as the service keeps it: its record, the bound body,
+    how its collections were chosen (beside the body), and a confirmed revision."""
+    from adapters.persistence.source_context_store import DynamoContextRepository
+    from application.projects.source_context_objects import matches_key, revision_key
+    from application.projects.source_context_store import ContextDraft
+    from core.source_context.bind import bind_matched
+    from core.source_context.model import (
+        Citation,
+        Claim,
+        Collection,
+        CollectionChoice,
+        ContextMatches,
+        Dataset,
+        Material,
+        MaterialInput,
+        MaterialRef,
+        PhysicalField,
+        Revision,
+        TableOrigin,
+        digest,
+    )
+
+    ref = MaterialRef(document_id=DOCUMENT, purpose="schema", analysis_version=1, name="명세.xlsx")
+    material = Material(
+        ref=ref,
+        collections=[Collection(id="payments", service="game", name="payments")],
+        claims=[
+            Claim(
+                id="claim",
+                collection="payments",
+                path=["k:user_id"],
+                declared_type="bigint",
+                description="결제한 사용자",
+                citation=Citation(document_id=DOCUMENT, segment=0, quote="결제", start=0, end=2),
+            )
+        ],
+    )
+    datasets = [
+        Dataset(
+            id=name,
+            source_id=SOURCE,
+            root_table=f"game.{name}",
+            tables=[f"game.{name}"],
+            file_name=name,
+        )
+        for name in ("game_payments", "users")
+    ]
+    origins = [
+        TableOrigin(
+            table=d.root_table,
+            fields=[
+                PhysicalField(
+                    table=d.root_table, column="user_id", type="bigint", path=["k:user_id"]
+                )
+            ],
+        )
+        for d in datasets
+    ]
+    choices = [CollectionChoice(dataset="users", collection=None)]
+    context, matched = bind_matched(SOURCE, catalog, [material], datasets, origins, choices)
+    body = f"projects/{PROJECT}/source-context/drafts/{CONTEXT_DRAFT}/{context.digest()}.json"
+    artifacts.put_json(body, context.model_dump_json())
+    matches = ContextMatches(body_digest=body.rsplit("/", 1)[-1], choices=choices, datasets=matched)
+    match = matches_key(PROJECT, CONTEXT_DRAFT, digest(matches.model_dump(mode="json")))
+    artifacts.put_json(match, matches.model_dump_json())
+    revision = digest({"draft": CONTEXT_DRAFT, "context": context.digest()})
+    artifacts.put_json(
+        revision_key(PROJECT, SOURCE, revision),
+        Revision(
+            id=revision,
+            project_id=PROJECT,
+            source_id=SOURCE,
+            created_at=AT,
+            created_by=USER,
+            context=context,
+        ).model_dump_json(),
+    )
+    DynamoContextRepository(TABLE).put(
+        ContextDraft(
+            id=CONTEXT_DRAFT,
+            project_id=PROJECT,
+            created_by=USER,
+            created_at=AT,
+            updated_at=AT,
+            materials=[MaterialInput(document_id=DOCUMENT, purpose="schema")],
+            material_refs=[ref],
+            phase="confirmed",
+            source_id=SOURCE,
+            catalog_key=catalog,
+            body_key=body,
+            match_key=match,
+            confirmed_revision=revision,
+            confirmed_at=AT,
+            confirmed_by=USER,
+        ),
+        None,
+    )
+    return revision
 
 
 def _dump() -> dict[str, Any]:
@@ -1531,6 +1637,23 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
                 assert selection.table_key in {table.key for table in manifest.tables}
         return ""
 
+    def source_context() -> str:
+        if "context_revision" not in written:
+            return "not stored by this release"
+        from adapters.persistence.source_context_store import DynamoContextRepository
+        from application.projects.source_context_objects import read_revision
+        from core.source_context.model import BoundContext
+
+        draft = DynamoContextRepository(TABLE).get(PROJECT, "context-rollback")
+        assert draft is not None and draft.confirmed_revision == written["context_revision"]
+        body = BoundContext.model_validate_json(artifacts.get_json(draft.body_key))
+        revision = read_revision(artifacts, PROJECT, SOURCE, draft.confirmed_revision)
+        assert revision.context == body
+        bound = [d.root_table for d in body.datasets if d.collection_id]
+        return f"bound {bound}" + _lost(
+            _stored("SOURCE_CONTEXT_DRAFT#context-rollback", "body"), draft
+        )
+
     def catalog() -> str:
         run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
         assert run is not None
@@ -1600,6 +1723,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("evaluation report", evaluation_report),
         ("project", project),
         ("source", source),
+        ("source context", source_context),
         ("catalog", catalog),
         ("analysis run", analysis_run),
         ("table profile", table_profile),

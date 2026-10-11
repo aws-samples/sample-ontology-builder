@@ -1,20 +1,25 @@
 """Exact path binding within a chosen logical collection.
 
-Filename and field overlap propose collection choices. Overlap alone never approves
-a collection, and no declaration changes the physical column's type.
+The collection is the person's choice, or one chosen automatically where its name and
+fields agree with the dataset well ahead of any other (source_context.match). Field
+overlap alone only proposes. Every declaration then binds by exact path and compatible
+type, and no declaration changes the physical column's type.
 """
 
 import re
 from collections import defaultdict
 
+from core.source_context.match import Matcher, collection_name, compatible, paths_of, relevant
 from core.source_context.model import (
     Binding,
     BoundContext,
     Claim,
     Collection,
     CollectionChoice,
+    CollectionEvidence,
     ContextError,
     Dataset,
+    DatasetMatch,
     Material,
     PhysicalField,
     TableOrigin,
@@ -26,141 +31,6 @@ from core.source_context.model import (
 
 def normalized(text: str) -> str:
     return re.sub(r"[\W_]+", "", text.casefold())
-
-
-def collection_name(file_name: str) -> str:
-    name = file_name.rsplit("/", 1)[-1]
-    for suffix in (".gz", ".jsonl", ".ndjson", ".json", ".csv", ".tsv", ".txt"):
-        if name.casefold().endswith(suffix):
-            name = name[: -len(suffix)]
-    return name
-
-
-def paths_of(claim: Claim) -> set[tuple[str, ...]]:
-    paths = {tuple(claim.path)}
-    if (
-        claim.physical_name
-        and claim.path
-        and claim.path[-1].startswith("k:")
-        and not any(char in claim.physical_name for char in ".[]")
-    ):
-        paths.add((*claim.path[:-1], "k:" + claim.physical_name))
-    return paths
-
-
-def _type_kind(value: str) -> str:
-    text = value.casefold().strip()
-    if text.startswith(("array", "list", "set", "map", "object")) or text.endswith("[]"):
-        return "structure"
-    if any(word in text for word in ("timestamp", "datetime", "date")):
-        return "time"
-    if text.startswith(("decimal(", "numeric(", "int(", "number(")) or text in {
-        "int",
-        "integer",
-        "long",
-        "bigint",
-        "short",
-        "double",
-        "float",
-        "decimal",
-        "number",
-    }:
-        return "number"
-    if text in {"boolean", "bool"}:
-        return "boolean"
-    if not text or text in {"-", "any", "unknown"}:
-        return "unknown"
-    return "text"
-
-
-def compatible(declared: str, actual: str) -> bool:
-    expected, found = _type_kind(declared), _type_kind(actual)
-    return expected == "unknown" or expected == found
-
-
-def candidates(
-    dataset: Dataset, materials: list[Material], origins: list[TableOrigin]
-) -> list[dict[str, object]]:
-    fields = {
-        tuple(field.path)
-        for origin in origins
-        if origin.table in dataset.tables
-        for field in origin.fields
-        if field.kind == "value"
-    }
-    stem = normalized(
-        dataset.origin.collection
-        or collection_name(dataset.file_name)
-        or dataset.root_table.rsplit(".", 1)[-1]
-    )
-    result = []
-    for material in materials:
-        for collection in material.collections:
-            named = normalized(collection.name)
-            paths = {
-                path
-                for claim in material.claims
-                if claim.collection == collection.id and claim.kind == "field"
-                for path in paths_of(claim)
-            }
-            overlap = len(fields & paths)
-            exact_name = stem == named
-            suffix = stem.endswith(named) and bool(named)
-            if exact_name or suffix or overlap:
-                result.append(
-                    {
-                        "collection": collection.model_dump(),
-                        "exact_name": exact_name,
-                        "matching_fields": overlap,
-                    }
-                )
-    return sorted(
-        result,
-        key=lambda item: (
-            not item["exact_name"],
-            -int(item["matching_fields"]),
-            str(item["collection"]),
-        ),
-    )
-
-
-def _choose(
-    dataset: Dataset, choices: dict[str, CollectionChoice], known: dict[str, Collection]
-) -> Dataset:
-    if dataset.id in choices:
-        choice = choices[dataset.id]
-        if choice.collection is not None and choice.collection not in known:
-            raise ContextError("자료에 없는 컬렉션을 선택했습니다.")
-        return dataset.model_copy(
-            update={
-                "collection_id": choice.collection,
-                "origin": dataset.origin.model_copy(
-                    update={
-                        **({"service": choice.service} if choice.service is not None else {}),
-                        **({"region": choice.region} if choice.region is not None else {}),
-                    }
-                ),
-            }
-        )
-    if dataset.collection_id in known:
-        return dataset
-    stem = normalized(
-        dataset.origin.collection
-        or collection_name(dataset.file_name)
-        or dataset.root_table.rsplit(".", 1)[-1]
-    )
-    matches = [
-        c
-        for c in known.values()
-        if normalized(c.name) == stem
-        and (
-            not dataset.origin.service
-            or normalized(dataset.origin.service) in {normalized(c.service), normalized(c.group)}
-        )
-    ]
-    if len(matches) == 1:
-        return dataset.model_copy(update={"collection_id": matches[0].id})
-    return dataset
 
 
 def _targets(
@@ -208,6 +78,21 @@ def _targets(
     return list(unique.values()), bool(unique)
 
 
+def _scoped(dataset: Dataset, choice: CollectionChoice | None) -> Dataset:
+    if choice is None:
+        return dataset
+    return dataset.model_copy(
+        update={
+            "origin": dataset.origin.model_copy(
+                update={
+                    **({"service": choice.service} if choice.service is not None else {}),
+                    **({"region": choice.region} if choice.region is not None else {}),
+                }
+            ),
+        }
+    )
+
+
 def bind(
     source_id: str,
     catalog_key: str,
@@ -217,15 +102,51 @@ def bind(
     choices: list[CollectionChoice] = (),
     terms: list[TermChoice] = (),
 ) -> BoundContext:
+    return bind_matched(source_id, catalog_key, materials, datasets, origins, choices, terms)[0]
+
+
+def bind_matched(
+    source_id: str,
+    catalog_key: str,
+    materials: list[Material],
+    datasets: list[Dataset],
+    origins: list[TableOrigin],
+    choices: list[CollectionChoice] = (),
+    terms: list[TermChoice] = (),
+) -> tuple[BoundContext, list[DatasetMatch]]:
+    """The bound context, and how each of its datasets' collections was chosen."""
     choices_by_id = {c.dataset: c for c in choices}
     if len(choices_by_id) != len(choices):
         raise ContextError("같은 데이터셋을 두 번 지정했습니다.")
     if set(choices_by_id) - {d.id for d in datasets}:
         raise ContextError("이 소스에 없는 데이터셋입니다.")
     all_collections = {c.id: c for m in materials for c in m.collections}
-    # A guide without a data dictionary can still ground its terms to the captured
-    # physical tables. No schema claim is fabricated for these collections.
-    if not all_collections:
+    if any(
+        c.pin and c.collection is not None and c.collection not in all_collections for c in choices
+    ):
+        raise ContextError("자료에 없는 컬렉션을 선택했습니다.")
+    tables: dict[str, list[TableOrigin]] = defaultdict(list)
+    for origin in origins:
+        tables[origin.table].append(origin)
+    of = {d.id: [o for t in dict.fromkeys(d.tables) for o in tables[t]] for d in datasets}
+    selected, matches = [], []
+    if all_collections:
+        matcher = Matcher(materials)
+        for dataset in datasets:
+            scoped = _scoped(dataset, choices_by_id.get(dataset.id))
+            found, every = matcher.match(scoped, of[dataset.id], choices_by_id.get(dataset.id))
+            matches.append(found)
+            selected.append(
+                scoped.model_copy(
+                    update={
+                        "collection_id": found.collection,
+                        "suggested_collections": [e.collection for e in every if relevant(e)][:5],
+                    }
+                )
+            )
+    else:
+        # A guide without a data dictionary can still ground its terms to the captured
+        # physical tables. No schema claim is fabricated for these collections.
         for dataset in datasets:
             collection = Collection(
                 id=stable_id(source_id, dataset.id),
@@ -234,19 +155,19 @@ def bind(
                 label=dataset.root_table,
             )
             all_collections[collection.id] = collection
-        datasets = [
-            d.model_copy(update={"collection_id": stable_id(source_id, d.id)}) for d in datasets
-        ]
-    selected = [
-        _choose(d, choices_by_id, all_collections).model_copy(
-            update={
-                "suggested_collections": [
-                    c["collection"]["id"] for c in candidates(d, materials, origins)[:5]
-                ],
-            }
-        )
-        for d in datasets
-    ]
+            selected.append(
+                _scoped(dataset, choices_by_id.get(dataset.id)).model_copy(
+                    update={"collection_id": collection.id}
+                )
+            )
+            matches.append(
+                DatasetMatch(
+                    dataset=dataset.id,
+                    basis="auto",
+                    collection=collection.id,
+                    candidates=[CollectionEvidence(collection=collection.id, name="exact")],
+                )
+            )
     assigned: dict[str, list[Dataset]] = defaultdict(list)
     for dataset in selected:
         if dataset.collection_id:
@@ -277,7 +198,7 @@ def bind(
                         )
                     )
                     continue
-                targets, structural = _targets(claim, dataset, origins)
+                targets, structural = _targets(claim, dataset, of[dataset.id])
                 if structural:
                     status, reason = "structural", "배열 또는 객체 구조에 대한 설명입니다."
                 elif not targets:
@@ -306,7 +227,7 @@ def bind(
                 binding.status = "conflict"
                 binding.reason = "같은 컬럼을 서로 다르게 설명한 자료가 있습니다."
                 binding.conflicts = [b.id for b in declarations if b.id != binding.id]
-    return BoundContext(
+    context = BoundContext(
         source_id=source_id,
         catalog_key=catalog_key,
         materials=[m.ref for m in materials],
@@ -323,6 +244,17 @@ def bind(
             ],
         ],
     )
+    return context, matches
+
+
+def open_conflicts(bindings: list[Binding]) -> set[str]:
+    """Declarations that contradict others on a column, where none has been chosen."""
+    at = {b.id: b for b in bindings}
+    return {
+        b.id
+        for b in bindings
+        if b.conflicts and not any(at[id].resolved for id in [b.id, *b.conflicts] if id in at)
+    }
 
 
 def resolve(context: BoundContext, chosen: list[str]) -> BoundContext:
