@@ -89,9 +89,22 @@ export function SourceContextPanel({
           {context.error.message}
         </p>
       )}
-      <Dialog open={adding} title={t('addMaterials')} onClose={closeAdd}>
-        <SourceContextFields projectId={projectId} sourceId={sourceId} onChange={setAttachment} />
-        <div className="connect-actions">
+      <Dialog
+        open={adding}
+        title={t('addMaterials')}
+        onClose={closeAdd}
+        wide
+        className="context-add-dialog"
+      >
+        <div className="context-add">
+          <SourceContextFields
+            projectId={projectId}
+            sourceId={sourceId}
+            onChange={setAttachment}
+            folded={false}
+          />
+        </div>
+        <footer className="context-add-footer">
           <Button variant="ghost" onClick={closeAdd}>
             {t('close')}
           </Button>
@@ -105,13 +118,14 @@ export function SourceContextPanel({
           >
             {t('openReview')}
           </Button>
-        </div>
+        </footer>
       </Dialog>
       {reviewing && (
         <SourceContextReviewDialog
           projectId={projectId}
           draftId={reviewing}
           writable={options.data.enabled}
+          onReplace={setReviewing}
           onClose={() => {
             setReviewing(null);
             void cache.invalidateQueries({ queryKey: keys.sources(projectId) });

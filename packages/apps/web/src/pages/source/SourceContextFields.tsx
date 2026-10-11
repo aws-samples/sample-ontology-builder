@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Paperclip, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { FileText, Paperclip, Upload as UploadIcon, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { documentsApi, type DocumentTicket } from '../../lib/documents';
@@ -11,19 +11,34 @@ import {
   useContextCapabilities,
   type ContextMaterial,
 } from '../../lib/source-context';
+import { ContextPreparation } from './ContextPreparation';
 import './source-context.css';
 
 export type AttachmentState = { draftId?: string; hasFiles: boolean; ready: boolean };
 export const NO_ATTACHMENT: AttachmentState = { hasFiles: false, ready: true };
-type Item = { id: string; file: File; purpose: ContextMaterial['purpose']; progress: number };
-type Props = { projectId: string; sourceId?: string; onChange: (value: AttachmentState) => void };
+type Item = {
+  id: string;
+  file: File;
+  purpose: ContextMaterial['purpose'];
+  progress: number;
+  /** Given once its upload is ticketed. */
+  documentId?: string;
+};
+type Props = {
+  projectId: string;
+  sourceId?: string;
+  onChange: (value: AttachmentState) => void;
+  /** Folded to one line inside a connect dialog; open where the materials are all there is. */
+  folded?: boolean;
+};
+const ACCEPT = '.xlsx,.docx,.pdf,.md,.txt';
 
 /** Reserve the document's purpose before completing its upload, so no analysis races it. */
 export function SourceContextFields(props: Props) {
   return <AttachmentFields key={`${props.projectId}:${props.sourceId ?? ''}`} {...props} />;
 }
 
-function AttachmentFields({ projectId, sourceId, onChange }: Props) {
+function AttachmentFields({ projectId, sourceId, onChange, folded = true }: Props) {
   const { t } = useTranslation('sourceContext');
   const cache = useQueryClient();
   const capability = useContextCapabilities(projectId);
@@ -54,6 +69,9 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
           items.map((item) => item.file),
         );
         started.current = { requestId: crypto.randomUUID(), tickets, sent: new Set() };
+        setItems((current) =>
+          current.map((item, index) => ({ ...item, documentId: tickets[index]?.document.id })),
+        );
       }
       const work = started.current;
       const view = await contextApi.create(
@@ -106,19 +124,6 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
       void cache.invalidateQueries({ queryKey: keys.sourceContextDrafts(projectId) });
     },
   });
-  const retry = useMutation({
-    mutationFn: async () => {
-      if (!draftId) return;
-      const current = await contextApi.get(projectId, draftId);
-      for (const material of current.draft.materials) {
-        const document = await documentsApi.get(projectId, material.document_id);
-        if (document.status === 'failed') await documentsApi.reanalyze(projectId, document.id);
-      }
-      const refreshed = await contextApi.retry(projectId, draftId, current.draft.version);
-      cache.setQueryData(keys.contextDraft(projectId, draftId), refreshed);
-      await cache.invalidateQueries({ queryKey: keys.contextDraft(projectId, draftId) });
-    },
-  });
   const phase = prepared.data?.draft.phase;
   const hasFiles = items.length > 0 || !!draftId;
   const ready = !hasFiles || (!prepare.isPending && (phase === 'ready' || phase === 'review'));
@@ -127,19 +132,55 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
   }, [draftId, hasFiles, ready, onChange]);
 
   if (!capability.data?.enabled) return null;
-  const working = prepare.isPending || contextWorking(prepared.data);
-  return (
-    <details
-      className="source-context-attach"
-      aria-label={t('attachTitle')}
-      open={expanded || hasFiles}
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
+  function add(files: FileList | null) {
+    const added = Array.from(files ?? []).map((file): Item => ({
+      id: crypto.randomUUID(),
+      file,
+      progress: 0,
+      purpose: file.name.toLowerCase().endsWith('.xlsx') ? 'schema' : 'guide',
+    }));
+    setItems((current) => [...current, ...added]);
+    started.current = undefined;
+    prepare.reset();
+  }
+  const picker = (
+    <label
+      className={folded ? 'context-file-picker' : 'context-drop'}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        if (!prepare.isPending) add(event.dataTransfer.files);
+      }}
     >
-      <summary>
-        <Paperclip size={14} aria-hidden="true" />
-        {t('attachTitle')} · {t('optional')}
-      </summary>
-      <p className="field-hint">{t('attachHint')}</p>
+      {folded ? (
+        <Paperclip size={15} aria-hidden="true" />
+      ) : (
+        <UploadIcon size={18} aria-hidden="true" />
+      )}
+      <span>{t('chooseFiles')}</span>
+      {!folded && <small>{ACCEPT.replaceAll(',', ' · ')}</small>}
+      <input
+        type="file"
+        multiple
+        accept={ACCEPT}
+        className="visually-hidden"
+        disabled={prepare.isPending}
+        onChange={(event) => {
+          add(event.target.files);
+          event.target.value = '';
+        }}
+      />
+    </label>
+  );
+  const uploads = prepare.isPending
+    ? items.flatMap((item) =>
+        item.documentId
+          ? [{ documentId: item.documentId, name: item.file.name, progress: item.progress }]
+          : [],
+      )
+    : [];
+  const body = (
+    <>
       {!hasFiles && !!saved.data?.drafts.length && (
         <label className="field">
           {t('reuse')}
@@ -158,74 +199,55 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
       )}
       {!draftId && (
         <>
-          <label className="context-file-picker">
-            <Paperclip size={15} aria-hidden="true" />
-            {t('chooseFiles')}
-            <input
-              type="file"
-              multiple
-              accept=".xlsx,.docx,.pdf,.md,.txt"
-              className="visually-hidden"
-              disabled={prepare.isPending}
-              onChange={(event) => {
-                const added = Array.from(event.target.files ?? []).map((file): Item => ({
-                  id: crypto.randomUUID(),
-                  file,
-                  progress: 0,
-                  purpose: file.name.toLowerCase().endsWith('.xlsx') ? 'schema' : 'guide',
-                }));
-                setItems((current) => [...current, ...added]);
-                started.current = undefined;
-                prepare.reset();
-                event.target.value = '';
-              }}
-            />
-          </label>
-          <ul className="context-attachments">
-            {items.map((item) => (
-              <li key={item.id}>
-                <FileText size={15} aria-hidden="true" />
-                <span className="context-file-name" title={item.file.name}>
-                  {item.file.name}
-                </span>
-                <select
-                  aria-label={t('purposeOf', { name: item.file.name })}
-                  value={item.purpose}
-                  disabled={prepare.isPending}
-                  onChange={(event) =>
-                    setItems((current) =>
-                      current.map((value) =>
-                        value.id === item.id
-                          ? { ...value, purpose: event.target.value as Item['purpose'] }
-                          : value,
-                      ),
-                    )
-                  }
-                >
-                  {item.file.name.toLowerCase().endsWith('.xlsx') && (
-                    <option value="schema">{t('purpose.schema')}</option>
-                  )}
-                  <option value="glossary">{t('purpose.glossary')}</option>
-                  <option value="guide">{t('purpose.guide')}</option>
-                </select>
-                <button
-                  type="button"
-                  className="context-icon-button"
-                  aria-label={t('removeFile', { name: item.file.name })}
-                  disabled={prepare.isPending}
-                  onClick={() => {
-                    setItems((current) => current.filter((value) => value.id !== item.id));
-                    started.current = undefined;
-                  }}
-                >
-                  <X size={15} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          {picker}
+          {!!items.length && (
+            <ul className="context-attachments">
+              {items.map((item) => (
+                <li key={item.id}>
+                  <FileText size={15} aria-hidden="true" />
+                  <span className="context-file-name" title={item.file.name}>
+                    {item.file.name}
+                  </span>
+                  <select
+                    aria-label={t('purposeOf', { name: item.file.name })}
+                    value={item.purpose}
+                    disabled={prepare.isPending}
+                    onChange={(event) =>
+                      setItems((current) =>
+                        current.map((value) =>
+                          value.id === item.id
+                            ? { ...value, purpose: event.target.value as Item['purpose'] }
+                            : value,
+                        ),
+                      )
+                    }
+                  >
+                    {item.file.name.toLowerCase().endsWith('.xlsx') && (
+                      <option value="schema">{t('purpose.schema')}</option>
+                    )}
+                    <option value="glossary">{t('purpose.glossary')}</option>
+                    <option value="guide">{t('purpose.guide')}</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="context-icon-button"
+                    aria-label={t('removeFile', { name: item.file.name })}
+                    disabled={prepare.isPending}
+                    onClick={() => {
+                      setItems((current) => current.filter((value) => value.id !== item.id));
+                      started.current = undefined;
+                    }}
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {!!items.length && (
             <Button
               variant="secondary"
+              className="context-prepare"
               onClick={() => prepare.mutate()}
               disabled={prepare.isPending || items.length > 16}
             >
@@ -239,61 +261,64 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
           )}
         </>
       )}
-      {draftId && (
-        <div className="context-prepared">
-          <p role="status">
-            {working ? t('preparingFiles') : phase ? t(`phase.${phase}`) : t('loading')}
-            {ready && (
-              <span className="field-hint">
-                {sourceId ? t('readyToReview') : t('readyToConnect')}
-              </span>
-            )}
-          </p>
-          {prepared.data?.draft.material_refs?.map((material) => (
-            <span className="context-material" key={material.document_id}>
-              <FileText size={14} aria-hidden="true" />
-              {material.name}
-              <small>{t(`purpose.${material.purpose}`)}</small>
-            </span>
-          ))}
-          {prepare.isPending && items.some((item) => item.progress < 1) && (
-            <progress
-              max={items.length}
-              value={items.reduce((sum, item) => sum + item.progress, 0)}
-              aria-label={t('uploading')}
-            />
-          )}
-          <Button
-            variant="ghost"
-            onClick={() => remove.mutate()}
-            disabled={remove.isPending || prepare.isPending}
-          >
-            {t('removeAttachment')}
-          </Button>
-        </div>
+      {draftId && !prepared.data && !prepared.error && <p role="status">{t('loading')}</p>}
+      {draftId && prepared.data && (
+        <ContextPreparation
+          projectId={projectId}
+          view={prepared.data}
+          uploads={uploads}
+          readyHint={sourceId ? t('readyToReview') : t('readyToConnect')}
+          onReplace={setDraftId}
+          actions={
+            <Button
+              variant="ghost"
+              className="context-prep-remove"
+              onClick={() => remove.mutate()}
+              disabled={remove.isPending || prepare.isPending}
+            >
+              {t('removeAttachment')}
+            </Button>
+          }
+        />
       )}
-      {[prepare.error, prepared.error, remove.error, retry.error]
-        .filter(Boolean)
-        .map((error, index) => (
-          <p key={index} role="alert" className="form-error">
-            {error!.message}
-          </p>
-        ))}
-      {prepared.data?.draft.error && (
-        <p role="alert" className="form-error">
-          {prepared.data.draft.error}
+      {[prepare.error, prepared.error, remove.error].filter(Boolean).map((error, index) => (
+        <p key={index} role="alert" className="form-error">
+          {error!.message}
         </p>
-      )}
-      {phase === 'failed' && (
-        <Button variant="secondary" onClick={() => retry.mutate()} disabled={retry.isPending}>
-          {t('retry')}
-        </Button>
-      )}
+      ))}
       {draftId && prepare.isError && (
         <Button variant="secondary" onClick={() => prepare.mutate()} disabled={prepare.isPending}>
           {t('retryUpload')}
         </Button>
       )}
+    </>
+  );
+  if (!folded) return <OpenFields hint={t('attachHint')}>{body}</OpenFields>;
+  return (
+    <details
+      className="source-context-attach"
+      aria-label={t('attachTitle')}
+      open={expanded || hasFiles}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary>
+        <Paperclip size={14} aria-hidden="true" />
+        {t('attachTitle')} · {t('optional')}
+      </summary>
+      <p className="field-hint">{t('attachHint')}</p>
+      {body}
     </details>
+  );
+}
+
+function OpenFields({ hint, children }: { hint: string; children: ReactNode }) {
+  return (
+    <div className="source-context-open">
+      <p className="context-intro">
+        <FileText size={16} aria-hidden="true" />
+        {hint}
+      </p>
+      {children}
+    </div>
   );
 }
