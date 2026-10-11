@@ -13,6 +13,8 @@ from typing import Any
 import boto3
 from botocore.config import Config
 
+from adapters.models.forced_tool import ForcedToolAsOutput
+
 log = logging.getLogger(__name__)
 
 KEY = "AWS_BEARER_TOKEN_BEDROCK"
@@ -40,9 +42,10 @@ def drop_foreign_key() -> bool:
 
 
 def model_client(config: Config | None = None, session: boto3.Session | None = None) -> Any:
-    """A bedrock-runtime client asked as the profile's credentials."""
+    """A bedrock-runtime client asked as the profile's credentials, a forced tool call
+    asked as structured output (ForcedToolAsOutput)."""
     drop_foreign_key()
-    return (session or boto3.Session()).client("bedrock-runtime", config=config)
+    return ForcedToolAsOutput((session or boto3.Session()).client("bedrock-runtime", config=config))
 
 
 @cache
