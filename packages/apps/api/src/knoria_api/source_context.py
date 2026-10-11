@@ -28,7 +28,7 @@ from core.source_context.model import (
     TermChoice,
 )
 from core.source_context.project import runtime_view
-from core.source_context.terms import disputed
+from core.source_context.terms import definitions
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 
@@ -89,13 +89,16 @@ class ContextReview(BaseModel):
     # kept (`matched` false): binding it again chooses anew.
     matches: list[DatasetMatch] = []
     matched: bool = False
+    # The person's own choices: a review sends them all back, changed (choices replace).
+    choices: list[CollectionChoice] = []
     collections: list[Collection] = []
     terms: list[TermChoice] = []
-    # Terms two materials define differently: a person states the meaning.
-    disputed_terms: list[str] = []
+    # Terms two materials define differently, each one's definition, for a person to keep
+    # one (or state their own).
+    term_definitions: dict[str, list[str]] = {}
     counts: dict[str, int] = {}
     accepted: int = 0
-    # Declarations that contradict each other on a column, with none chosen yet.
+    # Columns that declarations describe differently, none of them chosen yet.
     open_conflicts: int = 0
     warnings: list[str] = []
     analysis: AnalysisRun | None = None
@@ -153,12 +156,15 @@ def review_view(request: Request, draft: ContextDraft) -> ContextReview:
         mapped = {d.collection_id for d in context.datasets if d.collection_id}
         view.counts = dict(Counter(b.status for b in context.bindings if b.collection.id in mapped))
         view.accepted = sum(b.accepted for b in context.bindings)
-        view.open_conflicts = len(open_conflicts(context.bindings))
+        at = {b.id: b for b in context.bindings}
+        view.open_conflicts = len(
+            {frozenset([id, *at[id].conflicts]) for id in open_conflicts(context.bindings)}
+        )
         view.warnings = context.warnings
-        view.disputed_terms = disputed(context.terms)
+        view.term_definitions = definitions(context.terms)
         kept = service(request).matches(draft)
         if kept is not None:
-            view.matches, view.matched = kept.datasets, True
+            view.matches, view.choices, view.matched = kept.datasets, kept.choices, True
     if draft.analysis_id:
         view.analysis = request.app.state.analyses.get(draft.project_id, draft.analysis_id)
         if view.analysis:

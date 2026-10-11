@@ -72,10 +72,36 @@ const initial: ContextReview = {
       suggested_collections: ['profiles'],
     },
   ],
+  matches: [
+    {
+      dataset: 'input',
+      basis: 'auto',
+      collection: 'profiles',
+      candidates: [
+        {
+          collection: 'profiles',
+          name: 'exact',
+          matched: 1,
+          declared: 1,
+          covered: 1,
+          fields: 2,
+          incompatible: 0,
+          distinct_matched: 1,
+          distinct_declared: 1,
+          other_service: false,
+          score: 1.85,
+        },
+      ],
+    },
+  ],
+  matched: true,
+  choices: [],
   collections: [collection],
   terms: [term],
+  term_definitions: {},
   counts: { exact: 1 },
   accepted: 1,
+  open_conflicts: 0,
   warnings: [],
   analysis: null,
 };
@@ -138,10 +164,14 @@ test('review distinguishes input files, physical tables and source evidence with
     next: null,
   });
   wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
-  expect(await screen.findByText('원본 데이터 1개')).toBeInTheDocument();
-  expect(screen.getAllByText('테이블 2개').length).toBeGreaterThan(0);
-  expect(screen.getByText('Enrollment/EU/profiles.json')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('tab', { name: '필드 설명' }));
+  const summary = await screen.findByRole('region', { name: '검토 요약' });
+  expect(within(summary).getByText('자동 연결').nextSibling).toHaveTextContent('1');
+  // The file by its own name; the physical table it became is said beside it.
+  const file = screen.getByText('profiles.json');
+  expect(file.closest('[title]')).toHaveAttribute('title', '실제 테이블 db.profiles · 테이블 2개');
+  expect(screen.getByText('이름·필드 1/1 일치')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('tab', { name: /필드 설명/ }));
+  await userEvent.click(screen.getByText('적용할 설명'));
   expect(await screen.findByText('db.profiles.assigned_at')).toBeInTheDocument();
   await userEvent.click(screen.getByText('원문 근거 · Schema · E2'));
   expect(screen.getByText('<b>할당 시각</b>')).toBeInTheDocument();
@@ -155,13 +185,14 @@ test('a stale review keeps what was typed and does not confirm it', async () => 
   );
   const confirm = vi.spyOn(contextApi, 'confirm');
   wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
-  await screen.findByText('원본 데이터 1개');
-  await userEvent.click(screen.getByRole('tab', { name: '업무 용어' }));
+  await screen.findByRole('region', { name: '검토 요약' });
+  await userEvent.click(screen.getByRole('tab', { name: /업무 용어/ }));
+  await userEvent.click(screen.getByRole('button', { name: '등록 프로파일 수정' }));
   const meaning = screen.getByLabelText('뜻·판단 기준');
   await userEvent.clear(meaning);
   await userEvent.type(meaning, '할당 단말이 하나 이상 있는 프로파일');
-  expect(screen.getByRole('button', { name: '설명 확정' })).toBeDisabled();
-  await userEvent.click(screen.getByRole('button', { name: '업무 용어 저장' }));
+  // Applying keeps what was typed first; refused, nothing is confirmed.
+  await userEvent.click(screen.getByRole('button', { name: '적용' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('다른 검토가 먼저 저장되었습니다.');
   expect(meaning).toHaveValue('할당 단말이 하나 이상 있는 프로파일');
   expect(confirm).not.toHaveBeenCalled();
@@ -242,10 +273,12 @@ test('confirmed documentation is readable with writers disabled and cannot be ed
       onClose={() => {}}
     />,
   );
-  await screen.findByText('원본 데이터 1개');
-  await userEvent.click(screen.getByRole('tab', { name: '업무 용어' }));
-  const panel = screen.getByRole('tabpanel', { name: '업무 용어' });
+  await screen.findByRole('region', { name: '검토 요약' });
+  await userEvent.click(screen.getByRole('tab', { name: /업무 용어/ }));
+  const panel = screen.getByRole('tabpanel', { name: /업무 용어/ });
+  await userEvent.click(within(panel).getByRole('button', { name: '등록 프로파일 수정' }));
   expect(within(panel).getByLabelText('뜻·판단 기준')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '적용' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '확정한 설명으로 분석' })).not.toBeInTheDocument();
 });
 

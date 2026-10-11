@@ -10625,6 +10625,14 @@
       "title": "Matched",
       "default": false
      },
+     "choices": {
+      "items": {
+       "$ref": "#/components/schemas/CollectionChoice"
+      },
+      "type": "array",
+      "title": "Choices",
+      "default": []
+     },
      "collections": {
       "items": {
        "$ref": "#/components/schemas/Collection"
@@ -10641,13 +10649,16 @@
       "title": "Terms",
       "default": []
      },
-     "disputed_terms": {
-      "items": {
-       "type": "string"
+     "term_definitions": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
       },
-      "type": "array",
-      "title": "Disputed Terms",
-      "default": []
+      "type": "object",
+      "title": "Term Definitions",
+      "default": {}
      },
      "counts": {
       "additionalProperties": {
