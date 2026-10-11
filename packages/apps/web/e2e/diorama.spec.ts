@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { showcase, showcaseQuestions } from './showcase';
+import { showcase, showcaseQuestions, knowledgePage } from './showcase';
 
 // The knowledge as a model, over the made-up shop: turned on beside the map, flown
 // between its four arrangements, a table pressed opened on the right. DIORAMA_SHOTS=dir
@@ -16,20 +16,22 @@ test.beforeEach(async ({ page, request }) => {
   const other = process.env.DIORAMA_SNAPSHOT;
   if (other) {
     const snapshot = JSON.parse(readFileSync(other, 'utf8'));
-    await page.route(`**/api/projects/${id}/knowledge`, (r) =>
-      r.fulfill({
-        json: {
-          version: {
-            version: snapshot.version ?? 1,
-            created_at: snapshot.created_at,
-            applied: 'automatic',
-            status: 'active',
-            tables: snapshot.tables.length,
-            valid_metrics: 0,
+    await page.route(`**/api/projects/${id}/knowledge/pages`, (r) =>
+      r.fulfill(
+        knowledgePage({
+          json: {
+            version: {
+              version: snapshot.version ?? 1,
+              created_at: snapshot.created_at,
+              applied: 'automatic',
+              status: 'active',
+              tables: snapshot.tables.length,
+              valid_metrics: 0,
+            },
+            snapshot,
           },
-          snapshot,
-        },
-      }),
+        }),
+      ),
     );
   }
 });

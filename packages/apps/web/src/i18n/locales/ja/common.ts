@@ -33,6 +33,7 @@ export default {
       'ウィンドウを閉じればプロジェクトはそのまま使えます。続く場合はこのアドレスと一緒にお知らせください。',
   },
   refused: {
+    incomplete: '受け取ったデータが不完全です。もう一度読み込んでください。',
     baseMoved:
       'ナレッジが v{{base_version}} から v{{active_version}} に変わりました。何が変わるかを確認し直してから適用してください。',
     impactStale:

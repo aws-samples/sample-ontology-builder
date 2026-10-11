@@ -30,6 +30,7 @@ export default {
       '창을 닫으면 프로젝트는 그대로 쓸 수 있습니다. 계속되면 이 주소와 함께 알려 주세요.',
   },
   refused: {
+    incomplete: '받은 데이터가 온전하지 않습니다. 다시 불러와 주세요.',
     baseMoved:
       '지식이 v{{base_version}}에서 v{{active_version}}로 바뀌었습니다. 무엇이 바뀌는지 다시 확인한 뒤 적용해 주세요.',
     impactStale: '영향을 확인한 뒤 지식이 v{{active_version}}로 바뀌었습니다. 다시 확인해 주세요.',

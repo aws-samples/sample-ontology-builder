@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { knowledgePage } from './showcase';
 
 // The model a question is answered with, picked in the composer, and a question stopped
 // while it runs, in a real browser over the in-memory API. The project is the API's; the
@@ -78,13 +79,15 @@ async function project(page: Page) {
   await page.route('**/api/projects/*/chat/question-options', (route) =>
     route.fulfill({ json: options }),
   );
-  await page.route('**/api/projects/*/knowledge', (route) =>
-    route.fulfill({
-      json: {
-        version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
-        snapshot,
-      },
-    }),
+  await page.route('**/api/projects/*/knowledge/pages', (route) =>
+    route.fulfill(
+      knowledgePage({
+        json: {
+          version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
+          snapshot,
+        },
+      }),
+    ),
   );
   await page.route('**/api/projects/*/sources', (route) =>
     route.request().method() === 'GET'

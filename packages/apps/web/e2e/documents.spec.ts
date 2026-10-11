@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { showcaseSnapshot } from './showcase';
+import { showcaseSnapshot, knowledgePage } from './showcase';
 
 // A document analysed again, in a real browser, over an API whose reads trail its writes
 // (the answer to the start and the reads after it still say "analyzed" as before).
@@ -12,13 +12,15 @@ test('a document analysed again shows as running at once, without a reload', asy
 }) => {
   const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
   const { id } = await made.json();
-  await page.route(`**/api/projects/${id}/knowledge`, (r) =>
-    r.fulfill({
-      json: {
-        version: { version: 1, applied: 'approved' },
-        snapshot: { ...showcaseSnapshot, project_id: id, version: 1 },
-      },
-    }),
+  await page.route(`**/api/projects/${id}/knowledge/pages`, (r) =>
+    r.fulfill(
+      knowledgePage({
+        json: {
+          version: { version: 1, applied: 'approved' },
+          snapshot: { ...showcaseSnapshot, project_id: id, version: 1 },
+        },
+      }),
+    ),
   );
   await page.route(`**/api/projects/${id}/knowledge/changes?status=pending`, (r) =>
     r.fulfill({

@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { knowledgePage } from './showcase';
 
 // An answered question over made-up knowledge, in a real browser: what the answer shows,
 // and what the steward's words may make the browser fetch. The project is made through
@@ -78,13 +79,15 @@ const NAME = 'e2e answer';
 
 /** A new project whose knowledge, conversation and answers are the given ones. */
 async function projectWith(page: Page, question: ReturnType<typeof answered>) {
-  await page.route('**/api/projects/*/knowledge', (route) =>
-    route.fulfill({
-      json: {
-        version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
-        snapshot,
-      },
-    }),
+  await page.route('**/api/projects/*/knowledge/pages', (route) =>
+    route.fulfill(
+      knowledgePage({
+        json: {
+          version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
+          snapshot,
+        },
+      }),
+    ),
   );
   await page.route('**/api/projects/*/chat/questions', (route) =>
     route.request().method() === 'POST'
@@ -542,10 +545,12 @@ test('the knowledge graph is laid out off the page, in a worker, and drawn when 
       },
     ],
   };
-  await page.route('**/api/projects/*/knowledge', (route) =>
-    route.fulfill({
-      json: { version: { version: 3, applied: 'automatic', created_at: '' }, snapshot: known },
-    }),
+  await page.route('**/api/projects/*/knowledge/pages', (route) =>
+    route.fulfill(
+      knowledgePage({
+        json: { version: { version: 3, applied: 'automatic', created_at: '' }, snapshot: known },
+      }),
+    ),
   );
   await page.reload();
   // The deck's glance draws once its layout has come from the worker.

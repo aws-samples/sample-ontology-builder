@@ -608,11 +608,29 @@ const impact = {
 };
 
 /** Every read of one project answered from the made-up shop, so its page draws in full. */
+/**
+ * A route's answer of the knowledge as /knowledge/pages gives one that fits in a page
+ * (inline): `fulfill`'s options with `json` the knowledge (knoria_api.knowledge KnowledgePage).
+ */
+export const knowledgePage = (options: { json: unknown }) => ({
+  json: {
+    kind: 'knowledge',
+    revision: 'r1',
+    total_bytes: JSON.stringify(options.json).length,
+    offset: 0,
+    next_offset: null,
+    encoding: 'json',
+    data: options.json,
+  },
+});
+
 export async function showcase(page: Page, projectId: string, { review = false } = {}) {
   const json = (data: unknown) => ({ json: data });
   const at = (path: string) => `**/api/projects/${projectId}${path}`;
   const snapshot = review ? showcaseReviewSnapshot : showcaseSnapshot;
-  await page.route(at('/knowledge'), (r) => r.fulfill(json({ version: versions[0], snapshot })));
+  await page.route(at('/knowledge/pages'), (r) =>
+    r.fulfill(knowledgePage(json({ version: versions[0], snapshot }))),
+  );
   await page.route(at('/knowledge/versions'), (r) => r.fulfill(json({ versions })));
   await page.route(at('/knowledge/changes**'), (r) =>
     r.request().method() === 'GET'

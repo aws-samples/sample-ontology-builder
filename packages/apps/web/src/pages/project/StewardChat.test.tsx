@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { StewardDock, useSteward } from './StewardDock';
-import { sideKnowledge } from '../../test-knowledge';
+import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
 
 const proposal = {
@@ -134,8 +134,8 @@ test('a conversation about a document streams, and an editor applies what it pro
           ],
         });
       }
-      if (url.endsWith('/knowledge')) {
-        return Response.json({
+      if (url.endsWith('/knowledge/pages')) {
+        return knowledgePage({
           version: { version: 14 },
           snapshot: { version: 14, tables: [], metrics: [] },
         });

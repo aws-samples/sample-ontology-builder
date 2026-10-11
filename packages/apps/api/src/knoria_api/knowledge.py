@@ -2,9 +2,12 @@
 it came from, going back to an earlier one, and what is new lately."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from mcp_contract.api import ApiError
+from mcp_contract.data import page
 from pydantic import BaseModel
 
 from application.artifacts import ArtifactStore
@@ -65,6 +68,37 @@ def _seen(
     return (version if scope == EVERYTHING else _as_seen(version, seen)), seen
 
 
+def _active(
+    project_id: str,
+    sub: str,
+    projects: ProjectRepo,
+    knowledge: KnowledgeRepository,
+    artifacts: ArtifactStore,
+) -> ActiveKnowledge:
+    require(projects, project_id, sub, Role.VIEWER)
+    version = knowledge.active(project_id)
+    if version is None:
+        raise HTTPException(404, "아직 적용된 지식이 없습니다.")
+    version, seen = _seen(artifacts, version, projects.scope_of(project_id, sub))
+    return ActiveKnowledge(version=version, snapshot=seen)
+
+
+def _numbered(
+    project_id: str,
+    number: int,
+    sub: str,
+    projects: ProjectRepo,
+    knowledge: KnowledgeRepository,
+    artifacts: ArtifactStore,
+) -> ActiveKnowledge:
+    require(projects, project_id, sub, Role.VIEWER)
+    version = find_version(knowledge, project_id, number)
+    if version is None:
+        raise HTTPException(404, "그 버전의 지식이 없습니다.")
+    version, seen = _seen(artifacts, version, projects.scope_of(project_id, sub))
+    return ActiveKnowledge(version=version, snapshot=seen)
+
+
 @router.get("")
 def active_knowledge(
     project_id: str,
@@ -73,12 +107,71 @@ def active_knowledge(
     knowledge: Knowledge,
     artifacts: Artifacts,
 ) -> ActiveKnowledge:
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    version = knowledge.active(project_id)
-    if version is None:
-        raise HTTPException(404, "아직 적용된 지식이 없습니다.")
-    version, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
-    return ActiveKnowledge(version=version, snapshot=seen)
+    """The active knowledge whole, for a reader in this process (the MCP bridge): through
+    CloudFront a large project's is more than a Lambda answers, and is read by /pages."""
+    return _active(project_id, principal.sub, projects, knowledge, artifacts)
+
+
+# A page the screen reads of the knowledge (GET /pages): 3 MB of its JSON, 4 MB as base64,
+# well under the 6 MB a Lambda answers (lambda_handler.LIMIT); one of 2 MB or less is the
+# whole knowledge, inline. The knowledge grows with the warehouse (its tables' columns,
+# each in every language): 202 tables in three languages were 6.8 MB on 2026-10-11.
+PAGE_BYTES = 3_000_000
+
+
+class KnowledgePage(BaseModel):
+    """A page of the knowledge as GET "" or /versions/{number} answers it (ActiveKnowledge),
+    as the MCP data resources page a large value (mcp_contract.data.page): `data` the whole
+    of it, or `chunk` its JSON's bytes from `offset`, base64, to be joined in order up to
+    `total_bytes`. Each page is of `revision` (the digest of those bytes), named again by
+    every later page: one of a revision the knowledge, or what its reader may see, no
+    longer has is refused (409), and the reader starts again."""
+
+    kind: Literal["knowledge"]
+    revision: str
+    total_bytes: int
+    offset: int
+    next_offset: int | None
+    encoding: Literal["json", "base64-json"]
+    data: ActiveKnowledge | None = None
+    chunk: str | None = None
+
+
+_PAGE_REFUSED = {
+    409: "지식이 그 사이 바뀌었거나 볼 수 있는 범위가 바뀌었습니다. 처음부터 다시 읽으세요.",
+    422: "지식의 그 위치는 읽을 수 없습니다.",
+}
+
+
+@router.get("/pages", response_model=KnowledgePage)
+def knowledge_pages(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    version: Annotated[int | None, Query(ge=1)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    revision: Annotated[str, Query(max_length=64)] = "",
+) -> JSONResponse:
+    """The active knowledge, or the `version` numbered, as its reader may see it, a page
+    at a time: what the screen reads, so a large project's reaches it whole."""
+    whole = (
+        _numbered(project_id, version, principal.sub, projects, knowledge, artifacts)
+        if version is not None
+        else _active(project_id, principal.sub, projects, knowledge, artifacts)
+    )
+    try:
+        found = page(
+            "knowledge",
+            whole.model_dump_json().encode(),
+            offset,
+            revision,
+            chunk_bytes=PAGE_BYTES,
+        )
+    except ApiError as error:
+        raise HTTPException(error.status, _PAGE_REFUSED[error.status]) from error
+    return JSONResponse(found)
 
 
 @router.get("/versions")
@@ -106,13 +199,9 @@ def knowledge_version(
     knowledge: Knowledge,
     artifacts: Artifacts,
 ) -> ActiveKnowledge:
-    """An earlier version as it was published, to look back at; it cannot be edited."""
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    version = find_version(knowledge, project_id, number)
-    if version is None:
-        raise HTTPException(404, "그 버전의 지식이 없습니다.")
-    version, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
-    return ActiveKnowledge(version=version, snapshot=seen)
+    """An earlier version as it was published, to look back at; it cannot be edited. The
+    screen reads it by /pages?version=, as it reads the active one."""
+    return _numbered(project_id, number, principal.sub, projects, knowledge, artifacts)
 
 
 def _version(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:

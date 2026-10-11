@@ -117,6 +117,18 @@ async def read(
     encoded = json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
     ).encode()
+    return page(kind, encoded, offset, revision)
+
+
+def page(
+    kind: str, encoded: bytes, offset: int, revision: str, *, chunk_bytes: int = CHUNK_BYTES
+) -> dict[str, Any]:
+    """One page of a JSON value's bytes, pinned to their digest (`revision`): the whole
+    value inline when it is small, else `chunk_bytes` of it from `offset`, base64. A page
+    named by a revision the value no longer has is refused (409): the reader starts again.
+    The API's own reads of a large value (knoria_api.knowledge, /pages) are paged so too."""
+    if offset and not revision:
+        raise ApiError(422, "Continuation requires the revision from the first page.")
     digest = hashlib.sha256(encoded).hexdigest()
     if revision and revision != digest:
         raise ApiError(
@@ -131,9 +143,9 @@ async def read(
         "offset": offset,
         "next_offset": None,
     }
-    if len(encoded) <= CHUNK_BYTES * 2 // 3:
-        return {**envelope, "encoding": "json", "data": value}
-    end = min(offset + CHUNK_BYTES, len(encoded))
+    if len(encoded) <= chunk_bytes * 2 // 3:
+        return {**envelope, "encoding": "json", "data": json.loads(encoded)}
+    end = min(offset + chunk_bytes, len(encoded))
     return {
         **envelope,
         "encoding": "base64-json",

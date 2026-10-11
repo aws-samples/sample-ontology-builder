@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { setAnswerer } from '../../lib/answerStream';
 import { ProjectPage } from './ProjectPage';
-import { sideKnowledge } from '../../test-knowledge';
+import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
 
 /** A reply's words as said, though a reply arriving now draws them a group at a time. */
@@ -109,9 +109,9 @@ function renderPage(
       const listed = (sources as { id: string }[]).find((s) => url.endsWith(`/sources/${s.id}`));
       if (listed) return Response.json(listed);
       if (url.endsWith('/sources/source-1')) return Response.json(source);
-      if (url.endsWith('/knowledge')) {
+      if (url.endsWith('/knowledge/pages')) {
         return sources.length
-          ? Response.json({
+          ? knowledgePage({
               version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
               snapshot,
             })

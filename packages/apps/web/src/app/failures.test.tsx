@@ -93,7 +93,7 @@ test('every read of a project failing is said as a failure, never as a project w
 test('no knowledge applied yet is empty, not a failure', async () => {
   at('/projects/p1', (url) => {
     if (url.endsWith('/projects/p1')) return Response.json(project);
-    if (url.endsWith('/knowledge')) return fail(404, 'no knowledge yet');
+    if (url.endsWith('/knowledge/pages')) return fail(404, 'no knowledge yet');
     if (url.endsWith('/sources')) return Response.json({ sources: [source] });
     if (url.endsWith('/documents')) return Response.json({ documents: [] });
     if (url.endsWith('/conversations')) return Response.json({ conversations: [] });
