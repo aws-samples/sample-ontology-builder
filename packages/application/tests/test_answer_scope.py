@@ -3,6 +3,7 @@ the tables its SQL and its comparison's SQL read and the columns they name, comp
 the firewall compares them; an answer that cannot be read is withheld from a member kept
 to part of the data, and a withheld question is never written."""
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -17,6 +18,7 @@ from application.questions.question_store import (
     stored_json,
 )
 from core.documents.evidence import DocumentEvidence
+from core.knowledge.model import STORED
 from core.query.answer import Answer, Fallthrough
 from core.query.firewall import EVERYTHING, DataScope
 
@@ -480,3 +482,46 @@ def test_a_note_is_served_by_its_code_and_each_phrase_said_inside_it():
         update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
     )
     assert within_scope(question, kept_to(SALES)).answer.notes == [gap]
+
+
+def compared_within(within: DataScope | None) -> Question:
+    """An answer made within the sales table; a comparison of it, asked within `within`
+    (None: before that was kept), said why naming a secret column."""
+    said = OntopRun(
+        status="not_answerable",
+        sparql="PREFIX s: <urn:dw.secret.price>",
+        message="dw.secret.price 의 뜻을 확인해야 합니다",
+        compared_within=None if within is None else AnsweredScope.of(within),
+    )
+    return answered(f"SELECT n FROM {SALES}").model_copy(
+        update={"ontop": said, "answered_within": AnsweredScope.of(kept_to(SALES))}
+    )
+
+
+def test_what_a_comparison_said_is_held_to_the_scope_it_was_asked_within():
+    question = compared_within(kept_to(SALES, "dw.secret"))
+    served = within_scope(question, kept_to(SALES))
+    assert served.answer == question.answer  # made within the reader's scope
+    assert served.ontop.status == "not_answerable"
+    assert served.ontop.message == served.ontop.sparql == ""
+    assert "dw.secret" not in served.model_dump_json()
+    assert within_scope(question, kept_to(SALES, "dw.secret")).ontop == question.ontop
+    # Asked within the reader's scope as it is now: said as it was.
+    now = compared_within(kept_to(SALES))
+    assert within_scope(now, kept_to(SALES)).ontop == now.ontop
+
+
+def test_a_comparison_stored_before_its_scope_was_kept_says_nothing_to_a_narrowed_reader():
+    question = compared_within(None)
+    served = within_scope(question, kept_to(SALES))
+    assert served.ontop.message == served.ontop.sparql == ""
+    assert within_scope(question, EVERYTHING).ontop == question.ontop
+
+
+def test_the_scope_a_comparison_was_asked_within_is_stored_but_never_served():
+    question = compared_within(kept_to(SALES, "dw.secret"))
+    assert "compared_within" not in question.model_dump_json()
+    stored = json.loads(stored_json(question))
+    assert stored["ontop"]["compared_within"]["tables"] == ["dw.sales", "dw.secret"]
+    read = Question.model_validate_json(stored_json(question), context=STORED)
+    assert read.ontop.compared_within == question.ontop.compared_within

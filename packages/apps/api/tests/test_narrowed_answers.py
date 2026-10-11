@@ -412,3 +412,30 @@ def test_an_assumption_not_served_narrowed_is_not_there_to_confirm(client, as_us
         assert (confirmed.status_code, confirmed.json()) == (422, beyond.json())
     pending = client.get(f"/projects/{project_id}/knowledge/changes", headers=alice)
     assert pending.json()["changes"] == []
+
+
+def test_a_comparison_is_held_to_the_scope_it_was_asked_within_not_the_answers(
+    app, client, as_user, model, monkeypatch, asked
+):
+    """The answer was made within vera's one table; her scope was widened, the comparison
+    asked then said why naming the other table's column, and she was narrowed back: the
+    answer is made within her scope, the comparison is not, and what it said is not
+    served (before, it was held to the answer's scope alone, covered)."""
+    project_id, question, _ = asked
+    other = next(t for t in app.state.question_runner.snapshot(project_id).tables if t.id != TABLE)
+    hidden = f"{other.id}.{other.columns[0].name}"
+    scope(client, project_id, as_user("alice"), [TABLE, other.id])
+    said = {"answerable": False, "reason": f"{hidden}의 뜻을 확인해야 합니다.", "sparql": ""}
+    assert compared(app, monkeypatch, model, project_id, question, said) == "not_answerable"
+    kept = app.state.questions.get(project_id, question["id"]).ontop
+    assert kept.compared_within is not None
+    assert set(kept.compared_within.tables or []) == {TABLE, other.id}
+    for read in served_narrowed(client, as_user, project_id, question, hidden):
+        assert read["ontop"]["status"] == "not_answerable" and read["ontop"]["message"] == ""
+        assert "compared_within" not in read["ontop"]
+    # Widened again, it is within her scope: said as it was.
+    scope(client, project_id, as_user("alice"), [TABLE, other.id])
+    again = client.get(
+        f"/projects/{project_id}/questions/{question['id']}", headers=as_user("vera")
+    )
+    assert hidden in again.json()["ontop"]["message"]

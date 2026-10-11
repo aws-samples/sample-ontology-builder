@@ -95,40 +95,6 @@ class KnowledgeAdded(BaseModel):
     version: int | None = None
 
 
-class OntopRun(BaseModel):
-    """The same question through the other engine: SPARQL over the mapping, SQL by Ontop."""
-
-    status: Literal["running", "answered", "not_answerable", "failed"]
-    sparql: str = ""
-    sql: str = ""
-    columns: list[str] = []
-    # Each column's type as the engine said it, as an answer's (Answer.column_types).
-    column_types: list[str] = []
-    rows: list[list[str | None]] = []
-    message: str = ""
-    # When it was asked for: past its deadline unanswered, it failed (deadlines.py).
-    started_at: datetime | None = None
-    # More rows than an answer shows: its rows are the first of them, not compared.
-    truncated: bool = False
-    # Whether its result equals the QuerySpec answer's, compared as in the evaluation.
-    same_as_answer: bool | None = None
-    elapsed_ms: int = 0
-
-    @model_validator(mode="after")
-    def _types_parallel(self) -> Self:
-        parallel_types(self.columns, self.column_types)
-        return self
-
-
-class RunLease(BaseModel):
-    """The one run answering a question now: claimed by it (claim), named by a token of
-    its own that each of its writes names (holds), and held until `until`, past which
-    the run has stopped for certain and another delivery may claim it again."""
-
-    token: str
-    until: datetime
-
-
 class AnsweredScope(BaseModel):
     """The data scope a question's answer was made within (core.query.firewall.DataScope,
     as it is stored): what its asker could read when the answer was computed, the reach
@@ -154,6 +120,46 @@ class AnsweredScope(BaseModel):
             denied_columns=frozenset(self.denied_columns),
             no_star=frozenset(self.no_star),
         )
+
+
+class OntopRun(BaseModel):
+    """The same question through the other engine: SPARQL over the mapping, SQL by Ontop."""
+
+    status: Literal["running", "answered", "not_answerable", "failed"]
+    sparql: str = ""
+    sql: str = ""
+    columns: list[str] = []
+    # Each column's type as the engine said it, as an answer's (Answer.column_types).
+    column_types: list[str] = []
+    rows: list[list[str | None]] = []
+    message: str = ""
+    # When it was asked for: past its deadline unanswered, it failed (deadlines.py).
+    started_at: datetime | None = None
+    # More rows than an answer shows: its rows are the first of them, not compared.
+    truncated: bool = False
+    # Whether its result equals the QuerySpec answer's, compared as in the evaluation.
+    same_as_answer: bool | None = None
+    elapsed_ms: int = 0
+    # The scope it was asked within (AnsweredScope): what its asker could read when it
+    # ran, the reach of its SPARQL and its message. None: compared before it was kept, or
+    # not run (refused before it started). Never served (it names tables its reader may
+    # not see): stored as the question's answered_within is (stored_json); answer_scope
+    # shows what it said again only while the reader's scope covers this one.
+    compared_within: AnsweredScope | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="after")
+    def _types_parallel(self) -> Self:
+        parallel_types(self.columns, self.column_types)
+        return self
+
+
+class RunLease(BaseModel):
+    """The one run answering a question now: claimed by it (claim), named by a token of
+    its own that each of its writes names (holds), and held until `until`, past which
+    the run has stopped for certain and another delivery may claim it again."""
+
+    token: str
+    until: datetime
 
 
 class QuestionProgress(BaseModel):
@@ -436,16 +442,20 @@ def stored_json(question: Question) -> str:
     unwithheld(question)
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None
+    compared = question.ontop.compared_within if question.ontop is not None else None
     if (
         crash is None
         and question.lease is None
         and question.answered_within is None
+        and compared is None
         and not question.progress
     ):
         return body
     data = json.loads(body)
     if crash is not None:
         data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
+    if compared is not None:
+        data["ontop"]["compared_within"] = json.loads(compared.model_dump_json())
     if question.lease is not None:
         data["lease"] = json.loads(question.lease.model_dump_json())
     if question.answered_within is not None:

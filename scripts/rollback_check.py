@@ -582,6 +582,7 @@ def _write() -> dict[str, Any]:
     from adapters.persistence.verified_store import DynamoVerifiedRepository
     from application.projects.source_store import Source, catalog_key, save_catalog
     from application.questions.question_store import (
+        AnsweredScope,
         Conversation,
         KnowledgeAdded,
         OntopRun,
@@ -718,7 +719,10 @@ def _write() -> dict[str, Any]:
                 columns=["국가", "매출"],
                 column_types=["varchar", "decimal(38,2)"],
                 rows=[["KR", "1000"]],
+                # Stored beside it, never served (answer_scope).
+                compared_within=AnsweredScope(tables=["game.payments"]),
             ),
+            answered_within=AnsweredScope(tables=["game.payments"]),
         )
     )
     questions.put(
