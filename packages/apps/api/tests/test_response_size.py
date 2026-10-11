@@ -1,17 +1,24 @@
 """What the API Lambda answers stays under what a Lambda may post (6 MB), however large the
 project: 2026-10-11 a project of 202 tables, about a thousand metrics and three languages
 had knowledge of 6.8 MB, 7.5 MB as the Lambda answered it, and its screen could not load
-it (the runtime's 413). The screen reads it by /knowledge/pages; anything else that nears
-the limit is logged, and one past it answered as an error that says so."""
+it (the runtime's 413). The screen and MCP read it by /knowledge/pages, a source's runs a
+page of them at a time; anything else that nears the limit is logged, and one past it
+answered as an error that says so."""
 
+import asyncio
 import base64
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from mangum import Mangum
+from mcp_contract import data
+from mcp_contract import knowledge as knowledge_tools
+from mcp_contract.api import KnoriaApi
 
+from application.analysis.analysis_store import AnalysisRun, TableResult
 from application.knowledge.knowledge_store import KnowledgeVersion, version_prefix
 from application.projects.access import Role
 from core.knowledge.model import KnowledgeSnapshot
@@ -232,17 +239,69 @@ def test_the_synthetic_knowledge_is_as_large_as_the_project_that_failed(large):
 
 
 def test_a_large_projects_knowledge_reaches_its_reader_whole_in_pages_under_the_limit(
-    lambda_handler, lambda_app, client, project, as_user
+    lambda_handler, lambda_app, project, large
 ):
-    whole = client.get(f"/projects/{project}/knowledge", headers=as_user("alice")).json()
+    stored = json.loads(large.model_copy(update={"project_id": project}).model_dump_json())
 
     read, responses = read_pages(lambda_app, project, "alice")
 
     assert len(responses) > 1
     assert all(lambda_handler.posted_bytes(r) < MARGIN for r in responses)
-    assert read == whole
+    assert read["snapshot"] == stored
+    assert read["version"]["version"] == 1
     # An earlier version is read so too.
-    assert read_pages(lambda_app, project, "alice", version=1)[0] == whole
+    assert read_pages(lambda_app, project, "alice", version=1)[0] == read
+
+
+def over_http(lambda_handler, lambda_app, sizes: list[int]) -> KnoriaApi:
+    """An MCP client configured over HTTP (stdio), reaching the API as CloudFront does:
+    each request a Lambda event, each answer as large as the handler posts it."""
+
+    def in_own_loop(sent: dict) -> dict:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return lambda_app(sent, None)
+        finally:
+            loop.close()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent = event("/api" + request.url.path, "alice", request.url.query.decode())
+        # The handler runs its own event loop (Mangum), as a Lambda's does: in a thread.
+        answered = await asyncio.to_thread(in_own_loop, sent)
+        sizes.append(lambda_handler.posted_bytes(answered))
+        return httpx.Response(
+            answered["statusCode"],
+            content=answered["body"].encode(),
+            headers={"content-type": "application/json"},
+        )
+
+    return KnoriaApi(
+        httpx.AsyncClient(base_url="http://knoria", transport=httpx.MockTransport(handle))
+    )
+
+
+def test_an_mcp_client_over_http_reads_a_large_projects_knowledge_in_pages_under_the_limit(
+    lambda_handler, lambda_app, project, large
+):
+    sizes: list[int] = []
+    api = over_http(lambda_handler, lambda_app, sizes)
+
+    async def scenario():
+        whole, selected = await knowledge_tools.snapshot(api, project, None)
+        listed = await knowledge_tools.metrics(api, project, None, "", 0, 5)
+        described = await knowledge_tools.describe(api, project, None, None, 0, 5)
+        first = await data.read(api, project, "knowledge")
+        return whole, selected, listed, described, first
+
+    whole, selected, listed, described, first = asyncio.run(scenario())
+
+    assert len(whole["tables"]) == TABLES and selected["knowledge_version"] == 1
+    assert listed["totals"]["metrics"] == METRICS and len(listed["metrics"]) == 5
+    assert described["knowledge_version"] == 1
+    # The resource pages it again, by its own (MCP's) page size, of the same bytes.
+    assert first["encoding"] == "base64-json" and first["total_bytes"] > 6_500_000
+    assert len(sizes) > 8 and max(sizes) < MARGIN
 
 
 def test_a_member_kept_to_part_of_the_data_reads_only_that_part_in_pages(
@@ -274,11 +333,15 @@ def test_a_page_of_knowledge_changed_since_its_first_is_refused(
     assert later["statusCode"] == 409
 
 
-def test_a_response_past_the_limit_is_answered_as_an_error_and_logged(lambda_app, project, caplog):
+def test_a_response_past_the_limit_is_answered_as_an_error_and_logged(
+    lambda_handler, monkeypatch, caplog
+):
     caplog.set_level(logging.WARNING, logger="knoria_api.lambda_handler")
+    # A response as large as the whole knowledge was in one (before /pages): 7.5 MB.
+    body = json.dumps({"snapshot": "매출" * 1_250_000}, ensure_ascii=False)
+    monkeypatch.setattr(lambda_handler, "_app", lambda event, context: {"body": body})
 
-    # The whole knowledge in one response: what the screen read before /pages.
-    response = lambda_app(event(f"/api/projects/{project}/knowledge", "alice"), None)
+    response = lambda_handler.handler(event("/api/health", "alice"), None)
 
     assert response["statusCode"] == 500
     assert "크기" in json.loads(response["body"])["detail"]
@@ -294,3 +357,74 @@ def test_a_response_near_the_limit_goes_and_is_logged(lambda_handler, monkeypatc
 
     assert response == {"body": body}
     assert "response.large" in caplog.text
+
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+
+
+def large_run(project_id: str, source_id: str, n: int) -> AnalysisRun:
+    """A run as large as one may be kept (a DynamoDB item, at most 400 KB): many tables,
+    each with why it failed."""
+    return AnalysisRun(
+        id=f"run-{n:04d}",
+        project_id=project_id,
+        source_id=source_id,
+        catalog_key="catalog.json",
+        status="succeeded",
+        stage="publish",
+        budget_bytes=1,
+        table_count=1_400,
+        tables=[
+            TableResult(
+                database="game_dw",
+                table=f"events_{t:04d}",
+                status="failed",
+                scanned_bytes=0,
+                error="HIVE_BAD_DATA: 읽지 못한 파일 " * 5,
+            )
+            for t in range(1_400)
+        ],
+        started_at=datetime(2026, 10, 1, tzinfo=UTC) + timedelta(hours=n),
+        finished_at=datetime(2026, 10, 1, tzinfo=UTC) + timedelta(hours=n, minutes=5),
+    )
+
+
+def test_a_sources_runs_are_answered_a_page_at_a_time_however_many_it_has(
+    app, client, as_user, lambda_handler, lambda_app
+):
+    project_id = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()["id"]
+    run = large_run(project_id, source, 0)
+    assert 350_000 < len(run.model_dump_json().encode()) < 400_000
+    for n in range(1, 41):
+        app.state.analyses.put(large_run(project_id, source, n))
+
+    path = f"/api/projects/{project_id}/sources/{source}/analyses"
+    seen, query, sizes = [], "", []
+    while True:
+        response = lambda_app(event(path, "alice", query), None)
+        assert response["statusCode"] == 200, response["body"][:300]
+        sizes.append(lambda_handler.posted_bytes(response))
+        page = json.loads(response["body"])
+        seen += [r["id"] for r in page["analyses"]]
+        if page["next"] is None:
+            break
+        query = f"before={page['next']}"
+
+    assert max(sizes) < MARGIN
+    # Newest first, every run once: the one the source's connection ran (now), then the 40
+    # put here, of earlier days.
+    made = [f"run-{n:04d}" for n in range(40, 0, -1)]
+    assert seen[1:] == made and len(set(seen)) == 41
+    # One older than the first page is there by its id.
+    old = lambda_app(event(f"{path}/run-0001", "alice"), None)
+    assert old["statusCode"] == 200

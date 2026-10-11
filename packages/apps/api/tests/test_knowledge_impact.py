@@ -113,7 +113,9 @@ def test_a_version_says_what_it_changed_and_where_it_came_from_and_can_be_gone_b
     client, project_id, as_user
 ):
     headers = as_user("alice")
-    first = client.get(f"/projects/{project_id}/knowledge", headers=headers).json()["version"]
+    first = client.get(f"/projects/{project_id}/knowledge/pages", headers=headers).json()["data"][
+        "version"
+    ]
     applied = client.post(
         f"/projects/{project_id}/knowledge/changes",
         json={"title": "결제 건 정의", "changes": [TERM], "apply": True},
@@ -136,7 +138,7 @@ def test_a_version_says_what_it_changed_and_where_it_came_from_and_can_be_gone_b
         f"/projects/{project_id}/knowledge/versions/{first['version']}/restore", headers=headers
     ).json()
     assert back["version"] == version + 1 and back["origin"] == f"restore:{first['version']}"
-    now = client.get(f"/projects/{project_id}/knowledge", headers=headers).json()
+    now = client.get(f"/projects/{project_id}/knowledge/pages", headers=headers).json()["data"]
     assert now["snapshot"]["terms"] == []
     # Going back is a version too: what it undid is told like any other.
     undone = client.get(

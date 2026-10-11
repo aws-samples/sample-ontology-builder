@@ -48,7 +48,8 @@ def test_raw_apply_requests_require_both_reviewed_version_and_contents(client, a
         client.post(f"{base}/chats/unknown/messages/0/apply", headers=as_user("alice")).status_code
         == 422
     )
-    assert client.get(base, headers=as_user("alice")).json()["version"]["version"] == 1
+    active = client.get(f"{base}/pages", headers=as_user("alice")).json()["data"]
+    assert active["version"]["version"] == 1
 
 
 def test_changed_values_must_be_reviewed_and_a_new_result_invalidates_old_consent(

@@ -41,7 +41,9 @@ def test_no_route_names_a_table_the_member_may_not_see(app, client, as_user, mod
     app.state.projects.add_member(project, "vera", Role.VIEWER)
     shown = ROWS_METRIC.rsplit(".", 1)[0]
     client.put(f"/projects/{project}/members/vera/scope", json={"tables": [shown]}, headers=alice)
-    everything = client.get(f"/projects/{project}/knowledge", headers=alice).json()["snapshot"]
+    everything = client.get(f"/projects/{project}/knowledge/pages", headers=alice).json()["data"][
+        "snapshot"
+    ]
     hidden = [t for t in everything["tables"] if t["id"] != shown]
     assert hidden
     # An edit of a hidden table: it describes the table in words of its own.

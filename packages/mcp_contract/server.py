@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from application.questions.question_intake import ClarificationReply, QuestionInput
 from mcp_contract import data, documents, knowledge
 from mcp_contract.api import (
-    MAX_API_BYTES,
+    MAX_DATA_BYTES,
     MAX_TOOL_BYTES,
     Api,
     bounded,
@@ -140,7 +140,7 @@ def body(model: type[BaseModel], fields: dict[str, Any]) -> dict[str, Any]:
 
 
 JSON = "application/json"
-ByteOffset = Annotated[int, Field(ge=0, le=MAX_API_BYTES)]
+ByteOffset = Annotated[int, Field(ge=0, le=MAX_DATA_BYTES)]
 Revision = Annotated[str, Field(max_length=64)]
 
 

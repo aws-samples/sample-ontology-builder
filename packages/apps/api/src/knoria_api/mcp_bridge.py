@@ -29,9 +29,8 @@ from knoria_api.auth import Principal, current_principal
 
 ENDPOINTS = (
     projects.list_projects,
-    knowledge.active_knowledge,
+    knowledge.knowledge_pages,
     knowledge.list_versions,
-    knowledge.knowledge_version,
     source_context.effective,
     documents.list_documents,
     documents.get_document,

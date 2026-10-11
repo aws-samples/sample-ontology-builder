@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from mcp_contract.api import ApiError
-from mcp_contract.data import page
+from mcp_contract.data import encoded, page
 from pydantic import BaseModel
 
 from application.artifacts import ArtifactStore
@@ -99,33 +99,22 @@ def _numbered(
     return ActiveKnowledge(version=version, snapshot=seen)
 
 
-@router.get("")
-def active_knowledge(
-    project_id: str,
-    principal: CurrentPrincipal,
-    projects: ProjectRepo,
-    knowledge: Knowledge,
-    artifacts: Artifacts,
-) -> ActiveKnowledge:
-    """The active knowledge whole, for a reader in this process (the MCP bridge): through
-    CloudFront a large project's is more than a Lambda answers, and is read by /pages."""
-    return _active(project_id, principal.sub, projects, knowledge, artifacts)
-
-
-# A page the screen reads of the knowledge (GET /pages): 3 MB of its JSON, 4 MB as base64,
-# well under the 6 MB a Lambda answers (lambda_handler.LIMIT); one of 2 MB or less is the
-# whole knowledge, inline. The knowledge grows with the warehouse (its tables' columns,
-# each in every language): 202 tables in three languages were 6.8 MB on 2026-10-11.
+# A page of the knowledge (GET /pages), as the screen and MCP read it: 3 MB of its JSON,
+# 4 MB as base64, well under the 6 MB a Lambda answers (lambda_handler.LIMIT); one of 2 MB
+# or less is the whole knowledge, inline. The knowledge grows with the warehouse (its
+# tables' columns, each in every language): 202 tables in three languages were 6.8 MB on
+# 2026-10-11.
 PAGE_BYTES = 3_000_000
 
 
 class KnowledgePage(BaseModel):
-    """A page of the knowledge as GET "" or /versions/{number} answers it (ActiveKnowledge),
-    as the MCP data resources page a large value (mcp_contract.data.page): `data` the whole
-    of it, or `chunk` its JSON's bytes from `offset`, base64, to be joined in order up to
-    `total_bytes`. Each page is of `revision` (the digest of those bytes), named again by
-    every later page: one of a revision the knowledge, or what its reader may see, no
-    longer has is refused (409), and the reader starts again."""
+    """A page of the active knowledge or a version of it, as its reader may see it
+    (ActiveKnowledge), as the MCP data resources page a large value (mcp_contract.data.page):
+    `data` the whole of it, or `chunk` its JSON's bytes (mcp_contract.data.encoded) from
+    `offset`, base64, to be joined in order up to `total_bytes`. Each page is of
+    `revision` (the digest of those bytes), named again by every later page: one of a
+    revision the knowledge, or what its reader may see, no longer has is refused (409),
+    and the reader starts again."""
 
     kind: Literal["knowledge"]
     revision: str
@@ -154,8 +143,10 @@ def knowledge_pages(
     offset: Annotated[int, Query(ge=0)] = 0,
     revision: Annotated[str, Query(max_length=64)] = "",
 ) -> JSONResponse:
-    """The active knowledge, or the `version` numbered, as its reader may see it, a page
-    at a time: what the screen reads, so a large project's reaches it whole."""
+    """The active knowledge, or the `version` numbered (an earlier one, to look back at;
+    it cannot be edited), as its reader may see it, a page at a time: the only read of it
+    whole, by the screen and by MCP (mcp_contract.data.api_pages), so a large project's
+    reaches either whole through CloudFront."""
     whole = (
         _numbered(project_id, version, principal.sub, projects, knowledge, artifacts)
         if version is not None
@@ -164,7 +155,7 @@ def knowledge_pages(
     try:
         found = page(
             "knowledge",
-            whole.model_dump_json().encode(),
+            encoded(whole.model_dump(mode="json")),
             offset,
             revision,
             chunk_bytes=PAGE_BYTES,
@@ -188,20 +179,6 @@ def list_versions(
     if scope != EVERYTHING:
         versions = [_seen(artifacts, v, scope)[0] for v in versions]
     return VersionList(versions=versions)
-
-
-@router.get("/versions/{number}")
-def knowledge_version(
-    project_id: str,
-    number: int,
-    principal: CurrentPrincipal,
-    projects: ProjectRepo,
-    knowledge: Knowledge,
-    artifacts: Artifacts,
-) -> ActiveKnowledge:
-    """An earlier version as it was published, to look back at; it cannot be edited. The
-    screen reads it by /pages?version=, as it reads the active one."""
-    return _numbered(project_id, number, principal.sub, projects, knowledge, artifacts)
 
 
 def _version(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:

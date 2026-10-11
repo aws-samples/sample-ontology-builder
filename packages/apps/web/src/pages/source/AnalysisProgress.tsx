@@ -126,14 +126,21 @@ export function useLatestAnalysis(projectId: string, sourceId: string) {
  * re-analysis replaces the proposals, so theirs are that run's).
  */
 export function useProposingAnalysis(projectId: string, sourceId: string, runId: string | null) {
-  return useQuery({
+  // The run it names, by its id: it may be older than the latest page of runs.
+  const named = useQuery({
+    queryKey: [...keys.analyses(projectId, sourceId), runId],
+    queryFn: () => analysesApi.get(projectId, sourceId, runId!),
+    enabled: runId !== null,
+    staleTime: Infinity,
+  });
+  const latest = useQuery({
     queryKey: keys.analyses(projectId, sourceId),
     queryFn: () => analysesApi.list(projectId, sourceId),
+    enabled: runId === null,
     select: (data) =>
-      runId
-        ? data.analyses.find((run) => run.id === runId)
-        : data.analyses.find((run) => run.status === 'succeeded' && run.knowledge_version !== null),
+      data.analyses.find((run) => run.status === 'succeeded' && run.knowledge_version !== null),
   });
+  return runId !== null ? named : latest;
 }
 
 export function AnalysisProgress({

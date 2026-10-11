@@ -13,6 +13,8 @@ from mcp_contract.data import (
     MAX_DATA_TOOL_BYTES,
     TEMPLATES,
     data_uri,
+    encoded,
+    page,
     read,
 )
 from mcp_contract.server import INSTRUCTIONS, build_server
@@ -21,12 +23,26 @@ from application.questions.question_intake import ClarificationReply, QuestionIn
 
 
 class DataApi:
-    def __init__(self, value):
+    def __init__(self, value, knowledge_page=3_000_000):
         self.value = value
         self.reads = []
         self.posts = []
+        self.knowledge_page = knowledge_page
 
     async def get(self, path, params=None):
+        params = params or {}
+        if path.endswith("/knowledge/pages"):
+            # The API pages the knowledge (knoria_api.knowledge /pages); only its first
+            # page is a read here, as a read of any other kind is one.
+            if "offset" not in params:
+                self.reads.append(path + (f"?version={params['version']}" if params else ""))
+            return page(
+                "knowledge",
+                encoded(self.value),
+                params.get("offset", 0),
+                params.get("revision", ""),
+                chunk_bytes=self.knowledge_page,
+            )
         self.reads.append(path)
         return copy.deepcopy(self.value)
 
@@ -178,7 +194,7 @@ def test_each_kind_reads_the_scoped_api_path_through_its_resource():
         assert api.reads == [
             "/projects/p/questions/q",
             "/projects/p/questions/q/progress",
-            "/projects/p/knowledge",
+            "/projects/p/knowledge/pages",
             "/projects/p/conversations",
             "/projects/p/conversations/c/questions",
             "/projects/p/question-options",
@@ -227,7 +243,7 @@ def test_knowledge_languages_and_document_evidence_are_not_a_second_lossy_projec
             assert await client.data("knowledge", version=7) == value
             assert await client.data("document_segments", "doc") == value
         assert api.reads == [
-            "/projects/p/knowledge/versions/7",
+            "/projects/p/knowledge/pages?version=7",
             "/projects/p/documents/doc/segments",
         ]
 
@@ -309,3 +325,36 @@ def test_ask_and_reply_take_exactly_intakes_fields_and_pass_every_one():
         ]
 
     asyncio.run(scenario())
+
+
+def test_knowledge_paged_by_the_api_is_joined_and_paged_again_by_the_resource():
+    # Larger than a resource page, read from the API in smaller pages of its own.
+    value = {"snapshot": {"tables": [{"id": f"t{i}", "label": "매출 " * 40} for i in range(9000)]}}
+    assert len(encoded(value)) > CHUNK_BYTES
+
+    async def scenario():
+        api = DataApi(value, knowledge_page=400_000)
+        async with Client(build_server(api), cache=None) as sdk:
+            assert await ProjectClient(sdk, "p").data("knowledge") == value
+        # Each resource page joins the API's pages again; each join begins at its first.
+        assert set(api.reads) == {"/projects/p/knowledge/pages"}
+        assert len(api.reads) == -(-len(encoded(value)) // CHUNK_BYTES)
+
+    asyncio.run(scenario())
+
+
+def test_knowledge_that_changes_between_the_apis_pages_is_read_again_from_the_first():
+    from mcp_contract.data import api_pages
+
+    class Changing(DataApi):
+        async def get(self, path, params=None):
+            if params and params.get("offset") and not self.changed:
+                self.changed = True
+                self.value = {"snapshot": {"tables": ["v2"] * 40_000}}
+            return await super().get(path, params)
+
+    api = Changing({"snapshot": {"tables": ["v1"] * 40_000}}, knowledge_page=100_000)
+    api.changed = False
+    value, _ = asyncio.run(api_pages(api, "/projects/p/knowledge/pages"))
+    assert value == {"snapshot": {"tables": ["v2"] * 40_000}}
+    assert len(api.reads) == 2

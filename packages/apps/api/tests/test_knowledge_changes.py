@@ -24,7 +24,9 @@ def project_id(app, client, as_user):
 
 
 def active(client, project_id, as_user):
-    return client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    return client.get(f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")).json()[
+        "data"
+    ]
 
 
 def table(knowledge, name):

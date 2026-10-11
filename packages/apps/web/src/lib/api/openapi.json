@@ -795,6 +795,7 @@
      "analyses"
     ],
     "summary": "List Analyses",
+    "description": "The source's runs, newest first, `limit` at a time: the latest is the first of the\nfirst page; `before` (a page's `next`) the runs older than that one. A run by its id\nis GET /{run_id}.",
     "operationId": "list_analyses_projects__project_id__sources__source_id__analyses_get",
     "parameters": [
      {
@@ -813,6 +814,34 @@
       "schema": {
        "type": "string",
        "title": "Source Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10,
+       "minimum": 1,
+       "default": 10,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
       }
      }
     ],
@@ -2548,56 +2577,13 @@
     }
    }
   },
-  "/projects/{project_id}/knowledge": {
-   "get": {
-    "tags": [
-     "knowledge"
-    ],
-    "summary": "Active Knowledge",
-    "description": "The active knowledge whole, for a reader in this process (the MCP bridge): through\nCloudFront a large project's is more than a Lambda answers, and is read by /pages.",
-    "operationId": "active_knowledge_projects__project_id__knowledge_get",
-    "parameters": [
-     {
-      "name": "project_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "title": "Project Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ActiveKnowledge"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/projects/{project_id}/knowledge/pages": {
    "get": {
     "tags": [
      "knowledge"
     ],
     "summary": "Knowledge Pages",
-    "description": "The active knowledge, or the `version` numbered, as its reader may see it, a page\nat a time: what the screen reads, so a large project's reaches it whole.",
+    "description": "The active knowledge, or the `version` numbered (an earlier one, to look back at;\nit cannot be edited), as its reader may see it, a page at a time: the only read of it\nwhole, by the screen and by MCP (mcp_contract.data.api_pages), so a large project's\nreaches either whole through CloudFront.",
     "operationId": "knowledge_pages_projects__project_id__knowledge_pages_get",
     "parameters": [
      {
@@ -2698,58 +2684,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/VersionList"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/projects/{project_id}/knowledge/versions/{number}": {
-   "get": {
-    "tags": [
-     "knowledge"
-    ],
-    "summary": "Knowledge Version",
-    "description": "An earlier version as it was published, to look back at; it cannot be edited. The\nscreen reads it by /pages?version=, as it reads the active one.",
-    "operationId": "knowledge_version_projects__project_id__knowledge_versions__number__get",
-    "parameters": [
-     {
-      "name": "project_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "title": "Project Id"
-      }
-     },
-     {
-      "name": "number",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Number"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ActiveKnowledge"
         }
        }
       }
@@ -6865,13 +6799,25 @@
       },
       "type": "array",
       "title": "Analyses"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
      }
     },
     "type": "object",
     "required": [
      "analyses"
     ],
-    "title": "AnalysisList"
+    "title": "AnalysisList",
+    "description": "A source's runs, newest first; `next`, when there are older ones, the `before` of\nthe page that follows (knowledge_changes.ChangeList's paging)."
    },
    "AnalysisRun": {
     "properties": {
@@ -14732,7 +14678,7 @@
      "encoding"
     ],
     "title": "KnowledgePage",
-    "description": "A page of the knowledge as GET \"\" or /versions/{number} answers it (ActiveKnowledge),\nas the MCP data resources page a large value (mcp_contract.data.page): `data` the whole\nof it, or `chunk` its JSON's bytes from `offset`, base64, to be joined in order up to\n`total_bytes`. Each page is of `revision` (the digest of those bytes), named again by\nevery later page: one of a revision the knowledge, or what its reader may see, no\nlonger has is refused (409), and the reader starts again."
+    "description": "A page of the active knowledge or a version of it, as its reader may see it\n(ActiveKnowledge), as the MCP data resources page a large value (mcp_contract.data.page):\n`data` the whole of it, or `chunk` its JSON's bytes (mcp_contract.data.encoded) from\n`offset`, base64, to be joined in order up to `total_bytes`. Each page is of\n`revision` (the digest of those bytes), named again by every later page: one of a\nrevision the knowledge, or what its reader may see, no longer has is refused (409),\nand the reader starts again."
    },
    "KnowledgeSnapshot": {
     "properties": {

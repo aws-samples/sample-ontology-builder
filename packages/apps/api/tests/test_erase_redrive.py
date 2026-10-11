@@ -40,7 +40,7 @@ def test_a_project_marked_deleted_is_closed_to_members_its_close_did_not_remove(
     projects._closed[made["id"]] = NOW
     assert projects.role_of(made["id"], "alice") is not None
 
-    for path in ("", "/members", "/knowledge", "/conversations", "/sources"):
+    for path in ("", "/members", "/knowledge/pages", "/conversations", "/sources"):
         got = client.get(f"/projects/{made['id']}{path}", headers=as_user("alice"))
         assert got.status_code == 404, path
     listed = client.get("/projects", headers=as_user("alice")).json()
