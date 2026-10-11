@@ -220,7 +220,7 @@ async def evaluate(model_id: str, limit: int, client: Any) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", required=True)
-    parser.add_argument("--model", default="global.anthropic.claude-sonnet-5")
+    parser.add_argument("--model", default="global.anthropic.claude-sonnet-5-5")
     parser.add_argument("--limit", type=int, default=5, choices=range(1, 6))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()

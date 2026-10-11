@@ -55,14 +55,14 @@ new AppStack(app, 'Knoria-App', {
   trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
   currentAccountConnections: process.env.KNORIA_CURRENT_ACCOUNT_CONNECTIONS,
   currentAccountScopedReaderRoleArn: process.env.KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN,
-  llmModelId: 'global.anthropic.claude-sonnet-5',
+  llmModelId: 'global.anthropic.claude-sonnet-5-5',
   // The models a person may pick for a data question beside it: Claude alone (customer data
   // goes to no other family); each granted to the worker and the answerer. As
   // application.settings.QUESTION_MODELS (the local default; test_question_models holds them one).
   questionModels: [
-    'global.anthropic.claude-sonnet-5',
-    'global.anthropic.claude-opus-5',
-    'global.anthropic.claude-haiku-4-5-20251001-v1:0',
+    'global.anthropic.claude-sonnet-5-5',
+    'global.anthropic.claude-opus-5-5',
+    'global.anthropic.claude-haiku-5-5',
   ],
   specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
   commit: process.env.KNORIA_COMMIT || undefined,

@@ -61,8 +61,8 @@ beforeAll(() => {
     copies: dataStack.copies,
     dbAccessRoleName: 'text2sql-api-role',
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
-    llmModelId: 'global.anthropic.claude-sonnet-5',
-    questionModels: ['global.anthropic.claude-sonnet-5', 'global.anthropic.claude-opus-5'],
+    llmModelId: 'global.anthropic.claude-sonnet-5-5',
+    questionModels: ['global.anthropic.claude-sonnet-5-5', 'global.anthropic.claude-opus-5-5'],
     graph: {
       vpc: graphStack.vpc,
       clientSecurityGroup: graphStack.clientSecurityGroup,
@@ -635,16 +635,16 @@ describe('app', () => {
         .flatMap((s: { Resource: unknown }) => [s.Resource].flat());
     // The default, to the API and the worker, as before.
     expect(resourcesOf('InvokeModel')).toEqual([
-      profile('global.anthropic.claude-sonnet-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
+      profile('global.anthropic.claude-sonnet-5-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5',
     ]);
     // The other, to the worker alone: the API answers no question itself.
     const [[, picked]] = policies.filter(([name]) => name.startsWith('InvokeQuestionModels'));
     expect(JSON.stringify(picked.Properties.Roles)).toContain('text2sql-api-role');
     expect(picked.Properties.Roles).toHaveLength(1);
     expect(resourcesOf('InvokeQuestionModels')).toEqual([
-      profile('global.anthropic.claude-opus-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
+      profile('global.anthropic.claude-opus-5-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5-5',
     ]);
     // The opt-in orchestrator can call only the same Claude question models.
     const answerer = policies
@@ -655,17 +655,18 @@ describe('app', () => {
       );
     expect(answerer).toHaveLength(1);
     expect(answerer[0].Resource).toEqual([
-      profile('global.anthropic.claude-sonnet-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5',
-      profile('global.anthropic.claude-opus-5'),
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5',
+      profile('global.anthropic.claude-sonnet-5-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5',
+      profile('global.anthropic.claude-opus-5-5'),
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5-5',
     ]);
     expect([answerer[0].Action].flat()).toEqual(['bedrock:InvokeModel']);
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_worker.analysis_worker.handler',
       Environment: {
         Variables: Match.objectLike({
-          KNORIA_QUESTION_MODELS: 'global.anthropic.claude-sonnet-5,global.anthropic.claude-opus-5',
+          KNORIA_QUESTION_MODELS:
+            'global.anthropic.claude-sonnet-5-5,global.anthropic.claude-opus-5-5',
           KNORIA_STOP_QUESTIONS: '0',
         }),
       },

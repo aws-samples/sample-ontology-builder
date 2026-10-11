@@ -346,7 +346,7 @@ def test_each_step_of_a_turn_reads_what_came_before_from_the_cache(monkeypatch):
     monkeypatch.setattr(steward, "tools_for", lambda desk, source: [])
     made = steward.steward_agent(
         type("Desk", (), {"snapshot": None})(),
-        model_id="global.anthropic.claude-sonnet-5",
+        model_id="global.anthropic.claude-sonnet-5-5",
         region="ap-northeast-2",
         today=date(2026, 9, 30),
         source="",

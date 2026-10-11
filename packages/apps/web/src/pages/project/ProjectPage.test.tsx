@@ -173,13 +173,13 @@ const replies: unknown[] = [];
 // What each question asked of the API and each stop sent.
 const asks: unknown[] = [];
 const cancels: string[] = [];
-const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5';
-const DEEP_MODEL = 'global.anthropic.claude-opus-5';
+const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5-5';
+const DEEP_MODEL = 'global.anthropic.claude-opus-5-5';
 // What the composer is offered (GET question-options).
 let questionOptions = {
   models: [
-    { id: DEFAULT_MODEL, label: 'Claude Sonnet 5', kind: 'balanced' },
-    { id: DEEP_MODEL, label: 'Claude Opus 5', kind: 'deep' },
+    { id: DEFAULT_MODEL, label: 'Claude Sonnet 5.5', kind: 'balanced' },
+    { id: DEEP_MODEL, label: 'Claude Opus 5.5', kind: 'deep' },
   ],
   default_model: DEFAULT_MODEL,
   stop: false,
@@ -733,16 +733,16 @@ test('the model picked in the composer is sent with each question and kept for t
   renderPage([source]);
   const box = await screen.findByLabelText('질문');
   await waitUntil(() => expect(box).toBeEnabled());
-  await userEvent.click(await screen.findByRole('button', { name: '모델: Claude Sonnet 5' }));
+  await userEvent.click(await screen.findByRole('button', { name: '모델: Claude Sonnet 5.5' }));
   const menu = screen.getByRole('menu', { name: '질문에 쓸 모델' });
-  expect(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 5/ })).toHaveAttribute(
+  expect(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 5\.5/ })).toHaveAttribute(
     'aria-checked',
     'true',
   );
   expect(within(menu).getByText('깊이 · 느림')).toBeInTheDocument();
-  await userEvent.click(within(menu).getByRole('menuitemradio', { name: /Claude Opus 5/ }));
+  await userEvent.click(within(menu).getByRole('menuitemradio', { name: /Claude Opus 5\.5/ }));
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(screen.getByRole('button', { name: '모델: Claude Opus 5' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '모델: Claude Opus 5.5' })).toBeInTheDocument();
   expect(localStorage.getItem('knoria-question-model')).toBe(DEEP_MODEL);
   await userEvent.type(box, '7월 매출{Enter}');
   await waitUntil(() =>
@@ -753,7 +753,9 @@ test('the model picked in the composer is sent with each question and kept for t
 test('a model the server no longer offers is read as its default', async () => {
   localStorage.setItem('knoria-question-model', 'global.anthropic.claude-gone');
   renderPage([source]);
-  expect(await screen.findByRole('button', { name: '모델: Claude Sonnet 5' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('button', { name: '모델: Claude Sonnet 5.5' }),
+  ).toBeInTheDocument();
 });
 
 test('the first question waits for model options and uses the remembered choice', async () => {

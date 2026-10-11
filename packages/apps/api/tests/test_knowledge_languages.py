@@ -53,7 +53,7 @@ def echoed(app):
             knowledge=app.state.knowledge,
             projects=app.state.projects,
             translate=translate,
-            model_id="global.anthropic.claude-sonnet-5",
+            model_id="global.anthropic.claude-sonnet-5-5",
             load_graph=lambda project_id, version: app.state.graph_loader(project_id, version),
         ),
         background=False,

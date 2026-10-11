@@ -7,8 +7,8 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 
 const NAME = 'e2e model and stop';
 const shots = process.env.MODEL_STOP_SHOTS;
-const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5';
-const DEEP_MODEL = 'global.anthropic.claude-opus-5';
+const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5-5';
+const DEEP_MODEL = 'global.anthropic.claude-opus-5-5';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -48,11 +48,11 @@ const source = {
 
 const options = {
   models: [
-    { id: DEFAULT_MODEL, label: 'Claude Sonnet 5', kind: 'balanced' },
-    { id: DEEP_MODEL, label: 'Claude Opus 5', kind: 'deep' },
+    { id: DEFAULT_MODEL, label: 'Claude Sonnet 5.5', kind: 'balanced' },
+    { id: DEEP_MODEL, label: 'Claude Opus 5.5', kind: 'deep' },
     {
-      id: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
-      label: 'Claude Haiku 4.5',
+      id: 'global.anthropic.claude-haiku-5-5',
+      label: 'Claude Haiku 5.5',
       kind: 'fast',
     },
   ],
@@ -161,7 +161,7 @@ test('the model picked is sent with the question, and a running question is stop
   // The picker sits at the left end of the composer's row, the send button at the right;
   // nothing else is on that row (the project and its knowledge are told elsewhere).
   const composer = page.locator('form.question-composer');
-  const picker = page.getByRole('button', { name: '모델: Claude Sonnet 5' });
+  const picker = page.getByRole('button', { name: '모델: Claude Sonnet 5.5' });
   const send = page.getByRole('button', { name: '질문 보내기' });
   const row = (await composer.boundingBox())!;
   const at = (await picker.boundingBox())!;
@@ -177,21 +177,21 @@ test('the model picked is sent with the question, and a running question is stop
   await expect(menu.getByRole('menuitemradio')).toHaveCount(3);
   // Opened upward from the left end, the list is whole on screen.
   await expect(menu).toBeInViewport({ ratio: 1 });
-  await expect(menu.getByRole('menuitemradio', { name: /Claude Sonnet 5 / })).toHaveAttribute(
+  await expect(menu.getByRole('menuitemradio', { name: /Claude Sonnet 5\.5 / })).toHaveAttribute(
     'aria-checked',
     'true',
   );
   if (shots)
     await page.screenshot({ path: `${shots}/1-composer-picker-open.png`, animations: 'disabled' });
-  await menu.getByRole('menuitemradio', { name: /Claude Opus 5/ }).click();
+  await menu.getByRole('menuitemradio', { name: /Claude Opus 5\.5/ }).click();
   await expect(menu).toBeHidden();
-  await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '모델: Claude Opus 5.5' })).toBeVisible();
 
   await box.fill('item count');
   // The keyboard goes from the question to the model, then to sending.
   await box.focus();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeFocused();
+  await expect(page.getByRole('button', { name: '모델: Claude Opus 5.5' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(send).toBeFocused();
   await box.press('Enter');
@@ -219,11 +219,11 @@ test('the model picked is sent with the question, and a running question is stop
 
   // Kept for this browser: read again, the picked model is the one named.
   await page.reload();
-  await expect(page.getByRole('button', { name: '모델: Claude Opus 5' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '모델: Claude Opus 5.5' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'item count' }).getByText('중지됨')).toBeVisible();
 
   // On a phone the list still opens whole, not past the screen's left edge.
   await page.setViewportSize({ width: 360, height: 780 });
-  await page.getByRole('button', { name: '모델: Claude Opus 5' }).click();
+  await page.getByRole('button', { name: '모델: Claude Opus 5.5' }).click();
   await expect(page.getByRole('menu', { name: '질문에 쓸 모델' })).toBeInViewport({ ratio: 1 });
 });

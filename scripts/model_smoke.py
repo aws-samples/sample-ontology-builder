@@ -787,7 +787,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--model",
-        default=os.environ.get("KNORIA_LLM_MODEL_ID", "global.anthropic.claude-sonnet-5"),
+        default=os.environ.get("KNORIA_LLM_MODEL_ID", "global.anthropic.claude-sonnet-5-5"),
     )
     parser.add_argument(
         "--path",

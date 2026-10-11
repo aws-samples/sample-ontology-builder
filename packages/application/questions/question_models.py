@@ -54,11 +54,12 @@ Kind = Literal["balanced", "deep", "fast", "other"]
 
 # The models the composer names; one listed but not here is shown by its id. A model is
 # listed only once every request the question path sends it is taken as it is sent
-# (scripts/model_smoke.py --model): one that refuses a forced tool choice cannot answer.
+# (scripts/model_smoke.py --model), a forced tool call as the client asks it
+# (adapters.models.forced_tool).
 KNOWN: dict[str, tuple[str, Kind]] = {
-    "global.anthropic.claude-sonnet-5": ("Claude Sonnet 5", "balanced"),
-    "global.anthropic.claude-opus-5": ("Claude Opus 5", "deep"),
-    "global.anthropic.claude-haiku-4-5-20251001-v1:0": ("Claude Haiku 4.5", "fast"),
+    "global.anthropic.claude-sonnet-5-5": ("Claude Sonnet 5.5", "balanced"),
+    "global.anthropic.claude-opus-5-5": ("Claude Opus 5.5", "deep"),
+    "global.anthropic.claude-haiku-5-5": ("Claude Haiku 5.5", "fast"),
 }
 
 

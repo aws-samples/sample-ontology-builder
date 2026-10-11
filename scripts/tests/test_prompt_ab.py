@@ -556,7 +556,7 @@ def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatc
     inputs = prompt_ab.load_inputs(
         prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
     )
-    sonnet = "global.anthropic.claude-sonnet-5"
+    sonnet = "global.anthropic.claude-sonnet-5-5"
     runs, spent = prompt_ab.measure(inputs, ["intent"], 1, sonnet, 1, max_usd=5)
     assert len(runs) == 2
     # Two answers, each 1000 input, 2000 written to the cache and 100 output tokens, at

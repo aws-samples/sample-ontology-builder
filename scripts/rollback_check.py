@@ -708,7 +708,7 @@ def _write() -> dict[str, Any]:
         request_id="rollback-agent-request",
         conversation_id=CONVERSATION,
         question="매출 정의와 결과를 함께 알려줘",
-        model_id="global.anthropic.claude-sonnet-5",
+        model_id="global.anthropic.claude-sonnet-5-5",
         created_at=AT + timedelta(minutes=3),
         deadline=AT + timedelta(minutes=18),
         scope=AnsweredScope(),

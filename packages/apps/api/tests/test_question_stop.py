@@ -27,7 +27,7 @@ COUNTED = {
     "answerable": True,
     "measures": [{"metric": "game_dw.sales_txn.sales_txn_rows", "label": "결제 건수"}],
 }
-OTHER_MODEL = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+OTHER_MODEL = "global.anthropic.claude-haiku-5-5"
 
 
 @pytest.fixture
@@ -81,7 +81,9 @@ def test_the_composer_is_offered_the_claude_models_the_default_first_and_whether
 
 def test_only_claude_models_may_be_listed_and_the_default_is_always_one():
     with pytest.raises(ValidationError, match="Claude"):
-        Settings(auth_mode="dev", question_models="global.anthropic.claude-sonnet-5,vendor.other-1")
+        Settings(
+            auth_mode="dev", question_models="global.anthropic.claude-sonnet-5-5,vendor.other-1"
+        )
     with pytest.raises(ValidationError, match="Claude"):
         Settings(auth_mode="dev", llm_model_id="vendor.other-1")
     listed = Settings(auth_mode="dev", question_models=OTHER_MODEL)

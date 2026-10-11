@@ -36,8 +36,10 @@ def test_a_call_is_priced_from_its_usage_cache_writes_and_reads_apart():
     assert cost == pytest.approx(per_million.input + per_million.output)
     written = gold_derive.priced(SONNET, usage(written=1_000_000))
     read = gold_derive.priced(SONNET, usage(read=1_000_000))
-    assert written == pytest.approx(per_million.input * 1.25)
-    assert read == pytest.approx(per_million.input * 0.1)
+    # The table's own write and read prices (the 5.5 models' read is not a tenth of input).
+    assert written == pytest.approx(per_million.write)
+    assert read == pytest.approx(per_million.read)
+    assert written > per_million.input > read
 
 
 def test_a_model_with_no_price_is_refused_before_any_call():

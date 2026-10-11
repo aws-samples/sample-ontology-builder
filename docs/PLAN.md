@@ -14,7 +14,7 @@ DB·문서·API를 하나의 온톨로지로 연결하고, 질문을 근거 있�
 | 백엔드 | Python (API·분석·질의), TypeScript (CDK·UI) |
 | 그래프 | Neptune (VPC). 버전별 불변 TTL 스냅샷은 S3, 활성 버전 포인터는 DynamoDB |
 | 에이전트 | Bedrock AgentCore |
-| LLM | `global.anthropic.claude-sonnet-5` (분석·질의 공통) |
+| LLM | `global.anthropic.claude-sonnet-5-5` (분석·질의 공통; 질문은 Opus 5.5·Haiku 5.5도 고를 수 있다) |
 | 인증 | Cognito + 프로젝트 역할 owner / editor / viewer. 승인은 owner·editor |
 | 질의 | 주 경로 Intent → QuerySpec → AST → Athena. Ontop(SPARQL→SQL)은 3단계에서 같은 R2RML로 병행 시험 |
 | 평가 | 질문·정답 SQL 세트를 새로 작성 |

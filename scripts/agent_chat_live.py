@@ -199,7 +199,7 @@ async def run(model_id: str, client: Any, only: set[str]) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", required=True)
-    parser.add_argument("--model", default="global.anthropic.claude-sonnet-5")
+    parser.add_argument("--model", default="global.anthropic.claude-sonnet-5-5")
     parser.add_argument("--only", default="", help="comma-separated case names")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
