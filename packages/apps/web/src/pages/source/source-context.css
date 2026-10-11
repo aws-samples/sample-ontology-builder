@@ -109,7 +109,6 @@
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 
-.context-prepared > p > span,
 .context-job > span {
   display: block;
   margin-top: 0.4rem;
@@ -385,5 +384,324 @@
 
   .context-missing ul {
     columns: 1;
+  }
+}
+
+/* Adding materials to a source: they are all the dialog holds, so they are not folded. */
+.dialog.context-add-dialog {
+  width: min(600px, calc(100vw - 32px));
+}
+
+.context-add {
+  min-width: 0;
+  padding: 6px 20px 4px;
+}
+
+.source-context-open {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.source-context-open > .context-attachments {
+  margin: 0;
+}
+
+.source-context-open > .context-prepare {
+  justify-self: start;
+}
+
+.context-intro {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.context-intro svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.context-add-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px 18px;
+}
+
+.context-drop {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 18px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.context-drop small {
+  font-size: 11px;
+}
+
+.context-drop:hover,
+.context-drop:focus-within {
+  border-color: var(--brand);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--brand-soft) 35%, transparent);
+}
+
+/* Preparing: each document and where it is, and what to do when one stops it. */
+.context-prep {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.context-prep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.context-prep-head > p {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.context-prep-head small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.context-prep-head .context-prep-remove {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.context-prep-done {
+  color: var(--success-ink);
+}
+
+.context-prep-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--info-ink);
+  animation: context-prep-pulse 1.4s ease-in-out infinite;
+}
+
+.context-prep-docs {
+  display: grid;
+  gap: 6px;
+  max-height: 44dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.context-prep-docs > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: rgb(var(--surface-rgb) / 35%);
+  color: var(--muted);
+  animation: context-prep-in 0.24s ease-out both;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.context-prep-docs > li > progress,
+.context-prep-docs > li > .context-prep-reason {
+  grid-column: 2 / -1;
+}
+
+.context-prep-docs progress {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  appearance: none;
+  background: rgb(var(--glass-edge-rgb) / 10%);
+  accent-color: var(--brand);
+}
+
+.context-prep-docs progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.context-prep-docs progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--brand);
+  transition: width 0.4s ease;
+}
+
+.context-prep-docs progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--brand);
+}
+
+/* Analysing before its pieces are counted: a light that sweeps, so it is seen moving. */
+.context-prep-docs progress:indeterminate {
+  background:
+    linear-gradient(90deg, transparent, var(--brand), transparent) 0 0 / 40% 100% no-repeat,
+    rgb(var(--glass-edge-rgb) / 10%);
+  animation: context-prep-sweep 1.6s ease-in-out infinite;
+}
+
+.context-prep-docs progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
+.context-prep-name {
+  display: grid;
+  min-width: 0;
+}
+
+.context-prep-name strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-prep-name small {
+  font-size: 11px;
+}
+
+.context-prep-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.context-prep-docs > li:is([data-state='analyzing'], [data-state='uploading']) .context-prep-chip {
+  border-color: var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-ink);
+}
+
+.context-prep-docs > li[data-state='analyzed'] .context-prep-chip {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.context-prep-docs > li:is([data-state='partial'], [data-state='failed'], [data-state='missing']) {
+  border-color: var(--danger-border);
+  background: color-mix(in srgb, var(--danger-soft) 40%, transparent);
+}
+
+.context-prep-docs
+  > li:is([data-state='partial'], [data-state='failed'], [data-state='missing'])
+  .context-prep-chip {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.context-prep-reason {
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.context-prep-failure {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger-soft) 70%, transparent);
+  color: var(--danger-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.context-prep-failure > svg {
+  margin-top: 2px;
+}
+
+.context-prep-failure p {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.context-prep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@keyframes context-prep-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes context-prep-sweep {
+  from {
+    background-position:
+      -70% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      170% 0,
+      0 0;
+  }
+}
+
+@keyframes context-prep-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-prep-dot,
+  .context-prep-docs > li,
+  .context-prep-docs progress:indeterminate {
+    animation: none;
   }
 }

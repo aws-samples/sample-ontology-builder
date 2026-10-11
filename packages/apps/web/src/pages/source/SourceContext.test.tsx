@@ -248,3 +248,35 @@ test('confirmed documentation is readable with writers disabled and cannot be ed
   expect(within(panel).getByLabelText('뜻·판단 기준')).toBeDisabled();
   expect(screen.queryByRole('button', { name: '확정한 설명으로 분석' })).not.toBeInTheDocument();
 });
+
+test('a draft whose preparation failed opens to its documents, the failed one named', async () => {
+  const view = structuredClone(initial);
+  view.draft.phase = 'failed';
+  view.draft.material_refs = [];
+  view.draft.error = '일부만 분석한 문서는 설명 자료로 확정할 수 없습니다.';
+  view.datasets = [];
+  vi.spyOn(contextApi, 'get').mockResolvedValue(view);
+  vi.spyOn(documentsApi, 'get').mockResolvedValue({
+    id: 'doc',
+    project_id: 'p',
+    name: 'schema.xlsx',
+    media_type: 'application/octet-stream',
+    size: 1,
+    uploaded_by: 'editor',
+    uploaded_at: '2026-10-01T00:00:00Z',
+    status: 'analyzed',
+    stage: 'done',
+    segments: 4,
+    extracted: 4,
+    analysis_version: 1,
+    error: '',
+    failed_batches: { '2': 'cut' },
+  });
+  wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
+  const alert = await screen.findByRole('alert');
+  await waitFor(() => expect(alert).toHaveTextContent('schema.xlsx 문서를 다시 분석해 주세요.'));
+  expect(within(alert).getByRole('button', { name: '자료 준비 다시 시도' })).toBeInTheDocument();
+  // One retry, the one that analyses the failed document again: none in the footer.
+  expect(screen.getAllByRole('button', { name: '자료 준비 다시 시도' })).toHaveLength(1);
+  expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+});

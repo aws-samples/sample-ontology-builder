@@ -10,11 +10,13 @@ import {
   collectionName,
   contextApi,
   contextWorking,
+  inPreparation,
   type BindingStatus,
   type ContextChoice,
   type ContextReview,
   type ContextReviewInput,
 } from '../../lib/source-context';
+import { ContextPreparation } from './ContextPreparation';
 import { ContextTerms, type EditableTerm } from './ContextTerms';
 import './source-context.css';
 
@@ -477,7 +479,7 @@ function ReviewContents({
               {t('rebind')}
             </Button>
           )}
-          {writable && ['failed', 'stale'].includes(draft.phase) && !draft.confirmed_revision && (
+          {writable && draft.phase === 'stale' && !draft.confirmed_revision && (
             <Button variant="secondary" disabled={pending} onClick={() => action.mutate('retry')}>
               {t('retry')}
             </Button>
@@ -513,11 +515,14 @@ export function SourceContextReviewDialog({
   draftId,
   writable = true,
   onClose,
+  onReplace,
 }: {
   projectId: string;
   draftId: string;
   writable?: boolean;
   onClose: () => void;
+  /** The draft that replaced this one, prepared without the documents that failed. */
+  onReplace?: (draftId: string) => void;
 }) {
   const { t } = useTranslation('sourceContext');
   const cache = useQueryClient();
@@ -540,7 +545,28 @@ export function SourceContextReviewDialog({
           {query.error.message}
         </p>
       )}
-      {query.data && (
+      {query.data && inPreparation(query.data) && (
+        <>
+          <div className="context-review-body">
+            <p className="context-review-intro">{t('reviewHint')}</p>
+            <ContextPreparation
+              projectId={projectId}
+              view={query.data}
+              writable={writable}
+              onReplace={onReplace}
+            />
+          </div>
+          <footer className="context-review-footer">
+            <span />
+            <div>
+              <Button variant="ghost" onClick={onClose}>
+                {t('close')}
+              </Button>
+            </div>
+          </footer>
+        </>
+      )}
+      {query.data && !inPreparation(query.data) && (
         <ReviewContents
           projectId={projectId}
           view={query.data}

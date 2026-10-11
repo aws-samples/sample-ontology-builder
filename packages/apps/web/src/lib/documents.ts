@@ -23,6 +23,9 @@ export type DocumentRecord = {
   extracted: number;
   analysis_version: number | null;
   error: string;
+  /** Pieces of the current analysis that could not be read, each with why: the analysis
+   * is of the rest, so it is partial. */
+  failed_batches?: Record<string, string>;
   /** Filled when an analysis is published: what it says, and how many of each concept. */
   summary?: string;
   concepts?: Record<string, number>;
