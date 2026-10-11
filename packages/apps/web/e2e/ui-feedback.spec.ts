@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { showcase, showcaseQuestions, showcaseSnapshot } from './showcase';
+import { showcase, showcaseQuestions, showcaseSnapshot, knowledgePage } from './showcase';
 
 // The user's four notes on the live site (2026-10-04), over the made-up shop: the
 // exclusion picked from a column's values, the no-value proposals kept to one line, and
@@ -27,20 +27,22 @@ test.beforeEach(async ({ page, request }) => {
   const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
   id = (await made.json()).id;
   await showcase(page, id);
-  await page.route(`**/api/projects/${id}/knowledge`, (r) =>
-    r.fulfill({
-      json: {
-        version: {
-          version: 12,
-          created_at: wide.created_at,
-          applied: 'automatic',
-          status: 'active',
-          tables: 5,
-          valid_metrics: 5,
+  await page.route(`**/api/projects/${id}/knowledge/pages`, (r) =>
+    r.fulfill(
+      knowledgePage({
+        json: {
+          version: {
+            version: 12,
+            created_at: wide.created_at,
+            applied: 'automatic',
+            status: 'active',
+            tables: 5,
+            valid_metrics: 5,
+          },
+          snapshot: wide,
         },
-        snapshot: wide,
-      },
-    }),
+      }),
+    ),
   );
   await page.setViewportSize({ width: 1600, height: 1000 });
 });

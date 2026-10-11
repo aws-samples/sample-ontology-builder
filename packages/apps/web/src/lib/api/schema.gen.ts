@@ -716,8 +716,33 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Active Knowledge */
+        /**
+         * Active Knowledge
+         * @description The active knowledge whole, for a reader in this process (the MCP bridge): through
+         *     CloudFront a large project's is more than a Lambda answers, and is read by /pages.
+         */
         get: operations["active_knowledge_projects__project_id__knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Knowledge Pages
+         * @description The active knowledge, or the `version` numbered, as its reader may see it, a page
+         *     at a time: what the screen reads, so a large project's reaches it whole.
+         */
+        get: operations["knowledge_pages_projects__project_id__knowledge_pages_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -752,7 +777,8 @@ export interface paths {
         };
         /**
          * Knowledge Version
-         * @description An earlier version as it was published, to look back at; it cannot be edited.
+         * @description An earlier version as it was published, to look back at; it cannot be edited. The
+         *     screen reads it by /pages?version=, as it reads the active one.
          */
         get: operations["knowledge_version_projects__project_id__knowledge_versions__number__get"];
         put?: never;
@@ -5411,6 +5437,38 @@ export interface components {
             messages: components["schemas"]["ChatMessage"][];
             /** Knowledge Version */
             knowledge_version?: number | null;
+        };
+        /**
+         * KnowledgePage
+         * @description A page of the knowledge as GET "" or /versions/{number} answers it (ActiveKnowledge),
+         *     as the MCP data resources page a large value (mcp_contract.data.page): `data` the whole
+         *     of it, or `chunk` its JSON's bytes from `offset`, base64, to be joined in order up to
+         *     `total_bytes`. Each page is of `revision` (the digest of those bytes), named again by
+         *     every later page: one of a revision the knowledge, or what its reader may see, no
+         *     longer has is refused (409), and the reader starts again.
+         */
+        KnowledgePage: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "knowledge";
+            /** Revision */
+            revision: string;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Offset */
+            offset: number;
+            /** Next Offset */
+            next_offset: number | null;
+            /**
+             * Encoding
+             * @enum {string}
+             */
+            encoding: "json" | "base64-json";
+            data?: components["schemas"]["ActiveKnowledge"] | null;
+            /** Chunk */
+            chunk?: string | null;
         };
         /** KnowledgeSnapshot */
         KnowledgeSnapshot: {
@@ -10661,6 +10719,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActiveKnowledge"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    knowledge_pages_projects__project_id__knowledge_pages_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                offset?: number;
+                revision?: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgePage"];
                 };
             };
             /** @description Validation Error */

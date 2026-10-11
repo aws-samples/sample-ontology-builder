@@ -1,5 +1,5 @@
 import i18n, { locale } from '../i18n';
-import { request } from './api';
+import { request, requestPaged } from './api';
 
 /** The languages knowledge is written in (core.knowledge.model.LANGUAGES). */
 export type KnowledgeLanguage = 'ko' | 'en' | 'ja';
@@ -641,16 +641,17 @@ export const knowledgeApi = {
     request<{ since: number | null; reached: Reached[] }>(
       `${project(projectId)}/knowledge/recent?days=${days}`,
     ),
+  /** The active knowledge, a page at a time: a large project's is more than one response. */
   active: (projectId: string) =>
-    request<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
-      `${project(projectId)}/knowledge`,
+    requestPaged<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
+      `${project(projectId)}/knowledge/pages`,
     ),
   versions: (projectId: string) =>
     request<{ versions: KnowledgeVersion[] }>(`${project(projectId)}/knowledge/versions`),
-  /** An earlier version as it was published. */
+  /** An earlier version as it was published, a page at a time as the active one. */
   version: (projectId: string, version: number) =>
-    request<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
-      `${project(projectId)}/knowledge/versions/${version}`,
+    requestPaged<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
+      `${project(projectId)}/knowledge/pages?version=${version}`,
     ),
   /** The change sets waiting for review, all of them: the history is paged (`next`) and
    * read by no screen yet. */

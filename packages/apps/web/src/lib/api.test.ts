@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { ApiError, request } from './api';
+import { ApiError, request, requestPaged } from './api';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -88,4 +88,76 @@ test('a coded refusal is said in the reader language, and an unknown code by its
   await expect(request('/x')).rejects.toEqual(
     new ApiError(409, '영향을 확인한 뒤 지식이 v8로 바뀌었습니다. 다시 확인해 주세요.'),
   );
+});
+
+/** A server paging `value`'s JSON bytes by `size`, as knoria_api.knowledge /pages does. */
+function pagingServer(value: unknown, size: number, revision = () => 'r1') {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const asked: string[] = [];
+  const fetch = vi.fn(async (url: string) => {
+    asked.push(url);
+    const query = new URL(url, 'http://x').searchParams;
+    const offset = Number(query.get('offset') ?? 0);
+    if (query.get('revision') && query.get('revision') !== revision()) {
+      return Response.json({ detail: 'changed' }, { status: 409 });
+    }
+    const end = Math.min(offset + size, bytes.length);
+    return Response.json({
+      kind: 'knowledge',
+      revision: revision(),
+      total_bytes: bytes.length,
+      offset,
+      next_offset: end < bytes.length ? end : null,
+      encoding: 'base64-json',
+      chunk: btoa(String.fromCharCode(...bytes.slice(offset, end))),
+    });
+  });
+  return { fetch, asked };
+}
+
+test('a value larger than one response is read in pages and joined, its words whole', async () => {
+  // Pages cut through a character's bytes: joined, the words are whole again.
+  const value = { snapshot: { tables: Array.from({ length: 40 }, (_, i) => `매출 표 ${i}`) } };
+  const server = pagingServer(value, 50);
+  vi.stubGlobal('fetch', server.fetch);
+
+  await expect(requestPaged('/projects/p1/knowledge/pages?version=3')).resolves.toEqual(value);
+  expect(server.asked.length).toBeGreaterThan(3);
+  expect(server.asked.slice(1).every((u) => u.includes('?version=3&offset='))).toBe(true);
+});
+
+test('a value that changed between its pages is read again from its first page', async () => {
+  let reads = 0;
+  let later = false;
+  // The value changes once its first page is read: the later pages of r1 are refused, and
+  // the second read is of r2.
+  const server = pagingServer({ n: 'x'.repeat(300) }, 100, () => (later ? 'r2' : 'r1'));
+  const counted = vi.fn(async (url: string) => {
+    if (url.includes('offset=')) later = true;
+    else reads += 1;
+    return server.fetch(url);
+  });
+  vi.stubGlobal('fetch', counted);
+
+  await expect(requestPaged('/projects/p1/knowledge/pages')).resolves.toEqual({
+    n: 'x'.repeat(300),
+  });
+  expect(reads).toBe(2);
+});
+
+test('a value small enough for one response comes inline, in one request', async () => {
+  const fetch = vi.fn(async () =>
+    Response.json({
+      kind: 'knowledge',
+      revision: 'r1',
+      total_bytes: 9,
+      offset: 0,
+      next_offset: null,
+      encoding: 'json',
+      data: { a: 1 },
+    }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  await expect(requestPaged('/x')).resolves.toEqual({ a: 1 });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

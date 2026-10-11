@@ -2554,6 +2554,7 @@
      "knowledge"
     ],
     "summary": "Active Knowledge",
+    "description": "The active knowledge whole, for a reader in this process (the MCP bridge): through\nCloudFront a large project's is more than a Lambda answers, and is read by /pages.",
     "operationId": "active_knowledge_projects__project_id__knowledge_get",
     "parameters": [
      {
@@ -2573,6 +2574,88 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ActiveKnowledge"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/pages": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Knowledge Pages",
+    "description": "The active knowledge, or the `version` numbered, as its reader may see it, a page\nat a time: what the screen reads, so a large project's reaches it whole.",
+    "operationId": "knowledge_pages_projects__project_id__knowledge_pages_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "revision",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "default": "",
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgePage"
         }
        }
       }
@@ -2638,7 +2721,7 @@
      "knowledge"
     ],
     "summary": "Knowledge Version",
-    "description": "An earlier version as it was published, to look back at; it cannot be edited.",
+    "description": "An earlier version as it was published, to look back at; it cannot be edited. The\nscreen reads it by /pages?version=, as it reads the active one.",
     "operationId": "knowledge_version_projects__project_id__knowledge_versions__number__get",
     "parameters": [
      {
@@ -14578,6 +14661,78 @@
      "title"
     ],
     "title": "KnowledgeChat"
+   },
+   "KnowledgePage": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "knowledge",
+      "title": "Kind"
+     },
+     "revision": {
+      "type": "string",
+      "title": "Revision"
+     },
+     "total_bytes": {
+      "type": "integer",
+      "title": "Total Bytes"
+     },
+     "offset": {
+      "type": "integer",
+      "title": "Offset"
+     },
+     "next_offset": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Offset"
+     },
+     "encoding": {
+      "type": "string",
+      "enum": [
+       "json",
+       "base64-json"
+      ],
+      "title": "Encoding"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ActiveKnowledge"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "chunk": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chunk"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "revision",
+     "total_bytes",
+     "offset",
+     "next_offset",
+     "encoding"
+    ],
+    "title": "KnowledgePage",
+    "description": "A page of the knowledge as GET \"\" or /versions/{number} answers it (ActiveKnowledge),\nas the MCP data resources page a large value (mcp_contract.data.page): `data` the whole\nof it, or `chunk` its JSON's bytes from `offset`, base64, to be joined in order up to\n`total_bytes`. Each page is of `revision` (the digest of those bytes), named again by\nevery later page: one of a revision the knowledge, or what its reader may see, no\nlonger has is refused (409), and the reader starts again."
    },
    "KnowledgeSnapshot": {
     "properties": {

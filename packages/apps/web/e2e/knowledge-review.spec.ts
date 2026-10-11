@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { showcase, showcaseSnapshot } from './showcase';
+import { showcase, showcaseSnapshot, knowledgePage } from './showcase';
 
 // Only synthetic knowledge. The app/API are local; no warehouse or model is invoked.
 const NAME = 'e2e knowledge review';
@@ -35,20 +35,22 @@ test('187 proposals are navigable as decisions, with a single readable detail an
       aggregation: 'count',
     },
   }));
-  await page.route(`**/api/projects/${projectId}/knowledge`, (route) =>
-    route.fulfill({
-      json: {
-        version: {
-          version: 12,
-          status: 'active',
-          applied: 'approved',
-          created_at: '2026-10-09T00:00:00Z',
-          tables: 5,
-          valid_metrics: 187,
+  await page.route(`**/api/projects/${projectId}/knowledge/pages`, (route) =>
+    route.fulfill(
+      knowledgePage({
+        json: {
+          version: {
+            version: 12,
+            status: 'active',
+            applied: 'approved',
+            created_at: '2026-10-09T00:00:00Z',
+            tables: 5,
+            valid_metrics: 187,
+          },
+          snapshot: { ...showcaseSnapshot, project_id: projectId, metrics },
         },
-        snapshot: { ...showcaseSnapshot, project_id: projectId, metrics },
-      },
-    }),
+      }),
+    ),
   );
   await page.goto(`/projects/${projectId}`);
   await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();

@@ -29,6 +29,7 @@ export default {
       'Close it and the project works as before. If it keeps happening, report it with this address.',
   },
   refused: {
+    incomplete: 'What arrived was incomplete. Load it again.',
     baseMoved:
       'The knowledge moved from v{{base_version}} to v{{active_version}}. Check again what this changes, then apply it.',
     impactStale:

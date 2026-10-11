@@ -23,3 +23,15 @@ export function sideKnowledge(url: string, version = 1): Response | null {
   }
   return null;
 }
+
+/** The knowledge as /knowledge/pages answers a project's that fits in one page: inline. */
+export const knowledgePage = (body: unknown): Response =>
+  Response.json({
+    kind: 'knowledge',
+    revision: 'r1',
+    total_bytes: JSON.stringify(body).length,
+    offset: 0,
+    next_offset: null,
+    encoding: 'json',
+    data: body,
+  });

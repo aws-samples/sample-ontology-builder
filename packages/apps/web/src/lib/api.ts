@@ -114,6 +114,68 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
+ * A page of a value too large for one response (knoria_api.knowledge KnowledgePage, as
+ * mcp_contract.data.page makes it): the whole value as `data`, or `chunk` (base64) of its
+ * JSON's bytes from `offset`, of the value whose bytes' digest is `revision`.
+ */
+type Page<T> = {
+  revision: string;
+  total_bytes: number;
+  offset: number;
+  next_offset: number | null;
+  encoding: 'json' | 'base64-json';
+  data?: T | null;
+  chunk?: string | null;
+};
+
+const incomplete = () => new ApiError(502, i18n.t('common:refused.incomplete'));
+
+async function readPages<T>(path: string): Promise<T> {
+  const first = await request<Page<T>>(path);
+  if (first.encoding === 'json') return first.data as T;
+  // Every page but the last is as long as the first: the rest are asked for at once.
+  const size = first.next_offset ?? first.total_bytes;
+  const offsets: number[] = [];
+  for (let at = size; at < first.total_bytes; at += size) offsets.push(at);
+  const join = path.includes('?') ? '&' : '?';
+  const pinned = (at: number) =>
+    `${path}${join}offset=${at}&revision=${encodeURIComponent(first.revision)}`;
+  const pages = [first, ...(await Promise.all(offsets.map((at) => request<Page<T>>(pinned(at)))))];
+  const bytes = new Uint8Array(first.total_bytes);
+  let filled = 0;
+  for (const [i, page] of pages.entries()) {
+    const last = i === pages.length - 1;
+    if (page.revision !== first.revision || page.offset !== filled || !page.chunk) {
+      throw incomplete();
+    }
+    const chunk = Uint8Array.from(atob(page.chunk), (c) => c.charCodeAt(0));
+    if (filled + chunk.length > bytes.length) throw incomplete();
+    bytes.set(chunk, filled);
+    filled += chunk.length;
+    if ((page.next_offset === null) !== last || (!last && page.next_offset !== filled)) {
+      throw incomplete();
+    }
+  }
+  if (filled !== first.total_bytes) throw incomplete();
+  return JSON.parse(new TextDecoder().decode(bytes)) as T;
+}
+
+/**
+ * GET a value that may be larger than one response carries, a page at a time. A page of a
+ * value changed since the first (a new version, a scope changed) is refused (409): it is
+ * read again from the start, as the MCP client does (mcp_contract.client).
+ */
+export async function requestPaged<T>(path: string): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await readPages<T>(path);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 409) || attempt === 3) throw error;
+    }
+  }
+}
+
+/**
  * PUT a file to a presigned URL, with progress; fetch cannot report upload progress.
  * A URL signed for a content type needs that type sent back.
  */

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import { KnowledgeView } from './KnowledgeView';
-import { sideKnowledge } from '../../test-knowledge';
+import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import type { AnalysisRun } from '../../lib/analyses';
 import { keys } from '../../lib/query-keys';
 
@@ -142,7 +142,7 @@ function renderView(mode: 'graph' | 'tables' = 'tables', shown: KnowledgeSnapsho
         sideKnowledge(url) ??
         (url.endsWith('/documents')
           ? Response.json({ documents: [] })
-          : Response.json({
+          : (url.endsWith('/knowledge/pages') ? knowledgePage : Response.json)({
               version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
               snapshot: shown,
             })),
@@ -434,13 +434,13 @@ test('an earlier version is looked back at, read only, and the current one is a 
         return Response.json({
           versions: [{ ...v(5, 3), status: 'candidate' }, v(4, 2), v(3, 1)],
         });
-      if (url.endsWith('/knowledge/versions/3')) {
-        return Response.json({
+      if (url.endsWith('/knowledge/pages?version=3')) {
+        return knowledgePage({
           version: v(3, 1),
           snapshot: { ...snapshot, version: 3, tables: [sales], joins: [], terms: [] },
         });
       }
-      return Response.json({ version: v(4, 2), snapshot });
+      return knowledgePage({ version: v(4, 2), snapshot });
     }),
   );
   render(
@@ -512,9 +512,9 @@ test('an analysis without published knowledge shows live progress until the grap
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url.endsWith('/knowledge')) {
+      if (url.endsWith('/knowledge/pages')) {
         return ready
-          ? Response.json({ version: { version: 4 }, snapshot })
+          ? knowledgePage({ version: { version: 4 }, snapshot })
           : Response.json({ detail: 'No knowledge yet' }, { status: 404 });
       }
       return sideKnowledge(url) ?? Response.json({ versions: [], documents: [], changes: [] });
@@ -564,7 +564,7 @@ test('knowledge not applied yet is empty; knowledge that failed to load says it 
         (url.endsWith('/documents')
           ? Response.json({ documents: [] })
           : status === 200
-            ? Response.json({
+            ? knowledgePage({
                 version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
                 snapshot,
               })

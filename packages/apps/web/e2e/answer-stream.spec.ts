@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { knowledgePage } from './showcase';
 
 // A question asked in a real browser both ways: streamed from the answerer (config.json
 // naming its runtime and turning answerStream on), or asked of the API and polled (the
@@ -101,13 +102,15 @@ async function project(page: Page, config: Record<string, unknown>) {
   // Read as stored: running until the answer is in, then answered.
   let stored: Record<string, unknown> | null = null;
   await page.route('**/config.json', (route) => route.fulfill({ json: config }));
-  await page.route('**/api/projects/*/knowledge', (route) =>
-    route.fulfill({
-      json: {
-        version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
-        snapshot,
-      },
-    }),
+  await page.route('**/api/projects/*/knowledge/pages', (route) =>
+    route.fulfill(
+      knowledgePage({
+        json: {
+          version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
+          snapshot,
+        },
+      }),
+    ),
   );
   await page.route('**/api/projects/*/sources', (route) =>
     route.request().method() === 'GET'

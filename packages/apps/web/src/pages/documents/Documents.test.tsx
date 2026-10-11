@@ -5,7 +5,7 @@ import { afterEach, vi } from 'vitest';
 import type { DocumentAnalysis, DocumentRecord, Segment } from '../../lib/documents';
 import { DocumentViewer } from './DocumentViewer';
 import { DocumentsView } from './DocumentsView';
-import { sideKnowledge } from '../../test-knowledge';
+import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
 
 const text = '아스트라리 나이트메어 운영은 라이브운영팀이 맡는다.';
@@ -164,8 +164,8 @@ function renderDocuments(
           ],
         });
       }
-      if (url.endsWith('/knowledge')) {
-        return Response.json({
+      if (url.endsWith('/knowledge/pages')) {
+        return knowledgePage({
           version: { version: 14 },
           snapshot: {
             version: 14,
