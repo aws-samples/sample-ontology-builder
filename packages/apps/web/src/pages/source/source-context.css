@@ -7,6 +7,28 @@
   background: color-mix(in srgb, var(--bg) 65%, transparent);
 }
 
+.source-context-attach > summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.source-context-attach > summary svg {
+  margin-inline: 0.2rem 0.35rem;
+  vertical-align: -2px;
+}
+
+.source-context-attach[open] > summary {
+  margin-bottom: 0.6rem;
+}
+
+.source-context-attach:not([open]) {
+  margin-block: 0.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 .context-section-heading,
 .context-section-heading strong,
 .context-material,
