@@ -2,6 +2,9 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  knowledgeDetail: 'Knowledge details',
+  knowledgeBack: 'Back to previous item',
+  returnToReview: 'Back to review',
   needImpact: 'Read the impact before applying.',
   selectionChanged:
     '{{count}} selected proposals changed and were unselected. Review their current contents.',

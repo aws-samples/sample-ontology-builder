@@ -90,40 +90,42 @@ for (const [name, question] of CASES) {
   test(`progress: ${name}`, async ({ page }) => {
     const card = await watching(page, question);
     if (shots) await card.locator('xpath=..').screenshot({ path: `${shots}/${name}.png` });
-    const rail = card.locator('.rail');
+    const rail = card.locator('.question-progress-steps');
+    const stations = rail.locator('.question-progress-step');
+    const titles = stations.locator('.question-step-title > span');
     const status = card.getByRole('status');
     if (name.startsWith('1-') || name === '2-data-reading') {
-      // Not known yet whether it is a data question: no path, no steps.
+      // No engine is claimed before a data path is known.
       await expect(status).toHaveText('질문을 읽는 중');
-      await expect(rail).toHaveCount(0);
+      await expect(stations).toHaveCount(1);
       await expect(card).not.toContainText('QuerySpec');
       return;
     }
-    const stations = rail.locator('.rail-stations li');
     if (name === '2-data-query') {
-      await expect(rail.locator('.rail-path')).toHaveText('QuerySpec');
-      await expect(stations).toHaveText(['해석', '조회']);
+      await expect(titles).toHaveText(['해석', '조회']);
       await expect(stations.nth(0)).toHaveAttribute('data-state', 'done');
       await expect(stations.nth(1)).toHaveAttribute('data-state', 'now');
     }
-    if (name === '2-data-review') await expect(stations).toHaveText(['해석', '조회', '검토']);
+    if (name === '2-data-review') await expect(titles).toHaveText(['해석', '조회', '검토']);
     if (name === '3-fall-ontop') {
-      // The rail is the paths: the one trying is its last station, not a badge besides.
-      await expect(rail.locator('.rail-path')).toHaveCount(0);
-      await expect(stations).toHaveText(['QuerySpec', 'Ontop']);
+      await expect(titles).toHaveText(['QuerySpec', 'Ontop']);
       await expect(stations.nth(0)).toHaveAttribute('data-state', 'passed');
       await expect(status).toHaveText('QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중');
     }
     if (name === '3-fall-direct') {
-      await expect(stations).toHaveText(['QuerySpec', 'Ontop', 'SQL']);
+      await expect(titles).toHaveText(['QuerySpec', 'Ontop', 'SQL']);
       await expect(stations.nth(1)).toHaveAttribute('data-state', 'passed');
     }
-    // The light rests at the station reached: it never travels on toward one not reached.
-    const lit = await rail.locator('.rail-lit').evaluate((el) => el.getBoundingClientRect().right);
-    // The station is where its zero-wide item stands; its node is drawn over that point.
-    const now = await rail
-      .locator('.rail-stations [data-state="now"]')
-      .evaluate((el) => el.getBoundingClientRect().left);
-    expect(Math.abs(lit - now)).toBeLessThan(3);
+    const bounds = await stations.evaluateAll((items) =>
+      items.map((item) => ({
+        top: item.getBoundingClientRect().top,
+        left: item.getBoundingClientRect().left,
+      })),
+    );
+    for (let i = 1; i < bounds.length; i++) {
+      expect(bounds[i].top).toBeGreaterThan(bounds[i - 1].top);
+      expect(bounds[i].left).toBe(bounds[0].left);
+    }
+    expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   });
 }

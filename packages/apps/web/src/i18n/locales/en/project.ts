@@ -3,8 +3,12 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    progressTitle: 'Preparing your answer',
     table: 'Result table',
     notes: '{{count}} notes on how it was read',
+    notesLabel: 'Notes',
+    information: 'Answer information',
+    actions: 'Answer tools',
     notesTitle: 'How this answer was read and counted',
     reasonMore: 'More',
     reasonLess: 'Less',
@@ -72,6 +76,12 @@ export default {
   },
   evidence: {
     button: 'Evidence',
+    version: 'Knowledge v{{version}}',
+    path: 'Processing path',
+    knowledge: 'Knowledge used',
+    interpretTime: 'Interpretation time',
+    queryTime: 'Query time',
+    scanned: 'Data read',
     summary: 'QuerySpec → SQL(AST) · knowledge v{{version}} · read in {{seconds}}',
     ran: ' · ran in {{seconds}}',
     read: ' · {{bytes}} scanned',

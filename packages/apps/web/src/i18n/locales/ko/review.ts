@@ -1,4 +1,7 @@
 export default {
+  knowledgeDetail: '지식 상세',
+  knowledgeBack: '이전 항목으로',
+  returnToReview: '검토로 돌아가기',
   needImpact: '검토한 영향을 먼저 확인하세요.',
   selectionChanged:
     '선택한 제안 {{count}}건의 내용이 바뀌어 선택을 해제했습니다. 다시 확인해 주세요.',

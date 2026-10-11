@@ -3,8 +3,12 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    progressTitle: '回答を準備しています',
     table: '結果の表',
     notes: '解釈ノート {{count}}',
+    notesLabel: '解釈ノート',
+    information: '回答の情報',
+    actions: '回答の操作',
     notesTitle: 'この回答の読み方と数え方',
     reasonMore: 'もっと見る',
     reasonLess: '閉じる',
@@ -70,6 +74,12 @@ export default {
   },
   evidence: {
     button: '根拠',
+    version: 'ナレッジ v{{version}}',
+    path: '処理経路',
+    knowledge: '使用したナレッジ',
+    interpretTime: '解釈時間',
+    queryTime: '照会時間',
+    scanned: '読み取ったデータ',
     summary: 'QuerySpec → SQL(AST) · ナレッジ v{{version}} · 解釈 {{seconds}}',
     ran: ' · 実行 {{seconds}}',
     read: ' · {{bytes}} 読み取り',

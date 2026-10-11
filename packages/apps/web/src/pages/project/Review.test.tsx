@@ -141,6 +141,52 @@ test('a review shows one decision in full and keeps selected changes in a draft'
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
 });
 
+test('a proposal opens local knowledge details without closing the review or losing its selection', async () => {
+  serve([]);
+  const onClose = vi.fn();
+  const onOpenKnowledge = vi.fn();
+  const detailed = {
+    ...snapshot,
+    tables: snapshot.tables.map((table) => ({
+      ...table,
+      key_columns: [],
+      temporal_partition_keys: [],
+      columns: table.columns.map((c) => ({
+        ...c,
+        type: c.type ?? 'string',
+        description: c.description ?? '',
+        synonyms: c.synonyms ?? [],
+        values: c.values ?? [],
+      })),
+    })),
+  } as KnowledgeSnapshot;
+  inClient(
+    <ProposalReview
+      projectId="p1"
+      snapshot={detailed}
+      canApply
+      open
+      onClose={onClose}
+      onOpenKnowledge={onOpenKnowledge}
+    />,
+  );
+  const review = screen.getByRole('dialog', { name: '분석이 제안한 변경' });
+  await userEvent.click(within(review).getByRole('button', { name: 'channel 검토' }));
+  const detail = within(review).getByRole('region', { name: '선택한 결정' });
+  await userEvent.click(within(detail).getByRole('button', { name: '적용' }));
+  detail.scrollTop = 120;
+  await userEvent.click(within(detail).getByRole('button', { name: /channel = test/ }));
+  const popup = screen.getByRole('dialog', { name: '지식 상세' });
+  expect(within(popup).getByRole('group', { name: /Orders/ })).toBeInTheDocument();
+  expect(within(popup).getByRole('tab', { name: /컬럼/ })).toHaveAttribute('aria-selected', 'true');
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onOpenKnowledge).not.toHaveBeenCalled();
+  await userEvent.click(within(popup).getByRole('button', { name: '닫기' }));
+  expect(screen.getByRole('dialog', { name: '분석이 제안한 변경' })).toBe(review);
+  expect(detail.scrollTop).toBe(120);
+  expect(within(review).getByRole('status')).toHaveTextContent('1건 선택');
+});
+
 test('two definitions of one figure, measured apart, are decided in one card: either side', async () => {
   const metric = (id: string, label: string, table: string) => ({
     id,

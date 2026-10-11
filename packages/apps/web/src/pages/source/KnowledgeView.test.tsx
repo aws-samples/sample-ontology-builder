@@ -168,13 +168,18 @@ test('the counts open what they count: learned terms and changes to review', asy
   const review = screen.getByRole('dialog', { name: '지식 변경 검토' });
   expect(within(review).getByText('무료여부 = Y 인 행 빼기')).toBeInTheDocument();
 
-  // An item opens where it lives; going back returns to the list.
+  // Inspecting the source keeps the review and the underlying knowledge view in place.
   await user.click(within(review).getByText('무료여부 = Y 인 행 빼기'));
-  expect(within(inspector()).getByRole('tab', { name: /컬럼/ })).toHaveAttribute(
+  const details = screen.getByRole('dialog', { name: '지식 상세' });
+  expect(within(details).getByRole('tab', { name: /컬럼/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await user.click(within(inspector()).getByRole('button', { name: '검토할 변경 제안' }));
+  await user.click(within(details).getByRole('button', { name: '검토로 돌아가기' }));
+  expect(screen.queryByRole('dialog', { name: '지식 상세' })).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '지식 변경 검토' })).toBe(review);
+  expect(within(review).getByText('무료여부 = Y 인 행 빼기')).toBeInTheDocument();
+  await user.click(within(review).getByRole('button', { name: '닫기' }));
   expect(
     within(inspector()).getByRole('heading', { name: /검토할 변경 제안/ }),
   ).toBeInTheDocument();
