@@ -382,3 +382,33 @@ def test_a_clarification_asked_in_the_wider_scope_is_not_there_to_reply_to_narro
     kept = app.state.questions.in_conversation(project_id, asked_back["conversation_id"])
     # Asked again with nothing: no question answered with the option, no applied_answer.
     assert [q.id for q in kept] == [asked_back["id"]] and kept[0].status == "needs_clarification"
+
+
+def test_an_assumption_not_served_narrowed_is_not_there_to_confirm(client, as_user, model, wider):
+    """The answer read two words as the other table's column, and vera was narrowed: the
+    assumptions are not served to her, and confirming one by its index is refused as an
+    index beyond them is (the same 422: how many there were is not said), nothing taught
+    (before, the stored assumption became a term for review naming the column)."""
+    project_id, other, hidden = wider
+    vera, alice = as_user("vera"), as_user("alice")
+    column = hidden.rsplit(".", 1)[1]
+    model.spec = COUNTED | {
+        "assumed_terms": [
+            {
+                "term": term,
+                "meaning": f"{hidden}의 {term}으로 읽었습니다.",
+                "refers": [{"table": other.id, "column": column}],
+            }
+            for term in ("회원", "고객")
+        ]
+    }
+    question = ask(client, project_id, vera)
+    served_narrowed(client, as_user, project_id, question, hidden)
+    base = f"/projects/{project_id}/questions/{question['id']}/remember"
+    beyond = client.post(base, json={"assumption": 9}, headers=vera)
+    assert beyond.status_code == 422
+    for index in (0, 1):
+        confirmed = client.post(base, json={"assumption": index}, headers=vera)
+        assert (confirmed.status_code, confirmed.json()) == (422, beyond.json())
+    pending = client.get(f"/projects/{project_id}/knowledge/changes", headers=alice)
+    assert pending.json()["changes"] == []

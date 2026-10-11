@@ -273,8 +273,13 @@ def remember(
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
-    question = _whole(projects, principal.sub, question)
-    spec = question.answer.spec if question.answer else None
+    seen = _seen(projects, principal.sub, question)
+    if seen.withheld:
+        raise HTTPException(403, _NARROWED)
+    # Confirmed as its asker is served it (answer_scope): an assumption made within a
+    # scope theirs no longer covers is not served, and is not there to confirm, as an
+    # index beyond them is not (how many there were is not said either).
+    spec = seen.answer.spec if seen.answer else None
     assumed = spec.assumed_terms if spec else []
     if not 0 <= body.assumption < len(assumed):
         raise HTTPException(422, "없는 판단입니다.")
