@@ -15,6 +15,7 @@ opening on a question, the turns a follow-up is read in the light of.
 """
 
 import sqlglot
+from pydantic import BaseModel
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
@@ -109,26 +110,99 @@ def _readable(question: Question, scope: DataScope) -> bool:
     return _made_within(question, scope)
 
 
+# What a reader is served of an answer made within a scope theirs does not cover, field by
+# field (each field of Answer and QuerySpec is one or the other: a field added to either is
+# decided here, test_answer_scope holds them to it). Served: what was computed, each read
+# by the SQL whose reads the scope was checked against, and how. Not served: what the
+# model said of the question beside it, made within the wider scope (its reasons, a reply,
+# a term read as something, the words it used, a choice asked back, its parts), and what
+# no check read (a comparison's SPARQL, the documents' evidence, the paths passed on).
+COMPUTED_ANSWER = frozenset(
+    {
+        "question",
+        "status",
+        "engine",
+        "spec_engine",
+        "model_id",
+        "sql",
+        "sql_pretty",
+        "columns",
+        "column_types",
+        "rows",
+        "notes",
+        "knowledge_version",
+        "elapsed_ms",
+        "tokens",
+        "scanned_bytes",
+        "billed_bytes",
+        "read",
+        "plan_crash",  # never served at all (question_store.stored_json)
+        "spec",  # its computed fields alone, below
+        "estimate",  # with the spec it estimates
+    }
+)
+SAID_ANSWER = frozenset(
+    {
+        "reason_shown",
+        "message",
+        "refusal",
+        "clarification",
+        "parts",
+        "source",
+        "fallthrough",
+        "evidence",
+    }
+)
+COMPUTED_SPEC = frozenset(
+    {
+        "answerable",
+        "over",
+        "measures",
+        "dimensions",
+        "filters",
+        "time_sense",
+        "period",
+        "period_relative",
+        "funnel",
+        "during",
+        "windows",
+        "rows_in",
+        "top_per_group",
+        "top_share",
+        "compare",
+        "top",
+        "offset",
+    }
+)
+SAID_SPEC = frozenset(
+    {"reason", "chat", "unsupported", "used_terms", "assumed_terms", "clarify", "parts"}
+)
+
+
+def _cleared(record: BaseModel, said: frozenset[str]) -> dict[str, object]:
+    """Each of `said`'s fields of `record` as its default: what is not served."""
+    fields = type(record).model_fields
+    return {name: fields[name].get_default(call_default_factory=True) for name in said}
+
+
 def _unsaid(answer: Answer) -> Answer:
-    """`answer` without what it says beside its rows: its message, its reading of the
-    question (reason_shown, its spec's reason and chat), its refusal, the reasons of the
-    paths passed on. Its rows, SQL and notes (what was computed) stay. Its spec stays only
-    as the SQL's own (compiled from it), whose reads the scope was checked against: a later
-    path's answer carries the QuerySpec's reading, which may name a metric, table or column
-    its SQL never read, as may the estimate of what the spec's SQL would have scanned."""
+    """`answer` as computed alone (COMPUTED_ANSWER, COMPUTED_SPEC): its rows, SQL, notes
+    and the spec's computed fields; nothing the model said beside them. Its spec stays
+    only as the SQL's own (compiled from it), whose reads the scope was checked against: a
+    later path's answer carries the QuerySpec's reading, which may name a metric, table or
+    column its SQL never read, as may the estimate of what the spec's SQL would have
+    scanned."""
     own = answer.engine == "queryspec" and bool(answer.sql)
     spec = (
-        answer.spec.model_copy(update={"reason": "", "chat": ""}) if answer.spec and own else None
+        answer.spec.model_copy(update=_cleared(answer.spec, SAID_SPEC))
+        if answer.spec and own
+        else None
     )
     return answer.model_copy(
         update={
-            "message": "",
-            "reason_shown": "",
+            **_cleared(answer, SAID_ANSWER),
             "spec": spec,
             "estimate": answer.estimate if own else None,
-            "refusal": None,
-            "fallthrough": [],
-            "evidence": [],
         }
     )
 

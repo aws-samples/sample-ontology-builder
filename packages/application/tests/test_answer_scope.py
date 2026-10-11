@@ -268,3 +268,50 @@ def test_a_later_paths_answer_is_served_without_the_queryspecs_reading_where_not
         update={"answer": later.answer.model_copy(update={"engine": "queryspec", "spec": own})}
     )
     assert within_scope(compiled, kept_to(SALES)).answer.spec == own
+
+
+def test_every_field_of_an_answer_and_its_spec_is_decided_served_or_not():
+    """A field added to Answer or QuerySpec is not served to a narrowed reader by default
+    nor dropped by default: it is placed in one set or the other (answer_scope)."""
+    from application.questions import answer_scope
+    from core.query.spec import QuerySpec
+
+    for model, computed, said in (
+        (Answer, answer_scope.COMPUTED_ANSWER, answer_scope.SAID_ANSWER),
+        (QuerySpec, answer_scope.COMPUTED_SPEC, answer_scope.SAID_SPEC),
+    ):
+        assert not computed & said
+        assert computed | said == set(model.model_fields), model.__name__
+
+
+def test_the_queryspecs_own_answer_is_served_without_what_it_assumed_where_not_covered():
+    """The QuerySpec compiled the SQL that read an allowed table, and said it read a word
+    as a column of one no longer allowed: its computed fields are served, what it assumed
+    (and the words it used) is not (2026-10-11 review: assumed_terms' meaning and refers
+    named the private table and column)."""
+    from core.query.spec import AssumedTerm, Measure, QuerySpec, TermRef
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=f"{SALES}.n_sum", label="합계")],
+        used_terms=["비밀회원"],
+        assumed_terms=[
+            AssumedTerm(
+                term="회원",
+                meaning="dw.secret.member_id 의 회원으로 읽었습니다.",
+                refers=[TermRef(table="dw.secret", column="member_id")],
+            )
+        ],
+    )
+    question = answered(f"SELECT n FROM {SALES}", spec=spec).model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
+    )
+    served = within_scope(question, kept_to(SALES))
+    assert served.answer.spec is not None
+    assert served.answer.spec.measures == spec.measures
+    assert served.answer.spec.assumed_terms == [] and served.answer.spec.used_terms == []
+    assert (
+        "dw.secret" not in served.model_dump_json() and "비밀회원" not in served.model_dump_json()
+    )
+    whole = within_scope(question, kept_to(SALES, "dw.secret"))
+    assert whole.answer.spec == spec
