@@ -195,7 +195,7 @@ class DocumentPipeline:
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
         original = self.files.read(original_key(document), document.file_version)
         if self.material_purpose(document.project_id, document.id) == "schema":
-            from application.projects.source_context import material_key
+            from application.projects.source_context_objects import material_key
 
             material, prepared = read_schema(
                 original,
