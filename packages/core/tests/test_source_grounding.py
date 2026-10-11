@@ -159,6 +159,35 @@ def test_all_paths_receive_same_approved_facts_and_available_columns_are_searcha
         assert "할당한 시각" in str(catalog["tables"])
 
 
+def test_a_project_without_source_context_is_asked_and_linked_as_before():
+    """No context attached: the requests the paths render and the tables linking ranks are
+    the release before's, however the knowledge describes its columns and terms."""
+    plain = snapshot()
+    plain.tables[0].columns[1].description = "라이선스를 할당한 시각"
+    plain.tables[0].columns[1].source_description = "assignment time"
+    plain.terms = [
+        TermKnowledge(
+            term="등록 프로파일",
+            meaning="등록 서비스의 원장",
+            synonyms=["프로파일 원장"],
+            refers=[TermRef(table="db.registry")],
+            source="editor",
+            added_by="editor",
+            added_at=NOW,
+        )
+    ]
+    catalogs = [intent.catalog(plain), direct.catalog(plain), sparql.vocabulary(plain)]
+    assert all("source_context" not in c and "source_context_rules" not in c for c in catalogs)
+    assert direct.catalog(plain)["terms"] == [
+        {"term": "등록 프로파일", "meaning": "등록 서비스의 원장"}
+    ]
+    for catalog in catalogs[:2]:
+        assert "할당한 시각" not in str(catalog["tables"])
+    assert not {"할당", "assignment"} & set(documents(plain)["db.registry"])
+    assert tier0(plain) == [[t.id, t.label, t.role, t.description[:80]] for t in plain.tables]
+    assert check(plain, "등록 프로파일 목록", {"db.telemetry"}) is None
+
+
 def test_registered_resource_scope_is_checked_against_actual_tables():
     found, _ = projected(
         [

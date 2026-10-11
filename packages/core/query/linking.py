@@ -60,11 +60,15 @@ def _texts_of(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> Iterable[st
     yield table.description
     yield table.grain
     codes = {d.id: d for d in snapshot.code_domains}
+    # Column descriptions are searched only where an approved source context wrote them:
+    # a table without one is ranked as before.
+    described = table.source_id in snapshot.source_context
     for c in table.columns:
         yield c.name
         yield c.label
-        yield c.description[:1000]
-        yield c.source_description[:1000]
+        if described:
+            yield c.description[:1000]
+            yield c.source_description[:1000]
         yield from c.synonyms
         if c.role in _CATEGORY_ROLES:
             yield from c.values
