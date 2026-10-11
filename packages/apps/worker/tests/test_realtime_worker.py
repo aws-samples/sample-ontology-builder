@@ -66,4 +66,55 @@ def test_stream_retry_preserves_the_batch_and_projects_out_private_bodies(monkey
     change = deliver.call_args.args[0][0]
     assert change.user == "alice" and "private" not in json.dumps(change.message())
     deliver.side_effect = None
+    deliver.return_value = set()
     assert realtime_worker.fanout(event, None) == {"batchItemFailures": []}
+
+
+def record(id, sequence, image=None, keys=None):
+    serialize = TypeSerializer().serialize
+    stream = {"SequenceNumber": sequence}
+    if image is not None:
+        stream["NewImage"] = {k: serialize(v) for k, v in image.items()}
+    if keys is not None:
+        stream["Keys"] = {k: serialize(v) for k, v in keys.items()}
+    return {"eventID": id, "dynamodb": stream}
+
+
+def test_a_project_that_could_not_be_delivered_is_retried_from_its_first_record(monkeypatch):
+    events = {
+        "Records": [
+            record("a", "100", {"PK": "PROJECT#p1", "SK": "DOCUMENT#d1"}),
+            record("b", "200", {"PK": "PROJECT#p2", "SK": "DOCUMENT#d2"}),
+            record("c", "300", {"PK": "PROJECT#p1", "SK": "DOCUMENT#d3"}),
+            record("d", "400", {"PK": "PROJECT#p2", "SK": "DOCUMENT#d4"}),
+        ]
+    }
+    deliver = Mock(return_value={"p2"})
+    monkeypatch.setattr(realtime_worker, "service", lambda: SimpleNamespace(deliver=deliver))
+    # From p2's first record on: p1's later record is delivered again, a duplicate by ID.
+    assert realtime_worker.fanout(events, None) == {
+        "batchItemFailures": [{"itemIdentifier": "200"}]
+    }
+    deliver.return_value = {"p1", "p2"}
+    assert realtime_worker.fanout(events, None) == {
+        "batchItemFailures": [{"itemIdentifier": "100"}]
+    }
+
+
+def test_a_removal_has_only_keys_and_a_private_one_goes_to_no_one(monkeypatch):
+    events = {
+        "Records": [
+            record("a", "1", keys={"PK": "PROJECT#p", "SK": "DOCUMENT#d"}),
+            record("b", "2", keys={"PK": "PROJECT#p", "SK": "QUESTION#q"}),
+            record("c", "3", keys={"PK": "PROJECT#p", "SK": "MEMBER#bob"}),
+        ]
+    }
+    deliver = Mock(return_value=set())
+    monkeypatch.setattr(realtime_worker, "service", lambda: SimpleNamespace(deliver=deliver))
+    assert realtime_worker.fanout(events, None) == {"batchItemFailures": []}
+    document, question, member = deliver.call_args.args[0]
+    assert (document.kind, document.resource_id) == ("document", "d")
+    # No asker in the keys: the service sends a private kind only to its own user.
+    assert (question.kind, question.user) == ("question", "")
+    # A member removed still revokes: every subscriber of the project reads its access again.
+    assert member.kind == "access"

@@ -1585,7 +1585,7 @@ describe('the worker and the API are granted every AWS call their code makes', (
 // keeps the file up with the code).
 test('realtime observes retained data and keeps ephemeral subscriptions in its own table', () => {
   data.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
-    StreamSpecification: { StreamViewType: 'NEW_AND_OLD_IMAGES' },
+    StreamSpecification: { StreamViewType: 'NEW_IMAGE' },
   });
   app.hasResource('AWS::DynamoDB::GlobalTable', {
     DeletionPolicy: 'Delete',
@@ -1602,7 +1602,8 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
     FunctionResponseTypes: ['ReportBatchItemFailures'],
     StartingPosition: 'LATEST',
     BisectBatchOnFunctionError: true,
-    MaximumRetryAttempts: -1,
+    MaximumRetryAttempts: 5,
+    MaximumRecordAgeInSeconds: 300,
   });
   configuredApp.hasResourceProperties('AWS::Lambda::EventSourceMapping', { Enabled: true });
   const statements = Object.values(app.findResources('AWS::IAM::Policy'))

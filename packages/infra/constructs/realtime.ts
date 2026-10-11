@@ -119,10 +119,13 @@ export class Realtime extends Construct {
       startingPosition: StartingPosition.LATEST,
       batchSize: 100,
       maxBatchingWindow: Duration.seconds(1),
+      // A project whose subscribers cannot be read is retried from its first record; one
+      // connection's failure is the service's to skip (application/realtime.py). A change
+      // minutes old is no one's news: its readers have read again by then (60 s recovery).
       reportBatchItemFailures: true,
       bisectBatchOnError: true,
-      retryAttempts: -1,
-      maxRecordAge: Duration.hours(24),
+      retryAttempts: 5,
+      maxRecordAge: Duration.minutes(5),
     });
   }
 
