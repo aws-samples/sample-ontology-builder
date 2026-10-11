@@ -39,6 +39,7 @@ from application.knowledge.knowledge_store import (
 )
 from application.projects.repository import ProjectRepository, knowledge_languages
 from application.questions import cost_metrics
+from core.bedrock import LONG_CALL_READ_S
 from core.knowledge.forms import Generated, Item, counts, missing, with_generated
 from core.knowledge.translate import Batch
 
@@ -48,8 +49,8 @@ log = logging.getLogger(__name__)
 # answer is a few thousand tokens, well inside a call's time.
 BATCH = 40
 # What an invocation keeps for a call it starts and the publish after: a call's read
-# timeout (adapters/models/translation.py) and half a minute.
-CALL_RESERVE_S = 330
+# timeout (core.bedrock.LONG_CALL_READ_S, adapters/models/translation.py) and half a minute.
+CALL_RESERVE_S = LONG_CALL_READ_S + 30
 # Rounds a job runs in at most: a project's whole knowledge in two languages is a few
 # rounds; past this the rest waits for the next job.
 TRANSLATE_ROUNDS = 8

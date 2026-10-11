@@ -327,6 +327,42 @@ def test_a_batch_whose_extraction_crashed_is_left_out_and_said_the_others_are_pu
     assert list(done["failed_batches"]) == ["2"] and "timed out" in done["failed_batches"]["2"]
 
 
+def test_a_batch_cut_at_the_output_ceiling_is_read_in_halves_and_published_whole(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """Cut at maxTokens (the structured answer left as its cut text, stopReason kept), the
+    batch is extracted again a segment at a time: nothing fails, nothing is lost."""
+    pipeline = documents_app.state.document_starter._pipeline
+    asked = []
+
+    def at_its_ceiling(body):
+        indexes = [s["index"] for s in body["segments"]]
+        asked.append(indexes)
+        if len(indexes) > 1:
+            cut = {"text": '{"summary": "운영 정책과'}
+            return {"output": {"message": {"content": [cut]}}, "stopReason": "max_tokens"}
+        said = {
+            "summary": f"조각 {indexes[0]}",
+            "entities": EXTRACTION["entities"] if indexes == [0] else [],
+            "relations": EXTRACTION["relations"] if indexes == [0] else [],
+            "statements": EXTRACTION["statements"] if indexes == [1] else [],
+        }
+        return {"output": {"message": {"content": [{"toolUse": {"input": said}}]}}}
+
+    monkeypatch.setattr(pipeline, "invoke", at_its_ceiling)
+    document_id = upload(documents_app, client, project_id, as_user)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+
+    assert asked[0] == [0, 1] and sorted(asked[1:]) == [[0], [1]]
+    assert (done["status"], done["failed_batches"], done["error"]) == ("analyzed", {}, "")
+    assert done["concepts"] == {"game": 1, "team": 1}
+    base = f"/projects/{project_id}/documents/{document_id}"
+    outline = client.get(f"{base}/outline", headers=as_user("vera")).json()
+    assert [i["evidence"] for i in outline["items"]] == [3, 1]
+
+
 def test_a_batch_extracted_twice_is_counted_once(documents_app):
     from datetime import UTC, datetime
 

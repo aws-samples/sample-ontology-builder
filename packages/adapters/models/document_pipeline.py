@@ -1,6 +1,8 @@
 """A document's pages read by a model on Bedrock: the ReadFn of
 application.documents.document_pipeline."""
 
+import json
+import logging
 from functools import cache
 from typing import Any
 
@@ -8,7 +10,10 @@ from botocore.config import Config
 
 from adapters.models.bedrock import model_client
 from application.documents.document_pipeline import READ_PROMPT, ReadFn
+from core.bedrock import LONG_CALL_READ_S, LONG_OUTPUT_TOKENS
 from core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -31,15 +36,23 @@ def read_with_bedrock(model_id: str) -> ReadFn:
                     ],
                 }
             ],
-            inferenceConfig={"maxTokens": 8000},
+            inferenceConfig={"maxTokens": LONG_OUTPUT_TOKENS},
         )
         blocks = response["output"]["message"]["content"]
-        return "\n".join(b["text"] for b in blocks if "text" in b).strip()
+        text = "\n".join(b["text"] for b in blocks if "text" in b).strip()
+        if response.get("stopReason") == "max_tokens":
+            # A page holds a few thousand words: a transcription this long is the model
+            # repeating itself. What it wrote is kept, and said.
+            log.warning("document.read_cut %s", json.dumps({"chars": len(text)}))
+        return text
 
     return read
 
 
 @cache
 def document_client() -> Any:
-    # Many pages at once; a throttled call waits and tries again.
-    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))
+    # Many pages at once; a throttled call waits and tries again. A call may write up to
+    # LONG_OUTPUT_TOKENS, answered whole at the end: it waits as long as that takes.
+    return model_client(
+        Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=LONG_CALL_READ_S)
+    )

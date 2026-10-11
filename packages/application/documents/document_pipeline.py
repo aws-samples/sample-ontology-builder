@@ -40,7 +40,8 @@ from core.documents.extract import (
     PROMPT_VERSION,
     Validated,
     bedrock_invoke,
-    extract,
+    extract_split,
+    joined,
     ontology_context,
     validate,
 )
@@ -72,8 +73,13 @@ from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
 
-# A batch is what one extraction call reads: whole segments, up to this much text.
-BATCH_CHARS = 14_000
+# A batch is what one extraction call reads: whole segments, up to this much text. A dense
+# Korean batch is answered with 3.6 to 4.5 tokens a character of its text (Sonnet 5.5,
+# 2026-10-11: 3.2k characters, 14k tokens in 105 s; 6.3k, 23k in 161 s; 12.6k, 45k in
+# 311 s), so 6k is answered in about 3 minutes, within the output ceiling
+# (core.bedrock.LONG_OUTPUT_TOKENS); a batch that says more is extracted in halves
+# (extract.extract_split). The batch before 2026-10-11, 14k, was cut at its 16k.
+BATCH_CHARS = 6_000
 BATCH_SEGMENTS = 8
 READ_WORKERS = 8
 # The most pages (segments) a document may have: past it, it is refused by its code
@@ -339,10 +345,25 @@ class DocumentPipeline:
         invoke = self.invoke or bedrock_invoke(
             self.model_client(), self.model_id, self._base(document.project_id)
         )
-        extraction = extract(segments, ontology_context(snapshot), invoke)
+        pieces = extract_split(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        part = validate(extraction, segments, known, approved, f"b{event['number']}-")
+        whole = {s.index: s for s in segments}
+        number = event["number"]
+        # A piece's quotes are found in its segments' whole text; a batch read in pieces
+        # numbers each piece's ids apart, as separate batches would be.
+        part = joined(
+            [
+                validate(
+                    extraction,
+                    [whole[i] for i in dict.fromkeys(s.index for s in read)],
+                    known,
+                    approved,
+                    f"b{number}-" if len(pieces) == 1 else f"b{number}p{n}-",
+                )
+                for n, (read, extraction) in enumerate(pieces, start=1)
+            ]
+        )
         self.files.put_json(
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
         )

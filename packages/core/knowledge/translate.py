@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from core.bedrock import tokens_of
+from core.bedrock import LONG_OUTPUT_TOKENS, tokens_of
 from core.knowledge.forms import FIELDS, Generated, Item
 from core.knowledge.model import LANGUAGES
 from core.untrusted import BLOCK
@@ -131,7 +131,7 @@ def bedrock_invoke(client: Any, model_id: str) -> Invoke:
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],
             toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_forms"}}},
-            inferenceConfig={"maxTokens": 16000},
+            inferenceConfig={"maxTokens": LONG_OUTPUT_TOKENS},
         )
 
     return invoke

@@ -12,11 +12,13 @@ the text.
 """
 
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.bedrock import LONG_OUTPUT_TOKENS
 from core.documents.model import Figure, PageAnalysis, PageKind, Segment
 from core.languages import LANGUAGE_NAMES
 from core.untrusted import BLOCK
@@ -64,6 +66,18 @@ terms as they are.
 """
 
 
+# A page whose description was cut at LONG_OUTPUT_TOKENS is described again in this short
+# form, within COMPACT_TOKENS: what matters most of it, not all of it.
+COMPACT = """Your description of this page was longer than an answer may be, and was cut.
+Describe it again, compactly: a summary of at most 3 sentences; at most 30
+key_information lines, the most important; each figure with at most 10 facts; at most
+5 uncertainties. Keep numbers and names exactly as written.
+"""
+COMPACT_TOKENS = 8_000
+
+log = logging.getLogger(__name__)
+
+
 class _Page(BaseModel):
     kind: PageKind = "content"
     document_type: str = ""
@@ -98,19 +112,23 @@ Converse = Callable[..., dict[str, Any]]
 def analyze_page(
     segment: Segment, image: bytes | None, converse: Converse, model: str, language: str = "ko"
 ) -> PageAnalysis:
-    """One call; a malformed answer is asked for once more, then left without figures."""
+    """One call. An answer cut at the output ceiling is asked for once more in the compact
+    form (COMPACT); any other malformed answer once more as it was. Past that the page is
+    left without its description (said in the log): its text is still extracted."""
     content: list[dict[str, Any]] = []
     if image is not None:
         content.append({"image": {"format": "png", "source": {"bytes": image}}})
     body = {"title": segment.title, "text": segment.text[:20000]}
     content.append({"text": json.dumps(body, ensure_ascii=False)})
+    cut = False
     for _ in range(2):
+        system = [{"text": prompt_for(language)}, *([{"text": COMPACT}] if cut else []), BLOCK]
         response = converse(
             modelId=model,
-            system=[{"text": prompt_for(language)}, BLOCK],
+            system=system,
             messages=[{"role": "user", "content": content}],
             toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_page"}}},
-            inferenceConfig={"maxTokens": 4000},
+            inferenceConfig={"maxTokens": COMPACT_TOKENS if cut else LONG_OUTPUT_TOKENS},
         )
         for block in response["output"]["message"]["content"]:
             if "toolUse" in block:
@@ -119,6 +137,9 @@ def analyze_page(
                 except ValidationError:
                     continue
                 return PageAnalysis(**page.model_dump(), model=model)
+        cut = response.get("stopReason") == "max_tokens"
+    said = {"segment": segment.index, "cut": cut, "chars": len(segment.text)}
+    log.warning("document.page_undescribed %s", json.dumps(said))
     return PageAnalysis(summary="", figures=[], model=model)
 
 
