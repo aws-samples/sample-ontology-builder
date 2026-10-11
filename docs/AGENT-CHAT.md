@@ -30,7 +30,8 @@ checkpoint를 남긴다. 실행 lease를 가진 프로세스만 상태를 전진
 - tool 결과와 과거 대화는 escaped JSON의 untrusted 영역으로 전달한다. 모델 system에는
   core.untrusted.BLOCK을 포함한다. 결과 크기와 누적 context를 제한한다.
 - 화면용 원본은 MCP resource로만 읽고 반드시 기존 API의 공개 답변 필터를 거친다.
-  턴의 설명도 읽은 scope가 좁아지면 가린다. checkpoint와 raw tool 결과는 공개하지 않는다.
+  턴의 설명은 그 턴이 읽은 가장 넓은 scope에 묶인다(매 확인에서 넓어진 scope로 바꾼다).
+  지금 scope가 그것을 덮지 못하면 가린다. checkpoint와 raw tool 결과는 공개하지 않는다.
 - Claude만 허용한다. Bedrock Converse를 사용하므로 InvokeModel만 필요하다.
 
 ## 실행 한도와 중지
@@ -63,9 +64,11 @@ IAM은 answerer의 questionModels에 한정한 bedrock:InvokeModel 추가다.
 
 - API `POST /projects/{id}/chat/turns`에서 턴을 접수한다. 기본 플래그가 off이면 새
   턴은 거절한다. `GET /chat/turns/{id}`와 대화의 `/turns`는 기존 기록도 읽는다.
-- answerer의 `agent_run`은 이미 접수된 턴 ID만 받는다. 연결을 다시 열면 같은 ID와
-  checkpoint를 사용한다. `POST /chat/turns/{id}/cancel`은 생성된 데이터 질문과
-  분할 질문들에 중지를 전파한다. 공개 MCP schema는 변경하지 않았다.
+- answerer의 `agent_run`은 이미 접수된 턴 ID만 받는다. 플래그가 off이면 실행·재개하지
+  않는다(`agent.off`). 연결을 다시 열면 같은 ID와 checkpoint를 사용한다.
+  `POST /chat/turns/{id}/cancel`은 생성된 데이터 질문과 분할 질문들에 중지를 전파한다.
+  실행 lease가 끝난 턴(실행기가 사라진 턴)은 중지로 바로 끝나고 사용자 슬롯을 돌려준다.
+  공개 MCP schema는 변경하지 않았다. 웹은 플래그가 off이면 턴 목록을 읽지 않는다.
 - 턴당 모델 시도 8회, 도구 12회, 데이터 질문 3회, 실행 900초, 문맥 96 KB,
   도구 결과 12 KB가 기본 상한이다. 사용자당 에이전트 실행은 1개로 제한한다.
   데이터 질문의 기존 2개 상한은 별도로 적용한다. 429 대기는 최대 120초다.
