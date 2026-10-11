@@ -666,10 +666,11 @@ class QuestionRunner(TermLearning, NewestData):
         # person's view is what is linked, so no table they may not see is named. A
         # question those tables do not answer is linked once more with twice as many,
         # then said a miss; its answer is compiled and checked on the whole view.
-        chosen = linking.link(text, snapshot, client, self.model_id)
-        found = asked(linking.linked(snapshot, chosen))
+        # Its own name: `chosen` is what the person picked before, which every answer reads.
+        tables = linking.link(text, snapshot, client, self.model_id)
+        found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
-        spent = [chosen.tokens, found.tokens]
+        spent = [tables.tokens, found.tokens]
         if found.status in _LINKING_MISSES:
             check_stopped(stopped)
             wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
