@@ -21,6 +21,7 @@ from application.questions.question_store import (
 )
 from application.refusals import Refused
 from core.query.answer import Answer
+from core.query.firewall import DataScope
 
 LEASE_SECONDS = 120
 
@@ -47,9 +48,9 @@ class AgentService:
             raise Refused(404, "턴을 찾을 수 없습니다.")
         return turn
 
-    def readable(self, turn: AgentTurn) -> bool:
-        # Even a running turn has read context; check a message against the scope captured
-        # at intake, through the same filter that serves every question.
+    def readable(self, turn: AgentTurn, scope: DataScope | None = None) -> bool:
+        # Even a running turn has read context; check a message against the scope its
+        # reads were made within, through the same filter that serves every question.
         probe = turn.display().model_copy(
             update={
                 "answer": Answer(
@@ -60,7 +61,19 @@ class AgentService:
                 )
             }
         )
-        return not within_scope(probe, self.projects.scope_of(turn.project_id, turn.user)).withheld
+        now = self.projects.scope_of(turn.project_id, turn.user) if scope is None else scope
+        return not within_scope(probe, now).withheld
+
+    def rescoped(self, turn: AgentTurn) -> bool:
+        """Whether the turn may go on reading: its reader's scope now covers the one its
+        reads so far were made within. A scope widened since is the one it reads within
+        from here on, so what it says is held to that one (the widest it read within), as
+        a question's answer is to the scope it was computed within (answered_within)."""
+        now = self.projects.scope_of(turn.project_id, turn.user)
+        if not self.readable(turn, now):
+            return False
+        turn.scope = AnsweredScope.of(now)
+        return True
 
     def create(self, project: str, user: str, body: TurnInput) -> AgentTurn:
         require(self.projects, project, user, Role.VIEWER)

@@ -116,7 +116,7 @@ class AgentLoop:
             raise StopTurn()
         if datetime.now(UTC) >= turn.deadline:
             raise TurnLimit("실행 시간 한도에 도달했습니다.")
-        if not await asyncio.to_thread(self.service.readable, turn):
+        if not await asyncio.to_thread(self.service.rescoped, turn):
             raise Refused(403, "데이터 접근 범위가 바뀌어 답변을 중단했습니다.")
         active = await asyncio.to_thread(self.service.knowledge.active, turn.project_id)
         if (active.version if active else None) != turn.knowledge_version:
