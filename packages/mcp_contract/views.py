@@ -9,7 +9,8 @@ MAX_ROWS = 200
 MAX_CELL = 2000
 
 
-def metric_view(metric: dict[str, Any]) -> dict[str, Any]:
+def metric_view(metric: dict[str, Any], table_label: str = "") -> dict[str, Any]:
+    """A metric as listed. Its labels are what a reader is told; its ids are for calls."""
     column = metric.get("target_column") or "*"
     computes = f"{metric.get('aggregation', '')}({column})"
     if metric.get("divide_by"):
@@ -20,6 +21,7 @@ def metric_view(metric: dict[str, Any]) -> dict[str, Any]:
         "description": str(metric.get("description", ""))[:1500],
         "synonyms": metric.get("synonyms", [])[:20],
         "table": metric.get("table", ""),
+        "table_label": table_label,
         "computes": computes,
         "unverified": metric.get("unverified"),
         "definition_tool": "get_metric",

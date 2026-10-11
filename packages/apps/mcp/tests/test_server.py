@@ -96,12 +96,16 @@ def test_metrics_are_the_checked_ones_with_what_they_compute():
             "description": "",
             "synonyms": ["객단가"],
             "table": "dw.sales",
+            "table_label": "매출",
             "computes": "sum(amt) / dw.sales.payers",
             "unverified": None,
             "definition_tool": "get_metric",
         }
     ]
     assert found["terms"][0]["term"] == "하늘별"
+    defined = call(server, "get_metric", project_id="p1", metric_id="dw.sales.arppu")
+    assert defined["definition"]["id"] == "dw.sales.arppu"
+    assert defined["labels"] == {"table": "매출", "columns": {"amt": "금액"}}
     described = call(server, "describe_knowledge", project_id="p1")
     assert described["joins"] == [{"from": "dw.sales", "to": "dw.users", "on": [["guid", "guid"]]}]
     table = call(server, "describe_knowledge", project_id="p1", table="dw.sales")
