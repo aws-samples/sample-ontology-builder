@@ -898,6 +898,7 @@ dependencies = [
     { name = "mangum" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -918,6 +919,7 @@ requires-dist = [
     { name = "mangum", specifier = ">=0.22.0" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.14.0" },
+    { name = "websockets", specifier = ">=17.1,<18" },
 ]
 
 [package.metadata.requires-dev]

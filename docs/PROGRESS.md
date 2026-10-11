@@ -1195,3 +1195,19 @@ Sonnet·Opus·Haiku 5.5의 실제 스트리밍 도구 호출, Sonnet 5.5의 합�
 | 상대 날짜는 데이터 최신일이 아닌 질문의 달력 날짜다. QuerySpec·SQL·SPARQL 모두 같은 기준을 쓴다. 컴파일러가 기간의 데이터 부재를 확인한 NULL은 빈 값 재시도로 실패시키지 않고 정상 결과로 남기되 SQL 의미 검토는 유지한다. 데이터 부재·부분 적재는 결과 앞에 보인다. 후속 경로로 답한 경우 실패한 spec의 기간을 실제 결과의 기간으로 MCP에 내주지 않는다 | 실제 Claude 합성 대화: 서비스 먼저 선택, 어제는 2026-10-10, 최신일 요청은 2026-07-03. 처음 발견한 미적재 재시도 실패를 보존하고 수정 후 answered/NULL로 재확인. prompt-ab: 세 경로 각 20문항, 전후 120호출, 판정 OK | 날짜 의미가 의도적으로 바뀐다. 이미 저장된 수치·SQL은 다시 계산하지 않는다 |
 | 대화 스크롤과 입력창을 분리하고 여백·경계를 정리했다. 여러 줄 입력이 테두리에 붙지 않게 스크롤 밖에 여백을 두고, 좁은 화면에서는 지식 패널과 입력창이 화면 높이를 함께 쓰게 했다 | 데스크톱·모바일 화면 확인, 전송 버튼과 마지막 내용의 위치 및 문서/결과 패널 브라우저 테스트 | 웹 코드 되돌림 |
 | **보안 diff:** answerer에 `bedrock:InvokeModelWithResponseStream`만 추가하며 기존 questionModels의 inference-profile/foundation-model ARN으로 한정한다. 모델 설정·가격표는 바꾸지 않는다. 원격 MCP 도구 schema·권한과 S3/STS/Glue/Step Functions 권한은 늘리지 않는다. draft와 선택 문맥도 기존 scope 검사 대상이다 | AWS 호출 목록/RUNS_AS, 좁힌 역할 목록과 CDK 역할·리소스 검사. 선택·본문·결과 참조의 이전 reader 검사 포함 | 배포/기본 플래그 전환은 이 작업에서 수행하지 않음 |
+
+
+### 작업 진행 알림 기반 (2026-10-11, main 91a1b400 통합)
+
+검토 자료를 `docs/local/realtime-audit-2026-10-11/`로 보관했다. MCP 페이징 변경은
+`git rebase --autostash origin/main`으로 합쳤다. 설명 자료 팝업 작업이 반영될 때까지 분석 목록·
+설명 자료 관련 7개 조회 지점과 세부 진행 화면 연결은 기다린다. 운영 방법과 남은 화면은
+[REALTIME.md](REALTIME.md)에 기록했다. 브라우저 확인·push·배포는 수행하지 않았다.
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 분석의 테이블 읽기·해석과 지식 조립·검증·측정·저장 15단계를 별도 보관한다. 쿼리 수는 관측한 실행 작업 수이며 유효한 지표 수가 아니다. 전체량을 모르면 null이다. 단위와 집계를 함께 갱신하고 재시도·재개가 중복 집계하거나 완료를 이전 상태로 돌리지 않는다 | 메모리/Dynamo 병렬·중복·실패 후 성공·라운드 재개 검사. 기존 ANALYSIS# reader는 새 prefix를 읽지 않는다. GET sources/{s}/analyses/{r}/progress는 whole-data 권한과 고정된 단계 응답, deadline, 실제 후보/활성/이전/폐기·그래프 상태를 제공 | ANALYSIS_PROGRESS# 항목과 선택적인 knowledge_status만 추가. 지식 schema version과 기존 필드 유지. 이전 reader는 새 항목을 읽을 필요가 없다 |
+| 일회용 티켓과 공통 WebSocket 구독을 추가한다. ACK 뒤 snapshot, 중복 알림 제거, 재접속·탭 복귀 복구, 조회 중 도착한 변경 재조회, 현재 권한과 사용자별 전달을 검사한다. ACK의 권한 식별값이 바뀌면 기존 캐시를 먼저 비운다. 구독 보관 중 권한이 바뀌는 경우도 ACK 전에 재검사한다 | 티켓 만료/재사용, 다른 사용자·프로젝트, 부분 권한, 끊긴 사이 권한 변경, 지연된 구독, Gone, 재전달, 큰 구독 합치기, StrictMode 정리·복구 검사. 전송에는 ID만 포함 | KNORIA_REALTIME=0으로 기존 관찰 경로 복구. 연결 종료로 작업 실패·재실행을 만들지 않는다 |
+| 문서 2곳·질문/턴 2곳·지식 대화·평가 4곳의 반복 조회를 공통 구독에 연결했다. 기존 글자 SSE는 유지한다. answerer/agent의 짧은 상태 반복 조회는 이벤트 대기로 바꾸고 기존 lease와 deadline을 유지한다. 실행 중 긴 무소식에는 60초 복구 조회, 유휴 상태에는 주기 조회 없음 | 웹 전체 445 tests, API/answerer/MCP·진행/권한/번역 관련 779 tests와 localhost가 필요한 stdio 1 test 통과. worker 141 tests, Python mypy 154개 파일, 웹/infra 타입 검사 통과. 새 snapshot 모델 이름을 분리해 기존 Funnel.Step 스키마를 유지 | 웹/API/answerer 코드를 함께 되돌림. 저장된 작업 ID·SSE·REST 계약 유지 |
+| 후보 생성과 실제 반영, 해석 실패와 이전 지식 유지가 구별되도록 analysis-flow를 수정했다. 적용 후 번역도 알리고, 새 버전이 없는 번역 실패/무변경은 S3 기록 뒤 NOTICE#knowledge를 추가해 알린다. 설명 자료 DRAFT/HEAD/RUN 변경도 지원한다 | flow 실패·후보·첫 버전 실제 반영 검사. 번역 기록 이후 알림 순서, 원본 없는 알림, source-context record 종류 검사 | 추가 신호 항목은 기존 목록 prefix와 겹치지 않는다 |
+| **보안 diff:** Data의 기존 테이블에는 NEW_AND_OLD_IMAGES 스트림만 추가한다. App에 WebSocket API/live stage·임시 TTL 연결 테이블·router/fanout Lambda 2개·전용 역할·이벤트 매핑·로그 2개·알람 5개를 추가한다. 새 역할은 PROJECT#*의 프로젝트/멤버 속성 GetItem과 스트림 읽기, 임시 테이블 Get/Query/Put/Delete, 해당 API/live/@connections의 execute-api:ManageConnections만 갖는다. API·answerer에는 임시 테이블 TICKET#* PutItem만 추가하며 CSP도 해당 wss endpoint만 허용한다. S3/STS/Glue/Bedrock 권한은 늘리지 않는다 | a3139d02의 infra는 91a1b400과 동일함을 확인하고 로컬 CDK 템플릿을 비교했다(번들 제외): App 24개 추가·6개 변경·삭제 0, Data는 StreamSpecification만 변경. 기존 IAM 변경은 API/answerer의 티켓 Put뿐. AWS 호출/RUNS_AS/narrow-roles 및 infra 96 tests 검사. 원본과 비교 결과는 docs/local/realtime-audit-2026-10-11/*template.json, security-diff.json | 기본 플래그 0. 첫 배포는 기존 data guard가 막는 의도적 변경이므로 보안 검토한 clean commit에서 KNORIA_ALLOW_DATA_CHANGE=1 mise run deploy-data 후 KNORIA_REALTIME=1 mise run deploy-app. 이전 앱 코드/IAM으로 돌아가도 작업·결과·지식은 그대로 읽는다. 실제 AWS 연결과 브라우저 동작은 배포 후 확인 |

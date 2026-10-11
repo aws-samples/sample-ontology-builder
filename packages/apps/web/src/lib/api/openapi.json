@@ -1007,6 +1007,66 @@
     }
    }
   },
+  "/projects/{project_id}/sources/{source_id}/analyses/{run_id}/progress": {
+   "get": {
+    "tags": [
+     "analyses"
+    ],
+    "summary": "Get Analysis Progress",
+    "operationId": "get_analysis_progress_projects__project_id__sources__source_id__analyses__run_id__progress_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     },
+     {
+      "name": "run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Run Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AnalysisProgress"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/csv-uploads": {
    "post": {
     "tags": [
@@ -3651,6 +3711,27 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/realtime/ticket": {
+   "post": {
+    "tags": [
+     "realtime"
+    ],
+    "summary": "Ticket",
+    "operationId": "ticket_realtime_ticket_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TicketResult"
         }
        }
       }
@@ -6829,6 +6910,109 @@
     "title": "AnalysisList",
     "description": "A source's runs, newest first; `next`, when there are older ones, the `before` of\nthe page that follows (knowledge_changes.ChangeList's paging)."
    },
+   "AnalysisProgress": {
+    "properties": {
+     "run_id": {
+      "type": "string",
+      "title": "Run Id"
+     },
+     "source_id": {
+      "type": "string",
+      "title": "Source Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "succeeded",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "stage": {
+      "type": "string",
+      "title": "Stage"
+     },
+     "observed": {
+      "type": "boolean",
+      "title": "Observed"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/AnalysisStepProgress"
+      },
+      "type": "array",
+      "title": "Steps"
+     },
+     "deadline_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Deadline At"
+     },
+     "knowledge_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Knowledge Version"
+     },
+     "publication": {
+      "type": "string",
+      "enum": [
+       "none",
+       "candidate",
+       "active",
+       "superseded",
+       "discarded",
+       "unknown"
+      ],
+      "title": "Publication"
+     },
+     "graph": {
+      "type": "string",
+      "enum": [
+       "none",
+       "pending",
+       "ready",
+       "failed"
+      ],
+      "title": "Graph"
+     },
+     "failed_tables": {
+      "type": "integer",
+      "title": "Failed Tables"
+     },
+     "partial_tables": {
+      "type": "integer",
+      "title": "Partial Tables"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error"
+     }
+    },
+    "type": "object",
+    "required": [
+     "run_id",
+     "source_id",
+     "status",
+     "stage",
+     "observed",
+     "steps",
+     "deadline_at",
+     "knowledge_version",
+     "publication",
+     "graph",
+     "failed_tables",
+     "partial_tables",
+     "error"
+    ],
+    "title": "AnalysisProgress"
+   },
    "AnalysisRun": {
     "properties": {
      "id": {
@@ -6955,6 +7139,17 @@
        }
       ],
       "title": "Knowledge Version"
+     },
+     "knowledge_status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Knowledge Status"
      },
      "skipped_edits": {
       "items": {
@@ -7107,6 +7302,94 @@
      "started_at"
     ],
     "title": "AnalysisRun"
+   },
+   "AnalysisStepProgress": {
+    "properties": {
+     "phase": {
+      "type": "string",
+      "enum": [
+       "profile",
+       "link",
+       "interpret",
+       "assemble",
+       "partition_lag",
+       "verify_metrics",
+       "verify_keys",
+       "time_semantics",
+       "scope_values",
+       "verify_exclusions",
+       "verify_identities",
+       "row_identities",
+       "verify_changes",
+       "definition_pairs",
+       "publish"
+      ],
+      "title": "Phase"
+     },
+     "unit": {
+      "type": "string",
+      "enum": [
+       "tables",
+       "queries",
+       "version"
+      ],
+      "title": "Unit",
+      "default": "queries"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "running",
+       "waiting",
+       "completed",
+       "failed"
+      ],
+      "title": "State",
+      "default": "running"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     },
+     "started": {
+      "type": "integer",
+      "title": "Started",
+      "default": 0
+     },
+     "completed": {
+      "type": "integer",
+      "title": "Completed",
+      "default": 0
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed",
+      "default": 0
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 1
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "phase",
+     "updated_at"
+    ],
+    "title": "AnalysisStepProgress"
    },
    "Answer": {
     "properties": {
@@ -21327,6 +21610,29 @@
     ],
     "title": "TextForm",
     "description": "An item's words in a language other than its knowledge's base one: its label, its\ndescription (a term's meaning) and its synonyms there. Only the words: what the item\nis (its id, its columns, a metric's computation) is the item's, once, in every\nlanguage. Kept under the language on the item's `i18n` (knowledge/forms.py).\n\n`origin`: written by the model from the base words (generated) or by a person\n(edited). `basis`: the digest of the base words it was written for (forms.basis): a\ngenerated form whose item's words changed since is dropped, to be written again; an\nedited one is kept, `needs_review` set, for its person to read again. No generation\nwrites over an edited form."
+   },
+   "TicketResult": {
+    "properties": {
+     "url": {
+      "type": "string",
+      "title": "Url"
+     },
+     "ticket": {
+      "type": "string",
+      "title": "Ticket"
+     },
+     "expires_at": {
+      "type": "integer",
+      "title": "Expires At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "url",
+     "ticket",
+     "expires_at"
+    ],
+    "title": "TicketResult"
    },
    "Top": {
     "properties": {

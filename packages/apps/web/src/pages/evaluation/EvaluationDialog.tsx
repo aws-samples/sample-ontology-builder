@@ -19,6 +19,8 @@ import {
 } from '../../lib/knowledge';
 import { questionsApi } from '../../lib/questions';
 import { keys } from '../../lib/query-keys';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 import { EvaluationResults } from './EvaluationResults';
 import { ReferenceEditor } from './ReferenceEditor';
 import { ReferenceCaseList } from './ReferenceCaseList';
@@ -90,6 +92,7 @@ function EvaluationWorkspace({
   const [candidate, setCandidate] = useState('');
   const [compare, setCompare] = useState(false);
   const [runId, setRunId] = useState<string | null>(initialRunId ?? null);
+  const live = useRealtimeQuery(projectId, 'evaluation', evaluationKeys.runs(projectId));
   const cases = useQuery({
     queryKey: [...evaluationKeys.cases(projectId), words, archived, cursor],
     queryFn: () => evaluationsApi.cases(projectId, { words, archived, before: cursor }),
@@ -97,8 +100,12 @@ function EvaluationWorkspace({
   const runs = useQuery({
     queryKey: evaluationKeys.runs(projectId),
     queryFn: () => evaluationsApi.runs(projectId),
-    refetchInterval: (q) =>
-      q.state.data?.runs.some((r) => ['queued', 'running'].includes(r.status)) ? 2500 : false,
+    refetchInterval: (q) => {
+      const running = Boolean(
+        q.state.data?.runs.some((r) => ['queued', 'running'].includes(r.status)),
+      );
+      return liveInterval(live, running, running ? 2500 : false);
+    },
   });
   const options = useQuery({
     queryKey: keys.questionOptions(projectId),

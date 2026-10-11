@@ -13,6 +13,7 @@ dependencies = [
     "mangum>=0.22.0",
     "pydantic-settings>=2.15.0",
     "pyjwt[crypto]>=2.14.0",
+    "websockets>=17.1,<18",
 ]
 
 [tool.uv.sources]

@@ -6,6 +6,7 @@
 #   steward (the knowledge steward's AgentCore role), answerer (the answerer's AgentCore
 #   role: data questions answered and streamed, their queries run in the worker),
 #   evaluator (the registration AgentCore role: private reference files and drafts only),
+#   realtime (notification role: reads project access, manages only ephemeral connections),
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).
@@ -27,6 +28,8 @@
 # (column_bytes.AccessDenied in the profile): an AccessDenied a deploy's check counts may be one.
 #
 # service operation | iam actions | roles
+apigatewaymanagementapi DeleteConnection | execute-api:ManageConnections | realtime
+apigatewaymanagementapi PostToConnection | execute-api:ManageConnections | realtime
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
 athena GetDatabase | - | none
 athena GetQueryExecution | athena:GetQueryExecution | worker api customer
@@ -40,14 +43,14 @@ bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
 bedrock-runtime ConverseStream | bedrock:InvokeModelWithResponseStream | answerer
 dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp
+dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp realtime
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp
-dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp
+dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp realtime
+dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp realtime
 dynamodb Scan | dynamodb:Scan | worker operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator mcp
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator mcp realtime
 dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator mcp
 glue BatchCreatePartition | glue:BatchCreatePartition | worker
 glue CreateDatabase | glue:CreateDatabase | worker api

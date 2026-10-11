@@ -21,6 +21,8 @@ export interface WebOrigins {
   csvUploadBucket: string;
   /** The bucket documents are PUT to and page images are shown from, signed for the regional host. */
   documentBucket: string;
+  /** The exact authenticated WebSocket endpoint; never all wss origins. */
+  realtimeUrl?: string;
 }
 
 /**
@@ -48,6 +50,7 @@ export function contentSecurityPolicy(origins: WebOrigins): string {
       // A bucket answers the global host with a redirect to its region while it is new.
       regionalS3(origins.csvUploadBucket),
       regionalS3(origins.documentBucket),
+      ...(origins.realtimeUrl ? [origins.realtimeUrl] : []),
     ],
     'frame-src': [origins.cognitoDomain],
     'frame-ancestors': ["'none'"],

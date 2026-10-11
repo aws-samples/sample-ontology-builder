@@ -60,6 +60,9 @@ class AnalysisRun(BaseModel):
     interpreted: int = 0
     metrics: int = 0
     knowledge_version: int | None = None
+    # The publication's actual outcome, rather than the requested candidate flag.
+    # The progress API also checks the live version (it may have been promoted since).
+    knowledge_status: str | None = None
     # People's edits the re-analysis could not apply again (their table or metric is
     # gone), each with why: kept for them to see, not dropped.
     skipped_edits: list[str] = []

@@ -8,6 +8,7 @@ from mcp.client import Client
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 
+from application.observing import Watch, polling_watch
 from application.questions.question_intake import ClarificationReply, QuestionInput
 from mcp_contract.data import DataKind, Incomplete, data_uri, joined
 
@@ -30,8 +31,10 @@ def refused(text: str) -> McpCallError:
 
 
 class ProjectClient:
-    def __init__(self, client: Client, project_id: str) -> None:
+    def __init__(self, client: Client, project_id: str, watch: Watch = polling_watch) -> None:
         self._client, self.project_id = client, project_id
+        # A host capability, never an MCP tool offered to a model or a remote caller.
+        self.watch = watch
 
     async def tool_schemas(self) -> list[dict[str, Any]]:
         listed = await self._client.list_tools()

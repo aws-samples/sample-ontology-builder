@@ -25,6 +25,7 @@ from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.document_pipeline import document_client, read_with_bedrock
 from adapters.models.translation import translate_with_bedrock
+from adapters.persistence.analysis_progress import DynamoProgressRepository
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
@@ -33,6 +34,7 @@ from adapters.persistence.document_store import DynamoDocumentRepository, S3Docu
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
 from adapters.persistence.question_store import DynamoQuestionRepository
+from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
 from adapters.persistence.source_context_store import DynamoContextRepository
 from adapters.persistence.source_store import DynamoSourceRepository
@@ -125,6 +127,7 @@ def _analysis() -> Pipeline:
         translations=_start_translation,
         context_for_run=lambda run: _context().for_run(run),
         context_current=lambda run, revision: _context().current(run, revision),
+        progress=DynamoProgressRepository(settings.table_name),
     )
 
 
@@ -139,6 +142,7 @@ def _translation() -> Translation:
         translate=translate_with_bedrock(settings.llm_model_id),
         model_id=settings.llm_model_id,
         load_graph=graph_loader(settings.graph_loader_function_name),
+        changed=DynamoNotice(settings.table_name).knowledge,
     )
 
 

@@ -6,6 +6,7 @@ type Answering = {
   answerStream?: boolean;
   agentChat?: boolean;
   fileUploads?: boolean;
+  realtime?: boolean;
 };
 
 /** Runtime configuration served at /config.json: the local dev file, or written by the deployment. */
@@ -31,6 +32,7 @@ function answering(config: Record<string, unknown>): Answering {
   if (config.answerStream === true) found.answerStream = true;
   if (typeof config.agentChat === 'boolean') found.agentChat = config.agentChat;
   if (typeof config.fileUploads === 'boolean') found.fileUploads = config.fileUploads;
+  if (typeof config.realtime === 'boolean') found.realtime = config.realtime;
   return found;
 }
 
@@ -51,5 +53,6 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   delete settings.answerStream;
   delete settings.agentChat;
   delete settings.evaluatorRuntimeArn;
+  delete settings.realtime;
   return { ...(settings as RuntimeConfig), ...answering(config) };
 }

@@ -46,6 +46,7 @@ import { KnowledgeVersionPicker } from './KnowledgeVersionPicker';
 import { TranslationStatus } from './LanguageForms';
 import { KnowledgeLoading } from './KnowledgeLoading';
 import type { AnalysisRun } from '../../lib/analyses';
+import { useRealtimeQuery } from '../../lib/useRealtime';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -53,6 +54,8 @@ const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
 const NO_CONCEPTS: ConceptKnowledge[] = [];
 
 export function useKnowledge(projectId: string) {
+  // Translation and graph completion can update knowledge after analysis has finished.
+  useRealtimeQuery(projectId, 'knowledge', keys.knowledge.all(projectId), '', true, false);
   return useQuery({
     queryKey: keys.knowledge.active(projectId),
     queryFn: () => knowledgeApi.active(projectId),

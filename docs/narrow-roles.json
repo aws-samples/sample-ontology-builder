@@ -62,6 +62,35 @@
       "xray:PutTelemetryRecords"
     ]
   },
+  "realtime": {
+    "_": "The WebSocket router and stream delivery share this isolated notification role. GetItem on PROJECT#* is restricted to the project/membership attributes projected by DynamoAuthority; CRUD is restricted to the ephemeral connection table. The stream images are projected into small identifier-only notifications. Tickets are single use; project membership and scope are checked for every subscription, heartbeat and delivery. ManageConnections names this WebSocket API's live stage alone.",
+    "role": "RealtimeRole",
+    "entry": "knoria_worker/realtime_worker.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:DeleteItem",
+      "execute-api:ManageConnections"
+    ],
+    "call_actions": {
+      "adapters.persistence.realtime:DynamoRegistry": {
+        "dynamodb TransactWriteItems": [
+          "dynamodb:PutItem",
+          "dynamodb:DeleteItem"
+        ]
+      }
+    },
+    "not_made": {},
+    "own": [
+      "dynamodb:DescribeStream",
+      "dynamodb:GetRecords",
+      "dynamodb:GetShardIterator",
+      "dynamodb:ListStreams",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+  },
   "graph": {
     "role": "GraphLoaderServiceRole",
     "entry": "knoria_worker/graph_loader.py",

@@ -83,6 +83,7 @@ beforeAll(() => {
     splitQuestions: true,
     fileUploads: true,
     sourceContext: true,
+    realtime: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
   data = Template.fromStack(dataStack);
@@ -1225,7 +1226,9 @@ describe('app', () => {
     // The API's own measure (2026-09-30, 14 days): at most 14 at once, p99 0.54 s. The
     // stage admits at most its burst at once and its rate a second; the function holds
     // more than both, so what the stage lets through never finds it full.
-    const [stage] = Object.values(app.findResources('AWS::ApiGatewayV2::Stage'));
+    const stage = Object.values(app.findResources('AWS::ApiGatewayV2::Stage')).find(
+      (stage) => stage.Properties.StageName === '$default',
+    )!;
     const { ThrottlingRateLimit: rate, ThrottlingBurstLimit: burst } =
       stage.Properties.DefaultRouteSettings;
     const api = Object.values(app.findResources('AWS::Lambda::Function')).find(
@@ -1279,10 +1282,10 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of eight functions, the two question workers' dropped async
+    // Errors and throttles of ten functions, the two question workers' dropped async
     // invocations, five kinds of run, the API's 5xx, and the answers' failed share,
-    // latency and model cost.
-    expect(alarms).toHaveLength(8 * 2 + 2 + 5 + 1 + 3);
+    // latency and model cost, and the progress stream's lag.
+    expect(alarms).toHaveLength(10 * 2 + 2 + 5 + 1 + 3 + 1);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -1580,8 +1583,55 @@ describe('the worker and the API are granted every AWS call their code makes', (
 // The roles narrower than their code's classes: granted docs/narrow-roles.json's actions
 // and CDK's own for the construct, and nothing else (packages/adapters/tests/test_narrow_roles.py
 // keeps the file up with the code).
+test('realtime observes retained data and keeps ephemeral subscriptions in its own table', () => {
+  data.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
+    StreamSpecification: { StreamViewType: 'NEW_AND_OLD_IMAGES' },
+  });
+  app.hasResource('AWS::DynamoDB::GlobalTable', {
+    DeletionPolicy: 'Delete',
+    Properties: Match.objectLike({
+      TimeToLiveSpecification: { AttributeName: 'expires_at', Enabled: true },
+    }),
+  });
+  app.hasResourceProperties('AWS::ApiGatewayV2::Api', {
+    ProtocolType: 'WEBSOCKET',
+    RouteSelectionExpression: '$request.body.action',
+  });
+  app.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
+    Enabled: false,
+    FunctionResponseTypes: ['ReportBatchItemFailures'],
+    StartingPosition: 'TRIM_HORIZON',
+    BisectBatchOnFunctionError: true,
+    MaximumRetryAttempts: -1,
+  });
+  configuredApp.hasResourceProperties('AWS::Lambda::EventSourceMapping', { Enabled: true });
+  const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+    .filter((p) => JSON.stringify(p.Properties.Roles).includes('RealtimeRole'))
+    .flatMap((p) => p.Properties.PolicyDocument.Statement);
+  const access = statements.find((s) => s.Condition?.['ForAllValues:StringEquals']);
+  expect(access.Action).toBe('dynamodb:GetItem');
+  expect(access.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual([
+    'PK',
+    'SK',
+    'deleting_at',
+    'role',
+    'scope_tables',
+    'scope_denied_columns',
+  ]);
+  const manage = statements.find((s) =>
+    [s.Action].flat().includes('execute-api:ManageConnections'),
+  );
+  expect(JSON.stringify(manage.Resource)).toContain('/live/*/@connections/*');
+  const writes = statements.filter((s) =>
+    [s.Action].flat().some((a: string) => ['dynamodb:PutItem', 'dynamodb:DeleteItem'].includes(a)),
+  );
+  expect(writes).toHaveLength(1);
+  expect(JSON.stringify(writes[0].Resource)).toContain('RealtimeConnections');
+  expect(JSON.stringify(writes)).not.toContain('Fn::ImportValue');
+});
+
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
-test.each(['graph', 'steward', 'answerer', 'evaluator', 'mcp'])(
+test.each(['graph', 'steward', 'answerer', 'evaluator', 'mcp', 'realtime'])(
   'the %s role is granted what it does and nothing else',
   (who) => {
     const spec = narrow[who] as { role: string; actions: string[]; own: string[] };

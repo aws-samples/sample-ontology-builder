@@ -150,6 +150,15 @@ export class Monitoring extends Construct {
     this.alarm(`${name}Throttles`, fn.metricThrottles({ period }), 1, `${name} was throttled`);
   }
 
+  watchStream(name: string, fn: IFunction): void {
+    this.alarm(
+      `${name}Lag`,
+      fn.metric('IteratorAge', { statistic: 'Maximum', period: Duration.minutes(1) }),
+      60_000,
+      'Progress delivery is a minute behind its committed records',
+    );
+  }
+
   /**
    * An async invocation Lambda dropped: not begun within the function's maxEventAge (it
    * stayed throttled) and with no destination, so its question never ran.

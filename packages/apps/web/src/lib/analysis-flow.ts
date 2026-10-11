@@ -8,7 +8,7 @@ export type FlowTable = {
   id: string;
   column: FlowColumn;
   failed: boolean;
-  /** Why it could not be read (the run's status for it), when it failed. */
+  /** A read or an interpretation that failed stays at that step. */
   status?: 'failed' | 'skipped_budget';
 };
 
@@ -42,11 +42,21 @@ export function flowOf(tables: string[], run: AnalysisRun | undefined): FlowTabl
           ? readable.slice(0, run.interpreted_done)
           : []),
   );
-  const published = done && run.knowledge_version !== null;
+  const candidate =
+    run.knowledge_status === 'candidate' ||
+    run.knowledge_status === 'discarded' ||
+    Boolean(run.held_candidate) ||
+    (run.knowledge_status == null && run.candidate === true);
+  const published = done && run.knowledge_version !== null && !candidate;
   return ids.map((id) => {
     if (!profiled.has(id)) return { id, column: 'catalog', failed: false };
     if (failed(id)) {
       return { id, column: 'read', failed: true, status: results.get(id) as FlowTable['status'] };
+    }
+    // interpreted_tables counts attempted tables too. In particular a model failure
+    // can retain earlier knowledge; that does not make this attempt successful.
+    if (Object.hasOwn(run.failed_tables ?? {}, id)) {
+      return { id, column: 'interpreted', failed: true, status: 'failed' };
     }
     if (!interpreted.has(id)) return { id, column: 'read', failed: false };
     return { id, column: published ? 'knowledge' : 'interpreted', failed: false };

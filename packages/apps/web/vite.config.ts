@@ -13,6 +13,7 @@ export default defineConfig({
       '/api': {
         target: process.env.KNORIA_API_URL ?? 'http://localhost:8400',
         rewrite: (path) => path.replace(/^\/api/, ''),
+        ws: true,
       },
       // The steward agent (`mise run steward`), as AgentCore Runtime serves it.
       '/steward': {

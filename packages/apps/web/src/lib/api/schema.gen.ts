@@ -300,6 +300,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/sources/{source_id}/analyses/{run_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Analysis Progress */
+        get: operations["get_analysis_progress_projects__project_id__sources__source_id__analyses__run_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/csv-uploads": {
         parameters: {
             query?: never;
@@ -1097,6 +1114,23 @@ export interface paths {
         get: operations["get_progress_projects__project_id__questions__question_id__progress_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/realtime/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ticket */
+        post: operations["ticket_realtime_ticket_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1980,6 +2014,47 @@ export interface components {
             /** Next */
             next?: string | null;
         };
+        /** AnalysisProgress */
+        AnalysisProgress: {
+            /** Run Id */
+            run_id: string;
+            /** Source Id */
+            source_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed";
+            /** Stage */
+            stage: string;
+            /** Observed */
+            observed: boolean;
+            /** Steps */
+            steps: components["schemas"]["AnalysisStepProgress"][];
+            /**
+             * Deadline At
+             * Format: date-time
+             */
+            deadline_at: string;
+            /** Knowledge Version */
+            knowledge_version: number | null;
+            /**
+             * Publication
+             * @enum {string}
+             */
+            publication: "none" | "candidate" | "active" | "superseded" | "discarded" | "unknown";
+            /**
+             * Graph
+             * @enum {string}
+             */
+            graph: "none" | "pending" | "ready" | "failed";
+            /** Failed Tables */
+            failed_tables: number;
+            /** Partial Tables */
+            partial_tables: number;
+            /** Error */
+            error: string;
+        };
         /** AnalysisRun */
         AnalysisRun: {
             /** Id */
@@ -2051,6 +2126,8 @@ export interface components {
             metrics: number;
             /** Knowledge Version */
             knowledge_version?: number | null;
+            /** Knowledge Status */
+            knowledge_status?: string | null;
             /**
              * Skipped Edits
              * @default []
@@ -2133,6 +2210,53 @@ export interface components {
              * @default
              */
             error: string;
+        };
+        /** AnalysisStepProgress */
+        AnalysisStepProgress: {
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "profile" | "link" | "interpret" | "assemble" | "partition_lag" | "verify_metrics" | "verify_keys" | "time_semantics" | "scope_values" | "verify_exclusions" | "verify_identities" | "row_identities" | "verify_changes" | "definition_pairs" | "publish";
+            /**
+             * Unit
+             * @default queries
+             * @enum {string}
+             */
+            unit: "tables" | "queries" | "version";
+            /**
+             * State
+             * @default running
+             * @enum {string}
+             */
+            state: "running" | "waiting" | "completed" | "failed";
+            /** Total */
+            total?: number | null;
+            /**
+             * Started
+             * @default 0
+             */
+            started: number;
+            /**
+             * Completed
+             * @default 0
+             */
+            completed: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** Answer */
         Answer: {
@@ -8506,6 +8630,15 @@ export interface components {
              */
             needs_review: boolean;
         };
+        /** TicketResult */
+        TicketResult: {
+            /** Url */
+            url: string;
+            /** Ticket */
+            ticket: string;
+            /** Expires At */
+            expires_at: number;
+        };
         /**
          * Top
          * @description The first n rows by the first measure: the highest, or the lowest.
@@ -9845,6 +9978,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TableProfile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_progress_projects__project_id__sources__source_id__analyses__run_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisProgress"];
                 };
             };
             /** @description Validation Error */
@@ -11461,6 +11627,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ticket_realtime_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketResult"];
                 };
             };
         };

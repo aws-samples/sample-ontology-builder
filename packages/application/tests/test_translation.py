@@ -117,6 +117,16 @@ def active(job: Translation) -> KnowledgeSnapshot:
     return load_snapshot(job.artifacts, version)
 
 
+def test_a_failed_round_without_a_new_version_notifies_after_its_record_is_durable(world):
+    job, model, _ = world
+    model.fail = 100
+    notified = []
+    job.changed = lambda project: notified.append(last_record(job.artifacts, project))
+    record = job.run("p")
+    assert record.version is None and record.failed > 0
+    assert notified == [record]
+
+
 def test_a_round_writes_every_missing_form_in_batches_as_one_version(world, monkeypatch):
     job, model, loaded = world
     spent = []

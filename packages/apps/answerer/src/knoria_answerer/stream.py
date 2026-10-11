@@ -5,7 +5,6 @@ the complete scoped result; it does not run a second answer loop. Closing the st
 closes this observer only. Reconnecting reads the same question, never resubmits it.
 """
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -106,22 +105,23 @@ async def _progress(
     client: ProjectClient, question_id: str, poll_seconds: float
 ) -> AsyncIterator[dict[str, Any]]:
     sequence = 0
-    while True:
-        progress = await client.data("question_progress", question_id)
-        if progress.get("withheld"):
-            return
-        for event in progress["events"]:
-            if event["sequence"] > sequence:
-                sequence = event["sequence"]
-                yield {
-                    "type": "stage",
-                    "stage": event["stage"],
-                    "step": event["step"],
-                    "tried": event["tried"],
-                }
-        if progress["status"] != "running":
-            return
-        await asyncio.sleep(poll_seconds)
+    async with client.watch("question", question_id, poll_seconds) as changes:
+        while True:
+            progress = await client.data("question_progress", question_id)
+            if progress.get("withheld"):
+                return
+            for event in progress["events"]:
+                if event["sequence"] > sequence:
+                    sequence = event["sequence"]
+                    yield {
+                        "type": "stage",
+                        "stage": event["stage"],
+                        "step": event["step"],
+                        "tried": event["tried"],
+                    }
+            if progress["status"] != "running":
+                return
+            await changes.wait()
 
 
 async def _events(
