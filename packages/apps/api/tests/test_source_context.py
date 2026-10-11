@@ -8,6 +8,7 @@ from openpyxl import Workbook
 from application.documents.document_store import original_key
 from application.projects.access import Role
 from application.projects.source_context_store import ContextChanged
+from core.query import direct, intent
 from core.query.firewall import DataScope
 
 CONFIG = {
@@ -204,6 +205,57 @@ def test_active_context_scope_hides_unavailable_inventory_and_private_bindings(
     assert whole._source_context["terms"]
     assert not scoped._source_context["terms"]
     assert set(scoped._source_context["tables"]) == {"game_dw.user_mst"}
+
+
+def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
+    app, client, as_user, project
+):
+    """The MCP tool's route and the question path, for a member narrowed to one table and
+    then to every table but one column: nothing of the hidden table, nor the description
+    of the hidden column, is served."""
+    view = attach(app, client, as_user, project)
+    call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    view = approved(client, as_user, project, client.get(path, headers=as_user("alice")).json())
+    call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
+    route = f"/projects/{project}/knowledge/source-context"
+    whole = client.get(f"/projects/{project}/knowledge", headers=as_user("alice"))
+    assert "고객 식별자" in whole.text and "매출 내역" in whole.text
+    assert "sales_txn" in client.get(route, headers=as_user("viewer")).text
+
+    app.state.projects.set_scope(
+        project, "viewer", DataScope(tables=frozenset({"game_dw.user_mst"}))
+    )
+    seen = client.get(route, headers=as_user("viewer"))
+    assert seen.status_code == 200, seen.text
+    assert set(seen.json()["tables"]) == {"game_dw.user_mst"}
+    assert not seen.json()["terms"]
+    assert "sales_txn" not in seen.text and "매출 내역" not in seen.text
+    asked = app.state.question_runner.snapshot(project, "viewer")
+    assert "sales_txn" not in str(asked._source_context)
+
+    app.state.projects.set_scope(
+        project,
+        "viewer",
+        DataScope(denied_columns=frozenset({"game_dw.sales_txn.guid"})),
+    )
+    seen = client.get(route, headers=as_user("viewer"))
+    assert seen.status_code == 200, seen.text
+    assert "고객 식별자" not in seen.text
+    knowledge = client.get(f"/projects/{project}/knowledge", headers=as_user("viewer"))
+    assert "고객 식별자" not in knowledge.text
+    asked = app.state.question_runner.snapshot(project, "viewer")
+    sales = next(t for t in asked.tables if t.id == "game_dw.sales_txn")
+    assert "guid" not in {c.name for c in sales.columns}
+    assert "고객 식별자" not in str(intent.catalog(asked)) + str(direct.catalog(asked))
 
 
 def test_deleted_project_or_old_lease_cannot_finish_a_draft(app, client, as_user, project):
