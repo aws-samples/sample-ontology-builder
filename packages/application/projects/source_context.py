@@ -30,6 +30,7 @@ from application.projects.source_context_store import (
 from application.projects.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from core.documents.model import Document
 from core.knowledge.model import KnowledgeSnapshot
+from core.outside_errors import error_code
 from core.source_context.bind import accept, bind, carry_resolved, normalized, resolve
 from core.source_context.model import (
     BoundContext,
@@ -60,10 +61,12 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def missing(error: Exception) -> bool:
-    if isinstance(error, KeyError | FileNotFoundError):
-        return True
-    response = getattr(error, "response", {})
-    return response.get("Error", {}).get("Code") in {"NoSuchKey", "NotFound", "404"}
+    """An object that is not there: the in-memory stores' KeyError, or S3's answer."""
+    return isinstance(error, KeyError | FileNotFoundError) or error_code(error) in {
+        "NoSuchKey",
+        "NotFound",
+        "404",
+    }
 
 
 def material_key(project: str, ref: MaterialRef) -> str:
