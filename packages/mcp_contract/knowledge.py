@@ -80,6 +80,7 @@ async def metrics(
     limit: int,
 ) -> dict[str, Any]:
     knowledge, selected = await snapshot(api, project_id, version)
+    labels = {t["id"]: t.get("label", "") for t in knowledge.get("tables", [])}
     words = query.strip().casefold()
     values = [
         metric
@@ -110,7 +111,10 @@ async def metrics(
     return bounded(
         {
             **selected,
-            "metrics": [metric_view(m) for m in values[offset : offset + limit]],
+            "metrics": [
+                metric_view(m, labels.get(m.get("table", ""), ""))
+                for m in values[offset : offset + limit]
+            ],
             "terms": [
                 {
                     key: term.get(key, "" if key != "synonyms" else [])
@@ -142,7 +146,28 @@ async def definition(
         raise ToolError("This metric is not available in the selected project's scoped knowledge.")
     # Pending alternatives must not silently become the operational definition.
     active = {k: v for k, v in metric.items() if k not in {"proposed", "alternatives"}}
-    return bounded({**selected, "definition": active})
+    return bounded({**selected, "definition": active, "labels": _labels(knowledge, metric)})
+
+
+def _labels(knowledge: dict[str, Any], metric: dict[str, Any]) -> dict[str, Any]:
+    """The words a reader knows the definition's table and columns by (its ids are the
+    definition's own): its table's label, and each named column's."""
+    table: dict[str, Any] = next(
+        (t for t in knowledge.get("tables", []) if t["id"] == metric.get("table")), {}
+    )
+    named = {
+        metric.get("target_column"),
+        metric.get("time_column"),
+        *(f.get("column") for f in metric.get("filters", []) if isinstance(f, dict)),
+    }
+    return {
+        "table": table.get("label", ""),
+        "columns": {
+            c["name"]: c.get("label", "")
+            for c in table.get("columns", [])
+            if c.get("name") in named and c.get("label")
+        },
+    }
 
 
 async def describe(
