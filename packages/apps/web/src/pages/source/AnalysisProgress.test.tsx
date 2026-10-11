@@ -61,10 +61,16 @@ const csv = (status: Source['status'], files: ('importing' | 'ready' | 'failed')
   },
 });
 
-function show(latest: AnalysisRun | null, source?: Source) {
+function show(latest: AnalysisRun | null, source?: Source, progress?: unknown) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => Response.json({ analyses: latest ? [latest] : [] })),
+    vi.fn(async (url: string) =>
+      String(url).endsWith('/progress')
+        ? progress
+          ? Response.json(progress)
+          : Response.json({ detail: 'missing' }, { status: 404 })
+        : Response.json({ analyses: latest ? [latest] : [] }),
+    ),
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -247,4 +253,79 @@ test('before an analysis starts, its budget and what it may cost are said beside
   );
   const button = await screen.findByRole('button', { name: '분석 시작' });
   expect(button.parentElement).toHaveTextContent('예산 2 TiB · 약 $10');
+});
+
+const step = (phase: string, extra: Record<string, unknown> = {}) => ({
+  phase,
+  unit: 'queries',
+  state: 'running',
+  total: null,
+  started: 0,
+  completed: 0,
+  failed: 0,
+  revision: 1,
+  updated_at: new Date().toISOString(),
+  ...extra,
+});
+const recorded = (status: string, steps: unknown[], extra: Record<string, unknown> = {}) => ({
+  run_id: 'r1',
+  source_id: 's1',
+  status,
+  stage: 'publish',
+  observed: true,
+  steps,
+  deadline_at: new Date().toISOString(),
+  knowledge_version: null,
+  publication: 'none',
+  graph: 'none',
+  failed_tables: 0,
+  partial_tables: 0,
+  error: '',
+  ...extra,
+});
+
+test('the publish stage says the recorded step it is on, out of its twelve, not a half', async () => {
+  show(
+    run({ stage: 'publish', interpreted_done: 4 }),
+    undefined,
+    recorded('running', [
+      step('assemble', { unit: 'version', state: 'completed', completed: 1 }),
+      step('partition_lag', { state: 'completed', completed: 2 }),
+      step('verify_metrics', { completed: 5 }),
+    ]),
+  );
+  const publish = (await screen.findByText('지표 검증 · 2/12단계')).closest('li')!;
+  expect(publish).toHaveAttribute('data-state', 'active');
+  const bar = publish.querySelector('.pipeline-bar span') as HTMLElement;
+  expect(bar.style.width).toBe(`${Math.round((2 / 12) * 100)}%`);
+});
+
+test('finding relationships has no total: its queries are said and its bar does not claim a share', async () => {
+  show(
+    run({ stage: 'link', interpreted_done: 0 }),
+    undefined,
+    recorded('running', [step('link', { completed: 9 })], { stage: 'link' }),
+  );
+  const link = (await screen.findByText('쿼리 9개 실행')).closest('li')!;
+  const bar = link.querySelector('.pipeline-bar') as HTMLElement;
+  expect(bar).toHaveAttribute('data-indeterminate', 'true');
+  expect((bar.firstChild as HTMLElement).style.width).toBe('');
+});
+
+test('an older API without the progress route leaves the run counters and no made-up half', async () => {
+  show(run({ stage: 'link', interpreted_done: 0 }));
+  await screen.findByText('관계 발견 중 · 2/5단계');
+  const link = screen.getByText('관계 발견').closest('li')!;
+  expect(link.querySelector('.pipeline-bar')).toHaveAttribute('data-indeterminate', 'true');
+});
+
+test('knowledge waiting as a candidate is said to wait, not to be applied', async () => {
+  const done = { status: 'succeeded' as const, finished_at: new Date().toISOString() };
+  show(
+    run({ ...done, stage: 'done', knowledge_version: 3 }),
+    undefined,
+    recorded('succeeded', [], { knowledge_version: 3, publication: 'candidate', observed: false }),
+  );
+  expect(await screen.findByText('지식 v3 후보 · 검토 대기')).toBeInTheDocument();
+  expect(screen.queryByText('지식 v3 적용')).toBeNull();
 });

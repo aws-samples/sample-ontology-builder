@@ -1,7 +1,23 @@
 import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { keys } from './query-keys';
-import { RealtimeClient, type LiveState, type RealtimeKind } from './realtime';
+import {
+  combineLive,
+  observeChanges,
+  RealtimeClient,
+  type ChangeObserver,
+  type LiveState,
+  type RealtimeKind,
+  type Topic,
+} from './realtime';
 
 /** Coalesce bursts, but always reread if a change arrives while a previous read is in flight. */
 export class ChangedQueries {
@@ -107,6 +123,8 @@ export function useRealtimeQuery(
   resourceId = '',
   enabled = true,
   exact = true,
+  /** Only changes related to this (an analysis run's source), filtered on delivery. */
+  relatedId = '',
 ): LiveState {
   const realtime = useContext(Context);
   const [state, setState] = useState<LiveState>('off');
@@ -116,11 +134,11 @@ export function useRealtimeQuery(
     const queryKey = JSON.parse(stableKey) as QueryKey;
     return realtime.connection.watch(
       project,
-      { kind, resource_id: resourceId },
+      { kind, resource_id: resourceId, related_id: relatedId },
       () => realtime.queries.changed(queryKey, exact),
       setState,
     );
-  }, [realtime, project, kind, stableKey, resourceId, enabled, exact]);
+  }, [realtime, project, kind, stableKey, resourceId, enabled, exact, relatedId]);
   return enabled && realtime ? state : 'off';
 }
 
@@ -128,33 +146,29 @@ export function useRealtimeQuery(
 export function useRealtimeQueries(
   project: string,
   kind: RealtimeKind,
-  entries: { resourceId: string; key: QueryKey }[],
+  entries: { resourceId?: string; relatedId?: string; key: QueryKey }[],
 ): LiveState {
   const realtime = useContext(Context);
   const [state, setState] = useState<LiveState>('off');
   const signature = JSON.stringify(entries);
   useEffect(() => {
-    const current = JSON.parse(signature) as { resourceId: string; key: QueryKey }[];
+    const current = JSON.parse(signature) as {
+      resourceId?: string;
+      relatedId?: string;
+      key: QueryKey;
+    }[];
     if (!realtime || !project || !current.length) return;
     let active = true;
     const states = current.map((): LiveState => 'connecting');
     const stops = current.map((entry, index) =>
       realtime.connection.watch(
         project,
-        { kind, resource_id: entry.resourceId },
+        { kind, resource_id: entry.resourceId ?? '', related_id: entry.relatedId ?? '' },
         () => realtime.queries.changed(entry.key, true),
         (next) => {
           if (!active) return;
           states[index] = next;
-          setState(
-            states.every((s) => s === 'live')
-              ? 'live'
-              : states.every((s) => s === 'denied')
-                ? 'denied'
-                : states.every((s) => s === 'off')
-                  ? 'off'
-                  : 'recovering',
-          );
+          setState(combineLive(states));
         },
       ),
     );
@@ -164,4 +178,13 @@ export function useRealtimeQueries(
     };
   }, [realtime, project, kind, signature]);
   return realtime && entries.length ? state : 'off';
+}
+
+/** For a loop outside a query (a JSON file being prepared): one watch across its waits. */
+export function useChangeObserver(): (project: string, topic: Topic) => ChangeObserver {
+  const realtime = useContext(Context);
+  return useCallback(
+    (project, topic) => observeChanges(realtime?.connection ?? null, project, topic),
+    [realtime],
+  );
 }

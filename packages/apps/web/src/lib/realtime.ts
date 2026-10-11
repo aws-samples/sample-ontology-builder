@@ -14,7 +14,13 @@ export type RealtimeKind =
   | 'upload'
   | 'knowledge'
   | 'access';
-export type Topic = { kind: RealtimeKind; resource_id?: string };
+export type Topic = {
+  kind: RealtimeKind;
+  resource_id?: string;
+  /** Filtered here on delivery only (a run's source, a draft's source); never subscribed.
+   * A change that names no relation is delivered to every related watcher. */
+  related_id?: string;
+};
 export type LiveState = 'off' | 'connecting' | 'live' | 'recovering' | 'denied';
 type Ticket = { url: string; ticket: string; expires_at: number };
 type Watcher = {
@@ -271,6 +277,10 @@ export class RealtimeClient {
         watcher.project === message.project_id &&
         watcher.topic.kind === message.kind &&
         (!watcher.topic.resource_id || watcher.topic.resource_id === message.resource_id) &&
+        // A change that names no relation may be any of them (a local store's counter).
+        (!watcher.topic.related_id ||
+          !message.related_id ||
+          watcher.topic.related_id === message.related_id) &&
         !this.refused(watcher)
       )
         watcher.changed();
@@ -347,4 +357,81 @@ export function liveInterval(
   if (state === 'denied') return false;
   if (state === 'live') return running ? 60_000 : false;
   return state === 'recovering' && fallback !== false ? Math.max(2000, fallback) : fallback;
+}
+
+/** One state for a reader watching several topics: live only when every one of them is. */
+export function combineLive(states: LiveState[]): LiveState {
+  if (!states.length) return 'off';
+  if (states.every((s) => s === 'live')) return 'live';
+  if (states.every((s) => s === 'denied')) return 'denied';
+  if (states.every((s) => s === 'off')) return 'off';
+  return 'recovering';
+}
+
+/** Waits of a loop outside React (a preview being prepared), on one watch for all of them. */
+export type ChangeObserver = {
+  /** A change, or the fallback interval (the slower recovery one while live). */
+  wait: (fallback: number, signal: AbortSignal) => Promise<void>;
+  stop: () => void;
+};
+
+export function observeChanges(
+  client: RealtimeClient | null,
+  project: string,
+  topic: Topic,
+): ChangeObserver {
+  let state: LiveState = 'off';
+  // A change before a wait is not lost: the next wait returns at once.
+  let dirty = false;
+  let wake: (() => void) | undefined;
+  const stop = client?.watch(
+    project,
+    topic,
+    () => {
+      dirty = true;
+      wake?.();
+    },
+    (next) => {
+      state = next;
+    },
+  );
+  return {
+    wait: (fallback, signal) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        if (dirty) {
+          dirty = false;
+          resolve();
+          return;
+        }
+        // A refused subscription keeps the plain interval: the read itself may be allowed.
+        const delay = liveInterval(state === 'denied' ? 'off' : state, true, fallback) || fallback;
+        const done = () => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', abort);
+          wake = undefined;
+          dirty = false;
+        };
+        const abort = () => {
+          done();
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+          done();
+          resolve();
+        }, delay);
+        wake = () => {
+          done();
+          resolve();
+        };
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    stop: () => {
+      wake = undefined;
+      stop?.();
+    },
+  };
 }

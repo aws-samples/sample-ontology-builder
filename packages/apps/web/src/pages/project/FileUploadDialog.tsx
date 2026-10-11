@@ -6,6 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { fileApi, type FilePreview, type Source } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
+import { useChangeObserver } from '../../lib/useRealtime';
 import { TableEditorDialog } from './CsvUploadDialog';
 import { SourceContextFields, NO_ATTACHMENT } from '../source/SourceContextFields';
 import { useConnectionContext, useContextCapabilities } from '../../lib/source-context';
@@ -36,6 +37,8 @@ export function FileUploadDialog({
   const { t } = useTranslation('sources');
   const cache = useQueryClient();
   const contextOptions = useContextCapabilities(projectId, open);
+  // A JSON file's preparation is read again when its upload record changes.
+  const observe = useChangeObserver();
   const connectionContext = useConnectionContext(projectId);
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
@@ -73,6 +76,7 @@ export function FileUploadDialog({
           contextOptions.data?.enabled
             ? { relative_path: item.file.webkitRelativePath || item.file.name }
             : undefined,
+          observe,
         );
         if (!controller.signal.aborted)
           setItems((current) => {

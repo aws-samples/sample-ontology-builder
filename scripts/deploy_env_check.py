@@ -113,6 +113,22 @@ def main() -> int:
             "local.env turns source context on but the deployed app cannot read its knowledge"
             " yet: deploy the release with it off first"
         )
+    # Realtime notifications: turned on in local.env (REALTIME.md), as source context is.
+    # On only after a release with the WebSocket API, its readers and the data stream's
+    # consumer is deployed with it off: an API that has the key at all was deployed with
+    # them, one without it was not (the ticket route, the fanout, the answerer's waiter).
+    realtime_was = api.get("KNORIA_REALTIME", "0") == "1"
+    realtime_now = os.environ.get("KNORIA_REALTIME", "0") == "1"
+    print(f"KNORIA_REALTIME: deployed {on[realtime_was]}, local.env {on[realtime_now]}")
+    if realtime_was and not realtime_now:
+        problems.append(
+            "realtime notifications are on in the deployed app but local.env does not turn them on"
+        )
+    if realtime_now and "KNORIA_REALTIME" not in api:
+        problems.append(
+            "local.env turns realtime notifications on but the deployed app has no realtime"
+            " endpoint yet: deploy the release with them off first"
+        )
     # The API's origin check, said: enforce unless local.env (or the first deploy) says report.
     print(
         f"KNORIA_ORIGIN_CHECK: deployed {deployed.get('KNORIA_ORIGIN_CHECK', 'none')},"

@@ -24,6 +24,8 @@ import './source.css';
 import { TableExplorer } from './TableExplorer';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { liveInterval } from '../../lib/realtime';
+import { useRealtimeQuery } from '../../lib/useRealtime';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import { SourceContextPanel } from './SourceContextPanel';
 
@@ -121,6 +123,21 @@ function minutesSince(iso: string): string {
 
 const TABS: Tab[] = ['knowledge', 'analysis', 'tables'];
 
+/** The source, read again when its record changes (an import's files as they land). */
+export function useSourceRecord(projectId: string, sourceId: string) {
+  const live = useRealtimeQuery(projectId, 'source', keys.source(projectId, sourceId), sourceId);
+  return useQuery({
+    queryKey: keys.source(projectId, sourceId),
+    queryFn: () => sourcesApi.get(projectId, sourceId),
+    refetchInterval: (query) => {
+      const importing = query.state.data?.status === 'importing';
+      // The source is read with a viewer's access, its changes only with all of the
+      // data's: refused those, its import is still looked at as before.
+      return liveInterval(live === 'denied' ? 'off' : live, importing, importing ? 4000 : false);
+    },
+  });
+}
+
 /** One source, inside the sources window: what was learned, how, and from which tables. */
 export function SourceDetail({
   projectId,
@@ -147,11 +164,7 @@ export function SourceDetail({
   const [adding, setAdding] = useState(false);
   const [managingFiles, setManagingFiles] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const source = useQuery({
-    queryKey: keys.source(projectId, sourceId),
-    queryFn: () => sourcesApi.get(projectId, sourceId),
-    refetchInterval: (query) => (query.state.data?.status === 'importing' ? 4000 : false),
-  });
+  const source = useSourceRecord(projectId, sourceId);
   const recapture = useMutation({
     mutationFn: () => sourcesApi.recapture(projectId, sourceId),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keys.sources(projectId) }),

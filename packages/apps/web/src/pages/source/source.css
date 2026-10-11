@@ -3541,3 +3541,27 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+/* A stage with no total to count against (relationships, an older run's checks): moving,
+   never a made-up share. */
+.pipeline-bar[data-indeterminate] span {
+  width: 30%;
+  animation: pipeline-indeterminate 1.6s ease-in-out infinite;
+}
+
+@keyframes pipeline-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-bar[data-indeterminate] span {
+    width: 100%;
+    opacity: 0.35;
+    animation: none;
+  }
+}

@@ -2,8 +2,11 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { analysesApi, type AnalysisRun } from './analyses';
 import { keys } from './query-keys';
+import { liveInterval } from './realtime';
+import { useRealtimeQueries } from './useRealtime';
 
-/** How often to look: often while something runs, now and then to notice a new run. */
+/** How often to look without realtime: often while something runs, now and then to
+ * notice a new run. Live, a change is read when it is notified (useRealtime). */
 export const refetchWhile = (running: boolean) => (running ? 3000 : 20000);
 
 /**
@@ -12,12 +15,20 @@ export const refetchWhile = (running: boolean) => (running ? 3000 : 20000);
  */
 export function useProjectActivity(projectId: string, sourceIds: string[]) {
   const queryClient = useQueryClient();
+  // A run's record names its source: each source's history is read again on its own runs.
+  const live = useRealtimeQueries(
+    projectId,
+    'analysis',
+    sourceIds.map((sourceId) => ({ relatedId: sourceId, key: keys.analyses(projectId, sourceId) })),
+  );
   const runs = useQueries({
     queries: sourceIds.map((sourceId) => ({
       queryKey: keys.analyses(projectId, sourceId),
       queryFn: () => analysesApi.list(projectId, sourceId),
-      refetchInterval: (query: { state: { data?: { analyses: AnalysisRun[] } } }) =>
-        refetchWhile(query.state.data?.analyses[0]?.status === 'running'),
+      refetchInterval: (query: { state: { data?: { analyses: AnalysisRun[] } } }) => {
+        const running = query.state.data?.analyses[0]?.status === 'running';
+        return liveInterval(live, running, refetchWhile(running));
+      },
       // The page is drawn again when a run's record changes, not each time one is looked at
       // (every 20 s for every source, a run or not).
       notifyOnChangeProps: ['data' as const],

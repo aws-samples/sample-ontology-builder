@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, FileText, RefreshCw, Sparkles } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ import {
   datasetGroups,
   inPreparation,
   termNeedsPerson,
+  useContextDraft,
   type ContextReview,
   type ContextReviewInput,
   type ContextTerm,
@@ -388,12 +389,7 @@ export function SourceContextReviewDialog({
 }) {
   const { t } = useTranslation('sourceContext');
   const cache = useQueryClient();
-  const query = useQuery({
-    queryKey: keys.contextDraft(projectId, draftId),
-    queryFn: () => contextApi.get(projectId, draftId),
-    refetchInterval: (read) => (contextWorking(read.state.data) ? 2500 : false),
-    refetchOnWindowFocus: false,
-  });
+  const query = useContextDraft(projectId, draftId, 2500);
   function update(view: ContextReview) {
     cache.setQueryData(keys.contextDraft(projectId, draftId), view);
     void cache.invalidateQueries({ queryKey: keys.sources(projectId) });
