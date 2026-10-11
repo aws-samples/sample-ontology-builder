@@ -29,6 +29,8 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
   const capability = useContextCapabilities(projectId);
   const [items, setItems] = useState<Item[]>([]);
   const [draftId, setDraftId] = useState<string>();
+  // Folded to one line until opened or attached: the connect dialog stays compact.
+  const [expanded, setExpanded] = useState(false);
   const started = useRef<
     { requestId: string; tickets: DocumentTicket[]; sent: Set<string> } | undefined
   >(undefined);
@@ -127,14 +129,16 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
   if (!capability.data?.enabled) return null;
   const working = prepare.isPending || contextWorking(prepared.data);
   return (
-    <section className="source-context-attach" aria-label={t('attachTitle')}>
-      <div className="context-section-heading">
-        <strong>
-          <Paperclip size={16} aria-hidden="true" />
-          {t('attachTitle')}
-        </strong>
-        <span>{t('optional')}</span>
-      </div>
+    <details
+      className="source-context-attach"
+      aria-label={t('attachTitle')}
+      open={expanded || hasFiles}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary>
+        <Paperclip size={14} aria-hidden="true" />
+        {t('attachTitle')} · {t('optional')}
+      </summary>
       <p className="field-hint">{t('attachHint')}</p>
       {!hasFiles && !!saved.data?.drafts.length && (
         <label className="field">
@@ -290,6 +294,6 @@ function AttachmentFields({ projectId, sourceId, onChange }: Props) {
           {t('retryUpload')}
         </Button>
       )}
-    </section>
+    </details>
   );
 }
