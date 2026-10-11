@@ -3,7 +3,6 @@
 import contextlib
 import hashlib
 import logging
-import re
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
@@ -15,11 +14,16 @@ from application.artifacts import ArtifactStore
 from application.documents.document_store import (
     DocumentFiles,
     DocumentRepository,
-    document_prefix,
     load_analysis,
     original_key,
 )
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
+from application.projects.source_context_objects import (
+    material_key,
+    missing,
+    read_revision,
+    revision_key,
+)
 from application.projects.source_context_store import (
     ContextChanged,
     ContextDraft,
@@ -29,8 +33,6 @@ from application.projects.source_context_store import (
 )
 from application.projects.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from core.documents.model import Document
-from core.knowledge.model import KnowledgeSnapshot
-from core.outside_errors import error_code
 from core.source_context.bind import accept, bind, carry_resolved, normalized, resolve
 from core.source_context.model import (
     BoundContext,
@@ -49,6 +51,7 @@ from core.source_context.model import (
     stable_id,
 )
 from core.source_context.schema_sheet import read_schema
+from core.source_context.terms import suggest_terms
 from core.sources.json_files import JsonManifest
 from core.sources.json_lineage import from_catalog, from_manifest, physical_catalog
 
@@ -58,47 +61,6 @@ PREPARE_FOR = timedelta(minutes=45)
 LEASE_FOR = timedelta(minutes=3)
 JOB_DEADLINE = timedelta(hours=2, minutes=10)
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-def missing(error: Exception) -> bool:
-    """An object that is not there: the in-memory stores' KeyError, or S3's answer."""
-    return isinstance(error, KeyError | FileNotFoundError) or error_code(error) in {
-        "NoSuchKey",
-        "NotFound",
-        "404",
-    }
-
-
-def material_key(project: str, ref: MaterialRef) -> str:
-    return (
-        f"{document_prefix(project, ref.document_id)}/source-context/"
-        f"{ref.analysis_version}-{ref.purpose}-{ref.parser_version}-{ref.sha256[:16]}.json"
-    )
-
-
-def revision_key(project: str, source: str, revision: str) -> str:
-    if not re.fullmatch(r"[a-f0-9]{64}", revision) or "/" in source or "/" in project:
-        raise ContextError("설명 자료 revision의 형식이 올바르지 않습니다.")
-    return f"projects/{project}/sources/{source}/context/{revision}/revision.json"
-
-
-def load_revisions(artifacts: ArtifactStore, snapshot: KnowledgeSnapshot) -> list[Revision]:
-    revisions = []
-    sources = {t.source_id for t in snapshot.tables}
-    for source, ref in snapshot.source_context.items():
-        if source not in sources:
-            continue
-        revision = Revision.model_validate_json(
-            artifacts.get_json(revision_key(snapshot.project_id, source, ref))
-        )
-        if (revision.project_id, revision.source_id, revision.id) != (
-            snapshot.project_id,
-            source,
-            ref,
-        ):
-            raise ContextError("설명 자료가 이 지식 버전의 범위와 다릅니다.")
-        revisions.append(revision)
-    return revisions
 
 
 @dataclass
@@ -536,12 +498,7 @@ class ContextService:
         return BoundContext.model_validate_json(self.artifacts.get_json(draft.body_key))
 
     def revision(self, project: str, source: str, revision: str) -> Revision:
-        found = Revision.model_validate_json(
-            self.artifacts.get_json(revision_key(project, source, revision))
-        )
-        if (found.project_id, found.source_id, found.id) != (project, source, revision):
-            raise ContextError("설명 자료 revision의 범위가 다릅니다.")
-        return found
+        return read_revision(self.artifacts, project, source, revision)
 
     def bind_source(
         self,
@@ -579,7 +536,7 @@ class ContextService:
                 else []
             )
         if terms is None:
-            terms = before.terms if before else self.suggest_terms(materials)
+            terms = before.terms if before else suggest_terms(materials)
         context = bind(
             source.id,
             source.capture.catalog_key,
@@ -958,43 +915,3 @@ class ContextService:
             and (d.confirmed_revision or d.phase not in {"failed", "stale", "cancelled"})
             for d in self.records.list(project)
         )
-
-    @staticmethod
-    def suggest_terms(materials: list[Material]) -> list[TermChoice]:
-        collections = {c.id: c for m in materials for c in m.collections}
-        result = {}
-        for material in materials:
-            for claim in material.claims:
-                if claim.kind not in {"term", "rule"} or not claim.term or not claim.description:
-                    continue
-                if len(claim.term) > 200 or len(claim.description) > 4000:
-                    continue
-                word = normalized(claim.term)
-                if word in result:
-                    previous = result[word]
-                    if normalized(previous.meaning) != normalized(claim.description):
-                        result[word] = previous.model_copy(
-                            update={
-                                "requirement": "definition_required",
-                                "meaning": (
-                                    previous.meaning[:1800]
-                                    + "\n\n다른 자료의 정의: "
-                                    + claim.description[:1800]
-                                ),
-                            }
-                        )
-                    continue
-                targets = [
-                    c.id
-                    for c in collections.values()
-                    if word in {normalized(c.name), normalized(c.service), normalized(c.group)}
-                ]
-                result[word] = TermChoice(
-                    term=claim.term,
-                    meaning=claim.description,
-                    synonyms=claim.synonyms,
-                    collections=targets,
-                    citation=claim.citation,
-                    requirement="definition_required" if claim.kind == "rule" else "definition",
-                )
-        return list(result.values())

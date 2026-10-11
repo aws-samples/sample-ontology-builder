@@ -15,7 +15,7 @@ from application.analysis.deadlines import PARTS_AT_ONCE, QUESTION_DEADLINE, STA
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
-from application.projects.source_context import load_revisions
+from application.projects.source_context_objects import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import within_scope

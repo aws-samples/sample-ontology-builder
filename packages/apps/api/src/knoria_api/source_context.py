@@ -11,7 +11,8 @@ from application.analysis.analysis_store import AnalysisRun
 from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
 from application.projects.access import Role, require, require_whole_data
-from application.projects.source_context import ContextService, load_revisions
+from application.projects.source_context import ContextService
+from application.projects.source_context_objects import load_revisions
 from application.projects.source_context_store import ContextChanged, ContextDraft, Phase
 from core.query.firewall import EVERYTHING, visible
 from core.source_context.model import (
