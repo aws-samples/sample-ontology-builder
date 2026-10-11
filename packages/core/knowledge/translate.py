@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from core.bedrock import tokens_of
 from core.knowledge.forms import FIELDS, Generated, Item
+from core.knowledge.model import LANGUAGES
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -41,7 +42,13 @@ class Words(BaseModel):
 
 class TranslatedItem(BaseModel):
     ref: str = Field(description="the item's ref, as given")
-    forms: dict[str, Words] = Field(description="language code -> the item's words in it")
+    # Keyed by any string, so a language it was not asked for is left out, not refused; the
+    # schema names the languages there are, which structured output needs (a map of free
+    # keys has no strict form: adapters.models.forced_tool).
+    forms: dict[str, Words] = Field(
+        description="language code -> the item's words in it",
+        json_schema_extra={"propertyNames": {"enum": list(LANGUAGES)}},
+    )
 
 
 class Translated(BaseModel):
