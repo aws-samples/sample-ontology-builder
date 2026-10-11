@@ -206,6 +206,28 @@ def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_
     assert ("linking", "linking.miss") in [(f.engine, f.kind) for f in got.fallthrough]
 
 
+def test_a_linked_question_that_is_answered_reads_the_choices_made_before_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    """Answered past the target (linking on), its answer still reads what the person
+    picked earlier in the conversation, not the tables linked for it (2026-10-11: the
+    tables were kept under the same name, and an answered linked question failed with
+    "'Linked' object is not iterable")."""
+    from core.analysis.athena import QueryResult
+    from core.query import linking
+
+    connect(client, project_id, as_user)
+    monkeypatch.setattr(linking, "needed", lambda snapshot: True)
+    rows = "game_dw.sales_txn.sales_txn_rows"
+    model.spec = {"answerable": True, "measures": [{"metric": rows, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["42"]], 0)
+    runner = app.state.question_runner
+
+    got = runner.ask(project_id, "결제 건수", runner.snapshot(project_id), chosen=("x",))
+
+    assert got.status == "answered" and got.rows == [["42"]]
+
+
 def test_a_linked_question_counts_every_model_call_it_made(
     app, client, project_id, as_user, model, monkeypatch
 ):
