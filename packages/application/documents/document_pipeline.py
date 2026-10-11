@@ -62,6 +62,9 @@ from core.documents.resolve import resolve
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
 from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from core.outside_errors import answered
+from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
+from core.source_context.model import MaterialRef
+from core.source_context.schema_sheet import read_schema
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -170,6 +173,8 @@ class DocumentPipeline:
     # The project's knowledge languages, its base first: what pages and batches are read
     # into (knowledge_languages), its graph's words tagged so.
     languages: Callable[[str], tuple[str, ...]] = lambda _: STORED_LANGUAGES
+    material_purpose: Callable[[str, str], str] = lambda _project, _document: ""
+    on_ready: Callable[[str, str], None] | None = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -189,7 +194,31 @@ class DocumentPipeline:
         if document.media_type.startswith(("audio/", "video/")):
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
         original = self.files.read(original_key(document), document.file_version)
-        prepared = prepare(document.name, document.media_type, original)
+        if self.material_purpose(document.project_id, document.id) == "schema":
+            from application.projects.source_context import material_key
+
+            material, prepared = read_schema(
+                original,
+                MaterialRef(
+                    document_id=document.id,
+                    purpose="schema",
+                    analysis_version=(document.analysis_version or 0) + 1,
+                    file_version=document.file_version,
+                    sha256=hashlib.sha256(original).hexdigest(),
+                    name=document.name,
+                ),
+            )
+            self.files.put_json(
+                material_key(document.project_id, material.ref), material.model_dump_json()
+            )
+            self.files.put_json(
+                material_key(document.project_id, material.ref) + ".segments",
+                json.dumps(
+                    [s.model_dump(mode="json") for s in prepared.segments], ensure_ascii=False
+                ),
+            )
+        else:
+            prepared = prepare(document.name, document.media_type, original)
         # What a page's text is read of and by: kept while both are the same.
         reader = "|".join(
             [
@@ -290,6 +319,24 @@ class DocumentPipeline:
 
     def extract(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
+        if self.material_purpose(document.project_id, document.id) == "schema":
+            # Schema rows already carry exact, typed evidence. No page/model extraction.
+            empty = Validated(
+                summary="스키마 설명 자료",
+                entities=[],
+                relations=[],
+                statements=[],
+                class_proposals=[],
+                relation_proposals=[],
+                rejected=[],
+            )
+            self.files.put_json(
+                _part_key(document, event["version"], event["number"]), empty.model_dump_json()
+            )
+            self.documents.add_extracted(
+                document.project_id, document.id, len(event["segments"]), event["number"]
+            )
+            return {"number": event["number"], "entities": 0}
         snapshot = self._snapshot(document.project_id)
         segments = [
             load_segment(self.files, document.project_id, document.id, i) for i in event["segments"]
@@ -399,8 +446,16 @@ class DocumentPipeline:
             document_id=document.id,
             version=version,
             created_at=datetime.now(UTC),
-            model=self.model_id,
-            prompt_version=PROMPT_VERSION,
+            model=(
+                SCHEMA_PARSER_VERSION
+                if self.material_purpose(document.project_id, document.id) == "schema"
+                else self.model_id
+            ),
+            prompt_version=(
+                SCHEMA_PARSER_VERSION
+                if self.material_purpose(document.project_id, document.id) == "schema"
+                else PROMPT_VERSION
+            ),
             knowledge_version=snapshot.version if snapshot else None,
             **resolved.model_dump(),
         )
@@ -415,7 +470,11 @@ class DocumentPipeline:
             self.graph_loader(
                 document.project_id, document.id, graph_key(document, version), version
             )
-        change = self._propose(document, analysis, snapshot)
+        change = (
+            None
+            if self.material_purpose(document.project_id, document.id)
+            else self._propose(document, analysis, snapshot)
+        )
         self.documents.put(
             self._document(event).model_copy(
                 update={
@@ -429,6 +488,12 @@ class DocumentPipeline:
                 }
             )
         )
+        if self.on_ready:
+            try:
+                self.on_ready(document.project_id, document.id)
+            except Exception:
+                # The context workflow can retry; a published document stays published.
+                log.exception("document context preparation could not be notified")
         return {
             "version": version,
             "entities": len(analysis.entities),

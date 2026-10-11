@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     # Enable after every deployed reader understands file_upload. Local dev is enabled
     # by the API assembly so the feature can be exercised without a rollout.
     file_uploads: bool = False
+    # Writers opt in after all readers can load source-context revisions (schema 2).
+    # Turning this off stops new drafts; already published semantics are still read.
+    source_context: bool = False
+    source_context_state_machine_arn: str = ""
     # Empty means questions are answered inline in the API process (local development).
     question_function_name: str = ""
     # Registered evaluations have a separate concurrency pool from interactive questions.

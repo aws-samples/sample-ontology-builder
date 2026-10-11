@@ -16,6 +16,7 @@ ALLOWED = frozenset(
         "list_metrics",
         "get_metric",
         "describe_knowledge",
+        "get_source_context",
         "list_documents",
         "search_documents",
         "get_document_knowledge",
@@ -136,7 +137,7 @@ class ModelTools:
                 if result["status"] != "running":
                     return result
                 await asyncio.sleep(self.poll_seconds)
-        if call.name in {"list_metrics", "get_metric", "describe_knowledge"}:
+        if call.name in {"list_metrics", "get_metric", "describe_knowledge", "get_source_context"}:
             args["version"] = turn.knowledge_version
         try:
             return await self.client.call(call.name, **args)

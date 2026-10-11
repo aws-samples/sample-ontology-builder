@@ -10,6 +10,8 @@ import { CONNECTION_ICON } from './connection-icon';
 import { fileUploadsEnabled } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
 import { DatabasePicker } from './DatabasePicker';
+import { SourceContextFields, NO_ATTACHMENT } from '../source/SourceContextFields';
+import { useConnectionContext } from '../../lib/source-context';
 import {
   budgetBytes,
   budgetDraft,
@@ -105,6 +107,8 @@ export function ConnectDatabaseDialog({
   const [workgroup, setWorkgroup] = useState('primary');
   const [output, setOutput] = useState('');
   const [budget, setBudget] = useState<BudgetDraft | null>(null);
+  const [attachment, setAttachment] = useState(NO_ATTACHMENT);
+  const connectionContext = useConnectionContext(projectId);
   const budgetHint = useId();
 
   // The External ID this project's sessions carry: Knoria makes it, the customer's role
@@ -131,19 +135,23 @@ export function ConnectDatabaseDialog({
     },
   });
   const create = useMutation({
-    mutationFn: () =>
-      sourcesApi.create(
-        projectId,
-        name.trim(),
-        {
-          ...access,
-          databases: selected,
-          workgroup: workgroup.trim(),
-          output_location: output.trim(),
-          connection: catalog ?? undefined,
-        },
-        test.data?.can_manage_budget && budget !== null ? budgetBytes(budget) : undefined,
-      ),
+    mutationFn: async () => {
+      const config = {
+        ...access,
+        databases: selected,
+        workgroup: workgroup.trim(),
+        output_location: output.trim(),
+        connection: catalog ?? undefined,
+      };
+      const budgetValue =
+        test.data?.can_manage_budget && budget !== null ? budgetBytes(budget) : undefined;
+      const draftId = await connectionContext(attachment.draftId, {
+        name: name.trim(),
+        config,
+        budgetValue,
+      });
+      return sourcesApi.create(projectId, name.trim(), config, budgetValue, draftId);
+    },
     onSuccess: async (source) => {
       await queryClient.invalidateQueries({ queryKey: keys.sources(projectId) });
       close();
@@ -159,6 +167,7 @@ export function ConnectDatabaseDialog({
     setWorkgroup('primary');
     setOutput('');
     setBudget(null);
+    setAttachment(NO_ATTACHMENT);
     test.reset();
     create.reset();
   }
@@ -482,6 +491,7 @@ export function ConnectDatabaseDialog({
                       {create.error.message}
                     </p>
                   )}
+                  <SourceContextFields projectId={projectId} onChange={setAttachment} />
                   <div className="connect-actions">
                     <Button variant="ghost" onClick={close}>
                       {t('csv.cancel')}
@@ -493,6 +503,7 @@ export function ConnectDatabaseDialog({
                         !name.trim() ||
                         !output.trim() ||
                         !budgetValid ||
+                        !attachment.ready ||
                         create.isPending
                       }
                     >

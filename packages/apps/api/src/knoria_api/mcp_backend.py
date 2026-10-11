@@ -19,6 +19,7 @@ from application.projects.source_store import InMemorySourceRepository
 from application.questions.question_runner import QuestionRunner
 from application.refusals import Refused
 from application.settings import Settings, get_settings
+from core.source_context.model import ContextError
 from knoria_api.auth import Principal, Unauthenticated
 
 
@@ -78,5 +79,9 @@ def backend(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(
             {"detail": error.detail}, status_code=error.status_code, headers=headers
         )
+
+    @app.exception_handler(ContextError)
+    async def context_unavailable(_request: Request, error: ContextError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=409)
 
     return app

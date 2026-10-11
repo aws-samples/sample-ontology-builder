@@ -1669,6 +1669,9 @@ def check(ref: str, tree: Path | None) -> int:
         read = json.loads((work / "read.json").read_text())
         # Read while the archived tree still exists: gone, it would read as form 1 alone.
         reads = _forms_read(other)
+        from knowledge_schema import readable as knowledge_reader
+
+        schema_read = knowledge_reader(other)
     results = read["results"]
     name = str(tree) if tree else ref
     added = sorted(set(written["codes"]) - set(read["codes"]))
@@ -1683,6 +1686,13 @@ def check(ref: str, tree: Path | None) -> int:
         + (f"; failed: {failed}" if failed else "")
     )
     _mapping_form(reads, name)
+    if schema_read < 2:
+        print(
+            f"WARN source-context uses knowledge schema 2; {name} reads schema {schema_read}. "
+            "Keep KNORIA_SOURCE_CONTEXT=0 for the reader rollout. After source-context "
+            "versions exist, rollback-to requires a release with the new reader, even "
+            "if an earlier knowledge version is active."
+        )
     return 1 if failed else 0
 
 

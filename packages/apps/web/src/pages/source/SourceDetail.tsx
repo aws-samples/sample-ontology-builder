@@ -25,6 +25,7 @@ import { TableExplorer } from './TableExplorer';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { panelId, TabList, tabId } from '../../components/Tabs';
+import { SourceContextPanel } from './SourceContextPanel';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -229,6 +230,13 @@ export function SourceDetail({
         )}
         <SourceSettingsButton label={t('settings.open')} onClick={() => setSettingsOpen(true)} />
       </header>
+
+      <SourceContextPanel
+        key={`${projectId}:${sourceId}`}
+        projectId={projectId}
+        sourceId={sourceId}
+        canEdit={canEdit}
+      />
 
       {(recapture.isError || data.last_error) && (
         <p className="form-error source-error" role="alert">

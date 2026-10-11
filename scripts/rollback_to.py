@@ -168,6 +168,34 @@ def running_candidates(table_name: str) -> list[Any]:
     ]
 
 
+def unreadable_knowledge(table_name: str, reader: int) -> list[str]:
+    """Historical versions are also readable through the API. Restoring the active
+    pointer alone cannot make an older reader safe for their context-dependent terms."""
+    from datetime import UTC, datetime
+
+    from application.knowledge.knowledge_store import KnowledgeVersion
+    from application.projects.source_context import JOB_DEADLINE
+    from application.projects.source_context_store import ContextDraft
+
+    versions = [
+        KnowledgeVersion.model_validate_json(i["knowledge"])
+        for i in _items(table_name, "KNOWLEDGE#v")
+    ]
+    blocked = [
+        f"{v.project_id} v{v.version} requires knowledge reader schema {v.schema_version}"
+        for v in versions
+        if v.schema_version > reader
+    ]
+    if reader < 2:
+        for item in _items(table_name, "SOURCE_CONTEXT_DRAFT#"):
+            draft = ContextDraft.model_validate_json(item["body"])
+            if draft.phase == "analyzing" and datetime.now(UTC) - draft.updated_at < JOB_DEADLINE:
+                blocked.append(
+                    f"{draft.project_id}/{draft.id}: source context analysis is queued or running"
+                )
+    return sorted(blocked)
+
+
 def discard_waiting(table_name: str, ref: str, *, dry_run: bool = False) -> list[Any]:
     """Every waiting candidate discarded (or, `dry_run`, only listed): the ones it found."""
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -219,8 +247,16 @@ def rollback(
     commit = check_tree(ref, tree)
     if running == commit:
         raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
+    from knowledge_schema import readable as knowledge_reader
     from mapping_format import readable
 
+    incompatible = unreadable_knowledge(table_name, knowledge_reader(tree))
+    if incompatible:
+        raise Refused(
+            "The target cannot read stored source meanings. Choose a reader-compatible "
+            "release; changing only the active version is insufficient:\n  "
+            + "\n  ".join(incompatible)
+        )
     reads = readable(tree)
     todo = unreadable(table_name, reads, format_of)
     if todo:

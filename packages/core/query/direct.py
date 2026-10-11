@@ -50,6 +50,8 @@ from core.knowledge.sql import (
 )
 from core.query.context import converse_within
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.grounding import catalog_context
+from core.query.grounding import check as grounding_check
 from core.query.notes import Note, note, plain, texts
 from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.read import answer_read
@@ -213,6 +215,11 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "name": c.name,
                         "type": c.type,
                         "label": c.label,
+                        **(
+                            {"description": c.description[:1000]}
+                            if table.source_id in snapshot.source_context and c.description
+                            else {}
+                        ),
                         **({"code_list": c.code_domain} if c.code_domain else {}),
                         **(
                             {"who": f"{c.name}, or {r.instead} where {c.name} = '{r.marker}'"}
@@ -279,12 +286,21 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             }
         )
     return {
+        **catalog_context(snapshot),
         "tables": tables,
         "joins": joins,
         "metrics": metrics,
         "code_lists": {d.id: d.values for d in snapshot.code_domains if d.values},
         **({"code_sets": sets} if (sets := _code_sets(snapshot)) else {}),
-        "terms": [{"term": t.term, "meaning": t.meaning} for t in snapshot.terms],
+        "terms": [
+            {
+                "term": t.term,
+                "meaning": t.meaning,
+                "synonyms": t.synonyms,
+                "refers": [r.model_dump(exclude_defaults=True) for r in t.refers],
+            }
+            for t in snapshot.terms
+        ],
     }
 
 
@@ -491,6 +507,8 @@ def answer_directly(
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once."""
     known = {f"{t.database}.{t.name}": t.id for t in snapshot.tables}
+    if missing := grounding_check(snapshot, question):
+        return PathAnswer(status="not_answerable", message=f"[{missing.code}] {missing.message}")
     tokens: dict[str, int] = {}
     failed: tuple[str, str] | None = None
     last_error = ""
@@ -522,6 +540,12 @@ def answer_directly(
             return PathAnswer(status="not_answerable", message=said, tokens=tokens)
         try:
             tables = read_only_tables(sql)
+            if missing := grounding_check(snapshot, question, tables):
+                return PathAnswer(
+                    status="not_answerable",
+                    message=f"[{missing.code}] {missing.message}",
+                    tokens=tokens,
+                )
             base = next(known[t] for t in sorted(tables) if t in known)
             found = run_sql(base, sql)
         except (NotReadOnly, StopIteration) as error:

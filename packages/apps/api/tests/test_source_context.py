@@ -1,0 +1,393 @@
+"""Source descriptions are reviewed before the first run, and pinned to candidates later."""
+
+import io
+
+import pytest
+from openpyxl import Workbook
+
+from application.documents.document_store import original_key
+from application.projects.access import Role
+from application.projects.source_context_store import ContextChanged
+from core.query.firewall import DataScope
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+
+
+@pytest.fixture
+def project(client, as_user, app):
+    project = client.post("/projects", json={"name": "context"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    app.state.projects.add_member(project, "viewer", Role.VIEWER)
+    return project
+
+
+def call(client, as_user, method, path, **body):
+    response = getattr(client, method)(path, json=body, headers=as_user("alice"))
+    assert response.status_code < 300, response.text
+    return response.json()
+
+
+def attach(app, client, as_user, project, *, source_id="", request_id="same-request"):
+    root = f"/projects/{project}"
+    ticket = call(client, as_user, "post", root + "/documents", files=["schema.xlsx"])["uploads"][0]
+    doc = ticket["document"]
+    draft = call(
+        client,
+        as_user,
+        "post",
+        root + "/source-context",
+        request_id=request_id,
+        materials=[{"document_id": doc["id"], "purpose": "schema"}],
+        source_id=source_id,
+    )
+    assert draft["draft"]["phase"] == "waiting_documents"
+    book = Workbook()
+    book.active.append(["서비스", "컬렉션", "필드 경로", "타입", "설명"])
+    book.active.append(["Sales", "sales_txn", "guid", "String", "고객 식별자"])
+    book.active.append(["Sales", "user_mst", "guid", "String", "가입자 식별자"])
+    data = io.BytesIO()
+    book.save(data)
+    app.state.document_files.write(
+        original_key(app.state.documents.get(project, doc["id"])),
+        data.getvalue(),
+        doc["media_type"],
+    )
+    completed = call(client, as_user, "post", root + f"/documents/{doc['id']}/complete")
+    assert completed["status"] == "analyzed", completed
+    id = draft["draft"]["id"]
+    return client.get(root + f"/source-context/{id}", headers=as_user("alice")).json()
+
+
+def approved(client, as_user, project, view, *, term=True):
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    extra = {}
+    if term:
+        collection = next(c for c in view["collections"] if c["name"] == "sales_txn")
+        extra["terms"] = [
+            {
+                "term": "매출 내역",
+                "meaning": "판매 원장의 거래 목록",
+                "requirement": "resource",
+                "collections": [collection["id"]],
+            }
+        ]
+    selected = call(
+        client, as_user, "patch", path, version=view["draft"]["version"], accept_exact=True, **extra
+    )
+    return call(client, as_user, "post", path + "/confirm", version=selected["draft"]["version"])
+
+
+def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
+    app, client, as_user, project, profiler
+):
+    root = f"/projects/{project}"
+    view = attach(app, client, as_user, project)
+    assert view["draft"]["phase"] == "ready"
+    assert not profiler.calls
+    source = call(
+        client,
+        as_user,
+        "post",
+        root + "/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    assert app.state.knowledge.active(project) is None
+    assert not profiler.calls
+    again = call(
+        client,
+        as_user,
+        "post",
+        root + "/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    assert again["id"] == source["id"]
+    assert len(app.state.sources.list(project)) == 1
+    path = root + f"/source-context/{view['draft']['id']}"
+    view = client.get(path, headers=as_user("alice")).json()
+    assert view["counts"] == {"exact": 2}
+    view = approved(client, as_user, project, view)
+    assert app.state.knowledge.active(project) is None
+    done = call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
+    assert done["analysis"]["status"] == "succeeded", done
+    revision = done["draft"]["confirmed_revision"]
+    assert done["analysis"]["context_revision"] == revision
+    seen = client.get(root + "/knowledge", headers=as_user("alice")).json()["snapshot"]
+    assert seen["schema_version"] == 2
+    assert seen["source_context"] == {source["id"]: revision}
+    assert (
+        next(t for t in seen["tables"] if t["name"] == "sales_txn")["columns"][0]["description"]
+        == "고객 식별자"
+    )
+    context = client.get(root + "/knowledge/source-context", headers=as_user("alice")).json()
+    assert context["terms"][0]["tables"] == ["game_dw.sales_txn"]
+    # Stored semantics stay readable when the write flag is disabled.
+    app.state.source_context_enabled = False
+    assert app.state.question_runner.snapshot(project, "alice")._source_context["terms"]
+    assert not app.state.knowledge_changes.pending(project)
+
+
+def test_existing_source_publishes_candidate_without_replacing_active_meaning(
+    app, client, as_user, project
+):
+    root = f"/projects/{project}"
+    source = call(client, as_user, "post", root + "/sources", name="Sales", config=CONFIG)
+    active = app.state.knowledge.active(project).version
+    view = attach(app, client, as_user, project, source_id=source["id"])
+    assert view["draft"]["phase"] == "review"
+    view = approved(client, as_user, project, view)
+    path = root + f"/source-context/{view['draft']['id']}"
+    done = call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
+    assert done["analysis"]["status"] == "succeeded", done
+    assert done["analysis"]["candidate"]
+    assert app.state.knowledge.active(project).version == active
+    assert not app.state.question_runner.snapshot(project, "alice").source_context
+    # Repeat submission returns the same run, not another candidate.
+    again = call(client, as_user, "post", path + "/analyze", version=done["draft"]["version"])
+    assert again["analysis"]["id"] == done["analysis"]["id"]
+
+
+def test_context_review_requires_whole_editor_and_uses_compare_and_swap(
+    app, client, as_user, project
+):
+    source = call(
+        client, as_user, "post", f"/projects/{project}/sources", name="Sales", config=CONFIG
+    )
+    view = attach(app, client, as_user, project, source_id=source["id"])
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    assert client.get(path, headers=as_user("viewer")).status_code == 403
+    assert client.get(path, headers=as_user("outsider")).status_code == 404
+    old_version = view["draft"]["version"]
+    call(client, as_user, "patch", path, version=old_version, accept_exact=True)
+    assert (
+        client.patch(
+            path, json={"version": old_version, "terms": []}, headers=as_user("alice")
+        ).status_code
+        == 409
+    )
+    assert (
+        client.get(path + f"/bindings?version={old_version}", headers=as_user("alice")).status_code
+        == 409
+    )
+
+
+def test_active_context_scope_hides_unavailable_inventory_and_private_bindings(
+    app, client, as_user, project
+):
+    view = attach(app, client, as_user, project)
+    call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    view = client.get(path, headers=as_user("alice")).json()
+    view = approved(client, as_user, project, view)
+    call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
+    whole = app.state.question_runner.snapshot(project, "alice")
+    scoped = app.state.question_runner.snapshot(
+        project, "alice", DataScope(tables=["game_dw.user_mst"])
+    )
+    assert whole._source_context["terms"]
+    assert not scoped._source_context["terms"]
+    assert set(scoped._source_context["tables"]) == {"game_dw.user_mst"}
+
+
+def test_deleted_project_or_old_lease_cannot_finish_a_draft(app, client, as_user, project):
+    view = attach(app, client, as_user, project)
+    service = app.state.source_context
+    old = service.get(project, view["draft"]["id"])
+    newer = service._save(old, error="newer")
+    with pytest.raises(ContextChanged):
+        service._save(old, error="old worker")
+    assert service.get(project, old.id).version == newer.version
+    assert service.get(project, old.id).error == "newer"
+
+
+def test_prepared_materials_can_be_reused_after_correcting_connection_settings(
+    app, client, as_user, project, connector
+):
+    view = attach(app, client, as_user, project)
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    first = call(client, as_user, "post", path + "/reuse", request_id="attempt-one")
+    again = call(client, as_user, "post", path + "/reuse", request_id="attempt-one")
+    assert again["draft"]["id"] == first["draft"]["id"]
+    connector.fail = True
+    failed = client.post(
+        f"/projects/{project}/sources",
+        json={"name": "Wrong", "config": CONFIG, "context_draft_id": first["draft"]["id"]},
+        headers=as_user("alice"),
+    )
+    assert failed.status_code == 422
+    connector.fail = False
+    second = call(client, as_user, "post", path + "/reuse", request_id="corrected-settings")
+    source = call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Corrected",
+        config=CONFIG,
+        context_draft_id=second["draft"]["id"],
+    )
+    assert source["name"] == "Corrected"
+    assert len(app.state.documents.list(project)) == 1
+    assert len(app.state.sources.list(project)) == 1
+    assert app.state.knowledge.active(project) is None
+
+
+def test_lost_confirmation_response_resumes_the_same_frozen_revision(
+    app, client, as_user, project, monkeypatch
+):
+    view = attach(app, client, as_user, project)
+    call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Source",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    view = client.get(path, headers=as_user("alice")).json()
+    view = call(client, as_user, "patch", path, version=view["draft"]["version"], accept_exact=True)
+    put = app.state.artifacts.put_json
+    interrupted = False
+
+    def once(key, value):
+        nonlocal interrupted
+        if key.endswith("/revision.json") and not interrupted:
+            interrupted = True
+            raise RuntimeError("response lost")
+        put(key, value)
+
+    monkeypatch.setattr(app.state.artifacts, "put_json", once)
+    with pytest.raises(RuntimeError, match="response lost"):
+        client.post(
+            path + "/confirm", json={"version": view["draft"]["version"]}, headers=as_user("alice")
+        )
+    frozen = app.state.source_context.get(project, view["draft"]["id"])
+    assert frozen.phase == "confirming"
+    assert client.get(path, headers=as_user("alice")).status_code == 200
+    finished = call(client, as_user, "post", path + "/confirm", version=view["draft"]["version"])
+    assert finished["draft"]["confirmed_revision"] == frozen.confirmed_revision
+    revision = app.state.source_context.revision(
+        project, frozen.source_id, frozen.confirmed_revision
+    )
+    assert revision.created_at == frozen.confirmed_at
+    assert app.state.knowledge.active(project) is None
+
+
+def test_confirmed_materials_and_project_scope_cannot_be_bypassed(app, client, as_user, project):
+    view = attach(app, client, as_user, project)
+    other = client.post("/projects", json={"name": "other"}, headers=as_user("alice")).json()["id"]
+    material = view["draft"]["materials"][0]
+    invalid = client.post(
+        f"/projects/{other}/source-context",
+        json={"request_id": "other", "materials": [material]},
+        headers=as_user("alice"),
+    )
+    assert invalid.status_code == 422
+    source = call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Source",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    # The regular analysis button cannot silently skip this initial attachment.
+    assert (
+        client.post(
+            f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice")
+        ).status_code
+        == 422
+    )
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    view = approved(client, as_user, project, client.get(path, headers=as_user("alice")).json())
+    assert (
+        client.delete(
+            f"/projects/{project}/documents/{material['document_id']}", headers=as_user("alice")
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            path + "/cancel", json={"version": view["draft"]["version"]}, headers=as_user("alice")
+        ).status_code
+        == 409
+    )
+
+
+def test_an_import_keeps_its_success_when_document_binding_needs_retry(
+    app, client, as_user, project, monkeypatch
+):
+    view = attach(app, client, as_user, project)
+    original = app.state.source_context.bind_source
+
+    def failed(*_args, **_kwargs):
+        raise ValueError("transient artifact read")
+
+    monkeypatch.setattr(app.state.source_context, "bind_source", failed)
+    source = call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Source",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    assert source["status"] == "ready" and source["capture"]
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    failed_view = client.get(path, headers=as_user("alice")).json()
+    assert failed_view["draft"]["phase"] == "failed"
+    assert app.state.knowledge.active(project) is None
+    monkeypatch.setattr(app.state.source_context, "bind_source", original)
+    retried = call(
+        client, as_user, "post", path + "/retry", version=failed_view["draft"]["version"]
+    )
+    assert retried["draft"]["phase"] == "review"
+    assert retried["counts"]["exact"] == 2
+
+
+def test_recapture_preserves_reviewed_mappings_but_requires_a_new_revision(
+    app, client, as_user, project
+):
+    view = attach(app, client, as_user, project)
+    source = call(
+        client,
+        as_user,
+        "post",
+        f"/projects/{project}/sources",
+        name="Source",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    path = f"/projects/{project}/source-context/{view['draft']['id']}"
+    view = approved(client, as_user, project, client.get(path, headers=as_user("alice")).json())
+    call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
+    active = app.state.knowledge.active(project).version
+    call(client, as_user, "post", f"/projects/{project}/sources/{source['id']}/capture")
+    drafts = app.state.source_context_records.list(project)
+    refresh = next(d for d in drafts if d.id != view["draft"]["id"])
+    assert refresh.phase == "review" and not refresh.confirmed_revision
+    context = app.state.source_context.body(refresh)
+    assert len(context.terms) == 1
+    assert sum(b.accepted for b in context.bindings) == 2
+    assert app.state.knowledge.active(project).version == active

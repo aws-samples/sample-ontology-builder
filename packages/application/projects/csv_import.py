@@ -9,6 +9,7 @@ import hashlib
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -150,6 +151,8 @@ class CsvImportPipeline:
     runs: AnalysisRepository
     # What an analysis may scan when its source is set to nothing (start_run).
     default_budget_bytes: int
+    context_ready: Callable[[Source], str | None] | None = None
+    context_pin: Callable[..., Any] | None = None
 
     def _source(self, event: dict[str, Any]) -> Source:
         source = self.sources.get(event["project_id"], event["source_id"])
@@ -397,7 +400,15 @@ class CsvImportPipeline:
             return self.finalize({**event, "_retry": event.get("_retry", 0) + 1})
         if not catalog.tables:
             return {"analysis": None}
-        run = start_run(self.runs, _Deferred(), updated, self.default_budget_bytes)
+        if self.context_ready and (draft := self.context_ready(updated)):
+            return {"analysis": None, "context_draft_id": draft}
+        run = start_run(
+            self.runs,
+            _Deferred(),
+            updated,
+            self.default_budget_bytes,
+            pin_context=self.context_pin,
+        )
         return {"analysis": {"project_id": run.project_id, "run_id": run.id}}
 
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:

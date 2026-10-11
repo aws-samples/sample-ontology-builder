@@ -1,0 +1,250 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, vi } from 'vitest';
+import { ApiError } from '../../lib/api';
+import { documentsApi, type DocumentRecord } from '../../lib/documents';
+import { contextApi, type ContextReview, type ContextBinding } from '../../lib/source-context';
+import { SourceContextFields } from './SourceContextFields';
+import { SourceContextReviewDialog } from './SourceContextReview';
+
+afterEach(() => vi.restoreAllMocks());
+
+const material = {
+  document_id: 'doc',
+  purpose: 'schema' as const,
+  analysis_version: 1,
+  name: 'schema.xlsx',
+  file_version: 'one',
+  sha256: 'hash',
+  parser_version: 'source-context-1',
+};
+const collection = {
+  id: 'profiles',
+  group: '',
+  service: 'Enrollment',
+  name: 'profiles',
+  label: '',
+  description: '',
+};
+const term = {
+  term: '등록 프로파일',
+  meaning: '등록 서비스의 원장',
+  synonyms: ['Enrollment profiles'],
+  collections: ['profiles'],
+  requirement: 'resource' as const,
+  proof: 'unknown' as const,
+  evidence_bindings: [],
+};
+const initial: ContextReview = {
+  draft: {
+    id: 'context',
+    source_id: 'source',
+    phase: 'review',
+    version: 3,
+    created_at: '2026-10-01T00:00:00Z',
+    updated_at: '2026-10-01T00:00:00Z',
+    materials: [{ document_id: 'doc', purpose: 'schema' }],
+    material_refs: [material],
+    confirmed_revision: '',
+    analysis_id: '',
+    base_version: 1,
+    error: '',
+    analysis_status: '',
+    knowledge_version: null,
+    candidate: false,
+  },
+  datasets: [
+    {
+      id: 'input',
+      source_id: 'source',
+      upload_id: 'input',
+      file_name: 'profiles.json',
+      origin: {
+        relative_path: 'Enrollment/EU/profiles.json',
+        service: '',
+        region: '',
+        collection: '',
+      },
+      root_table: 'db.profiles',
+      tables: ['db.profiles', 'db.profiles_items'],
+      collection_id: 'profiles',
+      suggested_collections: ['profiles'],
+    },
+  ],
+  collections: [collection],
+  terms: [term],
+  counts: { exact: 1 },
+  accepted: 1,
+  warnings: [],
+  analysis: null,
+};
+const binding: ContextBinding = {
+  id: 'field',
+  material: 'doc',
+  collection,
+  status: 'exact',
+  accepted: true,
+  reason: '',
+  conflicts: [],
+  resolved: false,
+  claim: {
+    id: 'claim',
+    collection: 'profiles',
+    kind: 'field',
+    path: ['k:assignedAt'],
+    physical_name: '',
+    declared_type: 'Date',
+    description: '할당 시각',
+    key_note: '',
+    term: '',
+    synonyms: [],
+    citation: {
+      document_id: 'doc',
+      analysis_version: 1,
+      segment: 0,
+      quote: '<b>할당 시각</b>',
+      start: 0,
+      end: 12,
+      sheet: 'Schema',
+      row: 2,
+      cell: 'E2',
+    },
+  },
+  targets: [
+    {
+      dataset: 'input',
+      table: 'db.profiles',
+      column: 'assigned_at',
+      path: ['k:assignedAt'],
+      type: 'timestamp',
+    },
+  ],
+};
+
+function wrap(
+  node: React.ReactNode,
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  return render(<QueryClientProvider client={cache}>{node}</QueryClientProvider>);
+}
+
+test('review distinguishes input files, physical tables and source evidence without rendering its HTML', async () => {
+  vi.spyOn(contextApi, 'get').mockResolvedValue(structuredClone(initial));
+  vi.spyOn(contextApi, 'bindings').mockResolvedValue({
+    version: 3,
+    bindings: [binding],
+    total: 1,
+    next: null,
+  });
+  wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
+  expect(await screen.findByText('원본 데이터 1개')).toBeInTheDocument();
+  expect(screen.getAllByText('테이블 2개').length).toBeGreaterThan(0);
+  expect(screen.getByText('Enrollment/EU/profiles.json')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('tab', { name: '필드 설명' }));
+  expect(await screen.findByText('db.profiles.assigned_at')).toBeInTheDocument();
+  await userEvent.click(screen.getByText('원문 근거 · Schema · E2'));
+  expect(screen.getByText('<b>할당 시각</b>')).toBeInTheDocument();
+  expect(screen.getByText('<b>할당 시각</b>').querySelector('b')).toBeNull();
+});
+
+test('a stale review keeps what was typed and does not confirm it', async () => {
+  vi.spyOn(contextApi, 'get').mockResolvedValue(structuredClone(initial));
+  vi.spyOn(contextApi, 'review').mockRejectedValue(
+    new ApiError(409, '다른 검토가 먼저 저장되었습니다.'),
+  );
+  const confirm = vi.spyOn(contextApi, 'confirm');
+  wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
+  await screen.findByText('원본 데이터 1개');
+  await userEvent.click(screen.getByRole('tab', { name: '업무 용어' }));
+  const meaning = screen.getByLabelText('뜻·판단 기준');
+  await userEvent.clear(meaning);
+  await userEvent.type(meaning, '할당 단말이 하나 이상 있는 프로파일');
+  expect(screen.getByRole('button', { name: '설명 확정' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '업무 용어 저장' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('다른 검토가 먼저 저장되었습니다.');
+  expect(meaning).toHaveValue('할당 단말이 하나 이상 있는 프로파일');
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+test('document purposes are reserved before upload completion and same names retain their IDs', async () => {
+  vi.spyOn(contextApi, 'capabilities').mockResolvedValue({ enabled: true, can_review: true });
+  vi.spyOn(contextApi, 'list').mockResolvedValue({ drafts: [] });
+  const events: string[] = [];
+  const makeDocument = (id: string): DocumentRecord => ({
+    id,
+    project_id: 'p',
+    name: 'same.xlsx',
+    media_type: 'application/octet-stream',
+    size: 1,
+    uploaded_by: 'editor',
+    uploaded_at: '2026-10-01T00:00:00Z',
+    status: 'uploaded',
+    stage: null,
+    segments: 0,
+    extracted: 0,
+    analysis_version: null,
+    error: '',
+  });
+  vi.spyOn(documentsApi, 'tickets').mockImplementation(async () => {
+    events.push('tickets');
+    return ['first', 'second'].map((id) => ({ document: makeDocument(id), url: id }));
+  });
+  const create = vi.spyOn(contextApi, 'create').mockImplementation(async () => {
+    events.push('reserve');
+    return {
+      ...structuredClone(initial),
+      draft: { ...initial.draft, phase: 'waiting_documents', source_id: '' },
+    };
+  });
+  vi.spyOn(documentsApi, 'send').mockImplementation(async ({ document }) => {
+    events.push(`put:${document.id}`);
+  });
+  vi.spyOn(documentsApi, 'get').mockImplementation(async (_project, id) => makeDocument(id));
+  vi.spyOn(documentsApi, 'complete').mockImplementation(async (_project, id) => {
+    events.push(`complete:${id}`);
+    return { ...makeDocument(id), status: 'analyzed' };
+  });
+  vi.spyOn(contextApi, 'get').mockResolvedValue({
+    ...structuredClone(initial),
+    draft: { ...initial.draft, phase: 'ready', source_id: '' },
+  });
+  const changed = vi.fn();
+  wrap(<SourceContextFields projectId="p" onChange={changed} />);
+  const picker = await screen.findByLabelText('설명 자료 첨부');
+  fireEvent.change(picker, {
+    target: { files: [new File(['x'], 'same.xlsx'), new File(['y'], 'same.xlsx')] },
+  });
+  await userEvent.selectOptions(screen.getAllByLabelText('same.xlsx의 용도')[1], 'glossary');
+  await userEvent.click(screen.getByRole('button', { name: '자료 준비' }));
+  await waitFor(() => expect(events).toContain('complete:second'));
+  expect(create.mock.calls[0][2]).toEqual([
+    { document_id: 'first', purpose: 'schema' },
+    { document_id: 'second', purpose: 'glossary' },
+  ]);
+  expect(events.indexOf('reserve')).toBeLessThan(events.indexOf('put:first'));
+  expect(events.indexOf('reserve')).toBeLessThan(events.indexOf('complete:second'));
+  await waitFor(() =>
+    expect(changed).toHaveBeenLastCalledWith({ draftId: 'context', hasFiles: true, ready: true }),
+  );
+});
+
+test('confirmed documentation is readable with writers disabled and cannot be edited', async () => {
+  const view = structuredClone(initial);
+  view.draft.phase = 'confirmed';
+  view.draft.confirmed_revision = 'revision';
+  vi.spyOn(contextApi, 'get').mockResolvedValue(view);
+  wrap(
+    <SourceContextReviewDialog
+      projectId="p"
+      draftId="context"
+      writable={false}
+      onClose={() => {}}
+    />,
+  );
+  await screen.findByText('원본 데이터 1개');
+  await userEvent.click(screen.getByRole('tab', { name: '업무 용어' }));
+  const panel = screen.getByRole('tabpanel', { name: '업무 용어' });
+  expect(within(panel).getByLabelText('뜻·판단 기준')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '확정한 설명으로 분석' })).not.toBeInTheDocument();
+});

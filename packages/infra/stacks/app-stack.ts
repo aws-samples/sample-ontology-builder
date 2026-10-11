@@ -65,6 +65,8 @@ import {
   StateMachine,
   Succeed,
   TaskInput,
+  Wait,
+  WaitTime,
 } from 'aws-cdk-lib/aws-stepfunctions';
 import { LambdaInvoke, StepFunctionsStartExecution } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { CfnWorkGroup } from 'aws-cdk-lib/aws-athena';
@@ -125,6 +127,8 @@ export interface AppStackProps extends StackProps {
   agentChat?: boolean;
   /** Writers turn on after all deployed apps can read file_upload sources. */
   fileUploads?: boolean;
+  /** New context writers are enabled only after every reader understands snapshot schema 2. */
+  sourceContext?: boolean;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /**
@@ -1029,6 +1033,68 @@ export class AppStack extends Stack {
     });
     fileImport.grantStartExecution(apiRole);
 
+    const contextIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'draft_id.$': '$$.Execution.Input.draft_id',
+      'attempt.$': '$$.Execution.Input.attempt',
+      'revision.$': '$$.Execution.Input.revision',
+    };
+    const contextReady = new Succeed(this, 'ContextReady');
+    const prepareContext = stage('PrepareSourceContext', 'context_prepare', contextIds);
+    const waitDocuments = new Wait(this, 'WaitForContextDocuments', {
+      time: WaitTime.duration(Duration.seconds(10)),
+    });
+    prepareContext.next(
+      new Choice(this, 'ContextPrepared')
+        .when(Condition.booleanEquals('$.done', true), contextReady)
+        .otherwise(waitDocuments.next(prepareContext)),
+    );
+    const contextSubmitted = new Succeed(this, 'ContextAnalysisSubmitted');
+    const startContextAnalysis = new StepFunctionsStartExecution(this, 'StartContextAnalysis', {
+      stateMachine: analysis,
+      input: TaskInput.fromObject({
+        'project_id.$': '$.analysis.project_id',
+        'run_id.$': '$.analysis.run_id',
+      }),
+      name: JsonPath.stringAt('$.analysis.run_id'),
+    });
+    startContextAnalysis.addCatch(contextSubmitted, {
+      errors: ['StepFunctions.ExecutionAlreadyExists'],
+    });
+    const planContextAnalysis = stage('PlanContextAnalysis', 'context_apply', contextIds);
+    const waitSource = new Wait(this, 'WaitForContextSource', {
+      time: WaitTime.duration(Duration.seconds(15)),
+    });
+    planContextAnalysis.next(
+      new Choice(this, 'ContextAnalysisPlanned')
+        .when(Condition.booleanEquals('$.done', false), waitSource.next(planContextAnalysis))
+        .when(Condition.isNull('$.analysis'), contextSubmitted)
+        .otherwise(startContextAnalysis.next(contextSubmitted)),
+    );
+    const contextPipeline = new Parallel(this, 'SourceContextPipeline', { outputPath: '$[0]' })
+      .branch(
+        new Choice(this, 'SourceContextAction')
+          .when(Condition.stringEquals('$.mode', 'prepare'), prepareContext)
+          .when(Condition.stringEquals('$.mode', 'apply'), planContextAnalysis)
+          .otherwise(new Fail(this, 'InvalidContextAction')),
+      )
+      .addCatch(
+        stage('RecordContextFailure', 'context_fail', contextIds).next(
+          new Fail(this, 'SourceContextFailed'),
+        ),
+      );
+    const sourceContext = new StateMachine(this, 'SourceContext', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('SourceContext'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(contextPipeline),
+      timeout: Duration.hours(2),
+    });
+    sourceContext.grantStartExecution(apiRole);
+
     // OCR finds the lines on scanned pages (PP-OCRv5 on ONNX Runtime): too large for a
     // zip bundle, so a container image with its models built in.
     const ocrLogs = new LogGroup(this, 'DocumentOcrLogs', {
@@ -1322,6 +1388,11 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_FILE_IMPORT_STATE_MACHINE_ARN', fileImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_FILE_UPLOADS', props.fileUploads ? '1' : '0');
+    apiFunction.addEnvironment('KNORIA_SOURCE_CONTEXT', props.sourceContext ? '1' : '0');
+    apiFunction.addEnvironment(
+      'KNORIA_SOURCE_CONTEXT_STATE_MACHINE_ARN',
+      sourceContext.stateMachineArn,
+    );
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     apiFunction.addEnvironment('KNORIA_EVALUATION_FUNCTION_NAME', evaluationWorker.functionName);
     apiFunction.addEnvironment('KNORIA_JSON_FUNCTION_NAME', jsonPrepareWorker.functionName);
@@ -1599,6 +1670,7 @@ export class AppStack extends Stack {
         actions: ['s3:GetObject'],
         resources: [
           props.artifacts.arnForObjects('projects/*/knowledge/*'),
+          props.artifacts.arnForObjects('projects/*/sources/*/context/*/revision.json'),
           props.artifacts.arnForObjects('projects/*/questions/*'),
           props.documents.arnForObjects('projects/*/documents/*'),
         ],
@@ -1704,6 +1776,7 @@ export class AppStack extends Stack {
     monitoring.watchMachine('Analysis', analysis);
     monitoring.watchMachine('CsvImport', csvImport);
     monitoring.watchMachine('FileImport', fileImport);
+    monitoring.watchMachine('SourceContext', sourceContext);
     monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
     monitoring.watchApi(httpApi);
     monitoring.watchAnswers();

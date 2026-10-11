@@ -15,7 +15,7 @@ from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 # What stored knowledge is written as. Raise it with a field that changes what a figure
 # means (a ratio's denominator, a join by day): a release that does not know it then
 # refuses to write the knowledge over, rather than write it back without it.
-SNAPSHOT_SCHEMA = 1
+SNAPSHOT_SCHEMA = 2
 
 
 log = logging.getLogger(__name__)
@@ -569,7 +569,7 @@ class TermKnowledge(Persisted):
 
 class KnowledgeSnapshot(Persisted):
     # The schema of the release that wrote it (SNAPSHOT_SCHEMA); stored before it: 1.
-    schema_version: int = SNAPSHOT_SCHEMA
+    schema_version: int = 1
     project_id: str
     # The language its labels, descriptions and synonyms are written in (LANGUAGES): the
     # project's first knowledge language when its analysis wrote them; stored before
@@ -601,6 +601,10 @@ class KnowledgeSnapshot(Persisted):
     # Valid metrics counting one entity on two tables, measured per day (definitions.py).
     definition_pairs: list[DefinitionPair] = []
     terms: list[TermKnowledge] = []
+    # Approved source-context revisions. Their runtime interpretation requires schema 2.
+    # Empty knowledge retains schema 1 so an unused feature does not raise the rollback floor.
+    source_context: dict[str, str] = {}
+    _source_context: dict[str, Any] | None = PrivateAttr(default=None)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

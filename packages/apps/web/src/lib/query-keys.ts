@@ -25,6 +25,13 @@ export const keys = {
     [...source(projectId, sourceId), 'catalog', at] as const,
   analyses: (projectId: string, sourceId: string) =>
     [...source(projectId, sourceId), 'analyses'] as const,
+  sourceContextOptions: (projectId: string) => [...project(projectId), 'context-options'] as const,
+  sourceContextDrafts: (projectId: string) => [...project(projectId), 'context-drafts'] as const,
+  sourceContext: (projectId: string, sourceId: string) =>
+    [...source(projectId, sourceId), 'context'] as const,
+  contextDraft: (projectId: string, id: string) => [...project(projectId), 'context', id] as const,
+  contextBindings: (projectId: string, id: string, ...filters: unknown[]) =>
+    [...project(projectId), 'context', id, 'bindings', ...filters] as const,
 
   knowledge: {
     /** Every read a knowledge version decides: invalidate this when the knowledge changes. */

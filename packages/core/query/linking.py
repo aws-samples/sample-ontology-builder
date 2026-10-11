@@ -63,6 +63,8 @@ def _texts_of(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> Iterable[st
     for c in table.columns:
         yield c.name
         yield c.label
+        yield c.description[:1000]
+        yield c.source_description[:1000]
         yield from c.synonyms
         if c.role in _CATEGORY_ROLES:
             yield from c.values
@@ -201,7 +203,28 @@ the list; none you are unsure of beyond the ones you need."""
 
 def tier0(snapshot: KnowledgeSnapshot) -> list[list[str]]:
     """One line of each table: what linking offers whole, and the model reads to pick."""
-    return [[t.id, t.label, t.role, t.description[:80]] for t in snapshot.tables]
+    identities = (snapshot._source_context or {}).get("tables", {})
+    return [
+        [
+            t.id,
+            t.label,
+            t.role,
+            " · ".join(
+                filter(
+                    None,
+                    [
+                        " / ".join(
+                            identities.get(t.id, {}).get(key, "")
+                            for key in ("service", "region", "collection")
+                            if identities.get(t.id, {}).get(key)
+                        ),
+                        t.description[:80],
+                    ],
+                )
+            ),
+        ]
+        for t in snapshot.tables
+    ]
 
 
 def pick_tables(

@@ -126,7 +126,12 @@ export default {
     beforeNote: '먼저 시도했지만 답하지 못한 경로와 그 이유',
     directSql: '모델이 쓴 SQL',
     directNote: '같은 지식과 규칙을 보고 썼고, 같은 권한 검사를 거쳐 실행했습니다',
-    engine: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: '직접 쓴 SQL' },
+    engine: {
+      queryspec: 'QuerySpec',
+      ontop: 'Ontop',
+      direct: '직접 쓴 SQL',
+      linking: '데이터 탐색',
+    },
     kind: {
       shape: '표현할 수 없는 계산',
       not_answerable: '답할 수 없다고 판단',
@@ -136,6 +141,7 @@ export default {
       empty: '수치가 모두 비어 있음',
       intent: '해석 실패',
       failed: '실패',
+      linking: { miss: '필요한 데이터를 찾지 못함' },
       sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },
     },
   },

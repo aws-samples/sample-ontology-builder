@@ -18,6 +18,7 @@ from core.knowledge.semantics import (
     shows_dynamics,
 )
 from core.query.context import converse_within
+from core.query.grounding import catalog_context
 from core.query.spec import QuerySpec
 from core.query.trim import Fitted, fit
 from core.untrusted import BLOCK
@@ -314,6 +315,11 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "name": c.name,
                 "label": c.label,
                 "role": c.role,
+                **(
+                    {"description": c.description[:1000]}
+                    if table.source_id in snapshot.source_context and c.description
+                    else {}
+                ),
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
                 **({"code_sets": s} if (s := sets_of.get(f"{table.id}.{c.name}")) else {}),
@@ -389,6 +395,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         f"{a.table}.{a.column} = {a.other_table}.{a.other_column}" for a in snapshot.shared_axes
     ]
     return {
+        **catalog_context(snapshot),
         "terms": terms,
         "metrics": metrics,
         "tables": tables,

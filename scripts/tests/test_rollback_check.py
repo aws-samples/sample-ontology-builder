@@ -56,6 +56,18 @@ def test_the_mapping_form_is_read_in_either_layout_of_core(tmp_path):
         assert mapping_format.written(tree) == 3 and mapping_format.readable(tree) == (2, 3)
 
 
+def test_source_context_requires_a_declared_knowledge_reader(tmp_path):
+    from knowledge_schema import MODEL, OLD_MODEL, readable
+
+    assert readable(tmp_path) == 1
+    for name, location in [("flat", MODEL), ("older", OLD_MODEL)]:
+        tree = tmp_path / name
+        file = tree / location
+        file.parent.mkdir(parents=True)
+        file.write_text("SNAPSHOT_SCHEMA = 2\n")
+        assert readable(tree) == 2
+
+
 def test_an_older_name_is_found_for_each_library_the_tree_misses():
     every = {"core", "application", "adapters"}
     assert older_layouts.older("core.query.plan", every) == "knoria_core.query.plan"

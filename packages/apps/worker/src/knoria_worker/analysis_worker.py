@@ -34,6 +34,7 @@ from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.source_context_store import DynamoContextRepository
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.warehouse import athena_glue as glue_access
 from adapters.warehouse.analysis import (
@@ -61,6 +62,8 @@ from application.projects.project_deletion import (
 )
 from application.projects.repository import knowledge_languages
 from application.projects.source_access import target_for
+from application.projects.source_context import ContextService
+from application.projects.source_context_jobs import ContextJobs
 from application.questions.comparison import compare_reports
 from application.questions.evaluation import EvalCase, EvaluationReport, evaluate, metered_engine
 from application.questions.local_time import LOCAL_ZONE, today_here
@@ -120,6 +123,8 @@ def _analysis() -> Pipeline:
             DynamoProjectRepository(settings.table_name), project_id
         ),
         translations=_start_translation,
+        context_for_run=lambda run: _context().for_run(run),
+        context_current=lambda run, revision: _context().current(run, revision),
     )
 
 
@@ -168,6 +173,8 @@ def _csv_import() -> CsvImportPipeline:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         runs=DynamoAnalysisRepository(settings.table_name),
         default_budget_bytes=settings.analysis_budget_bytes,
+        context_ready=lambda source: _context().capture_ready(source),
+        context_pin=lambda run: _context().pin(run),
     )
 
 
@@ -207,7 +214,42 @@ def _documents() -> DocumentPipeline:
         languages=lambda project_id: knowledge_languages(
             DynamoProjectRepository(settings.table_name), project_id
         ),
+        material_purpose=lambda project, document: _context().records.purpose(project, document),
     )
+
+
+@cache
+def _context() -> ContextService:
+    settings = get_settings()
+    return ContextService(
+        records=DynamoContextRepository(settings.table_name),
+        documents=DynamoDocumentRepository(settings.table_name),
+        files=S3DocumentFiles(settings.document_bucket),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        sources=DynamoSourceRepository(settings.table_name),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        project_open=project_open,
+    )
+
+
+def _context_prepare(event: dict[str, Any]) -> dict[str, Any]:
+    return _context().prepare(event["project_id"], event["draft_id"], event["attempt"])
+
+
+def _context_apply(event: dict[str, Any]) -> dict[str, Any]:
+    settings = get_settings()
+    service = _context()
+    draft = service.get(event["project_id"], event["draft_id"])
+    if draft.attempt != event["attempt"]:
+        return {"done": True, "analysis": None}
+    return ContextJobs(
+        service, DynamoAnalysisRepository(settings.table_name), settings.analysis_budget_bytes
+    ).apply(event["project_id"], event["draft_id"], event["revision"])
+
+
+def _context_fail(event: dict[str, Any]) -> dict[str, Any]:
+    _context().fail_job(event["project_id"], event["draft_id"], event["attempt"])
+    return {"done": True}
 
 
 def _part_starter(configured: str) -> Callable[[Question], None] | None:
@@ -978,6 +1020,9 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "json_prepare": lambda: _json_preparation().run,
+    "context_prepare": lambda: _context_prepare,
+    "context_apply": lambda: _context_apply,
+    "context_fail": lambda: _context_fail,
     "document_prepare": lambda: _documents().prepare,
     "document_read_page": lambda: _documents().read_page,
     "document_batches": lambda: _documents().batches,

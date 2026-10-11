@@ -7,6 +7,8 @@ import { Dialog } from '../../components/Dialog';
 import { fileApi, type FilePreview, type Source } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
 import { TableEditorDialog } from './CsvUploadDialog';
+import { SourceContextFields, NO_ATTACHMENT } from '../source/SourceContextFields';
+import { useConnectionContext, useContextCapabilities } from '../../lib/source-context';
 
 type Item = {
   key: string;
@@ -33,8 +35,11 @@ export function FileUploadDialog({
 }) {
   const { t } = useTranslation('sources');
   const cache = useQueryClient();
+  const contextOptions = useContextCapabilities(projectId, open);
+  const connectionContext = useConnectionContext(projectId);
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
+  const [attachment, setAttachment] = useState(NO_ATTACHMENT);
   const [inspecting, setInspecting] = useState<{ key: string; index: number } | null>(null);
   const controllers = useRef(new Map<string, AbortController>());
   useEffect(() => {
@@ -65,6 +70,9 @@ export function FileUploadDialog({
           (progress) => update(item.key, { progress }),
           (stage) => update(item.key, { stage }),
           controller.signal,
+          contextOptions.data?.enabled
+            ? { relative_path: item.file.webkitRelativePath || item.file.name }
+            : undefined,
         );
         if (!controller.signal.aborted)
           setItems((current) => {
@@ -108,7 +116,7 @@ export function FileUploadDialog({
   const busy = items.some((item) => !item.preview && !item.error);
   const tableCount = ready.reduce((count, item) => count + item.preview!.tables.length, 0);
   const submit = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const tables = ready.flatMap(({ preview }) =>
         preview!.tables.map((table) => ({
           upload_id: preview!.upload_id,
@@ -116,9 +124,9 @@ export function FileUploadDialog({
           json_input: table.json_input,
         })),
       );
-      return source
-        ? fileApi.addTables(projectId, source.id, tables)
-        : fileApi.createSource(projectId, name.trim(), tables);
+      if (source) return fileApi.addTables(projectId, source.id, tables);
+      const draftId = await connectionContext(attachment.draftId, { name: name.trim(), tables });
+      return fileApi.createSource(projectId, name.trim(), tables, draftId);
     },
     onSuccess: async (saved) => {
       await cache.invalidateQueries({ queryKey: keys.sources(projectId) });
@@ -131,6 +139,7 @@ export function FileUploadDialog({
     controllers.current.clear();
     setItems([]);
     setName('');
+    setAttachment(NO_ATTACHMENT);
     setInspecting(null);
     submit.reset();
     onClose();
@@ -302,13 +311,20 @@ export function FileUploadDialog({
             {submit.error.message}
           </p>
         )}
+        {!source && <SourceContextFields projectId={projectId} onChange={setAttachment} />}
         <div className="connect-actions">
           <Button variant="ghost" onClick={close}>
             {t('csv.cancel')}
           </Button>
           <Button
             type="submit"
-            disabled={!tableCount || busy || (!source && !name.trim()) || submit.isPending}
+            disabled={
+              !tableCount ||
+              busy ||
+              (!source && !name.trim()) ||
+              submit.isPending ||
+              !attachment.ready
+            }
           >
             {submit.isPending
               ? t('detail.importing')

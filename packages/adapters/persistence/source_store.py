@@ -7,7 +7,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from application.projects.source_store import FileConfig, Source, SourceChanged
+from application.projects.source_store import FileConfig, Source, SourceChanged, SourceExists
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -42,6 +42,26 @@ class DynamoSourceRepository:
         except ClientError as error:
             if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 raise SourceChanged() from error
+            raise
+        source.config = stored.config
+
+    def put_new(self, source: Source) -> None:
+        stored = source
+        item: dict[str, Any] = {
+            "PK": f"PROJECT#{source.project_id}",
+            "SK": f"SOURCE#{source.id}",
+        }
+        if isinstance(source.config, FileConfig):
+            stored = source.model_copy(
+                update={"config": source.config.model_copy(update={"revision": 1})}
+            )
+            item["file_revision"] = 1
+        item["source"] = stored.model_dump_json()
+        try:
+            self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(SK)")
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise SourceExists(source.id) from error
             raise
         source.config = stored.config
 

@@ -24,6 +24,7 @@ from core.query.context import ContextTooLarge, ModelBusy
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.notes import Note, note, plain, texts
 from core.query.path import (
@@ -487,6 +488,18 @@ def _spec_path(
             if made.ended:
                 break  # the plan's own mistake: no retry reads it again; a later path tries
             continue
+        if snapshot._source_context and (
+            missing := grounding_check(
+                snapshot, question, read_only_tables(compiled.sql), tuple(spec.used_terms)
+            )
+        ):
+            return result.model_copy(
+                update={
+                    "status": "not_answerable",
+                    "message": missing.message,
+                    "refusal": _refusal(missing.code, {"term": missing.term}),
+                }
+            ), None
         shown = _shown(result, spec, compiled, snapshot, period_said, reading)
         on_step("query")
         sized = estimate(snapshot, compiled.sql)
@@ -1087,6 +1100,19 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     question in Korean, English or Japanese meets the same metric, column and term; one
     in the base language reads the knowledge as it is."""
     snapshot = asked_in(snapshot, question)
+    if missing := grounding_check(snapshot, question):
+        return Answer(
+            question=question,
+            knowledge_version=snapshot.version,
+            status="needs_clarification" if missing.clarify else "not_answerable",
+            message=missing.message,
+            clarification=(
+                Clarification(term=missing.term, question=missing.message)
+                if missing.clarify
+                else None
+            ),
+            refusal=_refusal(missing.code, {"term": missing.term}),
+        )
     given = _cascade(question, snapshot, **options)
     if given.status != "answered" or not given.sql:
         return given
@@ -1098,6 +1124,23 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         except NotReadOnly:
             tables = set()
     used = given.spec.used_terms if given.spec else []
+    if missing := grounding_check(snapshot, question, tables, tuple(used)):
+        return given.model_copy(
+            update={
+                "status": "not_answerable",
+                "message": missing.message,
+                "refusal": _refusal(missing.code, {"term": missing.term}),
+                "sql": "",
+                "sql_pretty": "",
+                "source": "",
+                "columns": [],
+                "column_types": [],
+                "rows": [],
+                "read": None,
+                "notes": [],
+                "evidence": [],
+            }
+        )
     chosen = tuple(options.get("chosen") or ())
     asked, said = family_gate(snapshot, question, tables, used, chosen)
     if asked is not None:

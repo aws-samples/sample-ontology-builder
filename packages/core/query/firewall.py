@@ -589,6 +589,13 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     ]
     terms = []
     for term in snapshot.terms:
+        if term.source.startswith("source-context:") and (
+            not term.refers
+            or any(r.column and ok(r.table) and not ok(r.table, r.column) for r in term.refers)
+        ):
+            # Unavailable inventory is whole-data information. A field-dependent
+            # declaration is not shown with only part of its evidence visible.
+            continue
         refers = [r for r in term.refers if ok(r.table, r.column)]
         if term.refers and not refers:
             continue
@@ -617,11 +624,17 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             ],
             "terms": terms,
             "edits": [],
+            "source_context": {
+                source: revision
+                for source, revision in snapshot.source_context.items()
+                if source in {table.source_id for table in tables}
+            },
         }
     )
     # A field a newer release wrote is kept for those who read everything; here it is
     # not decided, so it is not shown.
     seen = _known_only(seen)
+    seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     return seen
 

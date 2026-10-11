@@ -78,6 +78,50 @@ def published(table, project, *, candidates):
     return artifacts
 
 
+def test_rollback_refuses_context_semantics_even_in_a_historical_version(table):
+    artifacts = published(table, "p1", candidates=0)
+    knowledge = DynamoKnowledgeRepository(table)
+    changed = snapshot("p1", 2).model_copy(update={"source_context": {"source": "revision"}})
+    publish_version(
+        artifacts,
+        knowledge,
+        changed,
+        origin="context",
+        applied="approved",
+        replaces=1,
+        candidate=True,
+    )
+    assert knowledge.active("p1").version == 1
+    assert rollback_to.unreadable_knowledge(table, 1) == [
+        "p1 v2 requires knowledge reader schema 2"
+    ]
+    assert rollback_to.unreadable_knowledge(table, 2) == []
+
+
+def test_rollback_sees_context_analysis_before_its_run_is_created(table):
+    from adapters.persistence.source_context_store import DynamoContextRepository
+    from application.projects.source_context_store import ContextDraft
+
+    now = datetime.now(UTC)
+    DynamoContextRepository(table).put(
+        ContextDraft(
+            id="draft",
+            project_id="p1",
+            created_by="editor",
+            created_at=now,
+            updated_at=now,
+            materials=[],
+            phase="analyzing",
+            confirmed_revision="revision",
+        ),
+        None,
+    )
+    assert rollback_to.unreadable_knowledge(table, 1) == [
+        "p1/draft: source context analysis is queued or running"
+    ]
+    assert rollback_to.unreadable_knowledge(table, 2) == []
+
+
 @pytest.fixture
 def tree(tmp_path):
     """A clean checkout: a repository of its own, one commit."""

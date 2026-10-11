@@ -66,6 +66,10 @@ class SourceChanged(Exception):
     """A file import or setting was changed after it was read."""
 
 
+class SourceExists(Exception):
+    """A retried connection must read the original source, not overwrite it."""
+
+
 class WarehouseCopyConfig(BaseModel):
     """A customer's warehouse copied once into our account (sources/warehouse_copy.py):
     its Glue database of our own (kcopy_*), read with our role, no customer role."""
@@ -125,6 +129,7 @@ class Source(BaseModel):
 
 class SourceRepository(Protocol):
     def put(self, source: Source) -> None: ...
+    def put_new(self, source: Source) -> None: ...
     def get(self, project_id: str, source_id: str) -> Source | None: ...
     def list(self, project_id: str) -> builtins.list[Source]: ...
 
@@ -162,6 +167,12 @@ class InMemorySourceRepository:
             elif before:
                 raise SourceChanged()
             self._items[key] = source.model_copy(deep=True)
+
+    def put_new(self, source: Source) -> None:
+        with self._lock:
+            if (source.project_id, source.id) in self._items:
+                raise SourceExists(source.id)
+            self.put(source)
 
     def get(self, project_id: str, source_id: str) -> Source | None:
         with self._lock:

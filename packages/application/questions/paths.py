@@ -14,6 +14,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.grounding import check as grounding_check
 from core.query.notes import note, plain, texts
 from core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
 from core.query.path import PathAnswer, StatedPeriod, types_for
@@ -73,6 +74,10 @@ def sparql_path(
     def run(
         question: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...] = ()
     ) -> PathAnswer:
+        if missing := grounding_check(snapshot, question):
+            return PathAnswer(
+                status="not_answerable", message=f"[{missing.code}] {missing.message}"
+            )
         fitted = fitted_vocabulary(snapshot)
         written, tokens = to_sparql(
             question, snapshot, client, model_id, today, fitted=fitted, periods=periods
@@ -136,6 +141,17 @@ def sparql_path(
                 status="failed", source=written.sparql, message=str(message)[:500], tokens=tokens
             )
         sql = translated["sql"]
+        if sql and snapshot._source_context:
+            try:
+                missing = grounding_check(snapshot, question, read_only_tables(sql))
+            except NotReadOnly:
+                missing = None  # The existing SQL firewall below handles this.
+            if missing:
+                return PathAnswer(
+                    status="not_answerable",
+                    message=f"[{missing.code}] {missing.message}",
+                    tokens=tokens,
+                )
         if not sql:
             # Proved empty from the mapping before any data is read: a query that asks
             # what the graph cannot hold, not an answer of no rows. Passed on.

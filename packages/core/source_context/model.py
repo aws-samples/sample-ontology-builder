@@ -1,0 +1,211 @@
+"""Plain descriptions, physical bindings and the decisions made about them.
+
+These are artifacts of a source, not additions to its large connection record.
+Unconfirmed declarations never become executable SQL or access-control rules.
+"""
+
+import hashlib
+import json
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+FORMAT: Literal[1] = 1
+PARSER_VERSION = "source-context-1"
+Purpose = Literal["schema", "glossary", "guide"]
+BindingStatus = Literal["exact", "structural", "ambiguous", "conflict", "unavailable"]
+FieldKind = Literal["value", "array_length", "empty_object", "system"]
+
+
+class ContextError(ValueError):
+    """A safe explanation of why the supplied descriptions cannot be used."""
+
+
+class ContextModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MaterialInput(ContextModel):
+    document_id: str = Field(min_length=1, max_length=180)
+    purpose: Purpose
+
+
+class MaterialRef(MaterialInput):
+    analysis_version: int
+    file_version: str | None = None
+    sha256: str = ""
+    parser_version: str = PARSER_VERSION
+    name: str = ""
+
+
+class Citation(ContextModel):
+    document_id: str = ""
+    analysis_version: int = 0
+    segment: int
+    quote: str
+    start: int
+    end: int
+    sheet: str = ""
+    row: int | None = None
+    cell: str = ""
+
+
+class Collection(ContextModel):
+    id: str
+    group: str = ""
+    service: str = ""
+    name: str
+    label: str = ""
+    description: str = ""
+
+
+class Claim(ContextModel):
+    id: str
+    collection: str
+    kind: Literal["field", "table", "term", "rule"] = "field"
+    # k: names are literal object keys; [] marks traversal through an array.
+    path: list[str] = []
+    physical_name: str = ""
+    declared_type: str = ""
+    description: str = ""
+    key_note: str = ""
+    term: str = ""
+    synonyms: list[str] = []
+    citation: Citation
+
+
+class Material(ContextModel):
+    format_version: Literal[1] = FORMAT
+    ref: MaterialRef
+    collections: list[Collection] = []
+    claims: list[Claim] = []
+    warnings: list[str] = []
+
+
+class UploadOrigin(ContextModel):
+    relative_path: str = Field(default="", max_length=1024)
+    service: str = Field(default="", max_length=120)
+    region: str = Field(default="", max_length=120)
+    collection: str = Field(default="", max_length=180)
+
+    @field_validator("relative_path")
+    @classmethod
+    def relative(cls, value: str) -> str:
+        from pathlib import PurePosixPath
+
+        value = value.replace("\\", "/")
+        if (
+            value.startswith("/")
+            or ".." in PurePosixPath(value).parts
+            or (len(value) > 1 and value[1] == ":")
+            or any(ord(char) < 32 for char in value)
+        ):
+            raise ValueError("원본 경로는 상위 폴더를 벗어나지 않는 상대 경로여야 합니다.")
+        return value
+
+
+class Dataset(ContextModel):
+    id: str
+    source_id: str
+    upload_id: str = ""
+    file_name: str = ""
+    origin: UploadOrigin = UploadOrigin()
+    root_table: str
+    tables: list[str]
+    # The collection was chosen by its person, not inferred from similar names.
+    collection_id: str | None = None
+    suggested_collections: list[str] = []
+
+
+class PhysicalField(ContextModel):
+    table: str
+    column: str
+    type: str
+    path: list[str] = []
+    kind: FieldKind = "value"
+
+
+class TableOrigin(ContextModel):
+    table: str
+    path: list[str] = []
+    parent_table: str | None = None
+    fields: list[PhysicalField]
+    complete: bool = True
+
+
+class Target(ContextModel):
+    dataset: str
+    table: str
+    column: str | None = None
+    path: list[str] = []
+    type: str = ""
+
+
+class Binding(ContextModel):
+    id: str
+    material: str
+    claim: Claim
+    collection: Collection
+    status: BindingStatus
+    targets: list[Target] = []
+    reason: str = ""
+    accepted: bool = False
+    conflicts: list[str] = []
+    resolved: bool = False
+
+
+class CollectionChoice(ContextModel):
+    dataset: str
+    collection: str | None
+    service: str | None = Field(default=None, max_length=120)
+    region: str | None = Field(default=None, max_length=120)
+
+
+class TermChoice(ContextModel):
+    term: str = Field(min_length=1, max_length=200)
+    meaning: str = Field(min_length=1, max_length=4000)
+    synonyms: list[str] = Field(default=[], max_length=30)
+    # These are logical collections, including ones not uploaded yet.
+    collections: list[str] = Field(default=[], max_length=50)
+    citation: Citation | None = None
+    requirement: Literal["definition", "resource", "definition_required", "lifetime"] = "definition"
+    # A person's confirmation of the documented lifetime guarantee, not inferred from
+    # a status label or an empty sample. Evidence names accepted physical bindings.
+    proof: Literal["unknown", "first_event", "initial_state", "complete_history"] = "unknown"
+    evidence_bindings: list[str] = Field(default=[], max_length=20)
+
+
+class BoundContext(ContextModel):
+    format_version: Literal[1] = FORMAT
+    source_id: str
+    catalog_key: str
+    materials: list[MaterialRef]
+    datasets: list[Dataset]
+    collections: list[Collection]
+    bindings: list[Binding]
+    terms: list[TermChoice] = []
+    warnings: list[str] = []
+
+    def digest(self) -> str:
+        return digest(self.model_dump(mode="json"))
+
+
+class Revision(ContextModel):
+    format_version: Literal[1] = FORMAT
+    id: str
+    project_id: str
+    source_id: str
+    created_at: datetime
+    created_by: str
+    context: BoundContext
+
+
+def digest(value: object) -> str:
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def stable_id(*parts: str) -> str:
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:24]
