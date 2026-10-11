@@ -14,6 +14,7 @@ from pydantic import BaseModel, StringConstraints
 from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
+from application.questions.answer_scope import within_scope
 from application.questions.question_store import (
     AnsweredScope,
     Conversation,
@@ -148,7 +149,13 @@ def replied(
     asked_back = questions.get(project_id, question_id)
     if asked_back is None or asked_back.asked_by != user:
         raise Refused(404, "질문을 찾을 수 없습니다.")
-    clarification = asked_back.answer.clarification if asked_back.answer else None
+    # Answered as its asker may see it now (answer_scope): a clarification made within a
+    # scope theirs no longer covers is withheld from them (its options name what they may
+    # not read), and is not there to answer, as a question that is not theirs is not.
+    seen = within_scope(asked_back, projects.scope_of(project_id, user))
+    if seen.withheld:
+        raise Refused(404, "질문을 찾을 수 없습니다.")
+    clarification = seen.answer.clarification if seen.answer else None
     if asked_back.status != "needs_clarification" or clarification is None:
         raise Refused(409, "되묻는 중인 질문이 아닙니다.")
     if body.option is None and not body.text:

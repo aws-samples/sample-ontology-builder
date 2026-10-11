@@ -337,3 +337,48 @@ def test_the_comparisons_sparql_is_not_served_narrowed(
     assert app.state.questions.get(project_id, question["id"]).ontop.sparql == sparql
     for read in served_narrowed(client, as_user, project_id, question, hidden):
         assert read["ontop"]["sparql"] == "" and read["ontop"]["rows"] == [[FIGURE]]
+
+
+def test_a_clarification_asked_in_the_wider_scope_is_not_there_to_reply_to_narrowed(
+    app, client, as_user, model, wider
+):
+    """vera was asked back with options naming the other table's column, and narrowed:
+    the clarification is withheld from her, and a reply by its index (or in words) is
+    refused as one to a question that is not there, so nothing is learned from the option
+    she cannot see (before, its meaning became the answer's applied_answer, served)."""
+    project_id, other, hidden = wider
+    vera = as_user("vera")
+    model.spec = {
+        "answerable": False,
+        "clarify": {
+            "term": "회원",
+            "question": "'회원'은 누구인가요?",
+            "options": [
+                {
+                    "label": "숨은 회원",
+                    "meaning": f"{hidden}이 있는 회원이다.",
+                    "refers": [{"table": other.id}],
+                },
+                {
+                    "label": "결제한 사람",
+                    "meaning": "결제한 사람이다.",
+                    "refers": [{"table": TABLE}],
+                },
+            ],
+        },
+    }
+    asked_back = ask(client, project_id, vera)
+    assert asked_back["status"] == "needs_clarification"
+    scope(client, project_id, as_user("alice"), [TABLE])
+    missing = client.post(
+        f"/projects/{project_id}/questions/question-none/reply", json={"option": 0}, headers=vera
+    )
+    for body in ({"option": 0}, {"option": 9}, {"text": "숨은 회원"}):
+        replied = client.post(
+            f"/projects/{project_id}/questions/{asked_back['id']}/reply", json=body, headers=vera
+        )
+        assert (replied.status_code, replied.json()) == (missing.status_code, missing.json())
+        assert replied.status_code == 404
+    kept = app.state.questions.in_conversation(project_id, asked_back["conversation_id"])
+    # Asked again with nothing: no question answered with the option, no applied_answer.
+    assert [q.id for q in kept] == [asked_back["id"]] and kept[0].status == "needs_clarification"
