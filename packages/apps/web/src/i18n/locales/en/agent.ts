@@ -17,6 +17,7 @@ export default {
     list_metrics: 'Find related metrics',
     get_metric: 'Read the metric definition',
     describe_knowledge: 'Read the data structure',
+    get_source_context: 'Read the data description materials',
     list_documents: 'Find related documents',
     search_documents: 'Search document text',
     get_document_knowledge: 'Read document knowledge',

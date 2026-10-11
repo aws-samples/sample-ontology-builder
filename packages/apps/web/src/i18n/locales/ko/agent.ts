@@ -15,6 +15,7 @@ export default {
     list_metrics: '관련 지표 찾기',
     get_metric: '지표 정의 확인',
     describe_knowledge: '데이터 구조 확인',
+    get_source_context: '데이터 설명 자료 확인',
     list_documents: '관련 문서 찾기',
     search_documents: '문서 내용 검색',
     get_document_knowledge: '문서에서 배운 지식 확인',

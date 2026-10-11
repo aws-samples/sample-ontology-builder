@@ -133,6 +133,7 @@ test('the same tool called again right after itself is one step, with how many t
         call('c2', 'list_metrics'),
         call('c3', 'get_metric'),
         call('c4', 'list_metrics', 'failed'),
+        call('c5', 'get_source_context'),
       ]),
     ),
   );
@@ -141,6 +142,12 @@ test('the same tool called again right after itself is one step, with how many t
     '관련 지표 찾기2회1.0s',
     '지표 정의 확인0.5s',
     '관련 지표 찾기0.5s',
+    '데이터 설명 자료 확인0.5s',
   ]);
-  expect(steps.map((li) => li.dataset.state)).toEqual(['completed', 'completed', 'failed']);
+  expect(steps.map((li) => li.dataset.state)).toEqual([
+    'completed',
+    'completed',
+    'failed',
+    'completed',
+  ]);
 });
