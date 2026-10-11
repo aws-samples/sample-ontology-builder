@@ -31,7 +31,7 @@ from application.projects.source_context_store import (
 from application.projects.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from core.documents.model import Document
 from core.knowledge.model import KnowledgeSnapshot
-from core.source_context.bind import accept, bind, normalized, resolve
+from core.source_context.bind import accept, bind, carry_resolved, normalized, resolve
 from core.source_context.model import (
     BoundContext,
     Citation,
@@ -600,9 +600,7 @@ class ContextService:
                 for b in context.bindings
                 if b.id in old and b.targets == old[b.id].targets and b.claim == old[b.id].claim
             }
-            resolved = [id for id in same if old[id].resolved]
-            if resolved:
-                context = resolve(context, resolved)
+            context = carry_resolved(before, context)
             context = accept(
                 context,
                 [
@@ -685,9 +683,7 @@ class ContextService:
         else:
             context = before
         if before is not context:
-            kept = [b.id for b in before.bindings if b.resolved]
-            if kept:
-                context = resolve(context, kept)
+            context = carry_resolved(before, context)
         if resolved:
             context = resolve(context, resolved)
         wanted = (

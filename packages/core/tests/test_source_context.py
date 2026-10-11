@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 from openpyxl import Workbook
 
-from core.source_context.bind import accept, bind, compatible, resolve
+from core.source_context.bind import accept, bind, carry_resolved, compatible, resolve
 from core.source_context.model import ContextError, Dataset, MaterialRef
 from core.source_context.schema_sheet import SheetLimits, read_schema
 from core.sources.catalog import Column, Table
@@ -130,6 +130,28 @@ def test_conflicting_documents_require_one_explicit_definition_and_never_waive_a
     with pytest.raises(ContextError):
         resolve(mismatched, [mismatched.bindings[0].id])
     assert compatible("Number", "decimal(38,6)")
+
+
+def test_a_chosen_description_is_carried_while_its_conflict_lasts_and_dropped_after():
+    """Re-binding after a review (another collection chosen, a document removed) keeps the
+    reviewer's choice where the conflict is still there, and is no error where it is gone."""
+    _, dataset, origins = source([{"_id": "one"}])
+    first = material([["A", "Enroll", "devices", "id", "_id", "String", "Local ID"]])
+    second = read_schema(
+        workbook(
+            [("dictionary", [HEAD, ["A", "Enroll", "devices", "id", "_id", "String", "Global ID"]])]
+        ),
+        REF.model_copy(update={"document_id": "second"}),
+    )[0]
+    both = bind("source", "capture", [first, second], [dataset], origins)
+    chosen = resolve(both, [both.bindings[1].id])
+    again = carry_resolved(chosen, bind("source", "capture", [first, second], [dataset], origins))
+    assert [(b.status, b.resolved) for b in again.bindings] == [
+        ("conflict", False),
+        ("exact", True),
+    ]
+    alone = carry_resolved(chosen, bind("source", "capture", [second], [dataset], origins))
+    assert [(b.status, b.resolved) for b in alone.bindings] == [("exact", False)]
 
 
 def test_manifest_ancestry_is_read_without_changing_its_revision():
