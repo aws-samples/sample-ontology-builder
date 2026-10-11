@@ -360,6 +360,51 @@ def translation_round(client: Any, model_id: str) -> Any:
     ).run(SNAPSHOT.project_id)
 
 
+def agent_tools() -> list[dict[str, Any]]:
+    """The first-party agent's tools as the model is sent them: the shared MCP server's own
+    schemas (mcp_contract.server), its hidden arguments taken out (agent.model_schema)."""
+    from mcp_contract.agent import ALLOWED, model_schema
+    from mcp_contract.server import build_server
+
+    # Schemas only: no tool is called, so no API is behind it.
+    listed = asyncio.run(build_server(None).list_tools())  # type: ignore[arg-type]
+    return [
+        model_schema(
+            {"name": t.name, "description": t.description or "", "inputSchema": t.input_schema}
+        )
+        for t in listed
+        if t.name in ALLOWED
+    ]
+
+
+def agent_turn(client: Any, model_id: str) -> Any:
+    """One of the agent's model calls as it makes them (adapters.models.agent_chat): its
+    system prompt, the real tool schemas, tool choice auto."""
+    from adapters.models.agent_chat import ClaudeAgentModel
+
+    asked = "이 프로젝트에 어떤 지표가 있는지 알려줘."
+    return asyncio.run(
+        ClaudeAgentModel((model_id,), client=client).complete(
+            model_id, [{"role": "user", "content": [{"text": asked}]}], agent_tools(), 512
+        )
+    )
+
+
+def agent_tool_input(response: dict[str, Any]) -> str:
+    """A tool the agent may call, with input its schema holds ('' when so)."""
+    from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
+
+    blocks = response["output"]["message"]["content"]
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if tool is None:
+        return f"no toolUse (stopReason {response.get('stopReason')})"
+    spec = {t["toolSpec"]["name"]: t["toolSpec"] for t in agent_tools()}.get(tool.get("name"))
+    if spec is None:
+        return f"a tool it is not given: {tool.get('name')}"
+    errors = list(Draft202012Validator(spec["inputSchema"]["json"]).iter_errors(tool["input"]))
+    return f"{tool['name']}: {errors[0].message}"[:600] if errors else ""
+
+
 def paths(model: str) -> list[Path]:
     spec = QuerySpec(
         answerable=True,
@@ -464,6 +509,7 @@ def paths(model: str) -> list[Path]:
             translation_round,
             tool_input(translate.Translated.model_validate, name="record_forms"),
         ),
+        Path("agent_chat.complete", agent_turn, agent_tool_input),
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),
