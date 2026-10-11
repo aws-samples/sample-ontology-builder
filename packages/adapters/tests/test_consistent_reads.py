@@ -22,8 +22,11 @@ READS = {"get_item", "query", "batch_get_item", "scan", "transact_get_items"}
 # Strongly consistent by DynamoDB's own rule, with no argument to say so.
 CONSISTENT_ALWAYS = {"transact_get_items"}
 # The readers of GSI1, eventually consistent by DynamoDB's own rule: a change set waiting
-# for review and the projects of a member are listed a moment late at worst.
+# for review, the projects of a member and a conversation's agent turns are listed a
+# moment late at worst (the screen holds the turn it accepted from its receipt and its
+# stream; a turn not listed yet is stopped through its question, which the turn reads).
 INDEXED = {
+    ("adapters/persistence/agent_store.py", "list"),
     ("adapters/persistence/change_store.py", "_pending"),
     ("adapters/persistence/repository.py", "list_for"),
 }
