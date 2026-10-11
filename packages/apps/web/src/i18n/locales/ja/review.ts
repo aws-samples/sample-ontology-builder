@@ -2,6 +2,9 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  knowledgeDetail: 'ナレッジの詳細',
+  knowledgeBack: '前の項目へ',
+  returnToReview: 'レビューに戻る',
   needImpact: '反映する前に影響を確認してください。',
   selectionChanged:
     '選択した{{count}}件の提案が変更されたため選択を解除しました。現在の内容を確認してください。',

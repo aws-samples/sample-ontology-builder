@@ -1,7 +1,11 @@
 export default {
   answer: {
+    progressTitle: '답변을 준비하고 있습니다',
     table: '결과 표',
     notes: '해석 노트 {{count}}',
+    notesLabel: '해석 노트',
+    information: '답변 정보',
+    actions: '답변 도구',
     notesTitle: '이 답을 어떻게 읽고 셌는지',
     reasonMore: '더 보기',
     reasonLess: '접기',
@@ -67,6 +71,12 @@ export default {
   },
   evidence: {
     button: '근거',
+    version: '지식 v{{version}}',
+    path: '처리 경로',
+    knowledge: '사용한 지식',
+    interpretTime: '해석 시간',
+    queryTime: '조회 시간',
+    scanned: '읽은 데이터',
     summary: 'QuerySpec → SQL(AST) · 지식 v{{version}} · 해석 {{seconds}}',
     ran: ' · 실행 {{seconds}}',
     read: ' · {{bytes}} 읽음',

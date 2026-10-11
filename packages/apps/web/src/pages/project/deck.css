@@ -59,6 +59,10 @@
   margin: 2px 0;
 }
 
+.graph-glance[data-dense] {
+  height: 210px;
+}
+
 .deck-figures {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -309,6 +313,10 @@
 
   .knowledge-deck .graph-glance {
     height: 92px;
+  }
+
+  .knowledge-deck .graph-glance[data-dense] {
+    height: 154px;
   }
 
   .knowledge-deck .growth-strands {

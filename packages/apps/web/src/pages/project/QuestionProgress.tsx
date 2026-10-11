@@ -11,8 +11,7 @@ const SLOW_STEP_SECONDS = 15;
 /**
  * A question on its way, in the conversation as the replies are, with no card around it:
  * the mark at work, what it is doing in words, how long it has been, and once its path is
- * known, the stations it has reached (PipelineRail). The words line keeps its place as
- * they change; a step's words give way to the next softly.
+ * known, the steps it has reached. Earlier steps remain as later attempts are appended.
  */
 export function QuestionProgress({
   since,
@@ -50,40 +49,13 @@ export function QuestionProgress({
     <div className="question-progress">
       <p className="question-progress-line">
         <LoaderMark />
-        <StepWords words={said} />
+        <span>{t('answer.progressTitle')}</span>
         <span className="question-progress-seconds" aria-hidden="true">
           {t('answer.seconds', { value: elapsed })}
         </span>
       </p>
-      {known && stage && <PipelineRail step={step} stage={stage} tried={tried} />}
+      <PipelineRail since={since} step={step} stage={stage} tried={tried} description={said} />
     </div>
-  );
-}
-
-/**
- * What it is doing, said once per step in a polite live region; the words before stay a
- * moment, for the eye only, fading as the new ones come in.
- */
-function StepWords({ words }: { words: string }) {
-  const [shown, setShown] = useState({ now: words, was: '' });
-  if (shown.now !== words) setShown({ now: words, was: shown.now });
-  return (
-    <span className="question-progress-words">
-      <span role="status">
-        <span key={shown.now} className="question-progress-now">
-          {shown.now}
-        </span>
-      </span>
-      {shown.was && (
-        <span
-          key={shown.was}
-          className="question-progress-was"
-          data-words={shown.was}
-          aria-hidden="true"
-          onAnimationEnd={() => setShown((s) => ({ ...s, was: '' }))}
-        />
-      )}
-    </span>
   );
 }
 

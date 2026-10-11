@@ -1,10 +1,10 @@
-/* A question on its way (QuestionProgress.tsx): in the conversation as prose is, no card. */
+/* The header stays still; observed steps accumulate below it. */
 .question-progress {
   display: grid;
-  gap: 10px;
+  gap: 18px;
+  min-width: 0;
 }
 
-/* One line, as high as a line of the reply that takes its place, so nothing moves. */
 .question-progress-line {
   display: flex;
   align-items: center;
@@ -16,72 +16,138 @@
   line-height: 1.7;
 }
 
-.question-progress-words {
-  position: relative;
-  display: inline-block;
-}
-
-.question-progress-now {
-  display: inline-block;
-  animation: progress-words-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* The words before, drawn from their attribute so they are never read twice. */
-.question-progress-was {
-  position: absolute;
-  top: 0;
-  left: 0;
-  white-space: nowrap;
-  pointer-events: none;
-  animation: progress-words-out 320ms ease-out both;
-}
-
-.question-progress-was::before {
-  content: attr(data-words);
-}
-
-@keyframes progress-words-in {
-  from {
-    opacity: 0;
-    filter: blur(4px);
-    transform: translateY(0.3em);
-  }
-}
-
-@keyframes progress-words-out {
-  to {
-    opacity: 0;
-    filter: blur(4px);
-    transform: translateY(-0.3em);
-  }
-}
-
 .question-progress-seconds {
+  flex: none;
   color: var(--muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-/* The stations, once the path is known, come in under the words. */
-.question-progress .rail {
-  padding-left: 0;
-  animation: progress-rail-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.question-progress-steps {
+  width: min(720px, 100%);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-@keyframes progress-rail-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
+.question-progress-step {
+  position: relative;
+  overflow: hidden;
+  color: var(--muted);
+}
+
+.question-step-body {
+  position: relative;
+  min-height: 38px;
+  padding: 4px 0 16px 37px;
+}
+
+.question-progress-step:last-child .question-step-body {
+  padding-bottom: 6px;
+}
+
+.question-progress-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 27px;
+  bottom: 1px;
+  width: 1px;
+  background: rgb(var(--glass-edge-rgb) / 20%);
+  transition: background 320ms ease;
+}
+
+.question-progress-step[data-state='done']::after {
+  background: rgb(var(--teal-rgb) / 40%);
+}
+
+.question-step-mark {
+  position: absolute;
+  top: 7px;
+  left: 5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgb(var(--surface-rgb) / 90%);
+  transition:
+    border-color 320ms ease,
+    background 320ms ease,
+    color 320ms ease,
+    box-shadow 320ms ease;
+}
+
+.question-progress-step[data-state='done'] .question-step-mark {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  color: var(--brand);
+}
+
+.question-progress-step[data-state='now'] .question-step-mark {
+  border-color: rgb(var(--teal-rgb) / 30%);
+  box-shadow: 0 0 0 4px rgb(var(--teal-rgb) / 12%);
+}
+
+.question-progress-step[data-state='now'] .question-step-mark::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 2px solid transparent;
+  border-top-color: var(--brand);
+  border-right-color: rgb(var(--teal-rgb) / 45%);
+  border-radius: 50%;
+  animation: question-step-working 1.3s linear infinite;
+}
+
+.question-step-detail {
+  overflow: hidden;
+}
+
+.question-step-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.question-step-title small {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgb(var(--glass-edge-rgb) / 5%);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.question-progress-step[data-state='now'] .question-step-title {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.question-progress-step p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+@keyframes question-step-working {
+  to {
+    transform: rotate(360deg);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .question-progress-now,
-  .question-progress .rail {
+  .question-progress-step[data-state='now'] .question-step-mark::after {
     animation: none;
   }
 
-  .question-progress-was {
-    display: none;
+  .question-step-mark,
+  .question-progress-step::after {
+    transition: none;
   }
 }

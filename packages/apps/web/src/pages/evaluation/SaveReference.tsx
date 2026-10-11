@@ -1,4 +1,4 @@
-import { ListChecks } from 'lucide-react';
+import { BookmarkPlus } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -46,9 +46,15 @@ export function SaveReference({ projectId, question }: { projectId: string; ques
   };
   return (
     <>
-      <button type="button" className="answer-open-desk" onClick={() => setOpen(true)}>
-        <ListChecks size={13} />
-        {t('saveFromAnswer')}
+      <button
+        type="button"
+        className="answer-save-reference"
+        title={t('saveFromAnswer')}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <BookmarkPlus size={13} aria-hidden="true" />
+        <span>{t('saveAction')}</span>
       </button>
       <Dialog
         open={open}

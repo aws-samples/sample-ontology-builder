@@ -3,6 +3,64 @@
   max-height: calc(100dvh - 40px);
 }
 
+.dialog.review-knowledge-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(1440px, calc(100vw - 40px));
+  height: min(86dvh, 920px);
+  max-height: calc(100dvh - 40px);
+  overflow: hidden;
+}
+
+.review-knowledge-dialog > .dialog-header {
+  flex-shrink: 0;
+}
+
+.review-knowledge-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 20px;
+}
+
+.review-knowledge-map {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 30%);
+}
+
+.review-knowledge-content {
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--pearl-rgb) / 35%) transparent;
+}
+
+@media (max-width: 800px) {
+  .review-knowledge-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(220px, 35dvh) minmax(200px, 1fr);
+    overflow-y: auto;
+  }
+}
+
+.review-knowledge-actions {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+
 .proposal-workspace {
   padding: 0 24px 24px;
   min-height: 0;

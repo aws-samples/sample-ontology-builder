@@ -17,30 +17,47 @@ test('what it is doing is said once per step; the seconds and the mark are for t
   expect(screen.getByRole('status')).toHaveTextContent('데이터를 조회하는 중');
 });
 
-test('a step gives way to the next: the words before only drawn, never said again', () => {
+test('new steps append below the existing steps without replacing the header', () => {
   const asked = since();
   const { container, rerender } = render(
     <QuestionProgress since={asked} stage="queryspec" step="interpret" />,
   );
+  const first = screen.getByRole('listitem');
   rerender(<QuestionProgress since={asked} stage="queryspec" step="query" />);
   expect(screen.getByRole('status')).toHaveTextContent(/^데이터를 조회하는 중$/);
-  const was = container.querySelector('.question-progress-was');
-  expect(was).toHaveAttribute('aria-hidden', 'true');
-  expect(was).toHaveAttribute('data-words', '질문을 읽는 중');
-  expect(was).toBeEmptyDOMElement();
-  expect(screen.getAllByText(/질문을 읽는 중|데이터를 조회하는 중/)).toHaveLength(1);
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.getAllByRole('listitem')[0]).toBe(first);
+  expect(first).toHaveAttribute('data-state', 'done');
+  expect(container.querySelector('.question-progress-was')).toBeNull();
+  expect(screen.getByText('답변을 준비하고 있습니다')).toBeInTheDocument();
 });
 
-test('the stations come only once the path is known, under the words, not in a card', () => {
+test('the path is named only when known and the timeline has one live status', () => {
   const asked = since();
   const { container, rerender } = render(
     <QuestionProgress since={asked} stage="queryspec" step="interpret" />,
   );
   expect(container.querySelector('.rail')).toBeNull();
+  expect(screen.queryByText('QuerySpec')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
   rerender(<QuestionProgress since={asked} stage="queryspec" step="query" />);
-  const rail = container.querySelector('.rail');
-  expect(rail).not.toBeNull();
-  // The rail says nothing of its own: the words above say it, once.
-  expect(rail?.querySelector('[role="status"]')).toBeNull();
+  expect(container.querySelector('.question-progress-steps')).not.toBeNull();
   expect(screen.getAllByRole('status')).toHaveLength(1);
+});
+
+test('retry and fallback keep the earlier steps and a new question starts fresh', () => {
+  const asked = since();
+  const { rerender } = render(<QuestionProgress since={asked} stage="queryspec" step="retry" />);
+  const earlier = screen.getAllByRole('listitem');
+  rerender(<QuestionProgress since={asked} stage="ontop" tried={['queryspec']} />);
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  expect(screen.getAllByRole('listitem')[0]).toBe(earlier[0]);
+  expect(screen.getAllByRole('listitem')[1]).toBe(earlier[1]);
+  expect(earlier[1]).toHaveAttribute('data-state', 'passed');
+  expect(screen.getByRole('status')).toHaveTextContent('Ontop');
+  rerender(<QuestionProgress since={asked} stage="direct" tried={['queryspec', 'ontop']} />);
+  expect(screen.getAllByRole('listitem')).toHaveLength(4);
+  rerender(<QuestionProgress since="2026-10-11T00:00:00Z" stage="queryspec" step="interpret" />);
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.queryByText('Ontop')).not.toBeInTheDocument();
 });

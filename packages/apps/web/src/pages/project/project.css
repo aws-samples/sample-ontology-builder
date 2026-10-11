@@ -1903,9 +1903,9 @@
 /* How the question was read (AnswerReason): quiet, under the answer, never louder than it. */
 .answer-reason {
   display: grid;
-  justify-items: start;
   gap: 2px;
-  max-width: 72ch;
+  min-width: 0;
+  width: 100%;
 }
 
 .answer-reason p {
@@ -1929,6 +1929,7 @@
 }
 
 .answer-reason button {
+  justify-self: start;
   padding: 0;
   border: 0;
   background: none;
@@ -1946,23 +1947,74 @@
   color: var(--ink);
 }
 
-.answer-notes-toggle {
+.answer-footer {
+  display: grid;
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 11%);
+}
+
+.answer-context,
+.answer-context-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.answer-context-version {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.answer-context-links > .answer-evidence:not(:first-child) {
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+}
+
+.answer-notes-toggle,
+.answer-evidence > button {
   display: inline-flex;
   align-items: center;
   justify-self: start;
   gap: 6px;
-  padding: 5px 11px;
-  border: 1px solid color-mix(in srgb, var(--info-ink) 35%, transparent);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--info-ink) 8%, transparent);
-  color: var(--info-ink);
-  font-size: var(--text-xs);
-  transition: background var(--dur-quick) var(--ease-out);
+  min-height: 28px;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
 }
 
 .answer-notes-toggle:hover,
-.answer-notes-toggle:focus-visible {
-  background: color-mix(in srgb, var(--info-ink) 16%, transparent);
+.answer-evidence > button:hover {
+  color: var(--link);
+}
+
+.answer-notes-toggle:focus-visible,
+.answer-evidence > button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.answer-notes-count {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgb(var(--glass-edge-rgb) / 8%);
+  color: var(--link);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .dialog.answer-notes-dialog {
@@ -2076,19 +2128,6 @@
   color: var(--muted);
 }
 
-.answer-evidence > button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.answer-evidence > button span {
-  opacity: 0.8;
-}
-
-/* Its name is one word, never broken to fit: the summary beside it gives way. */
 .answer-evidence-label {
   flex: none;
   font-weight: inherit;
@@ -2097,10 +2136,6 @@
 
 .answer-evidence > button svg {
   flex: none;
-}
-
-.answer-evidence > button svg {
-  transition: transform 160ms;
 }
 
 .answer-evidence-body {
@@ -2736,6 +2771,33 @@ button.sources-panel-preview:hover .mini-graph circle {
   font-size: 13px;
 }
 
+.evidence-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 14px 18px;
+  margin: 16px 0 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+}
+
+.evidence-facts > div {
+  min-width: 0;
+}
+
+.evidence-facts dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.evidence-facts dd {
+  margin: 5px 0 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 /* What the knowledge gained lately */
 .mini-graph [data-recent='added'] {
   stroke: var(--brand);
@@ -2938,28 +3000,83 @@ button.sources-panel-preview:hover .mini-graph circle {
 /* What can be done with an answer: open it on the desk, discuss it with the steward */
 .answer-actions {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.answer-open-desk {
+.answer-open-desk,
+.answer-actions .answer-discuss {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid rgb(87 196 216 / 40%);
-  border-radius: var(--radius-pill);
-  background: rgb(87 196 216 / 10%);
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 18%);
+  border-radius: 8px;
+  background: rgb(var(--glass-edge-rgb) / 4%);
   color: var(--link);
+  font: inherit;
   font-size: var(--text-xs);
-  transition:
-    background var(--dur-quick) var(--ease-out),
-    box-shadow var(--dur-base) var(--ease-out);
+  line-height: 1.4;
+  cursor: pointer;
 }
 
-.answer-open-desk:hover {
-  background: rgb(87 196 216 / 18%);
-  box-shadow: 0 0 18px rgb(87 196 216 / 25%);
+.answer-actions .answer-discuss {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.answer-open-desk > svg,
+.answer-actions .answer-discuss > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.answer-open-desk:hover,
+.answer-actions .answer-discuss:hover {
+  border-color: rgb(125 197 216 / 30%);
+  background: rgb(87 196 216 / 8%);
+  color: var(--ink);
+}
+
+.answer-open-desk:focus-visible,
+.answer-actions .answer-discuss:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.answer-save-reference {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  min-height: 32px;
+  margin-inline-start: auto;
+  padding: 5px 2px 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.answer-save-reference:hover {
+  color: var(--link);
+}
+
+.answer-save-reference:hover > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.answer-save-reference:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
 }
 
 /* With the desk open, the conversation makes room for it where the screen is wide

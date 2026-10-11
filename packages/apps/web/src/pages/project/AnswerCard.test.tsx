@@ -250,6 +250,43 @@ test('how an answer was computed is said in the reader language, from its code',
   await i18n.changeLanguage('ko');
 });
 
+test('answer tools stay compact while the evidence window keeps the processing details', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  const opened: string[] = [];
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          elapsed_ms: { intent: 4800, query: 900 },
+          scanned_bytes: 27 * 1024,
+          notes: [{ code: 'text.reading', params: {}, text: '오류 이벤트를 세었습니다.' }],
+        },
+      })}
+      onOpenDesk={() => opened.push('desk')}
+      onDiscuss={() => opened.push('discuss')}
+    />,
+  );
+  const information = within(screen.getByRole('group', { name: '답변 정보' }));
+  expect(information.getByRole('button', { name: '해석 노트 1' })).toBeVisible();
+  expect(information.getByText('지식 v3')).toBeVisible();
+  expect(screen.queryByText('4.8초')).not.toBeInTheDocument();
+
+  await userEvent.click(information.getByRole('button', { name: '근거' }));
+  const evidence = within(screen.getByRole('dialog', { name: '이 답을 만든 과정' }));
+  expect(evidence.getByText('해석 시간')).toBeVisible();
+  expect(evidence.getByText('4.8초')).toBeVisible();
+  expect(evidence.getByText('조회 시간')).toBeVisible();
+  expect(evidence.getByText('0.9초')).toBeVisible();
+  expect(evidence.getByText('27 KB')).toBeVisible();
+  await userEvent.click(evidence.getByRole('button', { name: '닫기' }));
+
+  const tools = within(screen.getByRole('group', { name: '답변 도구' }));
+  await userEvent.click(tools.getByRole('button', { name: '자세히 보기' }));
+  await userEvent.click(tools.getByRole('button', { name: 'Knoria AI' }));
+  expect(opened).toEqual(['desk', 'discuss']);
+});
+
 test('a question that stopped is said so in the reader language and can be asked again', async () => {
   const { default: userEvent } = await import('@testing-library/user-event');
   const asked: string[] = [];

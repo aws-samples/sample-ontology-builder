@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { pathKnown, reached } from './PipelineRail';
+import { extendProgress, pathKnown, reached } from './PipelineRail';
 
 test('the path is known once a spec is read, or a later path runs; a greeting never shows one', () => {
   expect(pathKnown('', '')).toBe(false);
@@ -28,4 +28,24 @@ test('only the stations reached: the QuerySpec steps, or the paths passed by and
     'path.direct:done',
     'review:now',
   ]);
+});
+
+test('observed retry attempts remain in order when the engine changes', () => {
+  let entries = extendProgress([], 'queryspec', 'interpret');
+  entries = extendProgress(entries, 'queryspec', 'retry');
+  entries = extendProgress(entries, 'queryspec', 'query');
+  entries = extendProgress(entries, 'queryspec', 'retry');
+  entries = extendProgress(entries, 'ontop', '', ['queryspec']);
+  expect(entries.map((entry) => entry.key)).toEqual([
+    'interpret',
+    'retry',
+    'query',
+    'retry',
+    'path.ontop',
+  ]);
+  expect(entries.filter((entry) => entry.state === 'now')).toHaveLength(1);
+  expect(extendProgress(entries, 'ontop', '', ['queryspec'])).toBe(entries);
+  entries = extendProgress(entries, 'ontop', 'review', ['queryspec']);
+  expect(entries.at(-2)?.state).toBe('done');
+  expect(entries.at(-1)?.key).toBe('review');
 });

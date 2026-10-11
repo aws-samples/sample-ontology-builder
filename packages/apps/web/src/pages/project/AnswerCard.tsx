@@ -194,6 +194,43 @@ function value(v: string | string[]): string {
   return Array.isArray(v) ? v.join(', ') : v;
 }
 
+function EvidenceFacts({ answer }: { answer: Answer }) {
+  const { t } = useTranslation('project');
+  const seconds = (ms: number) => t('answer.seconds', { value: (ms / 1000).toFixed(1) });
+  const engine =
+    answer.engine === 'direct' ? 'direct' : answer.engine === 'ontop' ? 'ontop' : 'queryspec';
+  return (
+    <dl className="evidence-facts">
+      <div>
+        <dt>{t('evidence.path')}</dt>
+        <dd>{engine === 'queryspec' ? 'QuerySpec → SQL(AST)' : t(`paths.engine.${engine}`)}</dd>
+      </div>
+      <div>
+        <dt>{t('evidence.knowledge')}</dt>
+        <dd>{t('evidence.version', { version: answer.knowledge_version })}</dd>
+      </div>
+      {answer.elapsed_ms.intent != null && (
+        <div>
+          <dt>{t('evidence.interpretTime')}</dt>
+          <dd>{seconds(answer.elapsed_ms.intent)}</dd>
+        </div>
+      )}
+      {answer.elapsed_ms.query != null && (
+        <div>
+          <dt>{t('evidence.queryTime')}</dt>
+          <dd>{seconds(answer.elapsed_ms.query)}</dd>
+        </div>
+      )}
+      {answer.scanned_bytes != null && (
+        <div>
+          <dt>{t('evidence.scanned')}</dt>
+          <dd>{formatBytes(answer.scanned_bytes)}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
 /** How the answer was made, step by step: what was understood, the spec, the SQL, the run. */
 function Evidence({ question, onCompare }: { question: Question; onCompare?: () => void }) {
   const { t } = useTranslation('project');
@@ -209,22 +246,6 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
       <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <ListTree size={14} aria-hidden="true" />
         <strong className="answer-evidence-label">{t('evidence.button')}</strong>
-        <span>
-          {byOther
-            ? t(answer.engine === 'direct' ? 'paths.summaryDirect' : 'paths.summaryOntop', {
-                version: answer.knowledge_version,
-              })
-            : t('evidence.summary', {
-                version: answer.knowledge_version,
-                seconds: seconds(answer.elapsed_ms.intent),
-              })}
-          {answer.elapsed_ms.query
-            ? t('evidence.ran', { seconds: seconds(answer.elapsed_ms.query) })
-            : ''}
-          {answer.scanned_bytes
-            ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
-            : ''}
-        </span>
       </button>
       <Dialog
         open={open && (Boolean(spec) || byOther)}
@@ -235,6 +256,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
         {byOther ? (
           <div className="evidence-body">
             <p className="evidence-question">{question.question}</p>
+            <EvidenceFacts answer={answer} />
             <ol className="pipeline">
               <Step n={1} title={t('paths.before')} note={t('paths.beforeNote')}>
                 <Fallthroughs passed={answer.fallthrough ?? []} />
@@ -269,6 +291,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
           spec && (
             <div className="evidence-body">
               <p className="evidence-question">{question.question}</p>
+              <EvidenceFacts answer={answer} />
               <ol className="pipeline">
                 <Step
                   n={1}
@@ -703,7 +726,6 @@ export function AnswerCard({
             <AnswerReason text={answer.reason_shown ?? ''} />
             {/* What to heed and how it was read come after the answer, not before it. */}
             <AnsweredBy answer={answer} />
-            <AnswerNotes notes={answer.notes ?? []} />
             {assumed.length > 0 && (
               <ul className="answer-assumed">
                 {assumed.map((item, index) => {
@@ -746,26 +768,36 @@ export function AnswerCard({
               </ul>
             )}
             <DocumentsSay evidence={answer.evidence ?? []} />
-            <Evidence question={question} onCompare={onCompare} />
-            <VerifyAnswer
-              answer={answer}
-              verified={Boolean(question.verified_id)}
-              onVerify={onVerify}
-            />
-            {(onOpenDesk || onDiscuss || onVerify) && (
-              <div className="answer-actions">
-                {onOpenDesk && (
-                  <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
-                    <PanelRightOpen size={13} aria-hidden="true" />
-                    {t('desk.open')}
-                  </button>
-                )}
-                {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
-                {onVerify && snapshot && (
-                  <SaveReference projectId={snapshot.project_id} question={question} />
-                )}
+            <footer className="answer-footer">
+              <div className="answer-context" role="group" aria-label={t('answer.information')}>
+                <div className="answer-context-links">
+                  <AnswerNotes notes={answer.notes ?? []} />
+                  <Evidence question={question} onCompare={onCompare} />
+                </div>
+                <span className="answer-context-version">
+                  {t('evidence.version', { version: answer.knowledge_version })}
+                </span>
               </div>
-            )}
+              <VerifyAnswer
+                answer={answer}
+                verified={Boolean(question.verified_id)}
+                onVerify={onVerify}
+              />
+              {(onOpenDesk || onDiscuss || onVerify) && (
+                <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
+                  {onOpenDesk && (
+                    <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
+                      <PanelRightOpen size={14} aria-hidden="true" />
+                      {t('desk.open')}
+                    </button>
+                  )}
+                  {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+                  {onVerify && snapshot && (
+                    <SaveReference projectId={snapshot.project_id} question={question} />
+                  )}
+                </div>
+              )}
+            </footer>
           </>
         ) : question.status === 'cancelled' ? (
           // Stopped by its asker: said so, and it may be asked again.

@@ -1,8 +1,8 @@
 import { Database, Hash, MessageCircle, SlidersHorizontal, Text } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EvaluationCheck } from '../../lib/evaluations';
-import { CHECK_KINDS, NUMERIC_KINDS, PRIMARY_KINDS, newCheck } from './reference-form';
+import { CHECK_KINDS, NUMERIC_KINDS, PRIMARY_KINDS, checkReady, newCheck } from './reference-form';
 
 const TYPES = {
   status: { icon: MessageCircle, name: 'behavior', hint: 'behaviorHint' },
@@ -18,6 +18,43 @@ const STATUSES = [
   'cancelled',
 ] as const;
 
+export function ReferenceCheckSummary({ check }: { check: EvaluationCheck }) {
+  const { t, i18n } = useTranslation('evaluation');
+  const format = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumSignificantDigits: 8 });
+  const value = (n: number) => {
+    if (check.kind === 'latency')
+      return t('editor.secondsValue', { value: format.format(n / 1000) });
+    if (check.kind === 'scan_bytes') {
+      const divisor = n >= 1024 ** 3 ? 1024 ** 3 : n >= 1024 ** 2 ? 1024 ** 2 : 1;
+      return `${format.format(n / divisor)} ${divisor === 1 ? 'bytes' : divisor === 1024 ** 2 ? 'MiB' : 'GiB'}`;
+    }
+    if (check.kind === 'row_count') return t('editor.rowsValue', { value: format.format(n) });
+    return format.format(n);
+  };
+  let summary = check.value.trim();
+  const ready = checkReady(check);
+  if (!ready) summary = t('editor.notSet');
+  else if (check.kind === 'status') {
+    const status = STATUSES.find((value) => value === check.value);
+    summary = status ? t(`answerStatus.${status}`) : check.value;
+  } else if (NUMERIC_KINDS.includes(check.kind)) {
+    const { minimum, maximum } = check;
+    summary =
+      minimum != null && maximum != null
+        ? minimum === maximum
+          ? value(minimum)
+          : t('editor.between', { min: value(minimum), max: value(maximum) })
+        : minimum != null
+          ? t('editor.atLeast', { value: value(minimum) })
+          : t('editor.atMost', { value: value(maximum!) });
+  }
+  return (
+    <span className="reference-criterion-summary" data-empty={!ready || undefined} title={summary}>
+      {summary}
+    </span>
+  );
+}
+
 export function ReferenceCheckEditor({
   check,
   primary,
@@ -31,7 +68,7 @@ export function ReferenceCheckEditor({
 }) {
   const { t } = useTranslation('evaluation');
   const drafts = useRef(new Map<EvaluationCheck['kind'], EvaluationCheck>());
-  const [other, setOther] = useState(!PRIMARY_KINDS.some((k) => k === check.kind));
+  const [other, setOther] = useState(false);
   const chooseKind = (kind: EvaluationCheck['kind']) => {
     drafts.current.set(check.kind, check);
     onChange(drafts.current.get(kind) ?? newCheck(kind));
@@ -58,24 +95,19 @@ export function ReferenceCheckEditor({
                 >
                   <Icon size={18} aria-hidden="true" />
                   <strong>{t(`editor.${option.name}`)}</strong>
-                  <span>{t(`editor.${option.hint}`)}</span>
                 </button>
               );
             })}
           </div>
-          <button
-            type="button"
-            className="reference-other"
-            aria-expanded={other || !hasPrimary}
-            onClick={() => setOther((v) => !v)}
-          >
-            <SlidersHorizontal size={13} aria-hidden="true" />
-            {t('editor.other')}
-          </button>
+          {hasPrimary && (
+            <p className="reference-intent-hint">
+              {t(`editor.${TYPES[check.kind as keyof typeof TYPES].hint}`)}
+            </p>
+          )}
         </>
       ) : null}
-      {(!primary || other || !hasPrimary) && (
-        <label className="reference-field">
+      {(other || (primary && !hasPrimary)) && (
+        <label className="reference-field reference-kind-field">
           {t('kind')}
           <select
             value={check.kind}
@@ -83,83 +115,105 @@ export function ReferenceCheckEditor({
           >
             {CHECK_KINDS.map((kind) => (
               <option key={kind} value={kind}>
-                {t(`types.${kind}`)}
+                {t(
+                  kind === 'latency'
+                    ? 'editor.responseTime'
+                    : kind === 'scan_bytes'
+                      ? 'editor.scanAmount'
+                      : `types.${kind}`,
+                )}
               </option>
             ))}
           </select>
         </label>
       )}
       <CheckValue key={check.kind} check={check} onChange={onChange} />
-      <details className="reference-check-options">
-        <summary>{t('editor.options')}</summary>
-        <div className="reference-options-body">
-          <label className="reference-checkbox">
-            <input
-              type="checkbox"
-              checked={check.required}
-              onChange={(e) => onChange({ ...check, required: e.target.checked })}
-            />
-            {t('required')}
-          </label>
-          {check.kind === 'sql_result' && (
-            <label className="reference-field">
-              {t('ordered')}
-              <select
-                value={check.ordered == null ? 'auto' : check.ordered ? 'ordered' : 'unordered'}
-                onChange={(e) =>
-                  onChange({
-                    ...check,
-                    ordered: e.target.value === 'auto' ? null : e.target.value === 'ordered',
-                  })
-                }
-              >
-                <option value="auto">{t('orderPolicy.auto')}</option>
-                <option value="ordered">{t('orderPolicy.ordered')}</option>
-                <option value="unordered">{t('orderPolicy.unordered')}</option>
-              </select>
+      <div className="reference-check-tools">
+        <button
+          type="button"
+          className="reference-other"
+          aria-expanded={other || (primary && !hasPrimary)}
+          onClick={() => setOther((v) => !v)}
+        >
+          <SlidersHorizontal size={13} aria-hidden="true" />
+          {t(primary ? 'editor.other' : 'editor.changeType')}
+        </button>
+        <details className="reference-check-options">
+          <summary>{t('editor.options')}</summary>
+          <div className="reference-options-body">
+            <label className="reference-checkbox">
+              <input
+                type="checkbox"
+                checked={check.required}
+                onChange={(e) => onChange({ ...check, required: e.target.checked })}
+              />
+              {t('required')}
             </label>
-          )}
-          {NUMERIC_KINDS.includes(check.kind) && (
-            <div className="reference-ranges">
+            {check.kind === 'sql_result' && (
               <label className="reference-field">
-                {t('tolerance')}
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={check.tolerance}
-                  onChange={(e) => onChange({ ...check, tolerance: Number(e.target.value) })}
-                />
+                {t('ordered')}
+                <select
+                  value={check.ordered == null ? 'auto' : check.ordered ? 'ordered' : 'unordered'}
+                  onChange={(e) =>
+                    onChange({
+                      ...check,
+                      ordered: e.target.value === 'auto' ? null : e.target.value === 'ordered',
+                    })
+                  }
+                >
+                  <option value="auto">{t('orderPolicy.auto')}</option>
+                  <option value="ordered">{t('orderPolicy.ordered')}</option>
+                  <option value="unordered">{t('orderPolicy.unordered')}</option>
+                </select>
               </label>
-              {check.kind === 'number' && (
+            )}
+            {NUMERIC_KINDS.includes(check.kind) && (
+              <div className="reference-ranges">
                 <label className="reference-field">
-                  {t('column')}
+                  {t('tolerance')}
+                  {check.kind === 'latency'
+                    ? ' (ms)'
+                    : check.kind === 'scan_bytes'
+                      ? ' (bytes)'
+                      : ''}
                   <input
-                    value={check.column}
-                    onChange={(e) => onChange({ ...check, column: e.target.value })}
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={check.tolerance}
+                    onChange={(e) => onChange({ ...check, tolerance: Number(e.target.value) })}
                   />
                 </label>
-              )}
-            </div>
-          )}
-          {(check.kind === 'rubric' || check.kind === 'semantic') && (
-            <>
-              <label className="reference-field">
-                {t('threshold')}
-                <input
-                  type="number"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={check.threshold}
-                  onChange={(e) => onChange({ ...check, threshold: Number(e.target.value) })}
-                />
-              </label>
-              <p className="field-hint">{t('semantics')}</p>
-            </>
-          )}
-        </div>
-      </details>
+                {check.kind === 'number' && (
+                  <label className="reference-field">
+                    {t('column')}
+                    <input
+                      value={check.column}
+                      onChange={(e) => onChange({ ...check, column: e.target.value })}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+            {(check.kind === 'rubric' || check.kind === 'semantic') && (
+              <>
+                <label className="reference-field">
+                  {t('threshold')}
+                  <input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={check.threshold}
+                    onChange={(e) => onChange({ ...check, threshold: Number(e.target.value) })}
+                  />
+                </label>
+                <p className="field-hint">{t('semantics')}</p>
+              </>
+            )}
+          </div>
+        </details>
+      </div>
     </div>
   );
 }
@@ -185,6 +239,8 @@ function CheckValue({
         </select>
       </label>
     );
+  if (check.kind === 'latency' || check.kind === 'scan_bytes')
+    return <PerformanceValue check={check} onChange={onChange} />;
   if (NUMERIC_KINDS.includes(check.kind)) return <NumberValue check={check} onChange={onChange} />;
   const label =
     check.kind === 'sql_result'
@@ -231,11 +287,8 @@ function NumberValue({
   onChange: (c: EvaluationCheck) => void;
 }) {
   const { t } = useTranslation('evaluation');
-  const performance = check.kind === 'latency' || check.kind === 'scan_bytes';
   const [range, setRange] = useState(
-    !performance &&
-      check.minimum !== check.maximum &&
-      (check.minimum != null || check.maximum != null),
+    check.minimum !== check.maximum && (check.minimum != null || check.maximum != null),
   );
   const remembered = useRef<{
     exact?: number | null;
@@ -257,21 +310,17 @@ function NumberValue({
     }
     setRange(next);
   };
-  // Show a configured lower bound when the criterion has one.
-  const hasLowerPerformanceBound = performance && check.minimum != null;
   return (
     <div className="reference-value">
-      {!performance && (
-        <div className="reference-range-mode" role="group" aria-label={t('editor.number')}>
-          <button type="button" aria-pressed={!range} onClick={() => changeMode(false)}>
-            {t('editor.exact')}
-          </button>
-          <button type="button" aria-pressed={range} onClick={() => changeMode(true)}>
-            {t('editor.range')}
-          </button>
-        </div>
-      )}
-      {range || hasLowerPerformanceBound ? (
+      <div className="reference-range-mode" role="group" aria-label={t('editor.number')}>
+        <button type="button" aria-pressed={!range} onClick={() => changeMode(false)}>
+          {t('editor.exact')}
+        </button>
+        <button type="button" aria-pressed={range} onClick={() => changeMode(true)}>
+          {t('editor.range')}
+        </button>
+      </div>
+      {range ? (
         <div className="reference-ranges">
           {(['minimum', 'maximum'] as const).map((key) => (
             <label key={key} className="reference-field">
@@ -287,25 +336,121 @@ function NumberValue({
         </div>
       ) : (
         <label className="reference-field">
-          {performance
-            ? t(check.kind === 'latency' ? 'editor.maximumTime' : 'editor.maximumScan')
-            : t('editor.expectedNumber')}
+          {t('editor.expectedNumber')}
           <input
             type="number"
             step="any"
-            placeholder={performance ? '5000' : '125'}
-            value={(performance ? check.maximum : check.minimum) ?? ''}
+            placeholder="125"
+            value={check.minimum ?? ''}
             onChange={(e) => {
               const value = number(e.target.value);
-              onChange(
-                performance
-                  ? { ...check, maximum: value }
-                  : { ...check, minimum: value, maximum: value },
-              );
+              onChange({ ...check, minimum: value, maximum: value });
             }}
           />
         </label>
       )}
+    </div>
+  );
+}
+
+function PerformanceValue({
+  check,
+  onChange,
+}: {
+  check: EvaluationCheck;
+  onChange: (check: EvaluationCheck) => void;
+}) {
+  const { t } = useTranslation('evaluation');
+  const id = useId();
+  const latency = check.kind === 'latency';
+  const [unit, setUnit] = useState(
+    latency ? 1000 : (check.maximum ?? 0) >= 1024 ** 3 ? 1024 ** 3 : 1024 ** 2,
+  );
+  const units = latency
+    ? [
+        { value: 1000, label: t('editor.seconds') },
+        { value: 1, label: 'ms' },
+      ]
+    : [
+        { value: 1024 ** 2, label: 'MiB' },
+        { value: 1024 ** 3, label: 'GiB' },
+        { value: 1, label: 'bytes' },
+      ];
+  const presets = latency ? [5000, 10000, 30000] : [100 * 1024 ** 2, 1024 ** 3, 10 * 1024 ** 3];
+  const label = t(latency ? 'editor.responseLimit' : 'editor.scanLimit');
+  return (
+    <div className="reference-value reference-performance-value">
+      <div className="reference-performance-fields">
+        {check.minimum != null && (
+          <div className="reference-field">
+            <label htmlFor={`${id}-minimum`}>{t('minimum')}</label>
+            <div className="reference-unit-input">
+              <input
+                id={`${id}-minimum`}
+                type="number"
+                min={0}
+                step="any"
+                inputMode="decimal"
+                value={check.minimum / unit}
+                onChange={(e) =>
+                  onChange({
+                    ...check,
+                    minimum: e.target.value === '' ? null : Number(e.target.value) * unit,
+                  })
+                }
+              />
+              <span>{units.find((u) => u.value === unit)!.label}</span>
+            </div>
+          </div>
+        )}
+        <div className="reference-field">
+          <label htmlFor={`${id}-maximum`}>{label}</label>
+          <div className="reference-unit-input">
+            <input
+              id={`${id}-maximum`}
+              type="number"
+              min={0}
+              step="any"
+              inputMode="decimal"
+              placeholder={latency ? String(5000 / unit) : String(1024 ** 3 / unit)}
+              value={check.maximum == null ? '' : check.maximum / unit}
+              onChange={(e) =>
+                onChange({
+                  ...check,
+                  maximum: e.target.value === '' ? null : Number(e.target.value) * unit,
+                })
+              }
+            />
+            <select
+              aria-label={t('editor.unitFor', { name: label })}
+              value={unit}
+              onChange={(e) => setUnit(Number(e.target.value))}
+            >
+              {units.map((u) => (
+                <option key={u.value} value={u.value}>
+                  {u.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+      <div className="reference-presets" role="group" aria-label={t('editor.quickValues')}>
+        {presets.map((value) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={check.maximum === value}
+            onClick={() => onChange({ ...check, maximum: value })}
+          >
+            {latency
+              ? t('editor.secondsValue', { value: value / 1000 })
+              : value < 1024 ** 3
+                ? `${value / 1024 ** 2} MiB`
+                : `${value / 1024 ** 3} GiB`}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

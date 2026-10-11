@@ -66,11 +66,15 @@ export function AnswerNotes({ notes }: { notes: Note[] }) {
       <button
         type="button"
         className="answer-notes-toggle"
+        aria-label={t('answer.notes', { count: notes.length })}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
         <Info size={14} aria-hidden="true" />
-        {t('answer.notes', { count: notes.length })}
+        <span>{t('answer.notesLabel')}</span>
+        <span className="answer-notes-count" aria-hidden="true">
+          {notes.length}
+        </span>
       </button>
       <Dialog
         open={open}

@@ -1,4 +1,6 @@
 import { ReviewWorkbench } from './ReviewWorkbench';
+import { ReviewKnowledgeDialog } from './ReviewKnowledgeDialog';
+import type { Focus } from './knowledge-focus';
 import { Select } from '../../components/Select';
 import { ArrowUpRight, Clock3, Info, Search, Undo2, MessageSquareText } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -74,6 +76,7 @@ export function ProposalWorkspace({
   const [table, setTable] = useState('');
   const [filter, setFilter] = useState<Filter>('waiting');
   const [chosen, setChosen] = useState<string | null>(null);
+  const [inspecting, setInspecting] = useState<Focus | null>(null);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
@@ -324,7 +327,7 @@ export function ProposalWorkspace({
                   projectId={projectId}
                   proposals={[selected.proposal]}
                   metrics={snapshot.metrics}
-                  onFocus={onFocus}
+                  onFocus={setInspecting}
                   showIntro={false}
                   beforeActions={
                     <DecisionImpact
@@ -381,7 +384,7 @@ export function ProposalWorkspace({
                       ? selected.proposal.metrics.map((m) => m.table)
                       : [selected.table]
                   }
-                  onFocus={onFocus}
+                  onFocus={setInspecting}
                 />
               </div>
             ) : (
@@ -391,6 +394,13 @@ export function ProposalWorkspace({
         }
       />
       <ReviewDraft projectId={projectId} snapshot={snapshot} />
+      {inspecting && (
+        <ReviewKnowledgeDialog
+          snapshot={snapshot}
+          initial={inspecting}
+          onClose={() => setInspecting(null)}
+        />
+      )}
     </div>
   );
 }
