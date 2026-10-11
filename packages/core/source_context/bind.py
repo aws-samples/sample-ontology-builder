@@ -352,6 +352,23 @@ def resolve(context: BoundContext, chosen: list[str]) -> BoundContext:
     )
 
 
+def carry_resolved(before: BoundContext, context: BoundContext) -> BoundContext:
+    """The descriptions a reviewer chose on `before`, chosen again on a re-bound `context`
+    where the same claim still meets the same columns in a conflict. A choice whose
+    conflict is gone (the other declaration no longer maps there) has nothing to choose."""
+    old = {b.id: b for b in before.bindings}
+    kept = [
+        b.id
+        for b in context.bindings
+        if b.id in old
+        and old[b.id].resolved
+        and b.conflicts
+        and b.targets == old[b.id].targets
+        and b.claim == old[b.id].claim
+    ]
+    return resolve(context, kept) if kept else context
+
+
 def accept(context: BoundContext, binding_ids: list[str]) -> BoundContext:
     wanted = set(binding_ids)
     at = {binding.id: binding for binding in context.bindings}
