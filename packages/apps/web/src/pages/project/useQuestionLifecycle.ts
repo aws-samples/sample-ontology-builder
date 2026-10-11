@@ -61,7 +61,8 @@ export function useQuestionLifecycle({
   const turns = useQuery({
     queryKey: keys.agentTurns(projectId, current),
     queryFn: () => agentTurns.list(projectId, current!),
-    enabled: enabled && current !== null,
+    // Read only where agent chat is on: off, the screen asks what it asked before.
+    enabled: enabled && current !== null && agentChat(),
     refetchInterval: (q) => (q.state.data?.turns?.some(turnActive) ? 1000 : false),
   });
   // The questions the answerer is streaming to this screen: their steps and their answer
