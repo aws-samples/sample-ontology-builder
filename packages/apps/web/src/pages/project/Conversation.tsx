@@ -125,9 +125,9 @@ export function Conversation({
   };
   // What a card does, through one stable object: a card is drawn again only when its own
   // question changes, not on every keystroke in the box or every poll of another answer.
-  const latest = useRef({ trace, openDesk, send, onOpenKnowledge });
+  const latest = useRef({ trace, openDesk, send, onOpenKnowledge, resume });
   useLayoutEffect(() => {
-    latest.current = { trace, openDesk, send, onOpenKnowledge };
+    latest.current = { trace, openDesk, send, onOpenKnowledge, resume };
   });
   const act = useMemo<SlotActions>(
     () => ({
@@ -140,6 +140,7 @@ export function Conversation({
       verify: (id) => verify.mutate(id),
       openKnowledge: (trace) => latest.current.onOpenKnowledge(trace),
       ask: (question) => latest.current.send(question),
+      resume: (id) => latest.current.resume(id),
       discuss: (question, seed) =>
         openSteward({
           about: { kind: 'question', id: question.id, title: question.question },
@@ -230,7 +231,6 @@ export function Conversation({
                 key={cards[question.id] ?? question.id}
                 question={question}
                 turn={turns.find((turn) => turn.id === question.id)}
-                onResume={() => resume(question.id)}
                 picked={question.id === onDesk?.id}
                 replying={reply.isPending}
                 replyFailed={reply.isError && reply.variables?.id === question.id}

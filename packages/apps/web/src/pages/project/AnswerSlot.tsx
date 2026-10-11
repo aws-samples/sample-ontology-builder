@@ -18,6 +18,8 @@ export type SlotActions = {
   openKnowledge: (trace?: AnswerTrace) => void;
   ask: (question: string) => void;
   discuss: (question: Question, seed?: string) => void;
+  /** Reconnect to the agent turn the card shows (its runner goes on without the screen). */
+  resume: (id: string) => void;
 };
 
 /** One answer in the thread, drawn again only when what it shows changes. */
@@ -31,7 +33,6 @@ export const AnswerSlot = memo(function AnswerSlot({
   snapshot,
   act,
   turn,
-  onResume,
 }: {
   question: Question;
   picked: boolean;
@@ -42,7 +43,6 @@ export const AnswerSlot = memo(function AnswerSlot({
   snapshot: KnowledgeSnapshot | undefined;
   act: SlotActions;
   turn?: AgentTurn;
-  onResume?: () => void;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -66,7 +66,11 @@ export const AnswerSlot = memo(function AnswerSlot({
         question={question}
         progress={
           turn && (
-            <AgentTurnPanel turn={turn} onResume={() => onResume?.()} onResult={act.openDesk} />
+            <AgentTurnPanel
+              turn={turn}
+              onResume={() => act.resume(question.id)}
+              onResult={act.openDesk}
+            />
           )
         }
         canReply
@@ -84,7 +88,11 @@ export const AnswerSlot = memo(function AnswerSlot({
         onDiscuss={(seed) => act.discuss(question, seed)}
       />
       {turn && question.status !== 'running' && (
-        <AgentTurnPanel turn={turn} onResume={() => onResume?.()} onResult={act.openDesk} />
+        <AgentTurnPanel
+          turn={turn}
+          onResume={() => act.resume(question.id)}
+          onResult={act.openDesk}
+        />
       )}
     </div>
   );

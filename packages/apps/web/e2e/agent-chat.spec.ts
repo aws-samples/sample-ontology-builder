@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { showcase } from './showcase';
+import { showcase, showcaseQuestions } from './showcase';
 
 test('an agent turn shows its tool history and stored text without a data-query POST', async ({
   page,
@@ -113,5 +113,28 @@ test('an agent turn shows its tool history and stored text without a data-query 
     expect(dataPosts).toBe(0);
   } finally {
     await page.request.delete(`/api/projects/${id}`, { data: { confirm: 'agent UI test' } });
+  }
+});
+
+test('off, a conversation opened reads no agent turns', async ({ page }) => {
+  const created = await page.request.post('/api/projects', { data: { name: 'agent off test' } });
+  const { id } = await created.json();
+  try {
+    await showcase(page, id);
+    const turnReads: string[] = [];
+    page.on('request', (request) => {
+      if (/\/chat\/(turns|conversations\/[^/]+\/turns)/.test(request.url()))
+        turnReads.push(request.url());
+    });
+    await page.goto(`/projects/${id}`);
+    await page.getByRole('button', { name: /대화 이력/ }).click();
+    await page
+      .getByRole('button', { name: new RegExp(showcaseQuestions[0].question) })
+      .first()
+      .click();
+    await expect(page.locator('.question-thread').getByRole('table').first()).toBeVisible();
+    expect(turnReads).toEqual([]);
+  } finally {
+    await page.request.delete(`/api/projects/${id}`, { data: { confirm: 'agent off test' } });
   }
 });
