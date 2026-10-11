@@ -292,6 +292,26 @@ def test_queued_cancel_is_terminal_and_releases_the_agent_slot(
     assert create(client, as_user, connected, nonce="agent-request-00002")["turn"]["id"]
 
 
+def test_cancel_of_a_turn_whose_runner_is_gone_is_terminal_and_releases_the_slot(
+    app, client, as_user, connected, enabled
+):
+    from datetime import UTC, datetime, timedelta
+
+    receipt = create(client, as_user, connected)
+    turn = enabled.claim(enabled.get(connected, receipt["turn"]["id"], "alice"))
+    assert turn is not None and turn.status == "running"
+    # Its runner went away (the runtime restarted) and nobody reconnected: the lease lapsed.
+    turn.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    enabled.turns.save(turn)
+    response = client.post(
+        f"/projects/{connected}/chat/turns/{turn.id}/cancel", headers=as_user("alice")
+    )
+    assert response.status_code == 200
+    assert response.json()["turn"]["status"] == "cancelled"
+    assert response.json()["question"]["status"] == "cancelled"
+    assert create(client, as_user, connected, nonce="agent-request-00002")["turn"]["id"]
+
+
 def test_second_active_agent_is_refused_even_in_a_different_project(
     client, as_user, connected, enabled
 ):
