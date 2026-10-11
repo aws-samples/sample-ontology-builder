@@ -59,7 +59,7 @@ def catalog_context(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
 
 def _spans(text: str, word: str) -> list[tuple[int, int]]:
     # Match declared names, not a heuristic classification of an entire question.
-    # Word boundaries avoid KC matching KCS; Korean particles may follow a noun.
+    # Word boundaries keep AB from matching ABC; Korean particles may follow a noun.
     word = unicodedata.normalize("NFKC", word).casefold().strip()
     if not word:
         return []
