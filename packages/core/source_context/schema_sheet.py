@@ -105,7 +105,12 @@ def read_schema(
         with ZipFile(io.BytesIO(data)) as archive:
             if sum(item.file_size for item in archive.infolist()) > limits.unpacked_bytes:
                 raise ContextError("스키마 문서의 압축 해제 크기가 상한을 넘었습니다.")
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            # As an evaluation import's workbook is read (adapters/models/evaluation_sources):
+            # no entity declarations, no external links.
+            for entry in archive.infolist():
+                if entry.filename.endswith(".xml") and b"<!doctype" in archive.read(entry).lower():
+                    raise ContextError("외부 정의를 포함한 스키마 문서는 읽을 수 없습니다.")
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
     except ContextError:
         raise
     except (BadZipFile, ValueError, OSError, KeyError) as error:
@@ -200,6 +205,8 @@ def read_schema(
                     )
                 batch.clear()
 
+            # Some producers report a single-cell used range: read the rows there are.
+            sheet.reset_dimensions()
             for number, raw in enumerate(sheet.iter_rows(values_only=True), 1):
                 row_count += 1
                 if row_count > limits.rows:
