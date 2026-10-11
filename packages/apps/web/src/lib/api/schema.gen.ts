@@ -6426,7 +6426,7 @@ export interface components {
             time_sense: "period" | "day_state" | "to_date" | "unstated";
             /** @description 날짜로 말한 기간(7월 1일~15일). 질문에 기간이 없으면 null(최신 데이터 기준) */
             period?: components["schemas"]["Period"] | null;
-            /** @description 상대로 말한 기간(어제, 지난주, 이번 달, 최근 N일·N주·N개월, 올해, 7월처럼 해 없는 날)의 종류. 날짜는 쓰지 않는다: 데이터의 최신일로 코드가 푼다. 이때 period는 null */
+            /** @description 상대로 말한 기간(어제, 지난주, 이번 달, 최근 N일·N주·N개월, 올해, 7월처럼 해 없는 날)의 종류. 날짜는 쓰지 않는다: 질문의 달력 기준일로 코드가 푼다. 이때 period는 null */
             period_relative?: components["schemas"]["RelativePeriod"] | null;
             /**
              * Used Terms
@@ -8498,6 +8498,34 @@ export interface components {
             reply_to: string;
             reply?: components["schemas"]["ClarificationReply"] | null;
         };
+        /**
+         * TurnProgress
+         * @description Host-observed work, never model reasoning or customer text.
+         */
+        TurnProgress: {
+            /** Sequence */
+            sequence: number;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "understand" | "knowledge" | "documents" | "query" | "review" | "compose" | "wait";
+            /**
+             * Call Id
+             * @default
+             */
+            call_id: string;
+            /**
+             * Stage
+             * @default
+             */
+            stage: string;
+            /**
+             * Step
+             * @default
+             */
+            step: string;
+        };
         /** TurnResponse */
         TurnResponse: {
             turn: components["schemas"]["TurnView"];
@@ -8537,6 +8565,21 @@ export interface components {
             output_tokens: number;
             /** Model Usd */
             model_usd: number | null;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Draft
+             * @default
+             */
+            draft: string;
+            /**
+             * Progress
+             * @default []
+             */
+            progress: components["schemas"]["TurnProgress"][];
             /**
              * Withheld
              * @default
@@ -8978,6 +9021,13 @@ export interface components {
              * @default
              */
             parent_id: string;
+            /**
+             * Agent Turn Id
+             * @default
+             */
+            agent_turn_id: string;
+            /** Reference Day */
+            reference_day?: string | null;
             /**
              * Model Id
              * @default

@@ -216,6 +216,8 @@ COMPUTED_QUESTION = frozenset(
         "verified_id",
         "parts",  # each part served as it is read (its own within_scope)
         "parent_id",
+        "agent_turn_id",
+        "reference_day",
         "model_id",
         "cancel_requested",
         "lease",  # never served at all (Question: exclude)

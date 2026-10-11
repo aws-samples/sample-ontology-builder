@@ -100,6 +100,8 @@ def test_model_chooses_mcp_and_original_results_and_turn_survive_reconnection(
     assert q["answer"]["spec"] and q["answer"]["read"]
     assert q["answer"]["sql"] == source_queries.sql[0]
     assert root["parts"] == turn.question_ids
+    assert q["agent_turn_id"] == root["id"]
+    assert q["reference_day"] == str(turn.reference_day)
     assert '"project_id"' not in json.dumps(routing.requests[0]["tools"])
     assert '"model_id"' not in json.dumps(routing.requests[0]["tools"])
     # Reconnect observes, not executes: the model has no responses left.
@@ -114,6 +116,217 @@ def test_model_chooses_mcp_and_original_results_and_turn_survive_reconnection(
         headers=as_user("alice"),
     ).json()
     assert {q["id"] for q in old["questions"]} == {root["id"], *turn.question_ids}
+    phases = [s.phase for s in turn.progress]
+    assert phases[0] == "understand" and "knowledge" in phases and "query" in phases
+
+
+def test_response_text_is_observable_while_model_is_still_running_and_reconnect_is_durable(
+    app, client, as_user, connected, enabled
+):
+    receipt = create(client, as_user, connected)
+    seen = []
+    arrived = asyncio.Event()
+
+    class Streaming(Model):
+        async def stream(self, model_id, messages, tools, output_tokens, on_text):
+            await on_text("확인한 매출은 ")
+            # Pause the provider until its first fragment has reached the SSE observer.
+            await asyncio.wait_for(arrived.wait(), 0.5)
+            await on_text("120원입니다.")
+            return ModelReply([{"text": "확인한 매출은 120원입니다."}])
+
+    async def scenario():
+        events = []
+        async for event in stream(
+            AgentServices(Services(api=app, poll_seconds=2), Streaming()),
+            "alice",
+            connected,
+            receipt["turn"]["id"],
+        ):
+            events.append(event)
+            if event["type"] == "agent_turn" and event["turn"].get("draft"):
+                seen.append(event["turn"])
+                if not arrived.is_set():
+                    kept = enabled.get(connected, receipt["turn"]["id"], "alice")
+                    assert kept.draft == "확인한 매출은 "
+                    assert kept.display().answer is None  # not a final answer or a second message
+                    arrived.set()
+        return events
+
+    events = asyncio.run(scenario())
+    assert seen[0]["status"] == "running"
+    assert events[-2]["question"]["answer"]["message"] == "확인한 매출은 120원입니다."
+    assert enabled.get(connected, receipt["turn"]["id"], "alice").draft == ""
+
+
+def test_a_response_that_finishes_between_polls_still_emits_its_text(
+    app, client, as_user, connected, enabled
+):
+    from knoria_answerer.agent_stream import _OBSERVERS
+
+    class Fast(Model):
+        async def stream(self, model_id, messages, tools, output_tokens, on_text):
+            await on_text("바로 도착한 답변입니다.")
+            return ModelReply([{"text": "바로 도착한 답변입니다."}])
+
+    receipt = create(client, as_user, connected)
+    events = run(app, Fast(), connected, receipt["turn"]["id"])
+    assert any(
+        e["type"] == "agent_turn" and e["turn"]["draft"] == "바로 도착한 답변입니다."
+        for e in events
+    )
+    assert events[-1]["type"] == "done"
+    assert (connected, receipt["turn"]["id"]) not in _OBSERVERS
+
+
+def test_cancellation_hides_the_draft_before_the_runner_acknowledges_it(
+    app, client, as_user, connected, enabled
+):
+    receipt = create(client, as_user, connected)
+    turn = enabled.claim(enabled.get(connected, receipt["turn"]["id"], "alice"))
+    turn.draft = "취소 전 본문"
+    enabled.save(turn, project=False)
+    stopped = client.post(
+        f"/projects/{connected}/chat/turns/{turn.id}/cancel", headers=as_user("alice")
+    ).json()
+    assert stopped["turn"]["cancel_requested"]
+    assert stopped["turn"]["draft"] == ""
+
+
+def test_running_draft_is_withheld_by_both_turn_routes_after_scope_narrows(
+    app, client, as_user, connected, enabled
+):
+    receipt = create(client, as_user, connected)
+    turn = enabled.claim(enabled.get(connected, receipt["turn"]["id"], "alice"))
+    turn.draft = "private-in-progress-value"
+    enabled.save(turn, project=False)
+    app.state.projects.set_scope(connected, "alice", DataScope(tables=frozenset()))
+    for route in (
+        f"turns/{turn.id}",
+        f"conversations/{turn.conversation_id}/turns",
+    ):
+        response = client.get(
+            f"/projects/{connected}/chat/{route}",
+            headers=as_user("alice"),
+        )
+        assert response.status_code == 200
+        assert "private-in-progress-value" not in response.text
+        assert "access.narrowed" in response.text
+
+
+def test_a_queued_text_update_is_checked_again_after_scope_is_narrowed(
+    app, client, as_user, connected, enabled
+):
+    class Narrowed(Model):
+        async def stream(self, model_id, messages, tools, output_tokens, on_text):
+            await on_text("queued-private-figure")
+            # No yield between publishing and narrowing: the observer receives this
+            # queued update only after the scope changed.
+            app.state.projects.set_scope(connected, "alice", DataScope(tables=frozenset()))
+            return ModelReply([{"text": "queued-private-figure"}])
+
+    receipt = create(client, as_user, connected)
+    events = run(app, Narrowed(), connected, receipt["turn"]["id"])
+    assert "queued-private-figure" not in json.dumps(events)
+    assert any(e["type"] == "agent_turn" and e["turn"]["withheld"] for e in events)
+
+
+def test_subquery_history_is_not_presented_as_another_message_from_the_person(
+    app, client, as_user, connected, model, source_queries, enabled
+):
+    model.spec = COUNTED
+    first = create(client, as_user, connected, question="매출과 결제 건수를 함께 확인해줘")
+    run(
+        app,
+        Model(
+            tool("ask", {"question": "내부 계산용 결제 건수"}),
+            ModelReply([{"text": "원래 요청의 결과입니다."}]),
+        ),
+        connected,
+        first["turn"]["id"],
+    )
+    second = create(
+        client,
+        as_user,
+        connected,
+        nonce="next-user-question",
+        conversation_id=first["turn"]["conversation_id"],
+        question="확인한 내용 요약해줘",
+    )
+    model2 = Model(ModelReply([{"text": "요약입니다."}]))
+    run(app, model2, connected, second["turn"]["id"])
+    history = json.dumps(model2.requests[0]["messages"], ensure_ascii=False)
+    assert "내부 계산용 결제 건수" not in history
+    assert "매출과 결제 건수를 함께 확인해줘" in history
+
+
+def test_service_choice_precedes_all_queries_and_resumes_the_original_request_and_day(
+    app, client, as_user, connected, enabled, source_queries, model
+):
+    from datetime import date
+
+    choice = tool(
+        "clarify",
+        {
+            "term": "서비스",
+            "question": "어느 서비스의 표준 AU와 사업 AU를 함께 볼까요?",
+            "options": [
+                {"label": "알파", "meaning": "알파 서비스의 두 지표"},
+                {"label": "베타", "meaning": "베타 서비스의 두 지표"},
+            ],
+        },
+    )
+    # Even if a model proposes a query alongside the choice, no query precedes the choice.
+    choice.content.extend(tool("ask", {"question": "사업 AU"}, "must-not-run").content)
+    original = "어제 표준 AU / 사업 AU 알려줘"
+    receipt = create(client, as_user, connected, question=original)
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    turn.calendar_day = date(2026, 7, 30)
+    enabled.turns.save(turn)
+    source_queries.sql.clear()
+    events = run(app, Model(choice), connected, turn.id)
+    assert source_queries.sql == []
+    assert events[-2]["question"]["status"] == "needs_clarification"
+    assert [o["label"] for o in events[-2]["question"]["answer"]["clarification"]["options"]] == [
+        "알파",
+        "베타",
+    ]
+    assert enabled.get(connected, turn.id, "alice").question_ids == []
+    invalid = client.post(
+        f"/projects/{connected}/chat/turns",
+        headers=as_user("alice"),
+        json={
+            "request_id": "bad-clarification-choice",
+            "question": original,
+            "conversation_id": turn.conversation_id,
+            "reply_to": turn.id,
+            "reply": {"option": 2},
+        },
+    )
+    assert invalid.status_code == 422
+    second = create(
+        client,
+        as_user,
+        connected,
+        nonce="service-choice-reply",
+        question=original,
+        conversation_id=turn.conversation_id,
+        reply_to=turn.id,
+        reply={"option": 0},
+    )
+    model.spec = COUNTED
+    routed = Model(
+        tool("ask", {"question": "알파 서비스의 결제 건수"}),
+        ModelReply([{"text": "확인했습니다."}]),
+    )
+    run(app, routed, connected, second["turn"]["id"])
+    continued = enabled.get(connected, second["turn"]["id"], "alice")
+    assert continued.reference_day == date(2026, 7, 30)
+    assert continued.continuation_of == turn.id and continued.reply_applied
+    assert [call.name for call in continued.calls] == ["ask"]  # no data-engine term reply
+    assert continued.display().term_answer.question_id == turn.id
+    assert app.state.questions.get(connected, turn.id).status == "clarified"
+    assert "알파 서비스의 두 지표" in json.dumps(routed.requests[0]["messages"], ensure_ascii=False)
 
 
 def test_untrusted_delimiters_are_escaped_and_hallucinated_project_cannot_start_work(

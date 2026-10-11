@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 from mcp_contract.agent import ModelTools
 
 from application.questions.agent_loop import AgentLoop, AgentModel, untrusted
-from application.questions.agent_models import ENDED, AgentTurn, view
+from application.questions.agent_models import ENDED, AgentTurn, TurnView, view
 from application.questions.agent_service import AgentService
 from application.questions.agent_store import TurnChanged
 from application.refusals import Refused
@@ -21,7 +22,21 @@ from knoria_api.mcp_bridge import project_client
 from knoria_api.questions import get_question
 
 _RUNNING: dict[str, asyncio.Task[None]] = {}
+_OBSERVERS: dict[tuple[str, str], set[asyncio.Queue[TurnView]]] = {}
 log = logging.getLogger(__name__)
+
+
+async def changed(turn: AgentTurn) -> None:
+    """Wake local observers without waiting for a polling interval.
+
+    Only the public shape is queued. Each observer rechecks membership and the current
+    widest scope before sending it. Bounded queues never hold up a disconnected reader's run.
+    """
+    shown = view(turn)
+    for queue in _OBSERVERS.get((turn.project_id, turn.id), ()):
+        if queue.full():
+            queue.get_nowait()
+        queue.put_nowait(shown)
 
 
 @dataclass
@@ -56,21 +71,38 @@ async def _work(services: AgentServices, turn: AgentTurn) -> None:
             tools = ModelTools(
                 client, bind, check, checkpoint, poll_seconds=services.base.poll_seconds
             )
-            loop = AgentLoop(services.agent, services.model, tools)
+            loop = AgentLoop(services.agent, services.model, tools, changed=changed)
             if not turn.messages:
                 history = await client.data("conversation", turn.conversation_id)
+                internal = {
+                    part
+                    for q in history["questions"]
+                    if q.get("status") == "chat" and q.get("parts")
+                    for part in q["parts"]
+                }
                 previous = [
                     {
                         "question": q["question"],
                         "answer": (q.get("answer") or {}).get("message", "")[:2000],
                     }
                     for q in history["questions"]
-                    if q["id"] != turn.id and not q.get("withheld")
+                    if q["id"] != turn.id
+                    and q["id"] not in internal
+                    and not q.get("agent_turn_id")
+                    and not q.get("parent_id")
+                    and not q.get("withheld")
                 ][-6:]
                 turn.messages = [
                     {
                         "role": "user",
                         "content": [
+                            {
+                                "text": (
+                                    f"Calendar reference day: {turn.reference_day} (Asia/Seoul). "
+                                    "Resolve relative periods from this day. The data's newest "
+                                    "date describes availability, not today's date."
+                                )
+                            },
                             {"text": untrusted({"earlier_conversation": previous})},
                             {"text": turn.question},
                         ],
@@ -115,8 +147,11 @@ async def stream(
             "message": "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.",
         }
         return
+    updates: asyncio.Queue[TurnView] | None = None
     try:
         turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
+        updates = asyncio.Queue(maxsize=32)
+        _OBSERVERS.setdefault((project, turn_id), set()).add(updates)
         claimed = await asyncio.to_thread(services.agent.claim, turn)
         if claimed is not None:
             launch(services, claimed)
@@ -132,19 +167,30 @@ async def stream(
             "model_id": turn.model_id,
             "model_fell_back": False,
         }
-        revision = -1
+        seen: tuple[int, str] | None = None
+        pending: TurnView | None = None
         while True:
             turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
             shown = await asyncio.to_thread(
                 get_question, project, turn_id, principal, api.state.projects, api.state.questions
             )
-            if revision != turn.revision:
+            readable = await asyncio.to_thread(services.agent.readable, turn)
+            withheld = shown.withheld or ("" if readable else "access.narrowed")
+            current = pending or (updates.get_nowait() if not updates.empty() else view(turn))
+            pending = None
+            if withheld or turn.cancel_requested or turn.status in {"failed", "cancelled"}:
+                current = view(turn, withheld=withheld)
+                while not updates.empty():
+                    updates.get_nowait()
+            if seen != (current.revision, withheld) and (
+                seen is None or current.revision >= seen[0] or withheld
+            ):
                 yield {
                     "type": "agent_turn",
-                    "turn": view(turn, withheld=shown.withheld).model_dump(mode="json"),
+                    "turn": current.model_dump(mode="json"),
                 }
-                revision = turn.revision
-            if turn.status in ENDED:
+                seen = (current.revision, withheld)
+            if turn.status in ENDED and updates.empty():
                 yield {
                     "type": "answer",
                     "question_id": turn_id,
@@ -157,8 +203,14 @@ async def stream(
                 reclaimed = await asyncio.to_thread(services.agent.claim, turn)
                 if reclaimed:
                     launch(services, reclaimed)
+            if not updates.empty():
+                continue
             yield {"type": "working"}
-            await asyncio.sleep(max(services.base.poll_seconds, 0.1))
+            # A run in another process is observed from its durable checkpoint on timeout.
+            with suppress(TimeoutError):
+                pending = await asyncio.wait_for(
+                    updates.get(), timeout=max(services.base.poll_seconds, 0.1)
+                )
     except (Refused, TurnChanged) as error:
         yield {
             "type": "error",
@@ -168,3 +220,10 @@ async def stream(
             if isinstance(error, Refused)
             else "다른 실행이 이 턴을 처리 중입니다.",
         }
+    finally:
+        if updates is not None:
+            listeners = _OBSERVERS.get((project, turn_id))
+            if listeners is not None:
+                listeners.discard(updates)
+                if not listeners:
+                    _OBSERVERS.pop((project, turn_id), None)

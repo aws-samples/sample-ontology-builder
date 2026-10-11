@@ -10,10 +10,14 @@ def history_of(turns: list[Question], question: Question) -> list[dict[str, str]
     """The conversation's turns before `question` it is read in the light of, the last
     four answered, clarified or chatted: a turn that says nothing is left out, since the
     model refuses a request holding an empty text block."""
+    internal = {part for q in turns if q.status == "chat" and q.parts for part in q.parts}
     return [
         turn
         for q in turns
-        if q.asked_at < question.asked_at and q.status in {"answered", "clarified", "chat"}
+        if q.asked_at < question.asked_at
+        and q.status in {"answered", "clarified", "chat"}
+        and not q.agent_turn_id
+        and q.id not in internal
         for turn in [{"question": q.question, "summary": _summary(q)}]
         if turn["summary"].strip() and turn["question"].strip()
     ][-4:]

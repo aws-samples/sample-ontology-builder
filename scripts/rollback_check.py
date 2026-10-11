@@ -41,6 +41,7 @@ LARGE_ROWS = 6_000
 # A question the plan compiler answered, on the answer path as a question is answered.
 PLAN_QUESTION = "q-20260920-000003"
 AGENT_TURN = "q-20260920-000004"
+AGENT_CHOICE = "q-20260920-000005"
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
@@ -583,7 +584,7 @@ def _write() -> dict[str, Any]:
     from adapters.persistence.source_store import DynamoSourceRepository
     from adapters.persistence.verified_store import DynamoVerifiedRepository
     from application.projects.source_store import Source, catalog_key, save_catalog
-    from application.questions.agent_models import AgentTurn
+    from application.questions.agent_models import AgentTurn, ChoiceInput, ClarifyInput
     from application.questions.question_store import (
         AnsweredScope,
         Conversation,
@@ -717,8 +718,29 @@ def _write() -> dict[str, Any]:
         text="확인한 정의에 따른 결과입니다.",
         question_ids=[QUESTION],
     )
+    agent.advance("understand")
+    agent.advance("query", "rollback-query", stage="queryspec", step="query")
     agent = DynamoTurnRepository(TABLE).create(agent)
     questions.put(agent.display())
+    choice = agent.model_copy(
+        update={
+            "id": AGENT_CHOICE,
+            "request_id": "rollback-agent-choice",
+            "created_at": AT + timedelta(minutes=3, seconds=30),
+            "question_ids": [],
+            "text": "어느 서비스 기준으로 확인할까요?",
+            "clarification": ClarifyInput(
+                term="서비스",
+                question="어느 서비스 기준으로 확인할까요?",
+                options=[
+                    ChoiceInput(label="알파", meaning="알파 서비스의 지표"),
+                    ChoiceInput(label="베타", meaning="베타 서비스의 지표"),
+                ],
+            ).clarification(),
+        }
+    )
+    choice = DynamoTurnRepository(TABLE).create(choice)
+    questions.put(choice.display())
     questions.put(
         Question(
             id=QUESTION,
@@ -727,6 +749,8 @@ def _write() -> dict[str, Any]:
             question="7월 가입자 중 주요 국가의 매출",
             asked_by=USER,
             asked_at=AT,
+            agent_turn_id=AGENT_TURN,
+            reference_day=agent.reference_day,
             status="answered",
             stage="queryspec",
             progress=[QuestionProgress(sequence=1, stage="queryspec", step="query")],
@@ -1309,6 +1333,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         got = repo.get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
         assert [q.id for q in repo.list(PROJECT, 50)] == [
+            AGENT_CHOICE,
             AGENT_TURN,
             PLAN_QUESTION,
             LARGE_QUESTION,
@@ -1318,6 +1343,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             QUESTION,
             LARGE_QUESTION,
             AGENT_TURN,
+            AGENT_CHOICE,
         ]
         # Written back and sent to the screen; a note read as its words keeps only them.
         lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
@@ -1352,7 +1378,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         checkpoint = _item(PROJECT, f"AGENTTURN#{AGENT_TURN}")
         repo.put(got)
         assert _item(PROJECT, f"AGENTTURN#{AGENT_TURN}") == checkpoint
-        return "turn text and result reference read; private checkpoint preserved"
+        choice = repo.get(PROJECT, AGENT_CHOICE)
+        assert choice is not None and choice.status == "needs_clarification"
+        assert choice.answer is not None and choice.answer.clarification is not None
+        assert [option.label for option in choice.answer.clarification.options] == ["알파", "베타"]
+        return "turn text, choices and result reference read; private checkpoint preserved"
 
     def plan_answered() -> str:
         got = questions().get(PROJECT, PLAN_QUESTION)

@@ -1,7 +1,7 @@
 """A period said relative to now is found by code, never written by the model (BRIEF; e5
 2026-10-02, customer-004/-007: "지난주" a week early, "최근 2주" a day late): the model
-names its kind (period_relative), relative_days.resolved finds the days from the data
-clock (the newest day of the measure's table), before the compiler. A spec writing
+names its kind (period_relative), relative_days.resolved finds the days from the question's
+calendar day, before the compiler. Data freshness only describes availability. A spec writing
 days for a question that says a relative period is read once more, to name the kind."""
 
 import json
@@ -71,13 +71,15 @@ def test_each_relative_period_is_its_days_on_the_data_clock(kind, n, clock, days
     assert relative_days(rel(kind, n), clock) == days
 
 
-def test_the_clock_is_the_newest_day_of_the_measure_s_table_not_today():
+def test_relative_period_uses_the_question_day_and_reports_missing_data():
     spec = by_country(period_relative=rel("last_week"))
     assert data_clock(SNAPSHOT, spec, date(2026, 9, 24)) == WED  # dw.sales holds to 07-29
     found, said = resolved(SNAPSHOT, spec, date(2026, 9, 24))
-    assert found.period == Period(start=D(2026, 7, 20), end=D(2026, 7, 26))
+    assert found.period == Period(start=D(2026, 9, 14), end=D(2026, 9, 20))
     assert found.period_relative is None
-    assert [n.text for n in said] == ["지난주(2026-07-20~2026-07-26) 기준입니다."]
+    assert said[0].text == "지난주(2026-09-14~2026-09-20) 기준입니다."
+    assert said[1].code == "period.no_data"
+    assert said[1].params == {"newest": "2026-07-29", "start": "2026-09-14", "end": "2026-09-20"}
 
 
 def test_a_relative_period_said_from_a_stated_day_is_found_from_that_day():
@@ -142,15 +144,16 @@ def test_the_answer_path_asks_for_the_kind_then_finds_its_days_in_code():
         today=date(2026, 9, 24),
     )
     assert found.status == "answered"
-    assert found.spec.period == Period(start=D(2026, 7, 20), end=D(2026, 7, 26))
+    assert found.spec.period == Period(start=D(2026, 9, 14), end=D(2026, 9, 20))
     codes = [n.code for n in found.notes]
     assert "answer.retried_relative_days" in codes and "period.relative" in codes
     asked_again = json.dumps(model.calls[1]["messages"], ensure_ascii=False)
     assert "period_relative" in asked_again
-    assert "2026-07-20" in ran[-1] or "20260720" in ran[-1]
+    assert "2026-09-14" in ran[-1] or "20260914" in ran[-1]
+    assert "period.no_data" in codes
 
 
-def _later_after(question: str, spec, run_sql):
+def _later_after(question: str, spec, run_sql, today=None):
     """The QuerySpec path reading `spec`; the periods the later path is then told."""
     told: list = []
 
@@ -164,7 +167,7 @@ def _later_after(question: str, spec, run_sql):
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",
         run_sql=run_sql,
-        today=date(2026, 9, 24),
+        today=today or D(2026, 9, 24),
         later=[LaterPath("direct", later)],
     )
     return told
@@ -176,15 +179,55 @@ def _empty(*_):
 
 
 def test_a_later_path_is_told_the_days_code_found_for_the_question_s_relative_period():
-    """Live, 2026-10-04: the paths after the QuerySpec read "어제" as the real yesterday,
-    before the data's newest day, and found nothing. The days code found are said to them
-    as a fact (path.StatedPeriod), the question's words left as they are."""
-    told = _later_after("지난주 국가별 매출", by_country(period_relative=rel("last_week")), _empty)
+    """An unexpectedly empty result may use a later path, with the same calendar days."""
+    told = _later_after(
+        "지난주 국가별 매출", by_country(period_relative=rel("last_week")), _empty, today=WED
+    )
     assert told == [(StatedPeriod("지난주", D(2026, 7, 20), D(2026, 7, 26)),)]
     # Without a relative period read, they are told none: they read dates by their rule.
     asked = "2026년 7월 13일부터 19일까지"
     stated = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19), quote=asked))
     assert _later_after(f"{asked} 국가별 매출", stated, _empty) == [()]
+
+
+def test_yesterday_without_loaded_data_keeps_the_empty_result_and_still_reviews_its_meaning(
+    monkeypatch,
+):
+    import importlib
+
+    from core.query.review import Review
+
+    reviewed = []
+
+    def review(*args, **kwargs):
+        reviewed.append(args)
+        return Review(answers=True), {}
+
+    monkeypatch.setattr(importlib.import_module("core.query.answer"), "review", review)
+    spec = by_country(dimensions=[], period_relative=rel("yesterday"))
+    model = FakeModel(spec.model_dump(mode="json"))
+    queries = []
+    later = []
+
+    def query(*args):
+        queries.append(args)
+        return QueryResult(columns=["m0"], rows=[[None]], scanned_bytes=0)
+
+    found = answer(
+        "어제 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=query,
+        today=D(2026, 10, 11),
+        check=True,
+        later=[LaterPath("direct", lambda *args: later.append(args))],
+    )
+    assert found.status == "answered" and found.rows == [[None]]
+    assert found.spec.period == Period(start=D(2026, 10, 10), end=D(2026, 10, 10))
+    assert len(model.calls) == len(queries) == len(reviewed) == 1
+    assert later == [] and found.fallthrough == []
+    assert "period.no_data" in {n.code for n in found.notes}
 
 
 def test_the_sql_writer_is_given_the_stated_days_beside_the_question_and_never_without_them():
@@ -293,30 +336,28 @@ def test_a_spec_given_again_is_not_asked_its_days_again():
 
 
 @pytest.mark.parametrize(
-    "kind, fields, clock",
+    "kind, fields",
     [
-        ("named", {"month": 7}, "asked"),
-        ("named", {"month": 7, "day": 3}, "asked"),
-        ("named_range", {"month": 7, "day": 1, "to_month": 7, "to_day": 15}, "asked"),
-        ("today", {}, "data"),
-        ("yesterday", {}, "data"),
-        ("this_week", {}, "data"),
-        ("last_week", {}, "data"),
-        ("this_month", {}, "data"),
-        ("last_month", {}, "data"),
-        ("this_year", {}, "data"),
-        ("last_year", {}, "data"),
-        ("last_n_days", {"n": 7}, "data"),
-        ("last_n_months", {"n": 3}, "data"),
+        ("named", {"month": 7}),
+        ("named", {"month": 7, "day": 3}),
+        ("named_range", {"month": 7, "day": 1, "to_month": 7, "to_day": 15}),
+        ("today", {}),
+        ("yesterday", {}),
+        ("this_week", {}),
+        ("last_week", {}),
+        ("this_month", {}),
+        ("last_month", {}),
+        ("this_year", {}),
+        ("last_year", {}),
+        ("last_n_days", {"n": 7}),
+        ("last_n_months", {"n": 3}),
     ],
 )
-def test_a_period_by_name_is_found_on_the_asked_day_one_anchored_to_now_on_the_data_clock(
-    kind, fields, clock
-):
+def test_every_relative_period_uses_the_same_calendar_clock(kind, fields):
     asked = D(2026, 10, 5)
     r = RelativePeriod(relative=kind, **fields)
     found = clock_of(r, SNAPSHOT, by_country(period_relative=r), asked)
-    assert found == {"asked": asked, "data": WED}[clock]  # dw.sales holds to 07-29
+    assert found == asked  # dw.sales holds to 07-29; availability never changes the request
 
 
 def test_a_month_by_name_past_the_data_is_its_whole_month_said_to_be_of_the_days_held():
@@ -357,9 +398,7 @@ def test_the_answer_says_the_part_held_once():
 
 
 def test_a_stale_hint_of_the_newest_data_never_moves_the_days_code_finds():
-    """2026-10-05: the newest data is measured beside the model's reading (answer's
-    `fresh`), so the model may be shown an older newest day. The days of a relative
-    period are found on the measured one: what the model read only hinted."""
+    """Freshness can change the coverage note, never the period the person asked."""
     import json as _json
 
     def held_until(day: str):
@@ -384,11 +423,14 @@ def test_a_stale_hint_of_the_newest_data_never_moves_the_days_code_finds():
         fresh=lambda over: measured,
     )
     assert found.status == "answered"
-    assert found.spec.period == Period(start=D(2026, 7, 28), end=D(2026, 7, 28))
+    assert found.spec.period == Period(start=D(2026, 10, 4), end=D(2026, 10, 4))
+    assert (
+        next(n for n in found.notes if n.code == "period.no_data").params["newest"] == "2026-07-29"
+    )
     # The model was asked with the hint, the data's last day as kept.
     payload = _json.loads(model.calls[0]["messages"][-1]["content"][0]["text"])
     assert payload["data_until"] == "2026-07-20"
-    # Without the measured knowledge, the same reading falls on the hint's yesterday.
+    # Without a fresh measurement, yesterday stays yesterday.
     alone = answer(
         "어제 국가별 매출",
         hinted,
@@ -397,7 +439,7 @@ def test_a_stale_hint_of_the_newest_data_never_moves_the_days_code_finds():
         run_sql=lambda *a: result_rows(),
         today=D(2026, 10, 5),
     )
-    assert alone.spec.period == Period(start=D(2026, 7, 19), end=D(2026, 7, 19))
+    assert alone.spec.period == found.spec.period
 
 
 def test_a_month_by_name_with_a_stale_hint_says_the_part_held_on_the_measured_day():

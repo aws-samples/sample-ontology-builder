@@ -12,6 +12,7 @@ import {
   Route,
   Sparkles,
   FileText,
+  CalendarRange,
 } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -44,6 +45,7 @@ import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
+import { sayNote } from '../../lib/notes';
 
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
@@ -110,6 +112,13 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
   );
   // Drawn grown once in this tab: the thread read again does not grow its bars again.
   const grown = useGrownOnce(`card-data:${answer.question}:${answer.sql ?? ''}`);
+  // A zero aggregate over unloaded days is not zero activity. The availability notice
+  // carries this result; its SQL and exact stored rows remain available in the desk.
+  if (
+    answer.notes.some((note) => note.code === 'period.no_data') &&
+    answer.rows.every((row) => row.every((value) => value === null || Number(value) === 0))
+  )
+    return null;
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
   // One value: say it plainly, and every digit of a figure beneath it.
@@ -161,6 +170,24 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
         />
       )}
     </>
+  );
+}
+
+function DataAvailability({ answer }: { answer: Answer }) {
+  const { t } = useTranslation('notes');
+  const notes = answer.notes.filter((note) =>
+    ['period.no_data', 'period.covered_until'].includes(note.code),
+  );
+  if (!notes.length) return null;
+  return (
+    <div className="answer-availability">
+      <CalendarRange size={16} aria-hidden="true" />
+      <div>
+        {notes.map((note, index) => (
+          <p key={index}>{sayNote(t, note)}</p>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -613,6 +640,8 @@ export function AnswerCard({
   snapshot,
   progress,
   markdown = false,
+  embedded = false,
+  draft = '',
 }: {
   question: Question;
   canReply?: boolean;
@@ -638,6 +667,10 @@ export function AnswerCard({
   progress?: ReactNode;
   /** Its words in words alone are a model's markdown (an agent turn's), drawn as such. */
   markdown?: boolean;
+  /** Internal calculations have results, not another bubble from the person. */
+  embedded?: boolean;
+  /** Public response text currently arriving from the model. */
+  draft?: string;
 }) {
   const { t } = useTranslation('project');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
@@ -668,7 +701,7 @@ export function AnswerCard({
           : problem;
   return (
     <article className="qa" aria-label={question.question}>
-      {!repeated && <p className="qa-question">{question.question}</p>}
+      {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
       {question.knowledge_added && (
         <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
           <BookPlus size={15} aria-hidden="true" />
@@ -704,15 +737,22 @@ export function AnswerCard({
         }
       >
         {question.status === 'running' ? (
-          (progress ?? (
-            <QuestionProgress
-              since={question.asked_at}
-              label={repeated ? t('answer.relearning') : undefined}
-              stage={question.stage}
-              step={question.step}
-              tried={question.tried}
-            />
-          ))
+          <>
+            {progress ?? (
+              <QuestionProgress
+                since={question.asked_at}
+                label={repeated ? t('answer.relearning') : undefined}
+                stage={question.stage}
+                step={question.step}
+                tried={question.tried}
+              />
+            )}
+            {draft && !question.withheld && (
+              <div className="answer-chat-text agent-response" aria-busy="true">
+                <ModelMarkdown text={draft} />
+              </div>
+            )}
+          </>
         ) : question.withheld ? (
           // What it read is beyond the reader's data access now: the question alone.
           <p className="answer-withheld">
@@ -730,6 +770,7 @@ export function AnswerCard({
           />
         ) : question.status === 'answered' && answer ? (
           <>
+            <DataAvailability answer={answer} />
             <Result answer={answer} snapshot={snapshot} />
             <AnswerReason text={answer.reason_shown ?? ''} />
             {/* What to heed and how it was read come after the answer, not before it. */}

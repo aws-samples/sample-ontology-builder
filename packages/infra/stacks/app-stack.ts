@@ -1654,7 +1654,7 @@ export class AppStack extends Stack {
     });
     answerer.role.addToPrincipalPolicy(
       new PolicyStatement({
-        actions: ['bedrock:InvokeModel'],
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
         resources: this.modelArns(questionModels),
       }),
     );

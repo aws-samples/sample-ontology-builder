@@ -18,8 +18,19 @@ export type AgentTurn = {
   input_tokens: number;
   output_tokens: number;
   model_usd: number | null;
+  revision?: number;
+  draft?: string;
+  progress?: {
+    sequence: number;
+    phase: 'understand' | 'knowledge' | 'documents' | 'query' | 'review' | 'compose' | 'wait';
+    call_id: string;
+    stage: string;
+    step: string;
+  }[];
   withheld: string;
 };
+
+export type AgentConnection = 'connecting' | 'live' | 'disconnected' | 'closed';
 
 type Receipt = { turn: AgentTurn; question: Question };
 let enabled = false;
@@ -31,6 +42,18 @@ export function setAgentChat(arn: string | undefined, on: boolean | undefined) {
 export const agentChat = () => enabled;
 export const turnActive = (turn: AgentTurn) =>
   ['queued', 'running', 'waiting'].includes(turn.status);
+
+/** A slow initial list read cannot erase newer streamed text or an accepted turn. */
+export function mergeTurns(incoming: AgentTurn[], kept: AgentTurn[]): AgentTurn[] {
+  const turns = new Map(kept.map((turn) => [turn.id, turn]));
+  for (const turn of incoming) {
+    const previous = turns.get(turn.id);
+    if (!turn.withheld && previous && (previous.revision ?? 0) > (turn.revision ?? 0)) continue;
+    turns.set(turn.id, turn);
+  }
+  return [...turns.values()];
+}
+
 const base = (project: string) => `/projects/${encodeURIComponent(project)}/chat`;
 
 export const agentTurns = {
@@ -46,19 +69,42 @@ export const agentTurns = {
     }),
 };
 
+const connected = new Map<string, Promise<void>>();
+
 export function resumeAgent(project: string, question: Question, following: Following) {
+  const key = `${project}/${question.id}`;
+  const existing = connected.get(key);
+  if (existing) return existing;
+  let completed = false;
   following.accepted?.(question);
-  return invokeRuntime<AnswerEvent>(
+  following.connection?.(question, 'connecting');
+  const connection = invokeRuntime<AnswerEvent>(
     url,
     runtimeSession('answerer', project),
     { action: 'agent_run', project_id: project, turn_id: question.id },
     (event) => {
+      following.connection?.(question, 'live');
       if (event.type === 'agent_turn') following.agent?.(event.turn);
       else if (event.type === 'stage' || event.type === 'answer')
         following.changed(question, event);
+      else if (event.type === 'done') completed = true;
     },
     i18n.t('project:page.answererUnreachable'),
-  ).finally(() => following.ended(question));
+  )
+    .then(() => {
+      if (!completed) throw new Error(i18n.t('project:page.answererUnreachable'));
+      following.connection?.(question, 'closed');
+    })
+    .catch((error: unknown) => {
+      following.connection?.(question, 'disconnected');
+      throw error;
+    })
+    .finally(() => {
+      connected.delete(key);
+      following.ended(question);
+    });
+  connected.set(key, connection);
+  return connection;
 }
 
 export async function askAgent(
@@ -87,7 +133,7 @@ export async function askAgent(
   });
   following.agent?.(received.turn);
   void resumeAgent(input.projectId, received.question, following).catch(() => {
-    // The turn remains readable; the conversation offers resume if this connection failed.
+    // connection('disconnected') made this visible; the durable turn remains readable.
   });
   return received.question;
 }

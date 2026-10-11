@@ -97,6 +97,8 @@ def ask(
         ),
         agent.turn.model_id,
         question_id=call.question_id,
+        agent_turn_id=agent.turn.id,
+        reference_day=agent.turn.reference_day,
     )
     return _dispatch(q, agent, principal, projects, questions, starter)
 
@@ -126,5 +128,7 @@ def reply(
         agent.turn.reply,
         agent.turn.model_id,
         again_id=call.question_id,
+        agent_turn_id=agent.turn.id,
+        reference_day=agent.turn.reference_day,
     )
     return _dispatch(q, agent, principal, projects, questions, starter)

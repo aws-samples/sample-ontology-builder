@@ -3,8 +3,8 @@ calendar by code, never written by the model (BRIEF; e5, 2026-10-02: customer-00
 -007 had their days written by the model, a week early and a day late). The model names
 its kind (QuerySpec.period_relative); this resolves it, on the answer path before either
 compiler, with plan.periods.relative_days (the definition table of §2.1), against the
-clock its kind is found from (`clock_of`): a period by name on the asked day, one
-anchored to now on the data clock. The spec the compilers read, and the one stored, says
+calendar day the question was asked (`clock_of`). Availability never changes what
+"yesterday" means. The spec the compilers read, and the one stored, says
 its days; the answer says them with the words asked ("지난주(07-20~07-26) 기준입니다"),
 and of a period by name the data does not wholly hold, the part it does.
 
@@ -68,8 +68,7 @@ def days_not_stated(question: str, spec: QuerySpec) -> bool:
 
 
 def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
-    """The day a relative period is said from: the newest the knowledge holds of the first
-    measure's table (its metric's), else today."""
+    """The newest data of the first measure's table, for availability notes only."""
     metrics = {m.id: m for m in snapshot.metrics}
     for m in spec.measures:
         table_id = metrics[m.metric].table if m.metric in metrics else m.table
@@ -80,27 +79,14 @@ def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> dat
     return today
 
 
-# Periods by name: a month, a day, a range of days, said without their year.
-NAMED = frozenset({"named", "named_range"})
-
-
 def clock_of(r: RelativePeriod, snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
-    """The day a relative period's days are found from, by its kind (d5, 2026-10-05):
+    """The user's calendar day, or the evaluator's explicitly pinned reference day.
 
-    | kind                                   | clock                                    |
-    |----------------------------------------|------------------------------------------|
-    | named, named_range (7월, 7월 3일,       | the asked day (`today`: the real day     |
-    | 7월 1일~15일): a period by name         | live, the case's as_of in eval); the     |
-    |                                        | data's newest day never narrows it, the  |
-    |                                        | cover note says the part held (§2.1)     |
-    | today, yesterday, this/last week,      | the data clock (data_clock: the newest   |
-    | this/last month, this/last year,       | day of the measure's table, else today;  |
-    | last_n_days, last_n_months: anchored   | 7b853377, 2026-10-03)                    |
-    | to now                                 |                                          |
-
-    One question, one meaning whichever compiler answers it: both read the days found here.
+    A stated from_day is resolved separately by clock_from. Freshness belongs to
+    coverage; it must not silently move a request to an older period or a different
+    day for each measure.
     """
-    return today if r.relative in NAMED else data_clock(snapshot, spec, today)
+    return today
 
 
 def _asked(r: RelativePeriod) -> Note:
@@ -140,8 +126,8 @@ def resolved(
         return spec, []
     start, end = relative_days(r, clock_from(r, clock_of(r, snapshot, spec, today), question))
     said = [note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
-    if r.relative in NAMED and (covered := coverage(start, end, data_clock(snapshot, spec, today))):
-        # A period by name past the data's newest day: the part it holds (the one cover
+    if covered := coverage(start, end, data_clock(snapshot, spec, today)):
+        # A requested period past the data's newest day: the part it holds (the one cover
         # note, knowledge.sql.coverage), kept unless the compiler says its own (answer).
         said.append(note(covered[0], **covered[1]))
     period = Period(start=start, end=end, column=r.column)

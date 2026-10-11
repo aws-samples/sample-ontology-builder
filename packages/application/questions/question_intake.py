@@ -6,7 +6,7 @@ records it and starts the worker (questions.py); the answerer records it and ans
 itself, streaming its steps (knoria_answerer).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, StringConstraints
@@ -76,6 +76,8 @@ def asked(
     model_id: str = "",
     *,
     question_id: str = "",
+    agent_turn_id: str = "",
+    reference_day: date | None = None,
 ) -> Question:
     """The question recorded, running, in its conversation (a new one without it); a
     greeting or a thanks alone recorded replied to, no worker, no model, no catalog.
@@ -83,11 +85,20 @@ def asked(
     (QuestionRunner.pick) by the caller."""
     require(projects, project_id, user, Role.VIEWER)
     if question_id and (old := questions.get(project_id, question_id)) is not None:
-        if (old.asked_by, old.question, old.conversation_id, old.model_id) != (
+        if (
+            old.asked_by,
+            old.question,
+            old.conversation_id,
+            old.model_id,
+            old.agent_turn_id,
+            old.reference_day,
+        ) != (
             user,
             body.question,
             body.conversation_id or "",
             model_id,
+            agent_turn_id,
+            reference_day,
         ):
             raise Refused(409, "이 실행 ID는 다른 질문에 사용되었습니다.")
         return old
@@ -114,6 +125,8 @@ def asked(
         asked_at=now,
         status="running",
         model_id=model_id,
+        agent_turn_id=agent_turn_id,
+        reference_day=reference_day,
     )
     said = small_talk_reply(body.question)
     if said is not None:
@@ -151,6 +164,8 @@ def asked(
             body,
             model_id,
             question_id=question_id,
+            agent_turn_id=agent_turn_id,
+            reference_day=reference_day,
         )
     return question
 
@@ -166,6 +181,8 @@ def replied(
     model_id: str = "",
     *,
     again_id: str = "",
+    agent_turn_id: str = "",
+    reference_day: date | None = None,
 ) -> Question:
     """A clarification answered: the question asked back marked clarified, and the same
     question recorded again, running, with the answer it is to be answered with: by
@@ -180,6 +197,7 @@ def replied(
             old.asked_by != user
             or old.term_answer is None
             or old.term_answer.question_id != question_id
+            or old.agent_turn_id != agent_turn_id
         ):
             raise Refused(409, "이 실행 ID는 다른 질문에 사용되었습니다.")
         return old
@@ -212,6 +230,8 @@ def replied(
             question_id=asked_back.id, option=body.option, text=body.text, remember=body.remember
         ),
         model_id=model_id or asked_back.model_id,
+        agent_turn_id=agent_turn_id,
+        reference_day=reference_day or asked_back.reference_day,
     )
     # A refusal leaves the original clarification available to answer later.
     questions.reserve(again)

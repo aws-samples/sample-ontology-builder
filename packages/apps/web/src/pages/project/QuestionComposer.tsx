@@ -53,7 +53,7 @@ export function QuestionComposer({
     const box = grow.current;
     if (!box) return;
     box.style.height = 'auto';
-    box.style.height = `${Math.min(box.scrollHeight, 168)}px`;
+    box.style.height = `${Math.min(box.scrollHeight, 144)}px`;
   }, [text]);
   return (
     <form
@@ -67,30 +67,32 @@ export function QuestionComposer({
       <label className="visually-hidden" htmlFor="question">
         {t('page.question')}
       </label>
-      <textarea
-        id="question"
-        rows={1}
-        ref={grow}
-        // Not to be written in before the page has come in: what is sent then is lost.
-        disabled={!ready || arriving}
-        value={text}
-        onChange={(event) => onText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            onSend(text);
+      <div className="composer-input">
+        <textarea
+          id="question"
+          rows={1}
+          ref={grow}
+          // Not to be written in before the page has come in: what is sent then is lost.
+          disabled={!ready || arriving}
+          value={text}
+          onChange={(event) => onText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              onSend(text);
+            }
+          }}
+          placeholder={
+            !ready
+              ? t('page.notReady')
+              : answering
+                ? t('page.answering')
+                : followUp
+                  ? t('page.followUp')
+                  : t('page.placeholder')
           }
-        }}
-        placeholder={
-          !ready
-            ? t('page.notReady')
-            : answering
-              ? t('page.answering')
-              : followUp
-                ? t('page.followUp')
-                : t('page.placeholder')
-        }
-      />
+        />
+      </div>
       {error && (
         <p className="form-error composer-error" role="alert">
           {error.message}

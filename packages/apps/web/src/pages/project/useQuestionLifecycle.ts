@@ -22,8 +22,10 @@ import {
   agentTurns,
   askAgent,
   resumeAgent,
+  mergeTurns,
   turnActive,
   type AgentTurn,
+  type AgentConnection,
 } from '../../lib/agentChat';
 
 /**
@@ -48,6 +50,7 @@ export function useQuestionLifecycle({
   setText: Dispatch<SetStateAction<string>>;
 }) {
   const queryClient = useQueryClient();
+  const [connections, setConnections] = useState<Record<string, AgentConnection>>({});
   const conversations = useQuery({
     queryKey: keys.conversations(projectId),
     queryFn: () => questionsApi.conversations(projectId),
@@ -60,10 +63,21 @@ export function useQuestionLifecycle({
   });
   const turns = useQuery({
     queryKey: keys.agentTurns(projectId, current),
-    queryFn: () => agentTurns.list(projectId, current!),
+    queryFn: async () => {
+      const read = await agentTurns.list(projectId, current!);
+      const kept = queryClient.getQueryData<{ turns: AgentTurn[] }>(
+        keys.agentTurns(projectId, current),
+      );
+      return { turns: mergeTurns(read.turns, kept?.turns ?? []) };
+    },
     // Read only where agent chat is on: off, the screen asks what it asked before.
     enabled: enabled && current !== null && agentChat(),
-    refetchInterval: (q) => (q.state.data?.turns?.some(turnActive) ? 1000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.turns?.some(
+        (turn) => turnActive(turn) && !['live', 'connecting'].includes(connections[turn.id]),
+      )
+        ? 2000
+        : false,
   });
   // The questions the answerer is streaming to this screen: their steps and their answer
   // come as they happen, so they are not read again while the stream lasts.
@@ -115,13 +129,29 @@ export function useQuestionLifecycle({
   // the API again, read as any other.
   const following: Following = {
     agent: (turn) => {
-      queryClient.setQueryData<{ turns: AgentTurn[] }>(
-        keys.agentTurns(projectId, turn.conversation_id),
-        (kept) => ({ turns: [...(kept?.turns ?? []).filter((t) => t.id !== turn.id), turn] }),
+      const key = keys.agentTurns(projectId, turn.conversation_id);
+      const previous = queryClient
+        .getQueryData<{ turns: AgentTurn[] }>(key)
+        ?.turns.find((t) => t.id === turn.id);
+      if ((previous?.revision ?? -1) > (turn.revision ?? 0) && !turn.withheld) return;
+      queryClient.setQueryData<{ turns: AgentTurn[] }>(key, (kept) => ({
+        turns: [...(kept?.turns ?? []).filter((t) => t.id !== turn.id), turn],
+      }));
+      // Text chunks do not reload every table in the conversation.
+      if (
+        !previous ||
+        previous.status !== turn.status ||
+        previous.withheld !== turn.withheld ||
+        previous.question_ids.join(',') !== turn.question_ids.join(',')
+      )
+        void queryClient.invalidateQueries({
+          queryKey: keys.conversation(projectId, turn.conversation_id),
+        });
+    },
+    connection: (question, state) => {
+      setConnections((kept) =>
+        kept[question.id] === state ? kept : { ...kept, [question.id]: state },
       );
-      void queryClient.invalidateQueries({
-        queryKey: keys.conversation(projectId, turn.conversation_id),
-      });
     },
     accepted: (taken) => setStreaming((held) => new Set(held).add(taken.id)),
     changed: (taken, event: AnswerEvent) => {
@@ -169,7 +199,7 @@ export function useQuestionLifecycle({
         ? askAgent(
             {
               projectId,
-              question: (questions.data?.questions ?? []).find((q) => q.id === id)?.question ?? '',
+              question: originalQuestion(id),
               conversationId: current,
               replyTo: id,
               reply: answer,
@@ -197,9 +227,10 @@ export function useQuestionLifecycle({
   const stop = useMutation({
     mutationFn: async (id: string) => {
       const turn = turns.data?.turns?.find((t) => t.id === id || t.question_ids.includes(id));
-      return turn
-        ? (await agentTurns.cancel(projectId, turn.id)).question
-        : questionsApi.cancel(projectId, id);
+      if (!turn) return questionsApi.cancel(projectId, id);
+      const receipt = await agentTurns.cancel(projectId, turn.id);
+      following.agent?.(receipt.turn);
+      return receipt.question;
     },
     onMutate: (id) =>
       held(id, (q) => ({ ...q, status: 'cancelled', cancel_requested: true, stage: '', step: '' })),
@@ -219,6 +250,20 @@ export function useQuestionLifecycle({
   });
   const fetched = current ? (questions.data?.questions ?? []) : [];
   const { pending, thread } = threadOf(fetched, sent, current);
+  function originalQuestion(id: string) {
+    const owner = turns.data?.turns?.find((turn) => turn.question_ids.includes(id));
+    return thread.find((q) => q.id === (owner?.id ?? id))?.question ?? '';
+  }
+  // Opening a conversation resumes observing its saved turn, not asking it again.
+  useEffect(() => {
+    for (const turn of turns.data?.turns ?? []) {
+      if (!turnActive(turn) || connections[turn.id]) continue;
+      const question = thread.find((q) => q.id === turn.id);
+      if (question) void resumeAgent(projectId, question, following).catch(() => {});
+    }
+    // Following writes the shared query cache; reconnect only on turn/connection changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turns.data, connections, projectId, current]);
   // A reply's new knowledge version arrives when the repeated question finishes.
   const learned = thread.filter((q) => q.knowledge_added).length;
   useEffect(() => {
@@ -226,6 +271,7 @@ export function useQuestionLifecycle({
   }, [learned, projectId, queryClient]);
   return {
     turns: turns.data?.turns ?? [],
+    connections,
     resume: (id: string) => {
       const question = thread.find((q) => q.id === id);
       if (question)

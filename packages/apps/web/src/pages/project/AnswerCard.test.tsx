@@ -54,6 +54,35 @@ test('an answer the model wrote the SQL for says so, and a running question says
   expect(screen.getByText(/Ontop으로 다시 풀어보는 중/)).toBeInTheDocument();
 });
 
+test('an internal calculation keeps its result without pretending the person asked again', () => {
+  const { container } = render(<AnswerCard question={question({})} embedded />);
+  expect(container.querySelector('.qa-question')).toBeNull();
+  expect(container.querySelector('.answer-figure strong')).toHaveTextContent('1');
+});
+
+test('a zero over unloaded days is shown as unavailable data, with its evidence still accessible', () => {
+  const { container } = render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          rows: [['0']],
+          notes: [
+            {
+              code: 'period.no_data',
+              params: { start: '2026-10-10', end: '2026-10-10', newest: '2026-07-29' },
+              text: '요청한 날짜의 데이터가 아직 없습니다.',
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(container.querySelector('.answer-availability')).toHaveTextContent('2026-07-29');
+  expect(container.querySelector('.answer-figure strong')).toBeNull();
+  expect(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ })).toBeInTheDocument();
+});
+
 test('a running question says the step it is on, as the answer reports it', () => {
   const running = (over: Partial<Question>) =>
     question({ status: 'running', answer: null, stage: 'queryspec', ...over });

@@ -79,3 +79,17 @@ def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
     wrong_tool = reply(1)
     wrong_tool["output"]["message"]["content"][0]["toolUse"]["name"] = "not_the_grader"
     assert path.check(wrong_tool)
+
+
+def test_agent_stream_smoke_reaches_the_actual_streaming_adapter_with_real_tool_schemas():
+    model = "global.anthropic.claude-sonnet-5"
+    path = next(p for p in paths(model) if p.name == "agent_chat.stream")
+    assert path.streaming and not path.retry
+    recorder = Recorder()
+    path.run(recorder, model)
+    assert len(recorder.calls) == 1
+    location, request = recorder.calls[0]
+    assert "agent_streaming.py:" in location
+    assert request["toolConfig"]["toolChoice"] == {"auto": {}}
+    assert request["inferenceConfig"] == {"maxTokens": 512}
+    assert any(t["toolSpec"]["name"] == "ask" for t in request["toolConfig"]["tools"])

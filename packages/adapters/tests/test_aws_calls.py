@@ -59,6 +59,8 @@ def called() -> dict[str, set[str]]:
                         )
             if ".converse(" in text:
                 found.setdefault("bedrock-runtime Converse", set()).add(file.name)
+            if ".converse_stream(" in text:
+                found.setdefault("bedrock-runtime ConverseStream", set()).add(file.name)
             if "s3" in here and _reads_a_version(text):
                 found.setdefault("s3 GetObjectVersion", set()).add(file.name)
     return found

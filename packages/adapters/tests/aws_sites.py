@@ -164,7 +164,6 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
         here = {s for s in SERVICES if re.search(rf'client\(\s*"{s}"', module.text)}
         if 'resource("dynamodb")' in module.text or "self._table" in module.text:
             here.add("dynamodb")
-        converse = ".converse(" in module.text
         for node in module.tree.body:
             owner = _top(node)
             if owner is None:
@@ -177,8 +176,11 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
                         named = n.args[0].value
                 if named is None:
                     continue
-                if converse and named == "converse":
-                    found.setdefault((module.name, owner), set()).add("bedrock-runtime Converse")
+                if named in {"converse", "converse_stream"}:
+                    operation = "ConverseStream" if named == "converse_stream" else "Converse"
+                    found.setdefault((module.name, owner), set()).add(
+                        f"bedrock-runtime {operation}"
+                    )
                 for service in here:
                     if named in operations[service]:
                         call = f"{service} {operations[service][named]}"

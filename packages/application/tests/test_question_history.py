@@ -61,3 +61,35 @@ def test_a_chat_turn_is_kept_in_the_history_by_what_it_said():
 
     earlier = history_of([named, asked], asked)
     assert earlier == [{"question": "채팅 1", "summary": "답 1"}]
+
+
+def test_internal_calculations_are_not_independent_user_messages_in_the_next_query():
+    parent = turn(
+        1,
+        answer=Answer(
+            question="원래 질문",
+            status="chat",
+            message="함께 확인한 결과",
+            knowledge_version=1,
+        ),
+    ).model_copy(update={"status": "chat", "parts": ["q2"]})
+    child = turn(
+        2,
+        agent_turn_id=parent.id,
+        answer=Answer(
+            question="내부 계산",
+            status="answered",
+            columns=["값"],
+            rows=[["1"]],
+            knowledge_version=1,
+        ),
+    )
+    current = turn(3)
+    assert history_of([parent, child], current) == [
+        {"question": parent.question, "summary": "함께 확인한 결과"},
+    ]
+    # The same guarantee for data questions written before the marker existed.
+    child.agent_turn_id = ""
+    assert history_of([parent, child], current) == [
+        {"question": parent.question, "summary": "함께 확인한 결과"},
+    ]

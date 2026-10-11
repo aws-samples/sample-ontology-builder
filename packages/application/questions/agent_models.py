@@ -1,19 +1,56 @@
 """Agent turns are checkpoints plus ordinary Question records for existing readers."""
 
 import hashlib
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import ClarificationReply, QuestionInput
-from application.questions.question_store import AnsweredScope, Question, QuestionStatus
+from application.questions.question_store import AnsweredScope, Question, QuestionStatus, TermAnswer
 from core.query.answer import Answer
+from core.query.spec import Clarification, Option
 
-PROMPT_VERSION = "agent-chat-2"
+PROMPT_VERSION = "agent-chat-3"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})
+Phase = Literal["understand", "knowledge", "documents", "query", "review", "compose", "wait"]
+
+
+class TurnProgress(BaseModel):
+    """Host-observed work, never model reasoning or customer text."""
+
+    sequence: int
+    phase: Phase
+    call_id: str = ""
+    stage: str = ""
+    step: str = ""
+
+
+class ChoiceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=120)
+    meaning: str = Field(min_length=1, max_length=500)
+
+
+class ClarifyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    term: str = Field(min_length=1, max_length=100)
+    question: str = Field(min_length=1, max_length=500)
+    options: list[ChoiceInput] = Field(min_length=2, max_length=4)
+
+    def clarification(self) -> Clarification:
+        return Clarification(
+            kind="choice",
+            term=self.term,
+            question=self.question,
+            options=[
+                Option(label=o.label, description=o.meaning, meaning=o.meaning)
+                for o in self.options
+            ],
+        )
 
 
 class TurnInput(QuestionInput):
@@ -71,6 +108,9 @@ class AgentTurn(BaseModel):
     calls: list[ToolCall] = []
     question_ids: list[str] = []
     text: str = ""
+    # The current response in progress. Kept separately from a completed answer.
+    draft: str = ""
+    progress: list[TurnProgress] = []
     error: str = ""
     model_calls: int = 0
     input_tokens: int = 0
@@ -81,6 +121,44 @@ class AgentTurn(BaseModel):
     reply_to: str = ""
     reply: ClarificationReply | None = None
     reply_applied: bool = False
+    clarification: Clarification | None = None
+    # A choice about an agent's original request, rather than the data engine's term reply.
+    continuation_of: str = ""
+    calendar_day: date | None = None
+
+    @property
+    def reference_day(self) -> date:
+        return self.calendar_day or self.created_at.astimezone(LOCAL_ZONE).date()
+
+    def advance(self, phase: Phase, call_id: str = "", *, stage: str = "", step: str = "") -> bool:
+        last = self.progress[-1] if self.progress else None
+        if last and (last.phase, last.call_id, last.stage, last.step) == (
+            phase,
+            call_id,
+            stage,
+            step,
+        ):
+            return False
+        self.progress = [
+            *self.progress,
+            TurnProgress(
+                sequence=last.sequence + 1 if last else 1,
+                phase=phase,
+                call_id=call_id,
+                stage=stage,
+                step=step,
+            ),
+        ][-128:]
+        return True
+
+    def result_ids(self) -> list[str]:
+        # Checkpointed before intake: even a child arriving before the next poll is
+        # already associated with this turn.
+        return list(
+            dict.fromkeys(
+                [*self.question_ids, *(c.question_id for c in self.calls if c.question_id)]
+            )
+        )
 
     def question_id_for(self, call_id: str) -> str:
         suffix = hashlib.sha256(f"{self.id}:{call_id}".encode()).hexdigest()[:16]
@@ -93,6 +171,8 @@ class AgentTurn(BaseModel):
             if self.status == "cancelled"
             else "failed"
             if self.status == "failed"
+            else "needs_clarification"
+            if self.status == "completed" and self.clarification is not None
             else "chat"
             if self.status == "completed"
             else "running"
@@ -106,18 +186,27 @@ class AgentTurn(BaseModel):
             asked_at=self.created_at,
             status=status,
             model_id=self.model_id,
+            reference_day=self.reference_day,
+            term_answer=TermAnswer(
+                question_id=self.reply_to,
+                option=self.reply.option,
+                text=self.reply.text,
+            )
+            if self.reply_to and self.reply
+            else None,
             finished_at=self.finished_at,
             cancel_requested=self.cancel_requested,
             answered_within=self.scope,
-            parts=self.question_ids,
+            parts=self.result_ids(),
             error=self.error if status == "failed" else "",
             answer=Answer(
                 question=self.question,
-                status="chat",
+                status="needs_clarification" if self.clarification else "chat",
                 message=self.text,
+                clarification=self.clarification,
                 knowledge_version=self.knowledge_version or 0,
             )
-            if status == "chat"
+            if status in {"chat", "needs_clarification"}
             else None,
         )
 
@@ -143,6 +232,9 @@ class TurnView(BaseModel):
     input_tokens: int
     output_tokens: int
     model_usd: float | None
+    revision: int = 0
+    draft: str = ""
+    progress: list[TurnProgress] = []
     withheld: str = ""
 
 
@@ -161,6 +253,7 @@ def view(turn: AgentTurn, *, withheld: str = "") -> TurnView:
                 "input_tokens",
                 "output_tokens",
                 "model_usd",
+                "revision",
             }
         ),
         calls=[]
@@ -169,6 +262,8 @@ def view(turn: AgentTurn, *, withheld: str = "") -> TurnView:
             CallView(**call.model_dump(include={"id", "name", "status", "elapsed_ms"}))
             for call in turn.calls
         ],
-        question_ids=[] if withheld else turn.question_ids,
+        question_ids=[] if withheld else turn.result_ids(),
+        draft="" if withheld or turn.cancel_requested or turn.status in ENDED else turn.draft,
+        progress=[] if withheld else turn.progress,
         withheld=withheld,
     )

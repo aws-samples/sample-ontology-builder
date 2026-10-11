@@ -1,5 +1,13 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { agentChat, agentTurns, askAgent, resumeAgent, setAgentChat } from './agentChat';
+import {
+  agentChat,
+  agentTurns,
+  askAgent,
+  mergeTurns,
+  resumeAgent,
+  setAgentChat,
+  type AgentTurn,
+} from './agentChat';
 import type { Question } from './questions';
 import { waitUntil } from '../test-wait';
 
@@ -42,6 +50,41 @@ test('agent chat is opt-in and accepts only the true flag', () => {
   expect(agentChat()).toBe(false);
   setAgentChat(undefined, true);
   expect(agentChat()).toBe(true);
+});
+
+test('a delayed list response cannot erase an accepted turn or newer streamed text', () => {
+  const latest = {
+    ...turn,
+    status: 'running',
+    revision: 5,
+    draft: '새로 도착한 답변',
+  } as AgentTurn;
+  const stale = { ...latest, revision: 2, draft: '' };
+  expect(mergeTurns([stale], [latest])).toEqual([latest]);
+  expect(mergeTurns([], [latest])).toEqual([latest]);
+  const withheld = { ...stale, withheld: 'access.narrowed', draft: '' };
+  expect(mergeTurns([withheld], [latest])).toEqual([withheld]);
+});
+
+test('a stream ending without done reports disconnection instead of claiming completion', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(`data: ${JSON.stringify({ type: 'agent_turn', turn })}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+    ),
+  );
+  const following = {
+    changed: vi.fn(),
+    ended: vi.fn(),
+    connection: vi.fn(),
+    agent: vi.fn(),
+  };
+  await expect(resumeAgent('p1', question, following)).rejects.toThrow();
+  expect(following.connection).toHaveBeenLastCalledWith(question, 'disconnected');
+  expect(following.ended).toHaveBeenCalledOnce();
 });
 
 test('the turn is recorded before the runtime starts and reconnect uses that ID', async () => {

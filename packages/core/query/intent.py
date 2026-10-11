@@ -197,7 +197,8 @@ Rules:
 - Periods: a period said relative to now (어제, 이번 주, 지난주, 지난달, 최근 N일, 최근 N주,
   최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
   (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
-  finds them from the data's newest date. A range of days without its year (7월 1일~15일)
+  finds them from the question's calendar reference day (today, or the evaluation's as_of),
+  never from the data's newest date. A range of days without its year (7월 1일~15일)
   is `named_range` with both ends' month and day. `period` is for days the question states with
   their year (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`. No period in
   the question means both are null.
