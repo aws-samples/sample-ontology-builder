@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from openpyxl import Workbook
 
-from core.source_context.bind import accept, bind, carry_resolved, resolve
+from core.source_context.bind import accept, bind, carry_resolved, open_conflicts, resolve
 from core.source_context.match import compatible
 from core.source_context.model import ContextError, Dataset, MaterialRef
 from core.source_context.schema_sheet import SheetLimits, read_schema
@@ -144,9 +144,11 @@ def test_conflicting_documents_require_one_explicit_definition_and_never_waive_a
     )[0]
     context = bind("source", "capture", [first, second], [dataset], origins)
     assert [b.status for b in context.bindings] == ["conflict", "conflict"]
+    assert open_conflicts(context.bindings) == {b.id for b in context.bindings}
     with pytest.raises(ContextError):
         accept(context, [context.bindings[0].id])
     chosen = resolve(context, [context.bindings[0].id])
+    assert open_conflicts(chosen.bindings) == set()
     chosen = accept(chosen, [chosen.bindings[0].id])
     assert chosen.bindings[0].accepted and not chosen.bindings[1].accepted
     with pytest.raises(ContextError):

@@ -265,14 +265,14 @@ def test_an_upload_of_another_service_rules_a_collection_out():
 
 
 def test_a_dictionarys_term_is_suggested_on_the_collection_it_is_declared_in(synthetic):
-    from core.source_context.terms import disputed, suggest_terms
+    from core.source_context.terms import definitions, suggest_terms
 
     material = synthetic[0]
     terms = {t.term: t for t in suggest_terms([material])}
     assert [collection_key(material, c) for c in terms["KAI 활성"].collections] == [
         "KAI.agent_errors"
     ]
-    assert disputed(list(terms.values())) == []
+    assert definitions(list(terms.values())) == {}
     other = material.model_copy(
         update={
             "claims": [
@@ -282,4 +282,6 @@ def test_a_dictionarys_term_is_suggested_on_the_collection_it_is_declared_in(syn
             ]
         }
     )
-    assert disputed(suggest_terms([material, other])) == ["KAI 활성"]
+    joined = suggest_terms([material, other])
+    assert definitions(joined) == {"KAI 활성": ["KAI 사용", "다르게 정의한 뜻"]}
+    assert next(t for t in joined if t.term == "KAI 활성").requirement == "definition_required"

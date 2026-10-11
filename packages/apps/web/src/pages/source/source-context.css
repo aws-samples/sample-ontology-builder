@@ -34,7 +34,6 @@
 .context-material,
 .context-inline-actions,
 .context-toolbar,
-.context-binding-top,
 .context-pager,
 .context-term-title,
 .context-review-footer,
@@ -45,7 +44,6 @@
 }
 
 .context-section-heading,
-.context-binding-top,
 .context-inline-actions,
 .context-term-title,
 .context-review-footer {
@@ -53,9 +51,6 @@
 }
 
 .context-section-heading > span,
-.context-binding-status,
-.context-counts,
-.context-dataset small,
 .context-material small {
   color: var(--muted);
   font-size: var(--text-2xs);
@@ -71,7 +66,6 @@
 }
 
 .context-attachments,
-.context-bindings,
 .context-proof-fields {
   list-style: none;
   margin: 0.75rem 0;
@@ -114,20 +108,24 @@
   margin-top: 0.4rem;
 }
 
-.context-materials,
-.context-counts {
+.context-materials {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem 1.2rem;
+  gap: 6px 14px;
+  min-width: 0;
 }
 
 .context-material {
-  font-size: var(--text-sm);
-  margin-block: 0.35rem;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
 .source-context-dialog {
+  /* Korean wraps between words, never inside one; a long file name still wraps anywhere. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   width: min(1080px, calc(100vw - 2rem));
   max-width: none;
   max-height: min(92dvh, 1000px);
@@ -155,62 +153,69 @@
   line-height: 1.6;
 }
 
+/* The three steps, each saying what is left in it: a count, or a check. */
 .context-tabs {
   display: flex;
-  gap: 0.4rem;
-  border-bottom: 1px solid var(--line);
-  margin: 1.2rem 0;
+  gap: 4px;
+  margin: 18px 0 16px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 35%);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .context-tabs [role='tab'] {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: max-content;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 9px;
   background: none;
   color: var(--muted);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 0.75rem 0.8rem;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) ease,
+    color var(--dur-quick) ease;
+}
+
+.context-tabs [role='tab']:hover {
+  color: var(--ink);
 }
 
 .context-tabs [role='tab'][aria-selected='true'] {
+  background: linear-gradient(135deg, rgb(var(--pearl-rgb) / 10%), transparent), var(--soft);
   color: var(--ink);
-  border-bottom-color: var(--accent);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 10%);
 }
 
-.context-dataset {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(8rem, 0.6fr);
-  gap: 1rem;
-  align-items: center;
-  padding: 1rem 0;
-  border-bottom: 1px solid var(--line);
+.context-tab-count {
+  min-width: 20px;
+  padding: 1px 7px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-pill);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
-.context-dataset > div {
-  min-width: 0;
-}
-
-.context-dataset strong,
-.context-dataset code,
-.context-dataset small {
-  display: block;
-  overflow-wrap: anywhere;
-  margin-bottom: 0.3rem;
-}
-
-.context-dataset code,
-.context-binding-targets,
-.context-proof-fields code {
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  overflow-wrap: anywhere;
-}
-
-.context-dataset-list {
-  margin-bottom: 1rem;
-}
-
-.context-missing {
-  margin-top: 1.2rem;
+.context-tab-done {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--success-soft);
+  color: var(--success-ink);
 }
 
 .context-missing ul {
@@ -229,43 +234,18 @@
   flex: 1 1 14rem;
 }
 
-.context-bindings > li {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0.85rem 1rem;
-  margin-bottom: 0.65rem;
-}
-
-.context-binding-top {
-  flex-wrap: wrap;
-}
-
-.context-binding-top label {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  min-width: 0;
-}
-
-.context-binding-top code {
+.context-proof-fields code {
+  color: var(--muted);
+  font-size: var(--text-2xs);
   overflow-wrap: anywhere;
 }
 
-.context-binding-top input,
+.context-field-name input,
 .context-proof-fields input {
   flex: 0 0 auto;
   width: 1rem;
   height: 1rem;
   accent-color: var(--accent);
-}
-
-.context-bindings p {
-  margin: 0.6rem 0;
-  line-height: 1.5;
-}
-
-.context-binding-targets code {
-  display: block;
 }
 
 .context-citation {
@@ -358,13 +338,17 @@
 }
 
 .context-job {
-  padding: 0.75rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 0.5rem 0;
   color: var(--ink);
   line-height: 1.5;
 }
 
 @media (max-width: 700px) {
-  .context-dataset,
   .context-term-grid {
     grid-template-columns: 1fr;
     gap: 0.5rem;
@@ -384,6 +368,687 @@
 
   .context-missing ul {
     columns: 1;
+  }
+}
+
+/* The review leads with its result: what was bound by itself, what needs the person. */
+.context-summary {
+  display: grid;
+  gap: 14px;
+  margin-top: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent 60%),
+    rgb(var(--surface-rgb) / 45%);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 8%);
+}
+
+.context-summary-text {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.context-summary-text svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--brand);
+}
+
+.context-summary-text p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.context-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.context-stat {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 40%);
+}
+
+.context-stat dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.context-stat dd {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.context-stat dd small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.context-stat[data-tone='success'] {
+  border-color: color-mix(in srgb, var(--success-border) 70%, transparent);
+  background: color-mix(in srgb, var(--success-soft) 55%, transparent);
+}
+
+.context-stat[data-tone='success'] dd {
+  color: var(--success-ink);
+}
+
+.context-stat[data-tone='warning'] {
+  border-color: var(--warning-border);
+  background: color-mix(in srgb, var(--warning-soft) 70%, transparent);
+}
+
+.context-stat[data-tone='warning'] dd {
+  color: var(--warning-ink);
+}
+
+.context-summary-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.context-summary-foot .context-rebind {
+  min-height: 30px;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+/* A group of rows: open when the person has something to do in it, folded otherwise. */
+.context-datasets,
+.context-fields-tab {
+  display: grid;
+  gap: 12px;
+}
+
+.context-group {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgb(var(--surface-rgb) / 30%);
+}
+
+.context-terms > .context-group {
+  margin-bottom: 12px;
+}
+
+.context-group[data-tone='warning'] {
+  border-color: color-mix(in srgb, var(--warning-border) 75%, transparent);
+  background: color-mix(in srgb, var(--warning-soft) 30%, transparent);
+}
+
+.context-group > header,
+.context-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.context-group > header h3,
+.context-group-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.context-group > summary {
+  cursor: pointer;
+  list-style: none;
+  border-radius: 8px;
+}
+
+.context-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.context-group > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.context-group[open] > summary::after {
+  transform: rotate(225deg) translate(-2px, 0);
+}
+
+.context-group > summary small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.context-group[data-tone='success'] > :is(header, summary) > svg {
+  color: var(--success-ink);
+}
+
+.context-group[data-tone='warning'] > :is(header, summary) > svg {
+  color: var(--warning-ink);
+}
+
+.context-group[data-tone='muted'] > :is(header, summary) > svg {
+  color: var(--muted);
+}
+
+.context-group > .field-hint {
+  margin: 6px 0 10px;
+  line-height: 1.55;
+}
+
+.context-group[open] > summary + .field-hint {
+  margin-top: 8px;
+}
+
+.context-count {
+  min-width: 22px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--glass-edge-rgb) / 10%);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.context-chip[data-tone='warning'] {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.context-chip[data-tone='info'] {
+  border-color: var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-ink);
+}
+
+/* What a choice rests on: "이름·필드 11/12 일치". */
+.context-evidence {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--glass-edge-rgb) / 7%);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.context-evidence[data-strong] {
+  background: color-mix(in srgb, var(--success-soft) 80%, transparent);
+  color: var(--success-ink);
+}
+
+.context-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.context-file svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.context-file strong {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+/* A file for the person: its close candidates side by side. */
+.context-cards {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 55%);
+  animation: context-prep-in 0.24s ease-out both;
+}
+
+.context-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.context-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.context-option {
+  display: inline-flex;
+  flex: 1 1 14rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 60%);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-quick) ease,
+    background-color var(--dur-quick) ease;
+}
+
+.context-option:hover:not(:disabled),
+.context-option:focus-visible {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand-soft) 60%, transparent);
+}
+
+.context-option:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.context-option-name {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.context-option-none {
+  flex: 0 1 auto;
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.context-option-none .context-option-name {
+  font-weight: 450;
+}
+
+.context-options-stacked {
+  display: grid;
+}
+
+.context-term .context-options {
+  margin-bottom: 12px;
+}
+
+.context-term .context-options > .field-hint {
+  margin: 0;
+}
+
+.context-option-block {
+  display: grid;
+  gap: 4px;
+}
+
+.context-option-block .context-citation {
+  margin: 0 0 0 12px;
+}
+
+.button.context-more {
+  justify-self: start;
+  min-height: 28px;
+  margin: -4px 0 -2px -6px;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* A file in one line; opened, its own choice under it. */
+.context-search,
+.context-toolbar input[type='search'] {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.context-search {
+  margin-bottom: 10px;
+}
+
+.context-search:focus,
+.context-toolbar input[type='search']:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent);
+}
+
+.context-service + .context-service {
+  margin-top: 10px;
+}
+
+.context-service h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 2px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.context-service h4 small {
+  font-weight: 400;
+}
+
+.context-lines {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto;
+  grid-template-areas: 'file target meta action' 'editor editor editor editor';
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  transition: background-color var(--dur-quick) ease;
+}
+
+.context-line:hover,
+.context-line[data-editing] {
+  background: rgb(var(--glass-edge-rgb) / 5%);
+}
+
+.context-line > .context-file {
+  grid-area: file;
+}
+
+.context-line-target {
+  grid-area: target;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.context-line-target svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.context-line-none {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.context-line-meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.context-line-meta:empty {
+  display: none;
+}
+
+.button.context-line-action {
+  grid-area: action;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.context-editor {
+  grid-area: editor;
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 70%);
+}
+
+.context-editor-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(9rem, 1fr);
+  gap: 10px;
+}
+
+.context-editor .select-control {
+  width: 100%;
+}
+
+.context-editor .select-control > select,
+.context-editor .field input {
+  height: 38px;
+  padding-block: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.context-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.context-editor-actions .button {
+  min-height: 32px;
+  padding: 6px 12px;
+}
+
+/* A field description: its path and column, applied or not, and why. */
+.context-field {
+  grid-template-columns: minmax(9rem, 0.55fr) minmax(0, 1.6fr) auto;
+  grid-template-areas: 'file target meta';
+  align-items: start;
+}
+
+.context-field-name {
+  grid-area: file;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.context-path {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.context-field-text {
+  grid-area: target;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.context-target {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.context-field-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.context-field-sub .context-citation {
+  margin: 0;
+}
+
+.context-field-sub .context-citation[open] {
+  flex-basis: 100%;
+}
+
+/* A settled term in one line. */
+.context-term-line {
+  grid-template-columns: minmax(8rem, 0.6fr) minmax(0, 1.4fr) auto auto;
+  grid-template-areas: 'file target meta action';
+}
+
+.context-term-word {
+  grid-area: file;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.context-term-meaning {
+  grid-area: target;
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.context-footer-note {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.context-footer-note[data-open] {
+  color: var(--warning-ink);
+}
+
+@media (max-width: 700px) {
+  .context-summary {
+    padding: 14px;
+  }
+
+  .context-stats {
+    gap: 6px;
+  }
+
+  .context-stat {
+    padding: 8px 10px;
+  }
+
+  .context-stat dd {
+    font-size: 22px;
+  }
+
+  .context-stat dd small {
+    display: block;
+    margin: 0;
+  }
+
+  .context-group {
+    padding: 10px 12px;
+  }
+
+  .context-line,
+  .context-term-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'file file'
+      'target action'
+      'meta meta'
+      'editor editor';
+    row-gap: 4px;
+  }
+
+  .context-editor-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .context-line-meta {
+    justify-content: flex-start;
+  }
+
+  .context-field {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'file' 'target' 'meta';
+  }
+
+  .context-options > .context-option {
+    flex: 1 1 100%;
+  }
+
+  .context-tabs [role='tab'] {
+    padding: 8px;
+    font-size: 12.5px;
   }
 }
 

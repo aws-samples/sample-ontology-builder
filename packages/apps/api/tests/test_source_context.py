@@ -507,6 +507,7 @@ def test_a_persons_choice_and_left_out_description_survive_binding_again(
     basis = {m["dataset"]: (m["basis"], m["collection"]) for m in view["matches"]}
     assert basis[users["id"]] == ("person", None)
     assert basis[sales["id"]][0] == "auto"
+    assert [(c["dataset"], c["collection"]) for c in view["choices"]] == [(users["id"], None)]
     assert view["accepted"] == 0
     view = call(client, as_user, "post", path + "/rebind", version=view["draft"]["version"])
     basis = {m["dataset"]: (m["basis"], m["collection"]) for m in view["matches"]}

@@ -17,6 +17,9 @@ export type ContextReviewInput = Partial<Schemas['ReviewInput']> & { version: nu
 export type BindingStatus = ContextBinding['status'];
 export type BindingPage = Schemas['BindingPage'];
 export type ContextStatus = Schemas['ContextStatus'];
+export type ContextDataset = Schemas['Dataset'];
+export type DatasetMatch = Schemas['DatasetMatch'];
+export type CollectionEvidence = Schemas['CollectionEvidence'];
 
 const project = (id: string) => `/projects/${encodeURIComponent(id)}`;
 const base = (projectId: string) => `${project(projectId)}/source-context`;
@@ -52,10 +55,12 @@ export const contextApi = {
     status?: BindingStatus,
     query = '',
     accepted?: boolean,
+    conflicting = false,
   ) => {
     const params = new URLSearchParams({ version: String(version), start: String(start), query });
     if (status) params.set('status', status);
     if (accepted !== undefined) params.set('accepted', String(accepted));
+    if (conflicting) params.set('conflicting', 'true');
     return request<BindingPage>(`${one(projectId, id)}/bindings?${params}`);
   },
   confirm: (p: string, id: string, version: number) => action(p, id, 'confirm', version),
@@ -98,6 +103,52 @@ export function contextWorking(view?: ContextReview) {
     !!view &&
     (['waiting_documents', 'preparing', 'waiting_catalog'].includes(view.draft.phase) ||
       (view.draft.phase === 'analyzing' && (!view.analysis || view.analysis.status === 'running')))
+  );
+}
+
+/** Where a dataset stands in a review: bound (by the evidence or by the person), open for
+ * the person (two collections fit alike, or one only partly), or with no collection. */
+export type DatasetState = 'bound' | 'open' | 'unbound';
+
+export function datasetState(dataset: ContextDataset, match?: DatasetMatch): DatasetState {
+  if (dataset.collection_id) return 'bound';
+  return match?.basis === 'ambiguous' || match?.basis === 'suggested' ? 'open' : 'unbound';
+}
+
+/** The datasets of a review by where they stand, each with how it was chosen. */
+export function datasetGroups(view: ContextReview) {
+  const matches = new Map(view.matches.map((m) => [m.dataset, m]));
+  const groups: Record<DatasetState, { dataset: ContextDataset; match?: DatasetMatch }[]> = {
+    bound: [],
+    open: [],
+    unbound: [],
+  };
+  for (const dataset of view.datasets) {
+    const match = matches.get(dataset.id);
+    groups[datasetState(dataset, match)].push({ dataset, match });
+  }
+  return groups;
+}
+
+/** A file as the person named it; the physical table it became is said beside it. */
+export function datasetName(dataset: ContextDataset) {
+  return dataset.file_name || dataset.root_table.split('.').at(-1) || dataset.root_table;
+}
+
+/** The person's choices with one dataset's replaced, or dropped (`null`: the evidence's
+ * again). A review sends them all: they replace the ones it had. */
+export function withChoice(view: ContextReview, dataset: string, choice: ContextChoice | null) {
+  return [...view.choices.filter((c) => c.dataset !== dataset), ...(choice ? [choice] : [])];
+}
+
+/** The terms a person has to settle before they say anything: a meaning two materials
+ * state differently (until the person changes it), or a list of resources that names no
+ * data. */
+export function termNeedsPerson(view: ContextReview, term: ContextTerm) {
+  return (
+    (term.term in view.term_definitions &&
+      view.terms.some((t) => t.term === term.term && t.meaning === term.meaning)) ||
+    (term.requirement === 'resource' && !term.collections?.length)
   );
 }
 

@@ -8,9 +8,14 @@ from core.source_context.model import Material, TermChoice
 OTHER_DEFINITION = "\n\n다른 자료의 정의: "
 
 
-def disputed(terms: list[TermChoice]) -> list[str]:
-    """The terms whose meaning still holds two materials' different definitions."""
-    return [t.term for t in terms if OTHER_DEFINITION in t.meaning]
+def definitions(terms: list[TermChoice]) -> dict[str, list[str]]:
+    """Each term two materials define differently, with each one's definition: the review
+    offers them to keep one."""
+    return {
+        t.term: [part.strip() for part in t.meaning.split(OTHER_DEFINITION)]
+        for t in terms
+        if OTHER_DEFINITION in t.meaning
+    }
 
 
 def suggest_terms(materials: list[Material]) -> list[TermChoice]:

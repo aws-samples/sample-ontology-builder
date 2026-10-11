@@ -3593,6 +3593,11 @@ export interface components {
              */
             matched: boolean;
             /**
+             * Choices
+             * @default []
+             */
+            choices: components["schemas"]["CollectionChoice"][];
+            /**
              * Collections
              * @default []
              */
@@ -3603,10 +3608,12 @@ export interface components {
              */
             terms: components["schemas"]["TermChoice"][];
             /**
-             * Disputed Terms
-             * @default []
+             * Term Definitions
+             * @default {}
              */
-            disputed_terms: string[];
+            term_definitions: {
+                [key: string]: string[];
+            };
             /**
              * Counts
              * @default {}
