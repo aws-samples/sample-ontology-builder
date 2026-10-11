@@ -99,7 +99,9 @@ def test_sending_a_proposal_for_review_withdraws_what_it_replaces(client, projec
     new = changes[proposal["change_id"]]
     assert (new["status"], new["origin"]) == ("pending", "chat:chat-1")
     # Nothing changed the knowledge: it waits for review.
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    knowledge = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
+    ).json()["data"]
     assert knowledge["snapshot"]["terms"] == []
 
 
@@ -107,7 +109,9 @@ def test_an_editor_applies_a_proposal_with_the_waiting_changes_it_names_as_one_v
     client, project_id, as_user
 ):
     connected(client, project_id, as_user)
-    before = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    before = client.get(f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")).json()[
+        "data"
+    ]
     from_document = waiting(client, project_id, as_user, other_term("거래"))
     chat_with(
         client, project_id, {"summary": "함께", "changes": [TERM], "applies": [from_document["id"]]}
@@ -124,7 +128,9 @@ def test_an_editor_applies_a_proposal_with_the_waiting_changes_it_names_as_one_v
     assert {
         changes[i]["applied_version"] for i in (from_document["id"], proposal["change_id"])
     } == {version}
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    knowledge = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
+    ).json()["data"]
     assert {t["term"] for t in knowledge["snapshot"]["terms"]} == {"결제 건", "거래"}
     # Deciding twice changes nothing.
     again = client.post(

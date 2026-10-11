@@ -6,16 +6,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from core.query.grounding import RULES
 from mcp_contract.api import Api, bounded, project_path
+from mcp_contract.data import api_pages
 from mcp_contract.views import metric_view
 
 
 async def snapshot(
     api: Api, project_id: str, version: int | None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    path = project_path(project_id) + "/knowledge"
-    if version is not None:
-        path += f"/versions/{version}"
-    body = await api.get(path)
+    path = project_path(project_id) + "/knowledge/pages"
+    body, _ = await api_pages(api, path, {"version": version} if version is not None else None)
     found, record = body.get("snapshot"), body.get("version")
     if not isinstance(found, dict) or not isinstance(record, dict):
         raise ToolError("Knoria returned an invalid knowledge snapshot.")

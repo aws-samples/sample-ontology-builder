@@ -122,7 +122,9 @@ def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
     assert done["analysis"]["status"] == "succeeded", done
     revision = done["draft"]["confirmed_revision"]
     assert done["analysis"]["context_revision"] == revision
-    seen = client.get(root + "/knowledge", headers=as_user("alice")).json()["snapshot"]
+    seen = client.get(root + "/knowledge/pages", headers=as_user("alice")).json()["data"][
+        "snapshot"
+    ]
     assert seen["schema_version"] == 2
     assert seen["source_context"] == {source["id"]: revision}
     assert (
@@ -227,7 +229,7 @@ def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
     view = approved(client, as_user, project, client.get(path, headers=as_user("alice")).json())
     call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
     route = f"/projects/{project}/knowledge/source-context"
-    whole = client.get(f"/projects/{project}/knowledge", headers=as_user("alice"))
+    whole = client.get(f"/projects/{project}/knowledge/pages", headers=as_user("alice"))
     assert "고객 식별자" in whole.text and "매출 내역" in whole.text
     assert "sales_txn" in client.get(route, headers=as_user("viewer")).text
 
@@ -250,7 +252,7 @@ def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
     seen = client.get(route, headers=as_user("viewer"))
     assert seen.status_code == 200, seen.text
     assert "고객 식별자" not in seen.text
-    knowledge = client.get(f"/projects/{project}/knowledge", headers=as_user("viewer"))
+    knowledge = client.get(f"/projects/{project}/knowledge/pages", headers=as_user("viewer"))
     assert "고객 식별자" not in knowledge.text
     asked = app.state.question_runner.snapshot(project, "viewer")
     sales = next(t for t in asked.tables if t.id == "game_dw.sales_txn")

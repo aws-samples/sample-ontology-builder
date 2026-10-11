@@ -73,7 +73,9 @@ def analysed(client, as_user, languages):
 
 
 def active(client, project, as_user):
-    return client.get(f"/projects/{project}/knowledge", headers=as_user("alice")).json()
+    return client.get(f"/projects/{project}/knowledge/pages", headers=as_user("alice")).json()[
+        "data"
+    ]
 
 
 def sales(knowledge):

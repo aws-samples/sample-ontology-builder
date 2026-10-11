@@ -4,6 +4,7 @@ import anyio
 import httpx
 import pytest
 from mcp_contract.api import KnoriaApi
+from mcp_contract.data import encoded, page
 from mcp_contract.server import build_server
 
 SNAPSHOT = {
@@ -57,14 +58,12 @@ def serve(questions):
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, request.content))
         path = request.url.path
-        if path == "/projects/p1/knowledge":
-            return httpx.Response(
-                200,
-                json={
-                    "snapshot": SNAPSHOT,
-                    "version": {"version": 18, "status": "published", "applied": "automatic"},
-                },
-            )
+        if path == "/projects/p1/knowledge/pages":
+            whole = {
+                "snapshot": SNAPSHOT,
+                "version": {"version": 18, "status": "published", "applied": "automatic"},
+            }
+            return httpx.Response(200, json=page("knowledge", encoded(whole), 0, ""))
         if path == "/projects":
             return httpx.Response(403, json={"detail": "이 작업을 할 권한이 없습니다."})
         if request.method == "POST":

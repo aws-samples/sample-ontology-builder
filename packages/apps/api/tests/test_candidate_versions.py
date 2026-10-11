@@ -70,7 +70,9 @@ def test_a_candidate_analysis_publishes_beside_the_active_version_and_questions_
     tables = {t.name for t in load_snapshot(app.state.artifacts, found[2]).tables}
     assert "refund_txn" in tables
     # The screen and every question read the active version still.
-    body = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    body = client.get(f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")).json()[
+        "data"
+    ]
     assert body["version"]["version"] == 1
     assert "refund_txn" not in {t["name"] for t in body["snapshot"]["tables"]}
     model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}

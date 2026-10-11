@@ -241,7 +241,9 @@ def test_a_reply_kept_becomes_a_term_its_teacher_uses_now_and_others_after_revie
     assert (added["term"], added["meaning"]) == ("하늘별", "하늘별는 sales_txn 테이블의 게임이다.")
     # No version per word: the term waits, and the knowledge in use is still v1 …
     assert answered["answer"]["knowledge_version"] == 1
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    knowledge = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
+    ).json()["data"]
     assert (knowledge["version"]["version"], knowledge["snapshot"]["terms"]) == (1, [])
     [pending] = client.get(
         f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
@@ -292,7 +294,9 @@ def test_words_waiting_for_review_are_applied_together_as_one_version(
     )
     assert applied.status_code == 200
     assert {c["applied_version"] for c in applied.json()["changes"]} == {2}
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    knowledge = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
+    ).json()["data"]
     assert knowledge["version"]["version"] == 2
     assert sorted(t["term"] for t in knowledge["snapshot"]["terms"]) == ["아이언윙", "하늘별"]
 
@@ -565,9 +569,13 @@ def test_a_member_kept_to_part_of_the_data_sees_only_that_knowledge_and_no_raw_s
     )
     client.put(f"{members}/vera/scope", json={"tables": [table]}, headers=as_user("alice"))
 
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("vera")).json()
+    knowledge = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("vera")
+    ).json()["data"]
     assert [t["id"] for t in knowledge["snapshot"]["tables"]] == [table]
-    everything = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    everything = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
+    ).json()["data"]
     assert len(everything["snapshot"]["tables"]) > 1
     assert client.get(catalog, headers=as_user("vera")).status_code == 403
     changes = f"/projects/{project_id}/knowledge/changes"

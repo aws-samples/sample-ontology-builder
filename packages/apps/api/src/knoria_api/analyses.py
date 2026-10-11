@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from application.analysis.analysis import AlreadyRunning, Starter, start_run
@@ -13,9 +13,19 @@ from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources, source_or_404
 
+# The runs a page of a source's analyses holds. A run is one item where it is kept, at
+# most 400 KB (DynamoDB's item limit; one of 202 tables was 129 KB on 2026-10-11): ten
+# are at most 4 MB, under the 6 MB a Lambda answers (lambda_handler.LIMIT), however many
+# runs the source has had.
+RUNS_PAGE = 10
+
 
 class AnalysisList(BaseModel):
+    """A source's runs, newest first; `next`, when there are older ones, the `before` of
+    the page that follows (knowledge_changes.ChangeList's paging)."""
+
     analyses: list[AnalysisRun]
+    next: str | None = None
 
 
 def _runs(request: Request) -> AnalysisRepository:
@@ -70,12 +80,25 @@ def list_analyses(
     projects: ProjectRepo,
     sources: Sources,
     runs: Runs,
+    limit: Annotated[int, Query(ge=1, le=RUNS_PAGE)] = RUNS_PAGE,
+    before: str | None = None,
 ) -> AnalysisList:
+    """The source's runs, newest first, `limit` at a time: the latest is the first of the
+    first page; `before` (a page's `next`) the runs older than that one. A run by its id
+    is GET /{run_id}."""
     # A run names, counts and describes every table of the source: raw source information.
     require_whole_data(projects, project_id, principal.sub)
     source_or_404(sources, project_id, source_id)
-    ordered = sorted(runs.list(project_id, source_id), key=lambda r: r.started_at, reverse=True)
-    return AnalysisList(analyses=ordered)
+    ordered = sorted(
+        runs.list(project_id, source_id), key=lambda r: (r.started_at, r.id), reverse=True
+    )
+    if before is not None:
+        at = next((i for i, r in enumerate(ordered) if r.id == before), None)
+        if at is None:
+            raise HTTPException(404, "분석 기록을 찾을 수 없습니다.")
+        ordered = ordered[at + 1 :]
+    page = ordered[:limit]
+    return AnalysisList(analyses=page, next=page[-1].id if len(ordered) > limit else None)
 
 
 def _run_or_404(

@@ -39,8 +39,13 @@ const base = (projectId: string, sourceId: string) =>
   `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/analyses`;
 
 export const analysesApi = {
+  /** The source's latest runs, newest first: a page of them (knoria_api.analyses RUNS_PAGE),
+   * `next` naming the older ones' page. */
   list: (projectId: string, sourceId: string) =>
-    request<{ analyses: AnalysisRun[] }>(base(projectId, sourceId)),
+    request<{ analyses: AnalysisRun[]; next?: string | null }>(base(projectId, sourceId)),
+  /** One run, by its id: one older than the latest page too. */
+  get: (projectId: string, sourceId: string, runId: string) =>
+    request<AnalysisRun>(`${base(projectId, sourceId)}/${encodeURIComponent(runId)}`),
   start: (projectId: string, sourceId: string) =>
     request<AnalysisRun>(base(projectId, sourceId), { method: 'POST' }),
 };

@@ -207,7 +207,9 @@ def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_
         f"/projects/{project_id}/knowledge/changes/{change['id']}/apply", headers=as_user("alice")
     )
     assert applied.status_code == 200, applied.text
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    knowledge = client.get(
+        f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
+    ).json()["data"]
     assert [r["name"] for r in knowledge["snapshot"]["relation_types"]] == ["operates"]
     assert any(c["name"] == "team" for c in knowledge["snapshot"]["concepts"])
 

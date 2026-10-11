@@ -31,7 +31,7 @@ def connect(client, project_id, as_user, name="DW", database="game_dw"):
 
 
 def active(client, project_id, as_user):
-    return client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice"))
+    return client.get(f"/projects/{project_id}/knowledge/pages", headers=as_user("alice"))
 
 
 def test_nothing_is_known_before_an_analysis(client, project_id, as_user):
@@ -41,7 +41,7 @@ def test_nothing_is_known_before_an_analysis(client, project_id, as_user):
 def test_the_first_analysis_is_applied_automatically(client, project_id, as_user):
     connect(client, project_id, as_user)
 
-    body = active(client, project_id, as_user).json()
+    body = active(client, project_id, as_user).json()["data"]
     assert body["version"]["version"] == 1
     assert body["version"]["applied"] == "automatic"
     assert sorted(t["name"] for t in body["snapshot"]["tables"]) == ["sales_txn", "user_mst"]
@@ -56,7 +56,7 @@ def test_a_reanalysis_keeps_other_sources_and_makes_a_version_only_for_a_change(
     connector.tables = ["refund_txn"]
     # A source of another database: a table is named by its database and name.
     second = connect(client, project_id, as_user, "B", "game_meta")
-    body = active(client, project_id, as_user).json()
+    body = active(client, project_id, as_user).json()["data"]
     assert body["version"]["version"] == 2
     assert {t["name"] for t in body["snapshot"]["tables"]} == {
         "sales_txn",
@@ -66,7 +66,7 @@ def test_a_reanalysis_keeps_other_sources_and_makes_a_version_only_for_a_change(
 
     # Analysed again over the same data, it finds the same: no new version.
     client.post(f"/projects/{project_id}/sources/{second['id']}/analyses", headers=as_user("alice"))
-    body = active(client, project_id, as_user).json()
+    body = active(client, project_id, as_user).json()["data"]
     assert body["version"]["version"] == 2
     assert {t["source_id"] for t in body["snapshot"]["tables"]} == {first["id"], second["id"]}
     # A table more is a change, and a version.
@@ -111,18 +111,20 @@ def test_an_earlier_version_is_there_to_look_back_at(client, project_id, as_user
     connect(client, project_id, as_user, "A")
     connector.tables = ["refund_txn"]
     connect(client, project_id, as_user, "B", "game_meta")
-    assert active(client, project_id, as_user).json()["version"]["version"] == 2
+    assert active(client, project_id, as_user).json()["data"]["version"]["version"] == 2
 
     first = client.get(
-        f"/projects/{project_id}/knowledge/versions/1", headers=as_user("alice")
-    ).json()
+        f"/projects/{project_id}/knowledge/pages?version=1", headers=as_user("alice")
+    ).json()["data"]
     assert first["version"]["version"] == 1
     assert sorted(t["name"] for t in first["snapshot"]["tables"]) == ["sales_txn", "user_mst"]
-    missing = client.get(f"/projects/{project_id}/knowledge/versions/9", headers=as_user("alice"))
+    missing = client.get(
+        f"/projects/{project_id}/knowledge/pages?version=9", headers=as_user("alice")
+    )
     assert missing.status_code == 404
     assert (
         client.get(
-            f"/projects/{project_id}/knowledge/versions/1", headers=as_user("bob")
+            f"/projects/{project_id}/knowledge/pages?version=1", headers=as_user("bob")
         ).status_code
         == 404
     )
@@ -151,7 +153,7 @@ def test_a_metric_whose_plan_the_engine_turned_away_once_is_planned_again_not_in
     app.state.analysis_starter._pipeline.query_factory = busy_once
     connect(client, project_id, as_user)
 
-    body = active(client, project_id, as_user).json()
+    body = active(client, project_id, as_user).json()["data"]
     assert turned_away and len(body["snapshot"]["metrics"]) == 2
     assert all(m["status"] == "valid" for m in body["snapshot"]["metrics"])
 
@@ -179,7 +181,7 @@ def test_a_reanalysis_whose_plans_the_engine_kept_turning_away_holds_the_verdict
     runs = f"/projects/{project_id}/sources/{source['id']}/analyses"
     client.post(runs, headers=as_user("alice"))
 
-    body = active(client, project_id, as_user).json()
+    body = active(client, project_id, as_user).json()["data"]
     assert all(m["status"] == "valid" and m["unverified"] for m in body["snapshot"]["metrics"])
     latest = client.get(runs, headers=as_user("alice")).json()["analyses"][0]
     assert latest["unverified"] == {"metrics": 2}

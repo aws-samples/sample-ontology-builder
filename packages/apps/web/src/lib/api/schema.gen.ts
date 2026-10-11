@@ -250,7 +250,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Analyses */
+        /**
+         * List Analyses
+         * @description The source's runs, newest first, `limit` at a time: the latest is the first of the
+         *     first page; `before` (a page's `next`) the runs older than that one. A run by its id
+         *     is GET /{run_id}.
+         */
         get: operations["list_analyses_projects__project_id__sources__source_id__analyses_get"];
         put?: never;
         /** Start Analysis */
@@ -709,27 +714,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{project_id}/knowledge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Active Knowledge
-         * @description The active knowledge whole, for a reader in this process (the MCP bridge): through
-         *     CloudFront a large project's is more than a Lambda answers, and is read by /pages.
-         */
-        get: operations["active_knowledge_projects__project_id__knowledge_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/projects/{project_id}/knowledge/pages": {
         parameters: {
             query?: never;
@@ -739,8 +723,10 @@ export interface paths {
         };
         /**
          * Knowledge Pages
-         * @description The active knowledge, or the `version` numbered, as its reader may see it, a page
-         *     at a time: what the screen reads, so a large project's reaches it whole.
+         * @description The active knowledge, or the `version` numbered (an earlier one, to look back at;
+         *     it cannot be edited), as its reader may see it, a page at a time: the only read of it
+         *     whole, by the screen and by MCP (mcp_contract.data.api_pages), so a large project's
+         *     reaches either whole through CloudFront.
          */
         get: operations["knowledge_pages_projects__project_id__knowledge_pages_get"];
         put?: never;
@@ -760,27 +746,6 @@ export interface paths {
         };
         /** List Versions */
         get: operations["list_versions_projects__project_id__knowledge_versions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/projects/{project_id}/knowledge/versions/{number}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Knowledge Version
-         * @description An earlier version as it was published, to look back at; it cannot be edited. The
-         *     screen reads it by /pages?version=, as it reads the active one.
-         */
-        get: operations["knowledge_version_projects__project_id__knowledge_versions__number__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2004,10 +1969,16 @@ export interface components {
              */
             max_bytes: number;
         };
-        /** AnalysisList */
+        /**
+         * AnalysisList
+         * @description A source's runs, newest first; `next`, when there are older ones, the `before` of
+         *     the page that follows (knowledge_changes.ChangeList's paging).
+         */
         AnalysisList: {
             /** Analyses */
             analyses: components["schemas"]["AnalysisRun"][];
+            /** Next */
+            next?: string | null;
         };
         /** AnalysisRun */
         AnalysisRun: {
@@ -5440,12 +5411,13 @@ export interface components {
         };
         /**
          * KnowledgePage
-         * @description A page of the knowledge as GET "" or /versions/{number} answers it (ActiveKnowledge),
-         *     as the MCP data resources page a large value (mcp_contract.data.page): `data` the whole
-         *     of it, or `chunk` its JSON's bytes from `offset`, base64, to be joined in order up to
-         *     `total_bytes`. Each page is of `revision` (the digest of those bytes), named again by
-         *     every later page: one of a revision the knowledge, or what its reader may see, no
-         *     longer has is refused (409), and the reader starts again.
+         * @description A page of the active knowledge or a version of it, as its reader may see it
+         *     (ActiveKnowledge), as the MCP data resources page a large value (mcp_contract.data.page):
+         *     `data` the whole of it, or `chunk` its JSON's bytes (mcp_contract.data.encoded) from
+         *     `offset`, base64, to be joined in order up to `total_bytes`. Each page is of
+         *     `revision` (the digest of those bytes), named again by every later page: one of a
+         *     revision the knowledge, or what its reader may see, no longer has is refused (409),
+         *     and the reader starts again.
          */
         KnowledgePage: {
             /**
@@ -9645,7 +9617,10 @@ export interface operations {
     };
     list_analyses_projects__project_id__sources__source_id__analyses_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                before?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -10701,37 +10676,6 @@ export interface operations {
             };
         };
     };
-    active_knowledge_projects__project_id__knowledge_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActiveKnowledge"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     knowledge_pages_projects__project_id__knowledge_pages_get: {
         parameters: {
             query?: {
@@ -10785,38 +10729,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionList"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    knowledge_version_projects__project_id__knowledge_versions__number__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-                number: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActiveKnowledge"];
                 };
             };
             /** @description Validation Error */

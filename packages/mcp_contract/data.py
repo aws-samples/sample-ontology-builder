@@ -7,13 +7,15 @@ revision is an integrity check, never a capability.
 """
 
 import base64
+import binascii
 import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from mcp.shared.uri_template import UriTemplate
 
-from mcp_contract.api import Api, ApiError, project_path, segment
+from mcp_contract.api import MAX_DATA_BYTES, Api, ApiError, project_path, segment
 
 DataKind = Literal[
     "question",
@@ -85,7 +87,8 @@ def data_path(
 ) -> str:
     root = project_path(project_id)
     if kind == "knowledge":
-        return root + (f"/knowledge/versions/{version}" if version else "/knowledge")
+        # The API answers it a page at a time (api_pages), the version as a parameter.
+        return root + "/knowledge/pages"
     if kind == "conversations":
         return root + "/conversations"
     if kind == "question_options":
@@ -113,11 +116,19 @@ async def read(
 ) -> dict[str, Any]:
     if offset and not revision:
         raise ApiError(422, "Continuation requires the revision from the first page.")
-    value = await api.get(data_path(project_id, kind, object_id, version))
-    encoded = json.dumps(
+    path = data_path(project_id, kind, object_id, version)
+    if kind == "knowledge":
+        _, whole = await api_pages(api, path, {"version": version} if version else None)
+    else:
+        whole = encoded(await api.get(path))
+    return page(kind, whole, offset, revision)
+
+
+def encoded(value: Any) -> bytes:
+    """A value's JSON as its pages are of it: what `revision` is the digest of."""
+    return json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
     ).encode()
-    return page(kind, encoded, offset, revision)
 
 
 def page(
@@ -126,7 +137,8 @@ def page(
     """One page of a JSON value's bytes, pinned to their digest (`revision`): the whole
     value inline when it is small, else `chunk_bytes` of it from `offset`, base64. A page
     named by a revision the value no longer has is refused (409): the reader starts again.
-    The API's own reads of a large value (knoria_api.knowledge, /pages) are paged so too."""
+    The API's own reads of a large value (knoria_api.knowledge, /pages) are paged so too,
+    of the same bytes (encoded)."""
     if offset and not revision:
         raise ApiError(422, "Continuation requires the revision from the first page.")
     digest = hashlib.sha256(encoded).hexdigest()
@@ -152,3 +164,83 @@ def page(
         "chunk": base64.b64encode(encoded[offset:end]).decode("ascii"),
         "next_offset": end if end < len(encoded) else None,
     }
+
+
+class Incomplete(ValueError):
+    """Pages that do not join into the value their first page named."""
+
+
+Fetch = Callable[[int, str], Awaitable[dict[str, Any]]]
+
+
+async def joined(kind: str, fetch: Fetch) -> tuple[dict[str, Any], bytes]:
+    """The value `fetch(offset, revision)`'s pages (page()) are of, and its bytes, checked
+    against the first page's revision and size; Incomplete when they do not join. A page
+    refused for a revision since changed (409) is `fetch`'s to raise."""
+    offset, revision, total = 0, "", 0
+    assembled = bytearray()
+    while True:
+        found = await fetch(offset, revision)
+        try:
+            if not revision:
+                revision, total = found["revision"], found["total_bytes"]
+            if (
+                not isinstance(total, int)
+                or not 0 < total <= MAX_DATA_BYTES
+                or found["revision"] != revision
+                or found["total_bytes"] != total
+                or found["offset"] != offset
+                or found["kind"] != kind
+            ):
+                raise ValueError("page identity")
+            if found["encoding"] == "json":
+                value = found["data"]
+                whole = encoded(value)
+                if offset or found["next_offset"] is not None:
+                    raise ValueError("inline continuation")
+            else:
+                if found["encoding"] != "base64-json":
+                    raise ValueError("encoding")
+                chunk = base64.b64decode(found["chunk"], validate=True)
+                if not chunk or len(assembled) + len(chunk) > total:
+                    raise ValueError("chunk size")
+                assembled.extend(chunk)
+                if found["next_offset"] is not None:
+                    offset = found["next_offset"]
+                    if type(offset) is not int or offset != len(assembled) or offset >= total:
+                        raise ValueError("continuation")
+                    continue
+                whole = bytes(assembled)
+                value = json.loads(whole)
+            if (
+                len(whole) != total
+                or hashlib.sha256(whole).hexdigest() != revision
+                or not isinstance(value, dict)
+            ):
+                raise ValueError("integrity")
+            return value, whole
+        except (KeyError, TypeError, ValueError, binascii.Error) as error:
+            raise Incomplete(kind) from error
+
+
+async def api_pages(
+    api: Api, path: str, params: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], bytes]:
+    """A value the API answers a page at a time (knoria_api.knowledge /pages: through
+    CloudFront a large project's knowledge is more than one response carries), joined.
+    One that changed between its pages (409) is read again from the first, as
+    ProjectClient reads a resource."""
+
+    async def fetch(offset: int, revision: str) -> dict[str, Any]:
+        pinned = {"offset": offset, "revision": revision} if offset else {}
+        return await api.get(path, params={**(params or {}), **pinned} or None)
+
+    for attempt in range(3):
+        try:
+            return await joined("knowledge", fetch)
+        except ApiError as error:
+            if error.status != 409 or attempt == 2:
+                raise
+        except Incomplete as error:
+            raise ApiError(502, "Knoria returned incomplete data. Read it again.") from error
+    raise AssertionError("unreachable")

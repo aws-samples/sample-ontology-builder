@@ -9,9 +9,11 @@ import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 
 MAX_API_BYTES = 16 * 1024**2
+# A whole value read a page at a time (mcp_contract.data): each page is one response.
+MAX_DATA_BYTES = 64 * 1024**2
 MAX_TOOL_BYTES = 96_000
 _GET = re.compile(
-    r"^/projects(?:/[^/]+/(?:knowledge(?:/versions(?:/[0-9]+)?|/source-context)?"
+    r"^/projects(?:/[^/]+/(?:knowledge/(?:versions|pages|source-context)"
     r"|documents(?:/[^/]+(?:/(?:segments|analysis))?)?"
     r"|conversations(?:/[^/]+/questions)?|question-options"
     r"|questions/[^/]+(?:/progress)?))?$"

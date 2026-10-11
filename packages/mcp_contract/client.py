@@ -1,8 +1,5 @@
 """A project-bound MCP client for a UI or an agent. No model, SQL or intake lives here."""
 
-import base64
-import binascii
-import hashlib
 import json
 import re
 from typing import Any
@@ -12,8 +9,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 
 from application.questions.question_intake import ClarificationReply, QuestionInput
-from mcp_contract.api import MAX_API_BYTES
-from mcp_contract.data import DataKind, data_uri
+from mcp_contract.data import DataKind, Incomplete, data_uri, joined
 
 STATUS = re.compile(r"Knoria (\d{3}): (.*)", re.DOTALL)
 
@@ -94,65 +90,17 @@ class ProjectClient:
         raise AssertionError("unreachable")
 
     async def _data(self, kind: DataKind, object_id: str, version: int | None) -> dict[str, Any]:
-        offset, revision, total = 0, "", 0
-        assembled = bytearray()
-        while True:
-            page = await self.page(
-                data_uri(
-                    self.project_id,
-                    kind,
-                    object_id,
-                    version=version,
-                    offset=offset,
-                    revision=revision,
-                )
+        async def fetch(offset: int, revision: str) -> dict[str, Any]:
+            uri = data_uri(
+                self.project_id, kind, object_id, version=version, offset=offset, revision=revision
             )
-            try:
-                if not revision:
-                    revision, total = page["revision"], page["total_bytes"]
-                if (
-                    not isinstance(total, int)
-                    or not 0 < total <= MAX_API_BYTES
-                    or page["revision"] != revision
-                    or page["total_bytes"] != total
-                    or page["offset"] != offset
-                    or page["kind"] != kind
-                ):
-                    raise ValueError("page identity")
-                if page["encoding"] == "json":
-                    value = page["data"]
-                    encoded = json.dumps(
-                        value,
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                        sort_keys=True,
-                        allow_nan=False,
-                    ).encode()
-                    if offset or page["next_offset"] is not None:
-                        raise ValueError("inline continuation")
-                else:
-                    if page["encoding"] != "base64-json":
-                        raise ValueError("encoding")
-                    chunk = base64.b64decode(page["chunk"], validate=True)
-                    if not chunk or len(assembled) + len(chunk) > total:
-                        raise ValueError("chunk size")
-                    assembled.extend(chunk)
-                    if page["next_offset"] is not None:
-                        offset = page["next_offset"]
-                        if type(offset) is not int or offset != len(assembled) or offset >= total:
-                            raise ValueError("continuation")
-                        continue
-                    encoded = bytes(assembled)
-                    value = json.loads(encoded)
-                if (
-                    len(encoded) != total
-                    or hashlib.sha256(encoded).hexdigest() != revision
-                    or not isinstance(value, dict)
-                ):
-                    raise ValueError("integrity")
-                return value
-            except (KeyError, TypeError, ValueError, binascii.Error) as error:
-                raise McpCallError(502, "MCP 원본 데이터가 온전하지 않습니다.") from error
+            return await self.page(uri)
+
+        try:
+            value, _ = await joined(kind, fetch)
+        except Incomplete as error:
+            raise McpCallError(502, "MCP 원본 데이터가 온전하지 않습니다.") from error
+        return value
 
     # Every field of intake's model is passed: the tools take exactly those (server.intake).
     async def ask(self, body: QuestionInput) -> dict[str, Any]:
