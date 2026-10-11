@@ -59,6 +59,8 @@ def private_api(
     private.dependency_overrides[current_principal] = principal
     if agent is not None:
         private.dependency_overrides[agent_intake.binding] = lambda: agent
+        # One scope per tool call: the turn's, as it records it (agent_intake.TurnScoped).
+        private.dependency_overrides[projects.repository] = agent.projects
 
     async def selected_project(project_id: str) -> None:
         if project_id != selected:

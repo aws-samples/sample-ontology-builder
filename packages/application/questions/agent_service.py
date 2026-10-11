@@ -68,7 +68,10 @@ class AgentService:
         """Whether the turn may go on reading: its reader's scope now covers the one its
         reads so far were made within. A scope widened since is the one it reads within
         from here on, so what it says is held to that one (the widest it read within), as
-        a question's answer is to the scope it was computed within (answered_within)."""
+        a question's answer is to the scope it was computed within (answered_within).
+        The one recorded is the one its tools then read within (knoria_api.agent_intake
+        TurnScoped), never read again per request: no change between this check and the
+        next makes a read the record does not cover."""
         now = self.projects.scope_of(turn.project_id, turn.user)
         if not self.readable(turn, now):
             return False

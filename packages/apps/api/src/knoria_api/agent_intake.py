@@ -4,15 +4,17 @@ Not mounted on the public API. Remote MCP keeps its original routes and schemas.
 """
 
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
+from application.projects.repository import ProjectRepository
 from application.questions.agent_models import AgentTurn, ToolCall
 from application.questions.agent_service import AgentService
 from application.questions.question_intake import ClarificationReply, QuestionInput, asked, replied
 from application.questions.question_store import Question, update
 from application.refusals import Refused
+from core.query.firewall import DataScope
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as Projects
@@ -21,11 +23,36 @@ from knoria_api.questions import Conversations, Questions, Runner, Starter, _see
 router = APIRouter(prefix="/projects/{project_id}")
 
 
+class TurnScoped:
+    """The projects as a turn's tool reads see them: its reader's scope is the one the turn
+    records (AgentTurn.scope), never read again per request. Each check before a tool call
+    (AgentService.rescoped) takes the reader's scope as it is and records it; every request
+    of that call (each page of a paged read, an ask, its polls) is answered within that one,
+    so what the model is given was read within the scope the turn says it read within. A
+    scope changed meanwhile is the next check's: narrowed, it stops the turn before the
+    model reads the result; widened, it is the one read within from there."""
+
+    def __init__(self, projects: ProjectRepository, turn: AgentTurn) -> None:
+        self._projects, self._turn = projects, turn
+
+    def scope_of(self, project_id: str, sub: str) -> DataScope:
+        if (project_id, sub) == (self._turn.project_id, self._turn.user):
+            return self._turn.scope.as_scope()
+        return self._projects.scope_of(project_id, sub)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._projects, name)
+
+
 @dataclass
 class AgentBinding:
     service: AgentService
     turn: AgentTurn
     call: ToolCall | None = None
+
+    def projects(self) -> ProjectRepository:
+        """The repository the bridge's routes read for this turn (TurnScoped)."""
+        return TurnScoped(self.service.projects, self.turn)
 
     def check(self, user: str, project: str) -> ToolCall:
         live = self.service.get(project, self.turn.id, user)

@@ -685,3 +685,204 @@ def test_internal_names_in_the_final_words_are_counted_never_logged(
     assert counted[0]["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Model"]]
     assert "sales_txn" not in json.dumps(counted) + caplog.text
     assert "agent.internal_names" in caplog.text
+
+
+# A member kept to one table, a metric on each of two: what the agent's tool reads is
+# held to the scope its turn records, whatever the owner does while the read runs.
+PUBLIC_LABEL, PRIVATE_LABEL = "공개회원수-7301", "비공개회원수-7302"
+KEPT = DataScope(tables=frozenset({"dw.open"}))
+
+
+def two_tables(app, project):
+    from datetime import UTC, datetime
+
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+
+    def table(name, label):
+        return TableKnowledge(
+            id=f"dw.{name}",
+            source_id="s",
+            database="dw",
+            name=name,
+            label=label,
+            role="event",
+            columns=[ColumnKnowledge(name=f"{name}_id", type="bigint", role="identifier")],
+        )
+
+    def metric(name, label):
+        return MetricKnowledge(
+            id=f"dw.{name}.n",
+            name="n",
+            label=label,
+            table=f"dw.{name}",
+            aggregation="count",
+            status="valid",
+            target_column=None,
+            time_column=None,
+        )
+
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        KnowledgeSnapshot(
+            project_id=project,
+            version=1,
+            created_at=datetime.now(UTC),
+            analysis_runs=[],
+            tables=[table("open", "공개 테이블"), table("closed", "비공개 테이블")],
+            joins=[],
+            code_domains=[],
+            concepts=[],
+            metrics=[metric("open", PUBLIC_LABEL), metric("closed", PRIVATE_LABEL)],
+        ),
+        origin="test",
+        applied="automatic",
+        replaces=None,
+    )
+
+
+def member(app, client, as_user, project, scope, nonce="agent-request-07301"):
+    from application.projects.access import Role
+
+    app.state.projects.add_member(project, "bob", Role.VIEWER)
+    app.state.projects.set_scope(project, "bob", scope)
+    response = client.post(
+        f"/projects/{project}/chat/turns",
+        headers=as_user("bob"),
+        json={"request_id": nonce, "question": "등록된 지표를 알려줘"},
+    )
+    assert response.status_code == 202, response.text
+    return response.json()["turn"]["id"]
+
+
+def while_reading(monkeypatch, app, project, tool, *, during, back=KEPT, after=None):
+    """The owner sets bob's scope to `during` while `tool` runs (after the turn's check
+    before it, before the one after it), and `back` before it returns."""
+    from mcp_contract.client import ProjectClient
+
+    original = ProjectClient.call
+    reads = []
+
+    async def call(mcp, name, **arguments):
+        if name != tool:
+            return await original(mcp, name, **arguments)
+        app.state.projects.set_scope(project, "bob", during)
+        try:
+            result = await original(mcp, name, **arguments)
+            if after is not None:
+                await after(result)
+            reads.append(result)
+            return result
+        finally:
+            app.state.projects.set_scope(project, "bob", back)
+
+    monkeypatch.setattr(ProjectClient, "call", call)
+    return reads
+
+
+def tool_results(requests):
+    """Each tool result the model was given, as the host gave it (untrusted())."""
+    found = []
+    for message in requests[-1]["messages"]:
+        for block in message["content"]:
+            if "toolResult" in block:
+                text = block["toolResult"]["content"][0]["text"]
+                found.append(json.loads(text.split("\n")[1]))
+    return found
+
+
+@pytest.mark.parametrize("during", [KEPT, DataScope()], ids=["unchanged", "widened-and-back"])
+def test_a_tool_reads_within_the_scope_its_turn_records(
+    app, client, as_user, project_id, enabled, monkeypatch, during
+):
+    two_tables(app, project_id)
+    turn_id = member(app, client, as_user, project_id, KEPT)
+    reads = while_reading(monkeypatch, app, project_id, "list_metrics", during=during)
+    routing = Model(tool("list_metrics", {}), ModelReply([{"text": "지표를 확인했습니다."}]))
+    run(app, routing, project_id, turn_id, user="bob")
+    turn = enabled.get(project_id, turn_id, "bob")
+    assert turn.status == "completed", turn.error
+    assert len(reads) == 1 and PUBLIC_LABEL in json.dumps(reads, ensure_ascii=False)
+    # Widened while the read ran, narrowed back before the turn's next check: the read
+    # was made within the scope the turn records (its last check's), not the wider one.
+    assert PRIVATE_LABEL not in json.dumps(reads, ensure_ascii=False)
+    assert PRIVATE_LABEL not in json.dumps(routing.requests, ensure_ascii=False)
+    assert turn.scope.as_scope() == KEPT
+
+
+def test_every_page_of_one_read_is_within_the_one_scope(
+    app, client, as_user, project_id, enabled, monkeypatch
+):
+    from knoria_api import knowledge as routes
+
+    two_tables(app, project_id)
+    turn_id = member(app, client, as_user, project_id, KEPT)
+    # The knowledge in pages, the owner flipping bob's scope between each of them.
+    monkeypatch.setattr(routes, "PAGE_BYTES", 900)
+    pages = []
+    numbered = routes._numbered  # the agent reads the version its turn is of
+
+    def flipping(*arguments):
+        whole = numbered(*arguments)
+        pages.append(whole)
+        widened = len(pages) % 2 == 1
+        app.state.projects.set_scope(project_id, "bob", DataScope() if widened else KEPT)
+        return whole
+
+    monkeypatch.setattr(routes, "_numbered", flipping)
+    while_reading(monkeypatch, app, project_id, "list_metrics", during=KEPT)  # KEPT after it
+    routing = Model(tool("list_metrics", {}), ModelReply([{"text": "지표를 확인했습니다."}]))
+    run(app, routing, project_id, turn_id, user="bob")
+    turn = enabled.get(project_id, turn_id, "bob")
+    assert turn.status == "completed", turn.error
+    assert len(pages) >= 2
+    assert {p.version.version for p in pages} == {1}
+    assert all(p.snapshot.tables == pages[0].snapshot.tables for p in pages)
+    (result,) = tool_results(routing.requests)
+    assert not result.get("tool_error"), result
+    assert PUBLIC_LABEL in json.dumps(result, ensure_ascii=False)
+    assert PRIVATE_LABEL not in json.dumps(routing.requests, ensure_ascii=False)
+
+
+def test_a_data_question_reaches_the_model_within_the_scope_its_turn_records(
+    app, client, as_user, connected, enabled, model, monkeypatch
+):
+    from application.questions.answer_scope import within_scope
+
+    model.spec = COUNTED  # reads the one table bob is not kept to
+    kept = DataScope(tables=frozenset({"game_dw.user_mst"}))
+    turn_id = member(app, client, as_user, connected, kept)
+
+    async def answered(result):
+        # The question runs while bob may read everything: its answer is made within
+        # that wider scope (the runner's own, read once at its start).
+        for _ in range(500):
+            q = await asyncio.to_thread(app.state.questions.get, connected, result["question_id"])
+            if q.status != "running":
+                return
+            await asyncio.sleep(0.01)
+
+    wide = DataScope()
+    while_reading(monkeypatch, app, connected, "ask", during=wide, back=kept, after=answered)
+    polls = while_reading(monkeypatch, app, connected, "get_question", during=wide, back=kept)
+    routing = Model(tool("ask", {"question": "결제 건수"}), ModelReply([{"text": "끝났습니다."}]))
+    run(app, routing, connected, turn_id, user="bob")
+    turn = enabled.get(connected, turn_id, "bob")
+    assert turn.status == "completed", turn.error
+    (question_id,) = turn.question_ids
+    stored = app.state.questions.get(connected, question_id)
+    assert stored.answer is not None and "sales_txn" in stored.answer.sql
+    assert stored.answered_within is not None and stored.answered_within.tables is None
+    # What the model read of it is what the scope the turn records lets it read.
+    assert turn.scope.as_scope() == kept
+    held = within_scope(stored, kept)
+    assert held.withheld
+    (result,) = tool_results(routing.requests)
+    assert polls and result.get("withheld") == held.withheld
+    assert "sales_txn" not in json.dumps(result, ensure_ascii=False)
