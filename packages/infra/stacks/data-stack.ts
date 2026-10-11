@@ -36,7 +36,10 @@ export class DataStack extends Stack {
       deletionProtection: true,
       removalPolicy: RemovalPolicy.RETAIN,
       // Change notifications are a projection; existing records and readers stay intact.
-      dynamoStream: StreamViewType.NEW_AND_OLD_IMAGES,
+      // The new image alone: what the fanout routes by (a run's source, a question's
+      // asker) is in it, and no record's earlier body is kept a day beside it. Keys only
+      // would have it read those bodies back with a wider grant.
+      dynamoStream: StreamViewType.NEW_IMAGE,
       globalSecondaryIndexes: [
         {
           indexName: 'GSI1',

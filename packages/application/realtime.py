@@ -7,6 +7,7 @@ never the command that started a job.
 
 import hashlib
 import json
+import logging
 import secrets
 import time
 from collections.abc import Callable
@@ -21,10 +22,16 @@ from application.projects.repository import ProjectRepository
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
 
+log = logging.getLogger(__name__)
+
 PROTOCOL = "knoria.progress.v1"
 TICKET_SECONDS = 60
 SESSION_SECONDS = 3600
 MAX_MESSAGE_BYTES = 8192
+# A send the gateway throttled or failed for the moment is tried again this often, then the
+# connection is dropped: its client reconnects (its next ping is refused) and reads again.
+SEND_TRIES = 3
+SEND_BACKOFF_SECONDS = (0.05, 0.2)
 Kind = Literal[
     "analysis",
     "analysis_progress",
@@ -229,6 +236,14 @@ class Gone(Exception):
     """The peer has gone; its subscription must be removed."""
 
 
+class Unreachable(Exception):
+    """The gateway refuses to send to the peer (forbidden): it is dropped, not retried."""
+
+
+class Transient(Exception):
+    """A send the gateway throttled or could not make now: worth a short retry."""
+
+
 class Service:
     def __init__(
         self,
@@ -237,9 +252,10 @@ class Service:
         send: Callable[[str, dict[str, object]], None],
         close: Callable[[str], None],
         now: Callable[[], int] = lambda: int(time.time()),
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.registry, self.authority = registry, authority
-        self.send, self.close, self.now = send, close, now
+        self.send, self.close, self.now, self.sleep = send, close, now, sleep
 
     def connect(self, id: str, protocols: str) -> None:
         offered = [p.strip() for p in protocols.split(",")]
@@ -252,19 +268,42 @@ class Service:
         self.registry.connect(Connection(id=id, user=ticket.user, expires_at=ticket.session_until))
 
     def _send(self, id: str, message: dict[str, object]) -> bool:
+        """Sent, or False with the connection removed (gone) or dropped (refused, or still
+        throttled after SEND_TRIES). Any other error is the caller's."""
+        for attempt in range(SEND_TRIES):
+            try:
+                self.send(id, message)
+                return True
+            except Gone:
+                self.registry.remove(id)
+                return False
+            except Unreachable:
+                self._drop(id, "unreachable")
+                return False
+            except Transient:
+                if attempt + 1 == SEND_TRIES:
+                    self._drop(id, "throttled")
+                    return False
+                self.sleep(SEND_BACKOFF_SECONDS[min(attempt, len(SEND_BACKOFF_SECONDS) - 1)])
+        return False
+
+    def _drop(self, id: str, why: str) -> None:
+        """Forget the connection and close it if the gateway lets us. A socket left open
+        is refused on its next ping (no registration), and its client reconnects."""
+        log.info("realtime.connection_dropped reason=%s", why)
         try:
-            self.send(id, message)
-            return True
-        except Gone:
             self.registry.remove(id)
-            return False
+        except Exception:
+            log.warning("realtime.drop_unregistered reason=%s", why)
+        with suppress(Exception):
+            self.close(id)
 
     def _revoke(self, connection: Connection, project_id: str = "") -> None:
         try:
             self._send(connection.id, {"type": "access_changed", "project_id": project_id})
         finally:
             self.registry.remove(connection.id)
-            with suppress(Gone):
+            with suppress(Gone, Unreachable, Transient):
                 self.close(connection.id)
 
     def _live(self, id: str) -> Connection:
@@ -361,27 +400,46 @@ class Service:
         ):
             self._send(id, {"type": "pong"})
 
-    def deliver(self, changes: list[Change]) -> None:
+    def deliver(self, changes: list[Change]) -> set[str]:
+        """The projects whose subscribers could not be read: their changes are to be tried
+        again. One connection's failure never fails the others, nor its project."""
         # Invalidations are coalesced; the API still holds every phase and final result.
         grouped: dict[str, dict[tuple[str, str, str], Change]] = {}
         for change in changes:
             grouped.setdefault(change.project_id, {})[
                 (change.kind, change.resource_id, change.user)
             ] = change
+        failed: set[str] = set()
         for project_id, latest in grouped.items():
-            for connection in self.registry.members(project_id):
-                subscription = next(
-                    (s for s in connection.subscriptions if s.project_id == project_id), None
-                )
-                if subscription is None or not self._allowed(connection, subscription):
-                    continue
-                for change in latest.values():
-                    if change.kind == "access":
-                        # The role/scope above is current even for earlier data events.
-                        self._send(connection.id, {"type": "resync", "project_id": project_id})
-                    elif (
-                        (change.kind not in PRIVATE or change.user == connection.user)
-                        and any(change.matches(t) for t in subscription.topics)
-                        and not self._send(connection.id, change.message())
-                    ):
-                        break
+            try:
+                members = self.registry.members(project_id)
+            except Exception as error:
+                log.warning("realtime.members_unavailable error=%s", type(error).__name__)
+                failed.add(project_id)
+                continue
+            for connection in members:
+                try:
+                    self._deliver(connection, project_id, list(latest.values()))
+                except Exception as error:
+                    # Its client recovers on its own: a long silence is read again, and a
+                    # lost connection reconnects and reads. Nothing in it is retried here.
+                    log.warning("realtime.connection_skipped error=%s", type(error).__name__)
+        return failed
+
+    def _deliver(self, connection: Connection, project_id: str, latest: list[Change]) -> None:
+        subscription = next(
+            (s for s in connection.subscriptions if s.project_id == project_id), None
+        )
+        if subscription is None or not self._allowed(connection, subscription):
+            return
+        for change in latest:
+            if change.kind == "access":
+                # The role/scope above is current even for earlier data events.
+                if not self._send(connection.id, {"type": "resync", "project_id": project_id}):
+                    return
+            elif (
+                (change.kind not in PRIVATE or change.user == connection.user)
+                and any(change.matches(t) for t in subscription.topics)
+                and not self._send(connection.id, change.message())
+            ):
+                return

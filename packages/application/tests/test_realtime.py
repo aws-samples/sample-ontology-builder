@@ -6,6 +6,7 @@ from application.projects.access import Role
 from application.projects.repository import InMemoryProjectRepository, Project
 from application.realtime import (
     PROTOCOL,
+    SEND_TRIES,
     Authority,
     Change,
     Gone,
@@ -14,6 +15,8 @@ from application.realtime import (
     Service,
     Subscription,
     Topic,
+    Transient,
+    Unreachable,
     issue_ticket,
 )
 from application.refusals import Refused
@@ -160,25 +163,116 @@ def test_stale_subscription_cannot_restore_an_unsubscribed_topic(realtime):
     assert sent == [("one", event("document").message())]
 
 
-def test_gone_connections_are_removed_and_transient_delivery_errors_are_retried(realtime):
+def test_gone_connections_are_removed(realtime):
     service, _, _, _, _ = realtime
     connected(service)
     subscribe(service)
-
-    def unavailable(*args):
-        raise OSError("network")
-
-    service.send = unavailable
-    with pytest.raises(OSError):
-        service.deliver([event()])
-    assert service.registry.get("one") is not None
 
     def gone(*args):
         raise Gone()
 
     service.send = gone
-    service.deliver([event()])
+    assert service.deliver([event()]) == set()
     assert service.registry.get("one") is None
+
+
+def test_a_throttled_send_is_retried_briefly_then_the_connection_is_dropped(realtime):
+    service, _, _, closed, _ = realtime
+    connected(service)
+    subscribe(service)
+    waits, tries = [], []
+    service.sleep = waits.append
+
+    def throttled(id, message):
+        tries.append(id)
+        raise Transient()
+
+    service.send = throttled
+    assert service.deliver([event()]) == set()
+    assert len(tries) == SEND_TRIES and len(waits) == SEND_TRIES - 1
+    assert sum(waits) < 1
+    # Dropped: its next ping is refused, and its client reconnects and reads again.
+    assert service.registry.get("one") is None and closed == ["one"]
+    with pytest.raises(Refused):
+        service.heartbeat("one")
+
+
+def test_a_send_throttled_once_goes_through_on_its_retry(realtime):
+    service, _, sent, _, _ = realtime
+    connected(service)
+    subscribe(service)
+    sent.clear()
+    service.sleep = lambda seconds: None
+    failures = [Transient()]
+
+    def flaky(id, message):
+        if failures:
+            raise failures.pop()
+        sent.append((id, message))
+
+    service.send = flaky
+    service.deliver([event()])
+    assert sent == [("one", event().message())]
+    assert service.registry.get("one") is not None
+
+
+def test_a_forbidden_connection_is_dropped_without_retrying(realtime):
+    service, _, _, closed, _ = realtime
+    connected(service)
+    subscribe(service)
+    tries = []
+
+    def forbidden(id, message):
+        tries.append(id)
+        raise Unreachable()
+
+    service.send = forbidden
+    service.sleep = lambda seconds: pytest.fail("a forbidden send is not retried")
+    assert service.deliver([event()]) == set()
+    assert tries == ["one"] and service.registry.get("one") is None and closed == ["one"]
+
+
+def test_one_connection_failing_never_fails_the_others_or_the_batch(realtime):
+    service, _, sent, _, _ = realtime
+    connected(service, id="one")
+    subscribe(service, id="one")
+    connected(service, id="two")
+    subscribe(service, id="two")
+    sent.clear()
+    send = service.send
+
+    def broken_for_one(id, message):
+        if id == "one":
+            raise OSError("unexpected")
+        send(id, message)
+
+    service.send = broken_for_one
+    assert service.deliver([event()]) == set()
+    assert sent == [("two", event().message())]
+    # Skipped, not dropped: an error that is neither gone, forbidden nor throttled.
+    assert service.registry.get("one") is not None
+
+
+def test_a_project_whose_subscribers_cannot_be_read_is_returned_to_retry(realtime):
+    service, projects, sent, _, _ = realtime
+    now = datetime.now(UTC)
+    projects.create(
+        Project(id="q", name="other", description="", created_at=now, updated_at=now), "alice"
+    )
+    connected(service)
+    subscribe(service)
+    sent.clear()
+    members = service.registry.members
+
+    def unavailable_for_q(project_id):
+        if project_id == "q":
+            raise OSError("throttled")
+        return members(project_id)
+
+    service.registry.members = unavailable_for_q
+    other = event(id="elsewhere").model_copy(update={"project_id": "q"})
+    assert service.deliver([event(), other]) == {"q"}
+    assert sent == [("one", event().message())]
 
 
 def test_coalescing_preserves_latest_invalidation_per_resource_and_keeps_payload_small(realtime):

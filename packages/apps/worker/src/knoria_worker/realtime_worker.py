@@ -63,25 +63,34 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
 
 def fanout(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    """Deliver a batch of the data table's changes. A project whose subscribers could not
+    be read is reported from its first record on (a partial batch response): the mapping
+    retries from there, a bounded number of times and for minutes at most. Records after it
+    are delivered again then, which readers ignore by event ID."""
     records = event.get("Records", [])
     deserializer = TypeDeserializer()
     changes = []
+    # Each project's earliest record, as (its number, the identifier as the stream wrote it).
+    first: dict[str, tuple[int, str]] = {}
     for record in records:
-        image = record["dynamodb"].get("NewImage") or record["dynamodb"].get("OldImage")
+        stream = record["dynamodb"]
+        # NEW_IMAGE: a removal carries only its keys, enough to route all but the private
+        # kinds, which then go to no one (their user is in the gone body).
+        image = stream.get("NewImage") or stream.get("Keys")
         if image:
             item = {k: deserializer.deserialize(v) for k, v in image.items()}
             change = changed(record["eventID"], item)
             if change is not None:
                 changes.append(change)
+                sequence = (int(stream["SequenceNumber"]), stream["SequenceNumber"])
+                first[change.project_id] = min(first.get(change.project_id, sequence), sequence)
     try:
-        service().deliver(changes)
+        failed = service().deliver(changes)
     except Exception:
-        # Retrying the batch is safe: events carry stable IDs and readers fetch current
-        # state. A failed delivery is never acknowledged and silently lost.
+        # Not one project's subscribers: the service itself. The whole batch again.
         log.exception("realtime.delivery_failed records=%d", len(records))
-        return {
-            "batchItemFailures": [{"itemIdentifier": records[0]["dynamodb"]["SequenceNumber"]}]
-            if records
-            else [],
-        }
+        failed = set(first)
+    if failed:
+        log.warning("realtime.delivery_retried projects=%d", len(failed))
+        return {"batchItemFailures": [{"itemIdentifier": min(first[p] for p in failed)[1]}]}
     return {"batchItemFailures": []}

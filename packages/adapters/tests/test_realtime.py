@@ -154,3 +154,62 @@ def test_source_context_mutable_records_emit_the_same_safe_topic(prefix):
     )
     assert (event.kind, event.resource_id, event.related_id) == ("source_context", "id", "s")
     assert "words" not in json.dumps(event.message())
+
+
+@pytest.fixture
+def management(monkeypatch):
+    from botocore.stub import Stubber
+
+    from adapters.execution.realtime import Management
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    sender = Management("https://gateway.example/live")
+    with Stubber(sender._client) as stub:
+        yield sender, stub
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "raised"),
+    [
+        ("GoneException", 410, "Gone"),
+        ("ForbiddenException", 403, "Unreachable"),
+        ("LimitExceededException", 429, "Transient"),
+        ("TooManyRequestsException", 429, "Transient"),
+        ("InternalServerError", 500, "Transient"),
+    ],
+)
+def test_gateway_answers_are_told_apart_for_the_service(management, code, status, raised):
+    import application.realtime as realtime
+
+    sender, stub = management
+    for call in ("post_to_connection", "delete_connection"):
+        stub.add_client_error(call, service_error_code=code, http_status_code=status)
+    with pytest.raises(getattr(realtime, raised)):
+        sender.send("c", {"type": "pong"})
+    with pytest.raises(getattr(realtime, raised)):
+        sender.close("c")
+
+
+def test_other_gateway_errors_are_raised_as_they_are_and_sends_make_one_try(management):
+    from botocore.exceptions import ClientError, EndpointConnectionError
+
+    import application.realtime as realtime
+
+    sender, stub = management
+    stub.add_client_error(
+        "post_to_connection", service_error_code="BadRequestException", http_status_code=400
+    )
+    with pytest.raises(ClientError):
+        sender.send("c", {"type": "pong"})
+    # The bounded retry is the service's: botocore's own is off for these calls.
+    assert sender._client.meta.config.retries["total_max_attempts"] == 1
+
+    def unreachable_endpoint(**_):
+        raise EndpointConnectionError(endpoint_url="https://gateway.example")
+
+    sender._client.post_to_connection = unreachable_endpoint
+    with pytest.raises(realtime.Transient):
+        sender.send("c", {"type": "pong"})
