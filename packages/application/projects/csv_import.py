@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
-from application.analysis.analysis import Starter, start_run
+from application.analysis.analysis import Deferred, Starter, start_run
 from application.analysis.analysis_store import AnalysisRepository
 from application.analysis.deadlines import START_FAILED
 from application.artifacts import ArtifactStore
@@ -404,7 +404,7 @@ class CsvImportPipeline:
             return {"analysis": None, "context_draft_id": draft}
         run = start_run(
             self.runs,
-            _Deferred(),
+            Deferred(),
             updated,
             self.default_budget_bytes,
             pin_context=self.context_pin,
@@ -442,13 +442,6 @@ class CsvImportPipeline:
                     )
                 )
         return {"status": "failed"}
-
-
-class _Deferred:
-    """The run record is created here; the state machine starts the execution itself."""
-
-    def start(self, run: Any) -> None:
-        pass
 
 
 def source_ids(source: Source) -> dict[str, str]:

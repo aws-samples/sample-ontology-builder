@@ -833,6 +833,14 @@ class Starter(Protocol):
     def start(self, run: AnalysisRun) -> None: ...
 
 
+class Deferred:
+    """The run record is created here; a state machine starts the execution itself (an
+    import's, after the run is stored; a source context's, after its pin is too)."""
+
+    def start(self, run: AnalysisRun) -> None:
+        pass
+
+
 def _table_id(event: dict[str, Any]) -> str:
     return f"{event['database']}.{event['table']}"
 
