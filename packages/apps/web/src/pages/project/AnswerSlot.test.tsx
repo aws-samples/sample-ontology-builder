@@ -139,15 +139,10 @@ test('the same tool called again right after itself is one step, with how many t
   );
   const steps = screen.getAllByRole('listitem').filter((li) => li.closest('.agent-turn'));
   expect(steps.map((li) => li.textContent)).toEqual([
-    '관련 지표 찾기2회1.0s',
-    '지표 정의 확인0.5s',
-    '관련 지표 찾기0.5s',
-    '데이터 설명 자료 확인0.5s',
+    '관련 지표 찾기2회',
+    '지표 정의 확인',
+    '관련 지표 찾기',
+    '데이터 설명 자료 확인',
   ]);
-  expect(steps.map((li) => li.dataset.state)).toEqual([
-    'completed',
-    'completed',
-    'failed',
-    'completed',
-  ]);
+  expect(steps.map((li) => li.dataset.state)).toEqual(['done', 'done', 'passed', 'done']);
 });

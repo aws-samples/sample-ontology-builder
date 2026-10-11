@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,11 +22,12 @@ from typing import Any
 from agent_compare_fixture import PROJECT, USER, World
 from botocore.config import Config
 
-from adapters.models.agent_chat import ClaudeAgentModel
+from adapters.models.agent_streaming import StreamingClaudeAgentModel
 from adapters.models.bedrock import model_client
 from application.questions.agent_models import TurnInput
 from application.questions.agent_words import leaks, names_read
 from application.questions.question_models import claude_only
+from core.analysis.interpret import Filter
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_answerer.agent_stream import AgentServices, stream
 from knoria_answerer.stream import Services
@@ -38,6 +40,12 @@ CASES = [
     ("data", ["2026년 7월 1일부터 3일까지 매출 합계를 알려줘"]),
     ("mixed", ["문서의 매출 정의를 확인하고 2026년 7월 1일부터 3일까지 매출도 계산해줘"]),
     ("ambiguous_data", ["2026년 7월 1일부터 3일까지 AU 몇 명이야?"]),
+    (
+        "service_choice",
+        ["어제 표준 AU / 사업 AU 알려줘", "알파 서비스 기준으로 둘 다 알려줘"],
+    ),
+    ("stale_yesterday", ["알파 서비스의 어제 표준 AU와 사업 AU를 함께 알려줘"]),
+    ("latest_data", ["알파 서비스의 데이터가 있는 가장 최근일 표준 AU와 사업 AU를 알려줘"]),
 ]
 USERS = [
     (1, "2026-07-01", "free"),
@@ -51,6 +59,9 @@ def widen(world: World) -> None:
     """Add a users table and two active-user metrics, which both answer to 'AU'."""
     world.db.execute("CREATE TABLE shop.user_events (user_id BIGINT, day VARCHAR, plan VARCHAR)")
     world.db.executemany("INSERT INTO shop.user_events VALUES (?, ?, ?)", USERS)
+    world.db.execute(
+        'CREATE VIEW shop."user_events$partitions" AS SELECT DISTINCT day FROM shop.user_events'
+    )
     state = world.app.state
     snapshot = KnowledgeSnapshot.model_validate_json(
         state.artifacts.get_json("fixture/knowledge.json")
@@ -101,6 +112,36 @@ def widen(world: World) -> None:
     widened = snapshot.model_copy(
         update={"tables": [*snapshot.tables, users], "metrics": [*snapshot.metrics, *metrics]}
     )
+    for service, label in (("alpha", "알파"), ("beta", "베타")):
+        table_id = f"shop.{service}_users"
+        world.db.execute(f"CREATE TABLE {table_id} AS SELECT * FROM shop.user_events")
+        world.db.execute(
+            f'CREATE VIEW shop."{service}_users$partitions" AS SELECT DISTINCT day FROM {table_id}'
+        )
+        service_table = users.model_copy(
+            update={
+                "id": table_id,
+                "name": f"{service}_users",
+                "label": f"{label} 서비스 유저",
+            }
+        )
+        service_metrics = [
+            MetricKnowledge(
+                id=f"{table_id}.{name}",
+                name=name,
+                label=metric_label,
+                synonyms=[alias],
+                description=f"{label} 서비스의 {metric_label}. 당일 접속한 고유 유저 수.",
+                **{**common, "table": table_id},
+                filters=[Filter(column="plan", op="=", value="pro")] if name == "business" else [],
+            )
+            for name, metric_label, alias in (
+                ("standard", "표준 활성 유저 수", "표준 AU"),
+                ("business", "사업 활성 유저 수", "사업 AU"),
+            )
+        ]
+        widened.tables.append(service_table)
+        widened.metrics.extend(service_metrics)
     state.artifacts.put_json("fixture/knowledge.json", widened.model_dump_json())
 
 
@@ -110,8 +151,17 @@ def card(question: Any) -> dict[str, Any]:
         "id": question.id,
         "status": question.status,
         "question": question.question,
+        "agent_turn_id": question.agent_turn_id,
         "message": answer.message if answer else "",
         "rows": answer.rows if answer else [],
+        "engine": answer.engine if answer else "",
+        "period": answer.spec.period.model_dump(mode="json")
+        if answer and answer.engine == "queryspec" and answer.spec and answer.spec.period
+        else None,
+        "partitions_read": [p.model_dump(mode="json") for p in answer.read.periods]
+        if answer and answer.read
+        else [],
+        "notes": [n.model_dump(mode="json") for n in answer.notes] if answer else [],
         "clarification": answer.clarification.model_dump(mode="json")
         if answer and answer.clarification
         else None,
@@ -133,9 +183,18 @@ async def ask(
         ),
     )
     services = AgentServices(
-        Services(api=world.app, poll_seconds=0.1), ClaudeAgentModel((model_id,), client)
+        Services(api=world.app, poll_seconds=0.1), StreamingClaudeAgentModel((model_id,), client)
     )
-    events = [e async for e in stream(services, USER, PROJECT, turn.id)]
+    began = time.monotonic()
+    events = []
+    first_text_ms = None
+    drafts: set[str] = set()
+    async for event in stream(services, USER, PROJECT, turn.id):
+        events.append(event)
+        if event.get("type") == "agent_turn" and (draft := event["turn"].get("draft")):
+            if first_text_ms is None:
+                first_text_ms = round((time.monotonic() - began) * 1000)
+            drafts.add(draft)
     turn = service.get(PROJECT, turn.id, USER)
     tool_results = {
         block["toolResult"]["toolUseId"]: block["toolResult"]["content"][0]["text"]
@@ -149,6 +208,10 @@ async def ask(
         "question": text,
         "conversation_id": turn.conversation_id,
         "status": turn.status,
+        "reference_day": str(turn.reference_day),
+        "elapsed_ms": round((time.monotonic() - began) * 1000),
+        "first_text_ms": first_text_ms,
+        "streamed_fragments": len(drafts),
         "error": turn.error,
         "calls": [
             {

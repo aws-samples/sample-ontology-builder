@@ -14,6 +14,7 @@ import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerDesk } from './AnswerDesk';
 import { AnswerSlot, type SlotActions } from './AnswerSlot';
+import { exchangesOf } from './agent-thread';
 import { useConversationInUrl } from './conversation-url';
 import { ConversationMenu } from './ConversationMenu';
 import { examples, stoppableOf } from './question-thread';
@@ -94,11 +95,16 @@ export function Conversation({
     verify,
     turns,
     resume,
+    connections,
   } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText });
   const last = thread.at(-1);
+  const exchanges = useMemo(() => exchangesOf(thread, turns), [thread, turns]);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
   const { onDesk, deskOpen, closeDesk, pick, openDesk } = useAnswerDesk(answered, follow, unfollow);
-  const told = useArrivalNews(thread, follow);
+  const told = useArrivalNews(
+    exchanges.map((exchange) => exchange.question),
+    follow,
+  );
   const trace = (question: Question) =>
     question.answer && question.status === 'answered'
       ? onTrace(new Set(answerTables(question.answer)))
@@ -108,14 +114,19 @@ export function Conversation({
     attach: followThread,
     atEnd,
     toEnd,
-  } = useStickToBottom<HTMLDivElement>([thread.length, last?.status, last?.answer]);
+  } = useStickToBottom<HTMLDivElement>([
+    thread.length,
+    last?.status,
+    last?.answer,
+    turns.map((turn) => `${turn.id}:${turn.revision}:${turn.draft ?? ''}`).join('|'),
+  ]);
   // Resolve the remembered model before the first send, including quick Enter or a
   // suggestion click while MCP is still loading the available models.
   const ready = enabled && knowledge.isSuccess && !options.isPending;
   // No source yet, or no knowledge applied from them yet.
   const starting = !enabled || (knowledge.isError && isAbsent(knowledge.error));
   // One question at a time: the next waits for this one's answer.
-  const answering = ask.isPending || thread.some((q) => q.status === 'running');
+  const answering = ask.isPending || reply.isPending || thread.some((q) => q.status === 'running');
   const stoppable = stoppableOf(thread, options.data?.stop);
   const send = (question: string) => {
     if (ready && question.trim() && !answering) {
@@ -226,19 +237,45 @@ export function Conversation({
           </div>
         ) : (
           <div ref={followThread} className="question-thread">
-            {thread.map((question) => (
-              <AnswerSlot
+            {exchanges.map(({ question, turn, results }) => (
+              <div
                 key={cards[question.id] ?? question.id}
-                question={question}
-                turn={turns.find((turn) => turn.id === question.id)}
-                picked={question.id === onDesk?.id}
-                replying={reply.isPending}
-                replyFailed={reply.isError && reply.variables?.id === question.id}
-                canEdit={canEdit}
-                suggestions={suggestions}
-                snapshot={knowledge.data?.snapshot}
-                act={act}
-              />
+                className="agent-exchange"
+                data-turn={turn ? question.id : undefined}
+              >
+                <AnswerSlot
+                  question={question}
+                  turn={turn}
+                  connection={connections[question.id]}
+                  picked={question.id === onDesk?.id}
+                  replying={reply.isPending}
+                  replyFailed={reply.isError && reply.variables?.id === question.id}
+                  canEdit={canEdit}
+                  suggestions={suggestions}
+                  snapshot={knowledge.data?.snapshot}
+                  act={act}
+                />
+                {results.some((result) => result.status !== 'running') && (
+                  <div className="agent-results">
+                    {results
+                      .filter((result) => result.status !== 'running')
+                      .map((result) => (
+                        <AnswerSlot
+                          key={result.id}
+                          question={result}
+                          embedded
+                          picked={result.id === onDesk?.id}
+                          replying={reply.isPending}
+                          replyFailed={reply.isError && reply.variables?.id === result.id}
+                          canEdit={canEdit}
+                          suggestions={suggestions}
+                          snapshot={knowledge.data?.snapshot}
+                          act={act}
+                        />
+                      ))}
+                  </div>
+                )}
+              </div>
             ))}
             <ToEndButton shown={!atEnd} onClick={toEnd} />
           </div>
@@ -246,22 +283,24 @@ export function Conversation({
         <p className="visually-hidden" role="status">
           {told}
         </p>
-        <QuestionComposer
-          arriving={arriving}
-          ready={ready}
-          answering={answering}
-          followUp={Boolean(current)}
-          text={text}
-          onText={setText}
-          onSend={send}
-          error={ask.isError || reply.isError ? (ask.error ?? reply.error) : null}
-          models={options.data?.models ?? []}
-          model={model}
-          onChooseModel={chooseModel}
-          stoppable={stoppable}
-          stopping={stop.isPending}
-          onStop={(id) => stop.mutate(id)}
-        />
+        <div className="question-compose-area" data-conversation={Boolean(current) || undefined}>
+          <QuestionComposer
+            arriving={arriving}
+            ready={ready}
+            answering={answering}
+            followUp={Boolean(current)}
+            text={text}
+            onText={setText}
+            onSend={send}
+            error={ask.isError || reply.isError ? (ask.error ?? reply.error) : null}
+            models={options.data?.models ?? []}
+            model={model}
+            onChooseModel={chooseModel}
+            stoppable={stoppable}
+            stopping={stop.isPending}
+            onStop={(id) => stop.mutate(id)}
+          />
+        </div>
       </section>
       <AnswerDesk
         answered={answered}

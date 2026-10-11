@@ -571,7 +571,7 @@ class QuerySpec(BaseModel):
         default=None,
         description=(
             "상대로 말한 기간(어제, 지난주, 이번 달, 최근 N일·N주·N개월, 올해, 7월처럼 해 없는 날)"
-            "의 종류. 날짜는 쓰지 않는다: 데이터의 최신일로 코드가 푼다. 이때 period는 null"
+            "의 종류. 날짜는 쓰지 않는다: 질문의 달력 기준일로 코드가 푼다. 이때 period는 null"
         ),
     )
     used_terms: list[str] = Field(

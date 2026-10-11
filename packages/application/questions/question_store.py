@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol, Self
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
@@ -214,6 +214,11 @@ class Question(BaseModel):
     # conversation, by its person: it reads that day and that history, and its scope.
     parts: list[str] = []
     parent_id: str = ""
+    # A calculation requested inside an agent turn, not another message from its user.
+    # Separate from parent_id, which belongs to the query engine's split/admission rules.
+    agent_turn_id: str = ""
+    # All calculations of a turn use the day the person asked, even across midnight.
+    reference_day: date | None = None
     # The model it is answered with, picked by its asker among Settings.model_choices
     # when it was taken in; "": asked before a model was picked, answered by the default.
     model_id: str = ""

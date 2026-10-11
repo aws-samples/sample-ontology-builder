@@ -312,6 +312,8 @@ class QuestionRunner(TermLearning, NewestData):
                 asked_at=question.asked_at,
                 status="running",
                 parent_id=question.id,
+                agent_turn_id=question.agent_turn_id,
+                reference_day=question.reference_day,
                 model_id=question.model_id,
             )
             self.questions.put(part)
@@ -524,7 +526,8 @@ class QuestionRunner(TermLearning, NewestData):
             on_path=on_path,
             on_step=on_step,
             # A part reads the day its question was asked on, and is not split again.
-            today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
+            today=question.reference_day
+            or (question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None),
             split=self.split_questions and not question.parent_id,
             part=bool(question.parent_id),
             chosen=chosen,

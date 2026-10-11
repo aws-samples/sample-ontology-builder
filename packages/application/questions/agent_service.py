@@ -109,6 +109,8 @@ class AgentService:
                 updated_at=now,
             )
         selected_model = body.model_id
+        continuation_of = ""
+        calendar_day = None
         if body.reply_to:
             original = self.questions.get(project, body.reply_to)
             if (
@@ -121,6 +123,21 @@ class AgentService:
             ):
                 raise Refused(409, "이 대화에서 답할 수 있는 되묻기가 아닙니다.")
             selected_model = selected_model or original.model_id
+            calendar_day = original.reference_day
+            parent = self.turns.get(project, body.reply_to)
+            if parent is not None and parent.clarification is not None:
+                if body.question != parent.question:
+                    raise Refused(422, "선택한 기준은 원래 질문에 이어서 적용해야 합니다.")
+                if not self.readable(parent):
+                    raise Refused(409, "현재 권한으로 답할 수 있는 되묻기가 아닙니다.")
+                if body.reply.option is None and not body.reply.text:
+                    raise Refused(422, "선택지를 고르거나 직접 입력하세요.")
+                if body.reply.option is not None and not 0 <= body.reply.option < len(
+                    parent.clarification.options
+                ):
+                    raise Refused(422, "없는 선택지입니다.")
+                continuation_of = parent.id
+                calendar_day = parent.reference_day
         active = self.knowledge.active(project)
         turn = AgentTurn(
             id=new_id("question"),
@@ -137,6 +154,8 @@ class AgentService:
             limits=self.limits,
             reply_to=body.reply_to,
             reply=body.reply,
+            continuation_of=continuation_of,
+            calendar_day=calendar_day,
         )
         turn = self.turns.create(turn)
         if (
@@ -160,6 +179,13 @@ class AgentService:
         # the existing two data-query slots; two parent turns cannot deadlock that book.
         self.conversations.put(conversation.model_copy(update={"updated_at": now}))
         self.project(turn)
+        if continuation_of:
+            update(
+                self.questions,
+                project,
+                continuation_of,
+                lambda q: q.model_copy(update={"status": "clarified"}),
+            )
         return turn
 
     def project(self, turn: AgentTurn) -> None:
@@ -175,7 +201,12 @@ class AgentService:
             turn.project_id,
             turn.id,
             lambda current: projection.model_copy(
-                update={"cancel_requested": current.cancel_requested or turn.cancel_requested}
+                update={
+                    "cancel_requested": current.cancel_requested or turn.cancel_requested,
+                    "status": "clarified"
+                    if current.status == "clarified" and projection.status == "needs_clarification"
+                    else projection.status,
+                }
             ).at_rev(current.rev),
         )
 
@@ -192,19 +223,20 @@ class AgentService:
         self.project(turn)
         return turn
 
-    def save(self, turn: AgentTurn) -> None:
+    def save(self, turn: AgentTurn, *, project: bool = True) -> None:
         # Reload cancellation, but do not let an old lease merge over a newer writer.
         latest = self.turns.get(turn.project_id, turn.id)
         if latest is None or latest.lease != turn.lease:
             raise TurnChanged()
         turn.cancel_requested |= latest.cancel_requested
         if turn.cancel_requested:
-            turn.status, turn.text, turn.error = "cancelled", "", ""
+            turn.status, turn.text, turn.draft, turn.error = "cancelled", "", "", ""
             turn.finished_at = turn.finished_at or datetime.now(UTC)
         turn.revision = latest.revision
         turn.lease_until = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
         self.turns.save(turn)
-        self.project(turn)
+        if project or turn.cancel_requested:
+            self.project(turn)
 
     def cancel_children(self, turn: AgentTurn) -> None:
         pending = list(

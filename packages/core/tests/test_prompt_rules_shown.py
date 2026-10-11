@@ -31,11 +31,13 @@ PLAIN = snapshot(
 # intent's with a population picked first (rows_in.period, rows_in.having, from_day; prompt-ab
 # N=5 on the customer questions it is for and ten answered right, N=3 and N=8 on the fixture);
 # intent's with the top percents of subjects (over.top_share; prompt-ab N=5 on the customer
-# question it is for, N=3 on it and nine others with their gold, N=5 on the fixture).
+# question it is for, N=3 on it and nine others with their gold, N=5 on the fixture);
+# all three with the calendar reference day (2026-10-11, prompt-ab; intent's final schema
+# measured N=3 on the fixture).
 BEFORE = {
-    intent: "a21ad46ee548f85c3367b3c91c80eae496804dbdba3a5972ffe8eb1e8b613f13",
-    sparql: "c6def535f2665209d17e94cab9da2d02b027acf7451446a6a632d83a105f7be3",
-    direct: "712b6d4e840dfc0b8b1d288f63d3c9f9d0cfae8b6d638f97b32bfbe1e5379926",
+    intent: "95c46faf16931e069f9bbb0a1c2769f71ae1dfb9437c4f11bbef172733ca2140",
+    sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
+    direct: "a3576db042f6a9950896dc03e23f18366d09ee4c4e1ccb2b557e1f1c69d713ed",
 }
 PATHS = [intent, sparql, direct]
 

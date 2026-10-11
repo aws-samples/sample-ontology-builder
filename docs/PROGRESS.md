@@ -1179,3 +1179,19 @@ Unit A 후속(검토 요청 3건):
 | 기본 모델을 Claude Sonnet 5.5로, 질문에 고를 수 있는 모델을 Sonnet 5.5(기본)·Opus 5.5·Haiku 5.5로 바꾼다(`Settings`, infra `main.ts`, 입력창 이름). 예전 모델 id가 남은 질문·평가·턴은 그대로 읽고 보여 준다(옮기지 않는다). 브라우저에 남은 예전 선택은 기본 모델로 읽는다. 가격은 사용자의 Bedrock 가격표(2026-10-11, 5분 캐시 쓰기)로 바꾸고 추정·TODO 가격을 지운다. Sonnet 5·Opus 5 가격은 기록을 위해 남긴다 | 사용자 승인(2026-10-11, 비용은 고려하지 않음). 세 모델 모두 `model_smoke` 19/19 | 커밋 되돌림 + deploy-app |
 | 강제 tool 호출(`toolChoice {"tool": …}`)을 공용 Bedrock 클라이언트 한 곳(`adapters.models.forced_tool`, `model_client`)에서 바꿔 묻는다: Sonnet 5.5·Opus 5.5는 강제 tool choice를 거절한다. 스키마가 엄격한 형태로 한도 안이면 Converse 구조화 출력(`outputConfig.textFormat` json_schema)으로 묻고, 답을 같은 이름의 `toolUse`로 돌려준다. 한도를 넘는 `record_query`(QuerySpec: 선택 속성 102, union 59)는 tool을 그대로 두고 `toolChoice auto`와 "정확히 한 번 호출" 시스템 줄로 묻는다. 모델과 상관없이 한 길이다. 호출부와 pydantic 검증은 그대로다 | 실호출 측정(2026-10-11): QuerySpec은 null 가지·주석을 빼도 "grammar too large". 기본값 있는 속성을 required로 두지 않으면 구조화 출력이 required를 먼저 써서 `SparqlAnswer`의 reason이 판단 뒤로 밀렸다(Opus 5.5 6/6, required로 두니 6/6 순서대로). 되보낸 intent 답(toolUse/toolResult)은 세 모델 모두 받고 캐시도 읽는다 | 커밋 되돌림 |
 | **보안 diff (Knoria-App, 모델 ARN 교체):** Bedrock 권한의 모델만 바뀐다(동작·역할은 그대로). API·worker의 `InvokeModel` 정책, steward·evaluator의 `InvokeModel`/`InvokeModelWithResponseStream`: Sonnet 5 → Sonnet 5.5. worker의 `InvokeQuestionModels`: Opus 5·Haiku 4.5 → Opus 5.5·Haiku 5.5. answerer의 `InvokeModel`: Sonnet 5·Opus 5·Haiku 4.5 → Sonnet 5.5·Opus 5.5·Haiku 5.5. 각각 이 계정·리전의 global inference profile과 그 foundation model(`arn:aws:bedrock:*::foundation-model/anthropic.claude-*-5-5`). 예전 모델 ARN은 모두 빠지고, 다른 계열 모델은 여전히 거절된다 | infra 테스트가 기본 모델·고를 수 있는 모델의 ARN과 역할을 확인한다. 고객 데이터는 여전히 Claude 모델에만 간다 | 커밋 되돌림 + deploy-app(예전 ARN이 돌아온다) |
+
+### 에이전트 대화·진행·날짜 개선 (2026-10-11, 375dfe62 기준)
+
+통합: `ce8bd057`까지 fetch/rebase했다. 충돌한 진행 기록은 양쪽을 보존했다.
+Sonnet·Opus·Haiku 5.5의 실제 스트리밍 도구 호출, Sonnet 5.5의 합성 대화 및 세 경로
+120호출 비교를 다시 확인했다. 빠른 본문이 주기 조회 사이에 완료되는 경우도 즉시 알림으로
+전송한다. 대기 중인 알림도 전송 시 현재 권한을 검사하며 중지 요청 뒤에는 본문을 내주지 않는다.
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 내부 데이터 질문을 `agent_turn_id`로 사용자 턴에 묶었다. 모델이 만든 질문을 사용자 말풍선으로 보이지 않게 하고, 표·SQL·spec/read·비교·저장·되묻기는 해당 결과 안에서 유지한다. 이전 기록도 parts/턴 참조로 묶으며 다음 대화 문맥에 내부 질문을 사용자 발언으로 다시 넣지 않는다 | agent-thread, AnswerCard/Slot, question_history, test_agent 및 브라우저 재현 | 기존 Question 필드에 추가만 한다. 이전 릴리스가 새 필드를 재저장하면 marker/reference_day는 사라질 수 있으나 기존 parts와 별도 턴 checkpoint는 보존된다 |
+| 실제 ConverseStream의 공개 문장을 전송한다. 도구 인자·reasoning은 표시하지 않는다. 본문은 완료된 Answer와 분리해 0.35초 간격으로 checkpoint에 쓰며, 현재 권한으로 다시 검사한다. 단계는 실행기가 관찰한 지식 확인·조회 준비·실행·검토이고, 완료 뒤 접힌 이력으로 남는다. 복구 버튼은 실제 연결 실패 때만 보인다 | 모델이 끝나기 전 본문 관찰, 권한 축소 시 본문 비공개, 재접속/중복 접수/중지 테스트. Bedrock의 실제 stream 요청과 도구 스키마 승인 확인 | 코드와 answerer 권한을 함께 되돌림. 진행 중 본문은 이전 화면에서 표시하지 않아도 완료된 Question은 읽는다 |
+| 첫 화면 전용 clarify로 서비스/정의를 먼저 선택한다. 사용자가 고르면 원래 질문과 달력 기준일을 이어가고, 데이터 엔진의 되묻기는 기존 reply 경로를 쓴다. 같은 응답에 선택과 계산을 제안해도 선택 전에 계산하지 않는다 | 서비스 선택 전 SQL 0회, 선택 후 질문/날짜 보존, 선택 범위 검증, 기존 되묻기와 브라우저 선택 재현 | 기존 needs_clarification/clarified 상태와 선택 카드 형식을 사용한다. 운영 지식을 자동 변경하지 않는다 |
+| 상대 날짜는 데이터 최신일이 아닌 질문의 달력 날짜다. QuerySpec·SQL·SPARQL 모두 같은 기준을 쓴다. 컴파일러가 기간의 데이터 부재를 확인한 NULL은 빈 값 재시도로 실패시키지 않고 정상 결과로 남기되 SQL 의미 검토는 유지한다. 데이터 부재·부분 적재는 결과 앞에 보인다. 후속 경로로 답한 경우 실패한 spec의 기간을 실제 결과의 기간으로 MCP에 내주지 않는다 | 실제 Claude 합성 대화: 서비스 먼저 선택, 어제는 2026-10-10, 최신일 요청은 2026-07-03. 처음 발견한 미적재 재시도 실패를 보존하고 수정 후 answered/NULL로 재확인. prompt-ab: 세 경로 각 20문항, 전후 120호출, 판정 OK | 날짜 의미가 의도적으로 바뀐다. 이미 저장된 수치·SQL은 다시 계산하지 않는다 |
+| 대화 스크롤과 입력창을 분리하고 여백·경계를 정리했다. 여러 줄 입력이 테두리에 붙지 않게 스크롤 밖에 여백을 두고, 좁은 화면에서는 지식 패널과 입력창이 화면 높이를 함께 쓰게 했다 | 데스크톱·모바일 화면 확인, 전송 버튼과 마지막 내용의 위치 및 문서/결과 패널 브라우저 테스트 | 웹 코드 되돌림 |
+| **보안 diff:** answerer에 `bedrock:InvokeModelWithResponseStream`만 추가하며 기존 questionModels의 inference-profile/foundation-model ARN으로 한정한다. 모델 설정·가격표는 바꾸지 않는다. 원격 MCP 도구 schema·권한과 S3/STS/Glue/Step Functions 권한은 늘리지 않는다. draft와 선택 문맥도 기존 scope 검사 대상이다 | AWS 호출 목록/RUNS_AS, 좁힌 역할 목록과 CDK 역할·리소스 검사. 선택·본문·결과 참조의 이전 reader 검사 포함 | 배포/기본 플래그 전환은 이 작업에서 수행하지 않음 |

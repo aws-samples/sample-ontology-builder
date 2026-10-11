@@ -8,7 +8,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
-from application.questions.agent_models import AgentTurn, ToolCall
+from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
 from mcp_contract.client import McpCallError, ProjectClient
 
 ALLOWED = frozenset(
@@ -26,6 +26,21 @@ ALLOWED = frozenset(
     }
 )
 HIDDEN = frozenset({"project_id", "conversation_id", "model_id", "version", "remember"})
+
+
+def clarification_schema() -> dict[str, Any]:
+    return {
+        "toolSpec": {
+            "name": "clarify",
+            "description": (
+                "Ask the person to choose the shared service or business definition before "
+                "querying any part. Offer 2-4 distinct choices grounded in the knowledge you "
+                "read. Use labels and plain meanings, never IDs or SQL. This ends the turn "
+                "with clickable choices. Call clarify alone, with no other tool in that response."
+            ),
+            "inputSchema": {"json": ClarifyInput.model_json_schema()},
+        }
+    }
 
 
 def model_schema(source: dict[str, Any]) -> dict[str, Any]:
@@ -65,6 +80,7 @@ class ModelTools:
                 for s in await self.client.tool_schemas()
                 if s["name"] in ALLOWED
             }
+            self._specs["clarify"] = clarification_schema()
         return list(self._specs.values())
 
     async def execute(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
@@ -82,6 +98,12 @@ class ModelTools:
             if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
         await self.check(turn)
+        if call.name == "clarify":
+            turn.clarification = ClarifyInput.model_validate(args).clarification()
+            return {
+                "status": "needs_clarification",
+                "clarification": turn.clarification.model_dump(mode="json"),
+            }
         self.bind(call)
         if call.name in {"ask", "reply"}:
             args.update(model_id=turn.model_id)
@@ -110,6 +132,7 @@ class ModelTools:
                             "message": error.detail,
                         }
                     call.status, turn.status = "waiting", "waiting"
+                    turn.advance("wait", call.id)
                     await self.checkpoint(turn)
                     await asyncio.sleep(min(2, max(self.poll_seconds, 0.01)))
             if result["question_id"] != call.question_id:
@@ -117,6 +140,7 @@ class ModelTools:
             if call.question_id not in turn.question_ids:
                 turn.question_ids.append(call.question_id)
             call.status, turn.status = "running", "running"
+            turn.advance("query", call.id)
             await self.checkpoint(turn)
             # No LLM call polls. Split children keep the original slot until all finish.
             while True:
@@ -124,6 +148,13 @@ class ModelTools:
                 result = await self.client.call("get_question", question_id=call.question_id)
                 if result.get("withheld"):
                     return result
+                if turn.advance(
+                    "review" if result.get("step") == "review" else "query",
+                    call.id,
+                    stage=str(result.get("stage", "")),
+                    step=str(result.get("step", "")),
+                ):
+                    await self.checkpoint(turn)
                 if result["status"] == "split":
                     parts = []
                     for part in result.get("parts", []):

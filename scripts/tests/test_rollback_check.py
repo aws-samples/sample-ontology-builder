@@ -12,6 +12,7 @@ try:
     import mapping_format
     import older_layouts
     import rollback_check
+    from knowledge_schema import MODEL, OLD_MODEL, readable
 finally:
     sys.path.pop(0)
 
@@ -57,8 +58,6 @@ def test_the_mapping_form_is_read_in_either_layout_of_core(tmp_path):
 
 
 def test_source_context_requires_a_declared_knowledge_reader(tmp_path):
-    from knowledge_schema import MODEL, OLD_MODEL, readable
-
     assert readable(tmp_path) == 1
     for name, location in [("flat", MODEL), ("older", OLD_MODEL)]:
         tree = tmp_path / name

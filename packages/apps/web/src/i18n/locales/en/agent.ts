@@ -2,18 +2,55 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
   title: 'What was checked',
+  progressTitle: 'Preparing your answer',
+  seconds: '{{count}}s',
+  disconnected: 'The work continues. Reconnect to follow the answer.',
+  phases: {
+    understand: {
+      title: 'Read your question',
+      detail: 'Checking what you need and the criteria to use.',
+    },
+    knowledge: {
+      title: 'Check knowledge',
+      detail: 'Reading the registered metrics and business definitions.',
+    },
+    documents: {
+      title: 'Check documents',
+      detail: 'Finding relevant evidence in the original documents.',
+    },
+    query: { title: 'Query data', detail: 'Querying the data using the criteria we checked.' },
+    review: { title: 'Check the evidence', detail: 'Checking each part of your request.' },
+    compose: { title: 'Write the answer', detail: 'Putting the findings into words.' },
+    wait: {
+      title: 'Wait for a query slot',
+      detail: 'Continuing automatically once an active query finishes.',
+    },
+  },
+  query: {
+    interpret: 'Prepare the query criteria',
+    retry: 'Recheck the query criteria',
+    query: 'Query data',
+    review: 'Check query results',
+  },
+  queryDetail: {
+    interpret: 'Turning your question into query criteria.',
+    retry: 'Rechecking the query conditions.',
+    query: 'Querying the data using the criteria we checked.',
+    review: 'Checking query results against your question.',
+  },
   thinking: 'Choosing the knowledge and tools this question needs',
   waiting: 'Waiting for an active data query to finish',
   cancelled: 'Stopped',
   completed: 'Checks complete',
   failed: 'Some checks could not finish',
-  resume: 'Reconnect',
+  resume: 'Continue following',
   result: 'Open data result {{number}}',
   calls: '{{count}} tool calls',
   repeated: '×{{count}}',
   models: '{{count}} model calls',
   cost: 'Estimated model cost',
   tools: {
+    clarify: 'Confirm the query criteria',
     list_metrics: 'Find related metrics',
     get_metric: 'Read the metric definition',
     describe_knowledge: 'Read the data structure',

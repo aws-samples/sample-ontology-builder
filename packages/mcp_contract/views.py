@@ -113,6 +113,19 @@ def answer_view(
         evidence_truncated=len(answer.get("evidence") or []) > 20,
         elapsed_ms=answer.get("elapsed_ms", {}),
         billed_bytes=answer.get("billed_bytes", 0),
+        # Already scope-filtered by the API. Keep the requested period and its data
+        # availability explicit so an agent cannot mistake an older date for yesterday.
+        period=(answer.get("spec") or {}).get("period")
+        if answer.get("engine", "queryspec") == "queryspec"
+        else None,
+        # A fallback answer can retain the unsuccessful QuerySpec for diagnostics.
+        # Its period is not the period of the SQL that actually produced these rows.
+        partitions_read=((answer.get("read") or {}).get("periods") or [])[:20],
+        data_coverage=[
+            n
+            for n in notes
+            if isinstance(n, dict) and n.get("code") in {"period.no_data", "period.covered_until"}
+        ],
     )
     if answer.get("clarification"):
         clarification = answer["clarification"]

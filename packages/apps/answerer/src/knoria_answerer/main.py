@@ -4,7 +4,8 @@ in and streams it as it is answered (stream.py).
 AgentCore admits only the project's Cognito access tokens; the answerer verifies the
 token again, as the API does, to know who asks and what they may see. It binds that person
 and project to the shared MCP client; intake dispatches a durable ask-only worker job.
-Its own role cannot call models or query customer data. For local development against a
+Its role can call the configured Claude models; customer data is queried by the worker.
+For local development against a
 deployed worker it runs on port 8081 (`mise run answerer-live`).
 """
 
@@ -16,7 +17,7 @@ from typing import Any
 
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
-from adapters.models.agent_chat import ClaudeAgentModel
+from adapters.models.agent_streaming import StreamingClaudeAgentModel
 from application.settings import get_settings
 from knoria_answerer.agent_stream import AgentServices
 from knoria_answerer.agent_stream import stream as agent_stream
@@ -46,7 +47,7 @@ def services() -> Services:
 
 @cache
 def agent_services() -> AgentServices:
-    return AgentServices(services(), ClaudeAgentModel(get_settings().model_choices))
+    return AgentServices(services(), StreamingClaudeAgentModel(get_settings().model_choices))
 
 
 @cache

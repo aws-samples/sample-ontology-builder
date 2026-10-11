@@ -3,7 +3,7 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { ClarifyReply, Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerCard } from './AnswerCard';
-import type { AgentTurn } from '../../lib/agentChat';
+import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import { AgentTurnPanel } from './AgentTurnPanel';
 
 /** What a card does, through one stable object (Conversation keeps it stable). */
@@ -29,8 +29,8 @@ const NONE: string[] = [];
  * turn's that read nothing. An agent turn that read the knowledge answered something in
  * particular; starters about other metrics under it read as though it had not.
  */
-function offered(suggestions: string[], turn: AgentTurn | undefined): string[] {
-  return turn && turn.calls.length > 0 ? NONE : suggestions;
+function offered(suggestions: string[], turn: AgentTurn | undefined, question: Question): string[] {
+  return (turn && turn.calls.length > 0) || question.parts?.length ? NONE : suggestions;
 }
 
 /** One answer in the thread, drawn again only when what it shows changes. */
@@ -44,6 +44,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   snapshot,
   act,
   turn,
+  connection,
+  embedded = false,
 }: {
   question: Question;
   picked: boolean;
@@ -54,6 +56,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   snapshot: KnowledgeSnapshot | undefined;
   act: SlotActions;
   turn?: AgentTurn;
+  connection?: AgentConnection;
+  embedded?: boolean;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -75,12 +79,14 @@ export const AnswerSlot = memo(function AnswerSlot({
     >
       <AnswerCard
         question={question}
+        embedded={embedded}
+        draft={turn?.withheld ? '' : turn?.draft}
         progress={
           turn && (
             <AgentTurnPanel
               turn={turn}
               onResume={() => act.resume(question.id)}
-              onResult={act.openDesk}
+              connection={connection}
             />
           )
         }
@@ -93,9 +99,9 @@ export const AnswerSlot = memo(function AnswerSlot({
         onVerify={canEdit ? () => act.verify(question.id) : undefined}
         onOpenKnowledge={act.openKnowledge}
         onOpenDesk={answered ? () => act.openDesk(question.id) : undefined}
-        suggestions={offered(suggestions, turn)}
+        suggestions={embedded ? NONE : offered(suggestions, turn, question)}
         onAsk={act.ask}
-        markdown={Boolean(turn)}
+        markdown={Boolean(turn || question.parts?.length)}
         snapshot={snapshot}
         onDiscuss={(seed) => act.discuss(question, seed)}
       />
@@ -103,7 +109,7 @@ export const AnswerSlot = memo(function AnswerSlot({
         <AgentTurnPanel
           turn={turn}
           onResume={() => act.resume(question.id)}
-          onResult={act.openDesk}
+          connection={connection}
         />
       )}
     </div>

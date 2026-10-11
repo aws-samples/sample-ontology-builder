@@ -59,3 +59,19 @@ def test_a_running_job_directs_the_agent_to_read_its_id():
     found = answer_view("p", {"id": "q", "status": "running", "conversation_id": "c"})
     assert "get_question" in found["next_action"]
     assert found["conversation_id"] == "c"
+
+
+def test_a_fallback_result_does_not_claim_the_failed_specs_period_as_its_own():
+    period = {"start": "2026-10-11", "end": "2026-10-11"}
+    reads = [{"table": "shop.users", "key": "day", "start": "2026-07-03", "end": "2026-07-03"}]
+    q = question(
+        [["2026-07-03", "12"]],
+        engine="direct",
+        spec={"period": period},
+        read={"periods": reads},
+    )
+    seen = answer_view("p", q)
+    assert seen["period"] is None
+    assert seen["partitions_read"] == reads
+    q["answer"]["engine"] = "queryspec"
+    assert answer_view("p", q)["period"] == period

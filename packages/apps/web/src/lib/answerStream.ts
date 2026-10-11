@@ -1,7 +1,7 @@
 import i18n from '../i18n';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { Answer, ClarifyReply, Engine, Question, Step } from './questions';
-import type { AgentTurn } from './agentChat';
+import type { AgentConnection, AgentTurn } from './agentChat';
 
 // A question asked of the answerer (knoria_answerer), streamed while it is answered: its
 // steps as they happen, then the answer as stored. Mirrors knoria_answerer/stream.py.
@@ -71,6 +71,7 @@ export function streamed(question: Question, event: AnswerEvent): Question {
 
 export type Following = {
   agent?: (turn: AgentTurn) => void;
+  connection?: (question: Question, state: AgentConnection) => void;
   /** The question as recorded, the moment the answerer takes it. */
   accepted?: (question: Question) => void;
   /** A step, or the answer, of the question taken (`streamed` makes it of the one held). */

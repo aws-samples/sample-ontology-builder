@@ -1,4 +1,4 @@
-"""Claude Converse only; orchestration does not need InvokeModelWithResponseStream."""
+"""Claude setup and complete responses, shared with the agent_streaming adapter."""
 
 import asyncio
 from typing import Any

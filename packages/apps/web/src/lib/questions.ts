@@ -139,7 +139,13 @@ export type Question = {
     | 'not_answerable'
     | 'failed'
     | 'chat'
+    | 'split'
     | 'cancelled';
+  parts?: string[];
+  parent_id?: string;
+  /** A calculation inside this user turn; never another user message. */
+  agent_turn_id?: string;
+  reference_day?: string | null;
   /** The model it is answered with, picked by its asker; '' or absent: the default. */
   model_id?: string;
   /** Its asker stopped it while it ran: the answer loop stops at its next path or query. */

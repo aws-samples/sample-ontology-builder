@@ -224,8 +224,8 @@ class NewestData(ScopedSql):
         newest = self._newest(project_id, snapshot)
         seen = _with_newest(snapshot, newest)
         if today is not None:
-            # Asked on that day: the data as it stood then, so a later load moves no
-            # 어제 (relative dates count from the newest data, not from `today`).
+            # Asked on that calendar day: data availability is bounded by it too.
+            # A newer load cannot move yesterday or change the evaluator's time context.
             seen = _as_of(seen, today)
         return Pins(
             today=today or local_time.now().astimezone(LOCAL_ZONE).date(),

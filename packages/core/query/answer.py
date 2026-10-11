@@ -527,13 +527,23 @@ def _spec_path(
         # The types of the columns `rows` kept: those of the carried ones taken off.
         typed = len(rows.types) - compiled.carried
         rows = replace(rows, rows=own, types=rows.types[:typed] if typed > 0 else ())
-        none = _picked_none(compiled, rows, len(spec.measures), run_sql)
+        # The compiler proved these requested days are beyond the data's coverage.
+        # NULL is the correct outcome, not evidence of conflicting query conditions.
+        # Still review the SQL against the question below; only the empty-result retry
+        # and fallback are unnecessary.
+        unavailable = any(n.code == "period.no_data" for n in result.notes)
+        none = None if unavailable else _picked_none(compiled, rows, len(spec.measures), run_sql)
         if none:
             # A date picked among no row leaves every row without one: not an answer of
             # empty values, but a spec to read again with the conditions that chose none.
             failed, why = (spec, none), "picked_none"
             continue
-        if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
+        if (
+            not unavailable
+            and not attempt
+            and rows.rows
+            and _all_empty(rows.rows, len(spec.measures))
+        ):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
             failed, why = (spec, _EMPTY), "empty"
@@ -543,7 +553,7 @@ def _spec_path(
             _log_retried(question, why, failed[1])
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
         rendered = found.rows
-        if rendered and _all_empty(rendered, len(spec.measures)):
+        if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
         constant = constant_figure(rows.rows, spec)
         if constant is not None:

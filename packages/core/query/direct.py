@@ -87,9 +87,10 @@ Rules:
   days the data holds, never refused for the days it lacks: the answer says which days
   its values are of.
 - `periods`, when given, are the question's relative periods with their days, found
-  from the data's newest day: filter those days as written, never read those words of
-  the question again. Any other relative date: resolve it against the newest data date
-  of the table, not today.
+  from the question's calendar reference day: filter those days as written, never read
+  those words again. Any other relative date: resolve it against `today`, the question's
+  calendar reference day, never the newest date of a table. Do not substitute older days
+  when the requested period has no data.
 - A table with a `partition` is split into dated partitions on its `key`. A period on
   a date of its rows filters that date, and reads the same days on `key`: never its
   newest partition alone. With no period, a trend (by day, week, month) reads every

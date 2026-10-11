@@ -96,9 +96,10 @@ Rules:
 - A join property reaches the parent's row of the same day, or of the parent's newest
   day: do not filter the parent's day.
 - Periods: `periods`, when given, are the question's relative periods with their days,
-  found from the data's newest day: filter those days as written, never read those words
-  of the question again. Any other relative date: resolve it against the newest data
-  date, not today.
+  found from the question's calendar reference day: filter those days as written, never
+  read those words again. Any other relative date: resolve it against `today`, the
+  question's calendar reference day, never the newest data date. Do not substitute older
+  days when the requested period has no data.
 {COVERED}
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.

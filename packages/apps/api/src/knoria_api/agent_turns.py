@@ -45,7 +45,8 @@ def get_turn(
 ) -> TurnResponse:
     turn = agent.get(project_id, turn_id, principal.sub)
     question = get_question(project_id, turn_id, principal, projects, questions)
-    return TurnResponse(turn=view(turn, withheld=question.withheld), question=question)
+    withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
+    return TurnResponse(turn=view(turn, withheld=withheld), question=question)
 
 
 @router.post("/turns", status_code=202)

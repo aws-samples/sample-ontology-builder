@@ -22,7 +22,7 @@ from typing import Any
 from agent_compare_fixture import PROJECT, USER, World, cases
 from botocore.config import Config
 
-from adapters.models.agent_chat import ClaudeAgentModel
+from adapters.models.agent_streaming import StreamingClaudeAgentModel
 from adapters.models.bedrock import model_client
 from application.knowledge.evaluation_checks import check_answer, overall
 from application.questions.agent_models import TurnInput
@@ -43,12 +43,32 @@ class Meter:
     def converse(self, **request: Any) -> Any:
         self.calls += 1
         response = self.client.converse(**request)
-        tokens = tokens_of(response.get("usage", {}))
+        self.record(response.get("usage", {}), request["modelId"])
+        return response
+
+    def record(self, usage: dict[str, Any], model: str) -> None:
+        tokens = tokens_of(usage)
         for key, value in tokens.items():
             self.tokens[key] = self.tokens.get(key, 0) + value
-        price = usd(tokens, request["modelId"])
+        price = usd(tokens, model)
         self.cost = self.cost + price if self.cost is not None and price is not None else None
-        return response
+
+    def converse_stream(self, **request: Any) -> Any:
+        self.calls += 1
+        response = self.client.converse_stream(**request)
+        source, meter = response["stream"], self
+
+        class Measured:
+            def __iter__(self) -> Any:
+                for event in source:
+                    if "metadata" in event:
+                        meter.record(event["metadata"].get("usage", {}), request["modelId"])
+                    yield event
+
+            def close(self) -> None:
+                source.close()
+
+        return {**response, "stream": Measured()}
 
 
 async def evaluate(model_id: str, limit: int, client: Any) -> dict[str, Any]:
@@ -97,7 +117,7 @@ async def evaluate(model_id: str, limit: int, client: Any) -> dict[str, Any]:
                     events = [
                         e
                         async for e in stream(
-                            AgentServices(services, ClaudeAgentModel((model_id,), meter)),
+                            AgentServices(services, StreamingClaudeAgentModel((model_id,), meter)),
                             USER,
                             PROJECT,
                             turn.id,

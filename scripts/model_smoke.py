@@ -248,6 +248,18 @@ class Recorder:
             "stopReason": "end_turn",
         }
 
+    def converse_stream(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append((site(sys._getframe(1)), copy.deepcopy(kwargs)))
+
+        class EmptyStream:
+            def __iter__(self) -> Any:
+                yield {"messageStop": {"stopReason": "end_turn"}}
+
+            def close(self) -> None:
+                pass
+
+        return {"stream": EmptyStream()}
+
 
 Check = Callable[[dict[str, Any]], str]
 
@@ -306,6 +318,7 @@ class Path:
     check: Check
     tool: bool = True
     retry: bool = True
+    streaming: bool = False
 
 
 def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
@@ -366,7 +379,7 @@ def translation_round(client: Any, model_id: str) -> Any:
 def agent_tools() -> list[dict[str, Any]]:
     """The first-party agent's tools as the model is sent them: the shared MCP server's own
     schemas (mcp_contract.server), its hidden arguments taken out (agent.model_schema)."""
-    from mcp_contract.agent import ALLOWED, model_schema
+    from mcp_contract.agent import ALLOWED, clarification_schema, model_schema
     from mcp_contract.server import build_server
 
     # Schemas only: no tool is called, so no API is behind it.
@@ -377,7 +390,7 @@ def agent_tools() -> list[dict[str, Any]]:
         )
         for t in listed
         if t.name in ALLOWED
-    ]
+    ] + [clarification_schema()]
 
 
 def agent_turn(client: Any, model_id: str) -> Any:
@@ -389,6 +402,24 @@ def agent_turn(client: Any, model_id: str) -> Any:
     return asyncio.run(
         ClaudeAgentModel((model_id,), client=client).complete(
             model_id, [{"role": "user", "content": [{"text": asked}]}], agent_tools(), 512
+        )
+    )
+
+
+def agent_streamed(client: Any, model_id: str) -> Any:
+    """The first-screen model's actual ConverseStream request, including tool schemas."""
+    from adapters.models.agent_streaming import StreamingClaudeAgentModel
+
+    async def text_seen(_: str) -> None:
+        pass
+
+    return asyncio.run(
+        StreamingClaudeAgentModel((model_id,), client=client).stream(
+            model_id,
+            [{"role": "user", "content": [{"text": "이 프로젝트에 어떤 지표가 있는지 알려줘."}]}],
+            agent_tools(),
+            512,
+            text_seen,
         )
     )
 
@@ -513,6 +544,7 @@ def paths(model: str) -> list[Path]:
             tool_input(translate.Translated.model_validate, name="record_forms"),
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
+        Path("agent_chat.stream", agent_streamed, agent_tool_input, retry=False, streaming=True),
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),
@@ -545,8 +577,26 @@ class Row:
     notes: list[str] = field(default_factory=list)
 
 
-def send(client: Any, kwargs: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+def send(
+    client: Any, kwargs: dict[str, Any], *, streaming: bool = False
+) -> tuple[dict[str, Any] | None, str]:
     try:
+        if streaming:
+            from adapters.models.agent_streaming import ResponseBlocks
+
+            response = client.converse_stream(**kwargs)
+            blocks = ResponseBlocks()
+            try:
+                for event in response["stream"]:
+                    blocks.take(event)
+            finally:
+                response["stream"].close()
+            reply = blocks.reply(kwargs["modelId"])
+            return {
+                "output": {"message": {"content": reply.content}},
+                "stopReason": reply.stop,
+                "usage": blocks.usage,
+            }, ""
         return client.converse(**kwargs), ""
     except ClientError as error:
         return None, error.response["Error"]["Message"]
@@ -564,7 +614,7 @@ def replay(path: Path, model: str, client: Any) -> Row:
         return row
     # A path asking again (a retry on a malformed answer) asks the same: send the first.
     kwargs = recorder.calls[0][1] | {"modelId": model}
-    response, refused = send(client, kwargs)
+    response, refused = send(client, kwargs, streaming=path.streaming)
     row.calls = 1
     if response is None:
         row.request = "REFUSED"
@@ -574,7 +624,7 @@ def replay(path: Path, model: str, client: Any) -> Row:
         config = kwargs.get("inferenceConfig", {})
         if set(config) - {"maxTokens"}:
             bare = kwargs | {"inferenceConfig": {"maxTokens": config["maxTokens"]}}
-            response, again = send(client, bare)
+            response, again = send(client, bare, streaming=path.streaming)
             row.calls = 2
             if response is None:
                 row.notes.append(f"with maxTokens only: refused too: {again}")
@@ -590,7 +640,7 @@ def replay(path: Path, model: str, client: Any) -> Row:
     if invalid and path.tool and path.retry:
         # The paths ask once more on an answer out of shape (with why): so does the smoke,
         # and says so; a gate failing on one sampled answer trains everyone to rerun it.
-        retried, _ = send(client, kwargs)
+        retried, _ = send(client, kwargs, streaming=path.streaming)
         row.calls += 1
         if retried is not None and not path.check(retried):
             row.notes.append(f"valid on the one retry the path makes; first: {invalid}")

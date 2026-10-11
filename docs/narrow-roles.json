@@ -173,7 +173,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Model access is Converse (InvokeModel) on questionModels only; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here.",
+    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -187,7 +187,8 @@
       "s3:PutObject",
       "s3:DeleteObject",
       "lambda:InvokeFunction",
-      "bedrock:InvokeModel"
+      "bedrock:InvokeModel",
+      "bedrock:InvokeModelWithResponseStream"
     ],
     "not_made": {
       "adapters.persistence.repository:DynamoProjectRepository": [

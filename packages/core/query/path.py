@@ -73,9 +73,8 @@ class Fallthrough(BaseModel):
 
 @dataclass(frozen=True)
 class StatedPeriod:
-    """A relative period of the question as code found its days (relative_days, from the
-    data's newest day): said to a later path as a fact, so that it never reads the words
-    itself (live, 2026-10-04: "어제" read as the real yesterday, before the data's)."""
+    """A relative period resolved from the question's calendar reference day. Every
+    later path receives the same days, even when its tables have different freshness."""
 
     said: str  # the question's words for it, as the intent named its kind ("어제")
     start: date
