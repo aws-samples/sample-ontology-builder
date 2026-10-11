@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core.analysis.link_relationships import Relationship
 from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
+from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
 from core.sources.catalog import Table
 from core.untrusted import BLOCK
@@ -413,7 +414,7 @@ def bedrock_invoke(client: Any, model_id: str, language: str = "ko") -> Invoke:
                 "tools": [tool_spec(language)],
                 "toolChoice": {"tool": {"name": "record_table"}},
             },
-            inferenceConfig={"maxTokens": 16000},
+            inferenceConfig={"maxTokens": LONG_OUTPUT_TOKENS},
         )
 
     return invoke

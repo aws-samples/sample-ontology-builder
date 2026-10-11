@@ -15,6 +15,7 @@ from core.analysis.interpret import (
 )
 from core.analysis.link_relationships import Relationship
 from core.analysis.profile import TableProfile
+from core.bedrock import LONG_CALL_READ_S
 from core.sources.catalog import Table
 
 
@@ -40,5 +41,8 @@ def interpret_with_bedrock(
 
 @cache
 def _bedrock() -> Any:
-    # Every table is interpreted at once; a throttled call waits and tries again.
-    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))
+    # Every table is interpreted at once; a throttled call waits and tries again. An answer
+    # may be up to LONG_OUTPUT_TOKENS (interpret.bedrock_invoke): it waits as long as that takes.
+    return model_client(
+        Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=LONG_CALL_READ_S)
+    )

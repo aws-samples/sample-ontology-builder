@@ -11,12 +11,15 @@ named in `rejected`.
 """
 
 import json
+import logging
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.bedrock import LONG_OUTPUT_TOKENS
 from core.documents.layout import box_of
 from core.documents.model import (
     Attribute,
@@ -42,6 +45,11 @@ RUNS_AS = {
 
 PROMPT_VERSION = "documents-extract-5"
 MAX_KNOWN_NAMES = 40
+# The least text a cut extraction is split down to (extract_split): one segment's text in
+# a piece shorter than this, still cut, fails the batch.
+MIN_PIECE_CHARS = 1_000
+
+log = logging.getLogger(__name__)
 
 
 class Quote(BaseModel):
@@ -289,7 +297,7 @@ def bedrock_invoke(client: Any, model_id: str, language: str = "ko") -> Invoke:
                 "tools": [tool_spec(language)],
                 "toolChoice": {"tool": {"name": "record_extraction"}},
             },
-            inferenceConfig={"maxTokens": 16000},
+            inferenceConfig={"maxTokens": LONG_OUTPUT_TOKENS},
         )
 
     return invoke
@@ -299,8 +307,14 @@ class ExtractionFailed(RuntimeError):
     pass
 
 
+class Overflow(ExtractionFailed):
+    """The answer was cut at the output ceiling: what the segments say is more than one
+    answer holds, and asking the same again would be cut the same."""
+
+
 def extract(segments: list[Segment], context: dict[str, Any], invoke: Invoke) -> Extraction:
-    """One model call; a malformed answer is asked for once more."""
+    """One model call; a malformed answer is asked for once more, one cut at the output
+    ceiling is not (Overflow)."""
     body = payload(segments, context)
     error = ""
     for _ in range(2):
@@ -311,8 +325,69 @@ def extract(segments: list[Segment], context: dict[str, Any], invoke: Invoke) ->
                     return Extraction.model_validate(block["toolUse"]["input"])
                 except ValidationError as invalid:
                     error = str(invalid)[:500]
+        if response.get("stopReason") == "max_tokens":
+            raise Overflow(f"추출 결과가 출력 한도({LONG_OUTPUT_TOKENS} 토큰)를 넘었습니다")
         error = error or "도구 호출 없이 답함"
     raise ExtractionFailed(f"추출 결과를 읽지 못했습니다: {error}")
+
+
+# What one extraction read (its segments, a segment's text maybe in part) and what it said.
+Piece = tuple[list[Segment], Extraction]
+
+
+def extract_split(segments: list[Segment], context: dict[str, Any], invoke: Invoke) -> list[Piece]:
+    """The segments extracted in one call, or, cut at the output ceiling, in two halves
+    (halve), each the same way, the two asked at once. The pieces are in the segments'
+    order, however the calls end. A piece that cannot be halved (one segment's text under
+    MIN_PIECE_CHARS) and is still cut fails the batch, saying which."""
+    try:
+        return [(segments, extract(segments, context, invoke))]
+    except Overflow:
+        halves = halve(segments)
+    if halves is None:
+        [segment] = segments
+        raise ExtractionFailed(
+            f"조각 {segment.index}의 {len(segment.text)}자도 추출 결과가 출력 한도"
+            f"({LONG_OUTPUT_TOKENS} 토큰)를 넘어 더 나누지 못했습니다"
+        )
+    said = {
+        "segments": [s.index for s in segments],
+        "chars": sum(len(s.text) for s in segments),
+        "halves": [sum(len(s.text) for s in h) for h in halves],
+    }
+    log.info("document.extract_split %s", json.dumps(said))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(lambda h: extract_split(h, context, invoke), halves)
+    return [*first, *second]
+
+
+def halve(segments: list[Segment]) -> tuple[list[Segment], list[Segment]] | None:
+    """Two halves of about the same text: whole segments when there are two or more, else
+    the one segment's text cut at the paragraph, line or sentence end nearest its middle
+    (each half the same segment, its index kept, so its quotes are found in the whole
+    one). None: one segment under MIN_PIECE_CHARS."""
+    if len(segments) > 1:
+        total = sum(len(s.text) for s in segments)
+        sizes = [len(s.text) for s in segments]
+        before = [sum(sizes[: n + 1]) for n in range(len(segments) - 1)]
+        at = min(range(len(before)), key=lambda n: abs(2 * before[n] - total)) + 1
+        return segments[:at], segments[at:]
+    [segment] = segments
+    text = segment.text
+    if len(text) < MIN_PIECE_CHARS:
+        return None
+    middle = len(text) // 2
+    at = middle
+    for end in ("\n\n", "\n", ". ", " "):
+        ends = [m.end() for m in re.finditer(re.escape(end), text)]
+        inner = [e for e in ends if len(text) // 4 <= e <= len(text) * 3 // 4]
+        if inner:
+            at = min(inner, key=lambda e: abs(e - middle))
+            break
+    return (
+        [segment.model_copy(update={"text": text[:at], "blocks": []})],
+        [segment.model_copy(update={"text": text[at:], "blocks": []})],
+    )
 
 
 def locate(segment: Segment, quote: str) -> Evidence | None:
@@ -345,6 +420,21 @@ class Validated(BaseModel):
     class_proposals: list[ClassProposal]
     relation_proposals: list[RelationProposal]
     rejected: list[str]
+
+
+def joined(parts: list[Validated]) -> Validated:
+    """The parts of one batch (its pieces, extract_split) as one part, each list the
+    parts' in order: what the document's publish makes of it (resolve.merge_within) is
+    what it makes of the parts as batches of their own."""
+    return Validated(
+        summary="\n\n".join(p.summary for p in parts if p.summary),
+        entities=[e for p in parts for e in p.entities],
+        relations=[r for p in parts for r in p.relations],
+        statements=[s for p in parts for s in p.statements],
+        class_proposals=[c for p in parts for c in p.class_proposals],
+        relation_proposals=[r for p in parts for r in p.relation_proposals],
+        rejected=[r for p in parts for r in p.rejected],
+    )
 
 
 def validate(

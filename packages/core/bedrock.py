@@ -1,9 +1,32 @@
-"""What a model call costs: a Converse response's usage counted as every path counts it,
-and its price by the model that answered. The client is made in adapters.models.bedrock."""
+"""What a model call costs and how much it may write: a Converse response's usage counted
+as every path counts it, its price by the model that answered, and the output ceilings.
+The client is made in adapters.models.bedrock."""
 
 import re
 from dataclasses import dataclass
 from typing import Any
+
+# The most a Claude 5.5 model writes in one answer: maxTokens 128000 is taken by Sonnet,
+# Opus and Haiku 5.5 and 128001 refused (2026-10-11).
+MAX_OUTPUT_TOKENS = 128_000
+# The ceiling of a call whose answer grows with what it reads: a page's description and
+# transcription, a batch's extraction, a table's interpretation, a batch of translations.
+# Below the model's most for two reasons (2026-10-11):
+# - time: Sonnet 5.5 wrote a dense Korean extraction at 134 to 144 tokens a second (14k to
+#   45k tokens out). 128k is about 15 minutes, the worker's whole 900 s; 32k is about 4,
+#   inside a call's read timeout (LONG_CALL_READ_S), with room in the same invocation for
+#   the halves a cut batch is asked again as (core.documents.extract.extract_split);
+# - quota: a request takes its input and its maxTokens from the model's tokens-a-minute
+#   quota as it starts (Bedrock's token burndown; Sonnet 5.5's global quota is 6M a
+#   minute, shared with the questions). A document's peak is about 72 calls at once (8
+#   batches, each reading up to 8 pages, then extracting): some 3M at 32k, some 10M at
+#   128k, which would be throttled as it starts.
+# What does not fit is split, not cut: a batch is extracted in halves, a page described
+# compactly (core.documents).
+LONG_OUTPUT_TOKENS = 32_000
+# How long a call writing up to LONG_OUTPUT_TOKENS waits for its answer (Converse answers
+# whole, at the end): 32k at 80 tokens a second, well under the speed measured.
+LONG_CALL_READ_S = 420
 
 
 @dataclass(frozen=True)

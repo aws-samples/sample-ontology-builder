@@ -216,6 +216,19 @@ def test_an_answer_that_is_no_json_object_is_left_as_written():
         assert as_tool_use(response, "record_sql") is response
 
 
+def test_a_structured_answer_cut_at_max_tokens_says_so_through_the_client():
+    """Cut is not prose: the caller reads no call and the stopReason it was cut with, so a
+    path can split what it asked (extract.extract_split) instead of failing it."""
+    cut = answered(
+        {"text": '{"summary": "운영 정책과 용어", "entities": [{"ref": "e1'}, stop="max_tokens"
+    )
+    got = ForcedToolAsOutput(Recorded(cut)).converse(**request(SQL))
+    assert got["stopReason"] == "max_tokens"
+    assert not any("toolUse" in b for b in got["output"]["message"]["content"])
+    prose = ForcedToolAsOutput(Recorded(answered({"text": "Sorry."}))).converse(**request(SQL))
+    assert prose["stopReason"] == "end_turn"
+
+
 def test_a_call_the_model_made_is_read_as_it_is():
     response = answered(
         {"text": "ok"},
