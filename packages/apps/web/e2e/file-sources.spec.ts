@@ -26,7 +26,11 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   const polls = new Map<string, number>();
   const previews = new Map<string, FilePreview>();
   await page.route(`**/api/projects/${id}/file-uploads`, async (route) => {
-    const { files: names } = route.request().postDataJSON() as { files: string[] };
+    // A file is its name, or with source context on, its name and where it was picked from.
+    const { files: picked } = route.request().postDataJSON() as {
+      files: (string | { name: string })[];
+    };
+    const names = picked.map((file) => (typeof file === 'string' ? file : file.name));
     const uploadId = `upload-${files.size}`;
     files.set(uploadId, names[0]);
     const origin = new URL(route.request().url()).origin;
@@ -141,7 +145,8 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   await page.goto(`/projects/${id}`);
   await page.getByRole('button', { name: '파일 올리기', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.locator('input[type=file]').setInputFiles([
+  // The data files' input, not the description materials' beside it.
+  await dialog.locator('input[type=file][accept*=".csv"]').setInputFiles([
     { name: 'orders.json', mimeType: 'application/json', buffer: Buffer.from('[{"items":[1]}]') },
     { name: 'accounts.csv', mimeType: 'text/csv', buffer: Buffer.from('id\none\n') },
   ]);
