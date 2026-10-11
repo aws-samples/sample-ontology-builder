@@ -183,6 +183,12 @@ def test_same_request_is_one_turn_and_no_model_turn_when_flag_is_off(
         ).status_code
         == 200
     )
+    # Nor does the answerer run (or resume) the one accepted before: no model is called.
+    routing = Model()
+    events = run(app, routing, connected, first["turn"]["id"])
+    assert [(e["type"], e["code"]) for e in events] == [("error", "agent.off")]
+    assert routing.requests == []
+    assert enabled.get(connected, first["turn"]["id"], "alice").status == "queued"
 
 
 def test_turn_scope_change_hides_generated_text_and_never_exposes_checkpoint(

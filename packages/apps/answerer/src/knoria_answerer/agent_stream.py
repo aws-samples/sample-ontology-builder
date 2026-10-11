@@ -9,7 +9,7 @@ from typing import Any
 
 from mcp_contract.agent import ModelTools
 
-from application.questions.agent_loop import AgentLoop, AgentModel
+from application.questions.agent_loop import AgentLoop, AgentModel, untrusted
 from application.questions.agent_models import ENDED, AgentTurn, view
 from application.questions.agent_service import AgentService
 from application.questions.agent_store import TurnChanged
@@ -58,8 +58,6 @@ async def _work(services: AgentServices, turn: AgentTurn) -> None:
             )
             loop = AgentLoop(services.agent, services.model, tools)
             if not turn.messages:
-                from application.questions.agent_loop import untrusted
-
                 history = await client.data("conversation", turn.conversation_id)
                 previous = [
                     {
@@ -108,6 +106,15 @@ def launch(services: AgentServices, turn: AgentTurn) -> None:
 async def stream(
     services: AgentServices, user: str, project: str, turn_id: str
 ) -> AsyncIterator[dict[str, Any]]:
+    if not services.base.api.state.agent_chat:
+        # Off (KNORIA_AGENT_CHAT=0): no turn is run, resumed or sent to a model here.
+        yield {
+            "type": "error",
+            "code": "agent.off",
+            "status": 409,
+            "message": "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.",
+        }
+        return
     try:
         turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
         claimed = await asyncio.to_thread(services.agent.claim, turn)
