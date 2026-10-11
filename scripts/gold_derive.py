@@ -42,7 +42,7 @@ from snapshot_file import load_snapshot_file
 from core.bedrock import price_of, tokens_of, usd
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_A = "global.anthropic.claude-sonnet-5"
+MODEL_A = "global.anthropic.claude-sonnet-5-5"
 MODEL_B = "global.anthropic.claude-opus-5-5"
 
 

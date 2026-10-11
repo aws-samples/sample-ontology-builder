@@ -347,7 +347,7 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
         main.services.cache_clear()
 
 
-OTHER_MODEL = "global.anthropic.claude-opus-5"
+OTHER_MODEL = "global.anthropic.claude-opus-5-5"
 
 
 def test_a_question_is_answered_with_the_model_its_asker_picked(client, services, connected, model):

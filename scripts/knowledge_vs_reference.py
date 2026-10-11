@@ -65,7 +65,7 @@ HEADERS = {
 }
 _TEMPLATE = re.compile(r"%[A-Za-z_]+%")
 # A label's model: small, and Claude's (customer names go to Claude models only).
-JUDGE_MODEL = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+JUDGE_MODEL = "global.anthropic.claude-haiku-5-5"
 JUDGE_BATCH = 25
 
 

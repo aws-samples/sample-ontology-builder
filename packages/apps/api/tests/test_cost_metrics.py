@@ -11,7 +11,7 @@ from application.settings import QUESTION_MODELS, Settings
 from core.bedrock import price_of, usd
 
 TOKENS = {"input": 1_000, "cached": 50_000, "written": 20_000, "output": 300}
-SONNET = "global.anthropic.claude-sonnet-5"
+SONNET = "global.anthropic.claude-sonnet-5-5"
 TOKEN_METRICS = {"InputTokens", "CachedTokens", "WrittenTokens", "OutputTokens"}
 
 
@@ -97,7 +97,7 @@ def test_what_the_model_cost_is_read_back_by_day_path_and_model(monkeypatch):
     import boto3
     from moto import mock_aws
 
-    opus = "global.anthropic.claude-opus-5"
+    opus = "global.anthropic.claude-opus-5-5"
     unpriced = "global.anthropic.claude-sonnet-9"
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     with mock_aws():

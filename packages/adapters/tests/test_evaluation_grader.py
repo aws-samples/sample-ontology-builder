@@ -96,7 +96,7 @@ def test_a_grade_s_cost_is_said_by_the_judge_s_model(monkeypatch):
                 "usage": {"inputTokens": 900, "outputTokens": 40},
             }
 
-    grader(Client, "global.anthropic.claude-haiku-4-5-20251001-v1:0")(
+    grader(Client, "global.anthropic.claude-haiku-5-5")(
         EvaluationCheck(kind="rubric", value="기준"),
         "질문",
         Answer(question="질문", status="answered", message="답", knowledge_version=1),
@@ -104,7 +104,7 @@ def test_a_grade_s_cost_is_said_by_the_judge_s_model(monkeypatch):
     assert said == [
         (
             "judge",
-            "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "global.anthropic.claude-haiku-5-5",
             {"input": 900, "cached": 0, "written": 0, "output": 40},
         )
     ]

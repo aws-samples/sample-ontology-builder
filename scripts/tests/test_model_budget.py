@@ -25,8 +25,8 @@ class Model:
         return {"usage": {kind: 100_000, "outputTokens": 500}}
 
 
-SONNET = "global.anthropic.claude-sonnet-5"
-# 100K tokens before the cache point: written the first time ($0.45 bound), read after.
+SONNET = "global.anthropic.claude-sonnet-5-5"
+# 100K tokens before the cache point: written the first time ($0.33 bound), read after.
 REQUEST = {
     "modelId": SONNET,
     "system": [{"text": "x" * 318_000}, {"cachePoint": {"type": "default"}}],
@@ -37,8 +37,8 @@ REQUEST = {
 
 def test_each_call_is_costed_from_its_usage_at_its_model_s_price():
     written = {"cacheWriteInputTokens": 100_000, "outputTokens": 500}
-    assert cost(written, SONNET) == pytest.approx(0.3825)
-    assert cost({"cacheReadInputTokens": 1_000_000}, SONNET) == pytest.approx(0.30)
+    assert cost(written, SONNET) == pytest.approx(0.2805)
+    assert cost({"cacheReadInputTokens": 1_000_000}, SONNET) == pytest.approx(0.11)
     haiku = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
     assert cost({"inputTokens": 1_000_000}, haiku) == pytest.approx(1.0)
 
@@ -56,7 +56,7 @@ def test_the_call_that_could_pass_the_ceiling_is_not_made():
     model = Model()
     budgeted = Budgeted(model, max_usd=0.6)
 
-    # $0.3825 written, then $0.0375 a read ($0.0375 bound + a fifth, $0.0015 of output).
+    # $0.2805 written, then $0.0165 a read ($0.0132 bound + $0.0011 of output).
     with pytest.raises(BudgetSpent) as stopped:
         for _ in range(100):
             budgeted.converse(**REQUEST)
@@ -102,11 +102,11 @@ class Slow:
 
 @pytest.mark.parametrize("workers", [1, 2, 8])
 def test_calls_in_parallel_cannot_pass_the_ceiling_together(workers):
-    """A cold call is bounded at $0.45 and costs $0.3825. However many are in flight, what
-    is spent stays under the ceiling; eight cold at once, a ceiling of $1 holds two
-    (counted only on return, all eight were made: $3.06)."""
+    """A cold call is bounded at $0.3311 and costs $0.2805. However many are in flight,
+    what is spent stays under the ceiling; eight cold at once, a ceiling of $0.70 holds two
+    (counted only on return, all eight were made: $2.24)."""
     model = Slow()
-    budgeted = Budgeted(model, max_usd=1.0)
+    budgeted = Budgeted(model, max_usd=0.7)
 
     def one(_):
         try:
@@ -118,7 +118,7 @@ def test_calls_in_parallel_cannot_pass_the_ceiling_together(workers):
     with ThreadPoolExecutor(workers) as pool:
         made = list(pool.map(one, range(8)))
 
-    assert budgeted.spent <= 1.0 and budgeted.held == pytest.approx(0)
+    assert budgeted.spent <= 0.7 and budgeted.held == pytest.approx(0)
     assert model.calls == made.count("made")
     if workers == 8:
         assert model.calls == 2

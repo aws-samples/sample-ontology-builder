@@ -16,13 +16,13 @@ def test_only_allowed_claude_models_can_receive_data_and_converse_uses_no_temper
     client = Client()
     with pytest.raises(ValueError):
         ClaudeAgentModel(("another-provider.model",), client)
-    model = ClaudeAgentModel(("global.anthropic.claude-sonnet-5",), client)
+    model = ClaudeAgentModel(("global.anthropic.claude-sonnet-5-5",), client)
 
     async def scenario():
         with pytest.raises(ValueError):
             await model.complete("another-provider.model", [], [], 128)
         assert client.requests is None
-        await model.complete("global.anthropic.claude-sonnet-5", [], [], 128)
+        await model.complete("global.anthropic.claude-sonnet-5-5", [], [], 128)
 
     asyncio.run(scenario())
     assert client.requests["inferenceConfig"] == {"maxTokens": 128}

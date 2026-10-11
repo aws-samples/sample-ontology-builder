@@ -61,7 +61,7 @@ def test_each_table_interpreted_says_its_cost_by_the_model_that_read_it(
     def by_model(*args, **kwargs):
         found = interpreted(*args, **kwargs)
         update = {
-            "model": "global.anthropic.claude-sonnet-5",
+            "model": "global.anthropic.claude-sonnet-5-5",
             "input_tokens": 7,
             "output_tokens": 3,
         }
@@ -74,7 +74,9 @@ def test_each_table_interpreted_says_its_cost_by_the_model_that_read_it(
         headers=as_user("alice"),
     )
 
-    assert said == 2 * [("analysis", "global.anthropic.claude-sonnet-5", {"input": 7, "output": 3})]
+    assert said == 2 * [
+        ("analysis", "global.anthropic.claude-sonnet-5-5", {"input": 7, "output": 3})
+    ]
 
 
 def test_an_analysis_says_what_each_stage_scanned(client, source, as_user):

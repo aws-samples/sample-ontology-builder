@@ -33,9 +33,9 @@ def test_a_call_s_tokens_name_what_it_wrote_to_the_cache():
     assert tokens_of({}) == {"input": 0, "cached": 0, "written": 0, "output": 0}
 
 
-SONNET = "global.anthropic.claude-sonnet-5"
-OPUS = "global.anthropic.claude-opus-5"
-HAIKU = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+SONNET = "global.anthropic.claude-sonnet-5-5"
+OPUS = "global.anthropic.claude-opus-5-5"
+HAIKU = "global.anthropic.claude-haiku-5-5"
 
 
 def test_its_dollars_are_its_model_s_price():
@@ -51,8 +51,15 @@ def test_its_dollars_are_its_model_s_price():
 def test_a_profile_is_priced_as_the_model_it_routes_to():
     for profile in ("global.", "us.", "apac.", ""):
         assert (
-            price_of(f"{profile}anthropic.claude-sonnet-5") == PRICES["anthropic.claude-sonnet-5"]
+            price_of(f"{profile}anthropic.claude-sonnet-5-5")
+            == PRICES["anthropic.claude-sonnet-5-5"]
         )
+
+
+def test_a_model_no_longer_asked_keeps_its_price():
+    """Stored questions and runs name the models asked before the 5.5 ones."""
+    for model in ("global.anthropic.claude-sonnet-5", "global.anthropic.claude-opus-5"):
+        assert usd(tokens_of(USAGE), model) is not None
 
 
 def test_a_model_without_a_price_is_said_unknown_not_priced_as_another():
@@ -77,5 +84,5 @@ def test_the_reports_price_by_the_same_table():
     import gold_derive
     import model_budget
 
-    assert model_budget.priced(SONNET) is PRICES["anthropic.claude-sonnet-5"]
+    assert model_budget.priced(SONNET) is PRICES["anthropic.claude-sonnet-5-5"]
     assert gold_derive.price_of is price_of

@@ -104,7 +104,7 @@ def world():
         knowledge=store,
         projects=projects,
         translate=model,
-        model_id="global.anthropic.claude-sonnet-5",
+        model_id="global.anthropic.claude-sonnet-5-5",
         load_graph=lambda project_id, version: loaded.append(version),
         batch=3,
     )

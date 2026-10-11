@@ -14,8 +14,8 @@ try:
 finally:
     sys.path.pop(0)
 
-SONNET = "global.anthropic.claude-sonnet-5"
-OPUS = "global.anthropic.claude-opus-5"
+SONNET = "global.anthropic.claude-sonnet-5-5"
+OPUS = "global.anthropic.claude-opus-5-5"
 UNPRICED = "global.anthropic.claude-sonnet-9"
 ROWS = [
     Spent("2026-10-09", "queryspec", SONNET, 3, 0.6, 0, 9_000),

@@ -50,7 +50,7 @@ def turn(id, project="p", user="alice", request="test-request-0001"):
         request_id=request,
         conversation_id="c",
         question="어떤 지식이 있어?",
-        model_id="global.anthropic.claude-sonnet-5",
+        model_id="global.anthropic.claude-sonnet-5-5",
         scope=AnsweredScope(),
         created_at=now,
         deadline=now + timedelta(minutes=15),

@@ -12,9 +12,9 @@ from core.sources.athena_glue import AthenaGlueConfig
 # deployment lists them (KNORIA_QUESTION_MODELS, from packages/infra main.ts), each granted
 # to the answer path. Claude alone (question_models.py).
 QUESTION_MODELS = (
-    "global.anthropic.claude-sonnet-5",
-    "global.anthropic.claude-opus-5",
-    "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "global.anthropic.claude-sonnet-5-5",
+    "global.anthropic.claude-opus-5-5",
+    "global.anthropic.claude-haiku-5-5",
 )
 
 # The default share of a run's budget its time-semantics measurement may scan.
@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     question_scan_limit_bytes: int = 20 * 1024**3
     # A document larger than this is refused when its upload completes.
     document_max_bytes: int = 200 * 1024**2
-    llm_model_id: str = "global.anthropic.claude-sonnet-5"
+    llm_model_id: str = "global.anthropic.claude-sonnet-5-5"
     # The models a question may be answered with, comma-separated (model_choices: the
     # default first, then these).
     question_models: Annotated[tuple[str, ...], NoDecode] = QUESTION_MODELS

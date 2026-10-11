@@ -102,7 +102,7 @@ def shown(path: Path) -> str:
     return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
 
 
-MODEL = "global.anthropic.claude-sonnet-5"
+MODEL = "global.anthropic.claude-sonnet-5-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
 # Per path: the counts a rise in is worse, then the ones only shown.

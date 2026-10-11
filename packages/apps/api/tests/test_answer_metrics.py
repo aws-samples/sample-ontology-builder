@@ -9,7 +9,7 @@ import pytest
 from application.questions import answer_metrics
 from application.settings import Settings
 
-SONNET = "global.anthropic.claude-sonnet-5"
+SONNET = "global.anthropic.claude-sonnet-5-5"
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
     "region": "ap-northeast-2",

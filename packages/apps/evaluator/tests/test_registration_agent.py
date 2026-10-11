@@ -193,7 +193,7 @@ def test_served_agent_caches_its_prompt_and_keeps_its_token_and_call_budget(serv
     task = services.begin(session, "thinking")
     agent.build_agent(
         Desk(services, session, task, {}),
-        "global.anthropic.claude-sonnet-5",
+        "global.anthropic.claude-sonnet-5-5",
         "ap-northeast-2",
     )
     assert configured["cache_config"].strategy == "auto"
@@ -227,7 +227,7 @@ def test_what_a_turn_cost_is_said_by_the_evaluator_s_model(services, monkeypatch
                     "revision": session.revision,
                     "message": "안녕",
                 },
-                model_id="global.anthropic.claude-sonnet-5",
+                model_id="global.anthropic.claude-sonnet-5-5",
                 region="test",
                 model=Scripted("네"),
             )
@@ -235,4 +235,4 @@ def test_what_a_turn_cost_is_said_by_the_evaluator_s_model(services, monkeypatch
 
     asyncio.run(collect())
     tokens = {"input", "cached", "written", "output"}
-    assert said == [("evaluator", "global.anthropic.claude-sonnet-5", tokens)]
+    assert said == [("evaluator", "global.anthropic.claude-sonnet-5-5", tokens)]
