@@ -479,14 +479,16 @@ def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
     client.put(scope, json={"tables": [table]}, headers=as_user("alice"))
     model.spec = COUNTED
     source_queries.result = QueryResult(["n"], [["424242"]], 0)
-    run = services.api.state.question_runner.run
+    # Narrowed while it is answered (after the run read its scope, before its answer is
+    # kept): narrowed after the run returned, the stream could read the answer first (CI
+    # 2026-10-11).
+    converse = model.converse
 
-    def narrowed_after(event, watch=None):
-        ran = run(event, watch)
+    def narrowed_while_answering(**request):
         client.put(scope, json={"tables": []}, headers=as_user("alice"))
-        return ran
+        return converse(**request)
 
-    monkeypatch.setattr(services.api.state.question_runner, "run", narrowed_after)
+    monkeypatch.setattr(model, "converse", narrowed_while_answering)
     events = streamed(services, {"project_id": connected, "question": "결제 건수"}, user="vera")
 
     said = next(e for e in events if e["type"] == "answer")
