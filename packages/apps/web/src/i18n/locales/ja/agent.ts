@@ -17,6 +17,7 @@ export default {
     list_metrics: '関連する指標を探す',
     get_metric: '指標の定義を確認',
     describe_knowledge: 'データ構造を確認',
+    get_source_context: 'データの説明資料を確認',
     list_documents: '関連する文書を探す',
     search_documents: '文書の内容を検索',
     get_document_knowledge: '文書の知識を確認',

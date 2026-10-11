@@ -8,6 +8,7 @@ const names = new Set([
   'list_metrics',
   'get_metric',
   'describe_knowledge',
+  'get_source_context',
   'list_documents',
   'search_documents',
   'get_document_knowledge',
@@ -20,6 +21,7 @@ type ToolName =
   | 'list_metrics'
   | 'get_metric'
   | 'describe_knowledge'
+  | 'get_source_context'
   | 'list_documents'
   | 'search_documents'
   | 'get_document_knowledge'
