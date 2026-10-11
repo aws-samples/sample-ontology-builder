@@ -28,6 +28,30 @@ type ToolName =
   | 'get_question'
   | 'reply';
 
+type Call = AgentTurn['calls'][number];
+type Step = Call & { count: number };
+
+/**
+ * The calls as steps: the same tool called again right after itself is one step, said with
+ * how many times (finding related metrics twice is one search, refined). A step is still
+ * going while one of its calls is; ended, it is as its last call ended.
+ */
+function steps(calls: Call[]): Step[] {
+  const out: Step[] = [];
+  for (const call of calls) {
+    const last = out.at(-1);
+    if (!last || last.name !== call.name) {
+      out.push({ ...call, count: 1 });
+      continue;
+    }
+    const going = (s: string) => s !== 'completed' && s !== 'failed';
+    last.count += 1;
+    last.elapsed_ms += call.elapsed_ms;
+    if (!going(last.status)) last.status = call.status;
+  }
+  return out;
+}
+
 export function AgentTurnPanel({
   turn,
   onResume,
@@ -54,24 +78,29 @@ export function AgentTurnPanel({
           <span>{t('calls', { count: turn.calls.length })}</span>
         </summary>
         <ol>
-          {turn.calls.map((call) => {
+          {steps(turn.calls).map((step) => {
             const Icon =
-              call.status === 'completed'
+              step.status === 'completed'
                 ? Check
-                : call.status === 'failed'
+                : step.status === 'failed'
                   ? X
-                  : call.status === 'waiting'
+                  : step.status === 'waiting'
                     ? Clock3
                     : Loader2;
             return (
-              <li key={call.id} data-state={call.status}>
+              <li key={step.id} data-state={step.status}>
                 <Icon size={14} aria-hidden="true" />
                 <span>
-                  {names.has(call.name as ToolName)
-                    ? t(`tools.${call.name as ToolName}`)
+                  {names.has(step.name as ToolName)
+                    ? t(`tools.${step.name as ToolName}`)
                     : t('title')}
+                  {step.count > 1 && (
+                    <span className="agent-turn-repeated">
+                      {t('repeated', { count: step.count })}
+                    </span>
+                  )}
                 </span>
-                {call.elapsed_ms > 0 && <small>{(call.elapsed_ms / 1000).toFixed(1)}s</small>}
+                {step.elapsed_ms > 0 && <small>{(step.elapsed_ms / 1000).toFixed(1)}s</small>}
               </li>
             );
           })}

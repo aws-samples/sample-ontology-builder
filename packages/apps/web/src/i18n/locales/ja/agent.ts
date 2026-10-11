@@ -10,6 +10,7 @@ export default {
   resume: '再接続',
   result: 'データ結果 {{number}} を開く',
   calls: 'ツール {{count}} 回',
+  repeated: '{{count}}回',
   models: 'モデル {{count}} 回',
   cost: '推定モデル費用',
   tools: {

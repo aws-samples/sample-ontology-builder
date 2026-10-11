@@ -16,6 +16,7 @@ import {
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { answerTrend } from '../../lib/answer-trend';
@@ -611,6 +612,7 @@ export function AnswerCard({
   onAsk,
   snapshot,
   progress,
+  markdown = false,
 }: {
   question: Question;
   canReply?: boolean;
@@ -634,6 +636,8 @@ export function AnswerCard({
   /** The knowledge: what a ratio's parts count (metrics, concepts), for how it reads. */
   snapshot?: KnowledgeSnapshot;
   progress?: ReactNode;
+  /** Its words in words alone are a model's markdown (an agent turn's), drawn as such. */
+  markdown?: boolean;
 }) {
   const { t } = useTranslation('project');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
@@ -694,7 +698,7 @@ export function AnswerCard({
         data-status={question.status}
         data-arrived={arrived || undefined}
         style={
-          arrived && !card
+          arrived && !card && !markdown
             ? ({ '--revealed-after': `${revealedAfterMs(words)}ms` } as CSSProperties)
             : undefined
         }
@@ -825,9 +829,15 @@ export function AnswerCard({
         ) : question.status === 'chat' ? (
           // Not a question about the data: a reply, and what it could ask instead.
           <div className="answer-chat">
-            <p>
-              <RevealWords text={words} live={arrived} />
-            </p>
+            {markdown ? (
+              <div className="answer-chat-text">
+                <ModelMarkdown text={words} />
+              </div>
+            ) : (
+              <p>
+                <RevealWords text={words} live={arrived} />
+              </p>
+            )}
             {suggestions.length > 0 && onAsk && (
               <div className="answer-suggestions">
                 {suggestions.map((suggestion) => (
