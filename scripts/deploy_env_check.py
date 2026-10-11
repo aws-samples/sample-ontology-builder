@@ -35,7 +35,7 @@ def _worker_env() -> dict[str, str]:
 
 
 def _api_env() -> dict[str, str]:
-    """The API's: the file upload flag is set on it alone (app-stack.ts)."""
+    """The API's: the file upload and source context flags are set on it alone (app-stack.ts)."""
     return _function_env("ApiFunction")
 
 
@@ -97,6 +97,21 @@ def main() -> int:
         problems.append(
             "local.env turns file uploads on but the deployed app cannot read file sources yet:"
             " deploy the release with them off first"
+        )
+    # Source context: turned on in local.env (SOURCE-CONTEXT.md), as file uploads are. On
+    # only after a release reading knowledge schema 2 is deployed with it off: an API that
+    # has the key at all was deployed with those readers, one without it was not.
+    context_was = api.get("KNORIA_SOURCE_CONTEXT", "0") == "1"
+    context_now = os.environ.get("KNORIA_SOURCE_CONTEXT", "0") == "1"
+    print(f"KNORIA_SOURCE_CONTEXT: deployed {on[context_was]}, local.env {on[context_now]}")
+    if context_was and not context_now:
+        problems.append(
+            "source context is on in the deployed app but local.env does not turn it on"
+        )
+    if context_now and "KNORIA_SOURCE_CONTEXT" not in api:
+        problems.append(
+            "local.env turns source context on but the deployed app cannot read its knowledge"
+            " yet: deploy the release with it off first"
         )
     # The API's origin check, said: enforce unless local.env (or the first deploy) says report.
     print(

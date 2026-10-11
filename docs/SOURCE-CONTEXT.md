@@ -95,7 +95,10 @@ DynamoDB partition 정리 경로에 포함된다.
 ## 배포와 되돌림
 
 `KNORIA_SOURCE_CONTEXT`의 배포 기본값은 `0`이다. in-memory 개발 모드는 화면을
-확인할 수 있도록 활성화한다.
+확인할 수 있도록 활성화한다. 플래그는 `local.env`에 두며, CDK(`packages/infra/main.ts`)가
+API 함수 환경에만 넣는다. `scripts/deploy_env_check.py`가 배포 전에 두 가지를 거절한다:
+이 키가 없는 API(읽기 호환 릴리스 전)에 `1`로 배포하는 것, 켜진 배포를 `local.env`에
+값이 없어 끄는 것.
 
 1. `KNORIA_SOURCE_CONTEXT=0`으로 API·워커·MCP·answerer를 모두 배포한다.
    이전 코드로 실행 중인 질문·분석·AgentCore 세션이 종료될 시간을 확보한다.

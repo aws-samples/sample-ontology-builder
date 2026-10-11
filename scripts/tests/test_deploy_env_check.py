@@ -17,6 +17,7 @@ finally:
 def api_with_uploads_off(monkeypatch):
     """The API deployed with the file upload flag off, and local.env leaving it off."""
     monkeypatch.delenv("KNORIA_FILE_UPLOADS", raising=False)
+    monkeypatch.delenv("KNORIA_SOURCE_CONTEXT", raising=False)
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_FILE_UPLOADS": "0"})
 
 
@@ -98,4 +99,31 @@ def test_file_uploads_are_not_turned_on_before_their_readers_are_deployed(monkey
     assert deploy_env_check.main() == 0
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_FILE_UPLOADS": "0"})
     monkeypatch.setenv("KNORIA_FILE_UPLOADS", "1")
+    assert deploy_env_check.main() == 0
+
+
+@pytest.mark.parametrize("local", [None, "0"])
+def test_a_deploy_that_would_turn_source_context_off_is_refused(monkeypatch, capsys, local):
+    _operator(monkeypatch, {"KNORIA_SOURCE_CONTEXT": "1"})
+    if local is not None:
+        monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", local)
+
+    assert deploy_env_check.main() == 1
+    assert "source context is on" in capsys.readouterr().out
+    monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", "1")
+    assert deploy_env_check.main() == 0
+
+
+def test_source_context_is_not_turned_on_before_its_readers_are_deployed(monkeypatch, capsys):
+    """The first deploy is made with it off (SOURCE-CONTEXT.md): an API without the key is
+    a release whose readers do not know knowledge schema 2."""
+    _operator(monkeypatch, {"KNORIA_FILE_UPLOADS": "0"})
+    monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", "1")
+
+    assert deploy_env_check.main() == 1
+    assert "cannot read its knowledge yet" in capsys.readouterr().out
+    monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", "0")
+    assert deploy_env_check.main() == 0
+    monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_SOURCE_CONTEXT": "0"})
+    monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", "1")
     assert deploy_env_check.main() == 0
