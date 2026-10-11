@@ -113,7 +113,10 @@ export class Realtime extends Construct {
       target: this.fanout,
       eventSourceArn: props.table.tableStreamArn,
       enabled: props.enabled,
-      startingPosition: StartingPosition.TRIM_HORIZON,
+      // From when delivery is turned on: a reader reads its snapshot after its subscription
+      // is acknowledged, so the day of records kept before (written while it was off) is
+      // nobody's change, and its age would set off the lag alarm the moment it is enabled.
+      startingPosition: StartingPosition.LATEST,
       batchSize: 100,
       maxBatchingWindow: Duration.seconds(1),
       reportBatchItemFailures: true,

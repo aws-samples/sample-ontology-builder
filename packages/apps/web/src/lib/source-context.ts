@@ -4,6 +4,8 @@ import { ApiError, request } from './api';
 import type { components } from './api/schema.gen';
 import { analysisStarted, documentsApi, type DocumentRecord } from './documents';
 import { keys } from './query-keys';
+import { combineLive, liveInterval, type LiveState } from './realtime';
+import { useRealtimeQuery } from './useRealtime';
 
 type Schemas = components['schemas'];
 export type ContextReview = Schemas['ContextReview'];
@@ -96,6 +98,35 @@ export function useConnectionContext(projectId: string) {
     }
     return (await contextApi.reuse(projectId, draftId, requestId)).draft.id;
   };
+}
+
+/**
+ * A draft's view, read again on what it is made of: its own record and the analysis it
+ * started. While it works and no change is notified, it is read every `every` ms.
+ */
+export function useContextDraft(projectId: string, draftId: string | undefined, every: number) {
+  const key = keys.contextDraft(projectId, draftId ?? '');
+  // The run is named by the view itself: read from the cache, never fetched here.
+  const analysisId =
+    useQuery({
+      queryKey: key,
+      queryFn: () => contextApi.get(projectId, draftId!),
+      enabled: false,
+      select: (view) => view.draft.analysis_id,
+    }).data || '';
+  const draft = useRealtimeQuery(projectId, 'source_context', key, draftId ?? '', !!draftId);
+  const run = useRealtimeQuery(projectId, 'analysis', key, analysisId, !!draftId && !!analysisId);
+  const live: LiveState = analysisId ? combineLive([draft, run]) : draft;
+  return useQuery({
+    queryKey: key,
+    queryFn: () => contextApi.get(projectId, draftId!),
+    enabled: !!draftId,
+    refetchInterval: (query) => {
+      const working = contextWorking(query.state.data);
+      return liveInterval(live, working, working ? every : false);
+    },
+    refetchOnWindowFocus: false,
+  });
 }
 
 export function contextWorking(view?: ContextReview) {

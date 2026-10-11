@@ -6,6 +6,8 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { keys } from '../../lib/query-keys';
 import { contextApi, useContextCapabilities } from '../../lib/source-context';
+import { combineLive, liveInterval } from '../../lib/realtime';
+import { useRealtimeQuery } from '../../lib/useRealtime';
 import { SourceContextFields, NO_ATTACHMENT } from './SourceContextFields';
 import { SourceContextReviewDialog } from './SourceContextReview';
 
@@ -24,19 +26,29 @@ export function SourceContextPanel({
   const [adding, setAdding] = useState(false);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [attachment, setAttachment] = useState(NO_ATTACHMENT);
+  const summarized = canEdit && options.data?.can_review === true;
+  // The summary is the source's drafts, their analyses and what knowledge is active.
+  const key = keys.sourceContext(projectId, sourceId);
+  const live = combineLive([
+    useRealtimeQuery(projectId, 'source_context', key, '', summarized, true, sourceId),
+    useRealtimeQuery(projectId, 'analysis', key, '', summarized, true, sourceId),
+    useRealtimeQuery(projectId, 'knowledge', key, '', summarized),
+  ]);
   const context = useQuery({
-    queryKey: keys.sourceContext(projectId, sourceId),
+    queryKey: key,
     queryFn: () => contextApi.status(projectId, sourceId),
-    enabled: canEdit && options.data?.can_review === true,
-    refetchInterval: (query) =>
-      query.state.data?.drafts?.some(
-        (draft) =>
-          ['waiting_documents', 'preparing', 'waiting_catalog'].includes(draft.phase) ||
-          (draft.phase === 'analyzing' &&
-            (!draft.analysis_status || draft.analysis_status === 'running')),
-      )
-        ? 4000
-        : false,
+    enabled: summarized,
+    refetchInterval: (query) => {
+      const working = Boolean(
+        query.state.data?.drafts?.some(
+          (draft) =>
+            ['waiting_documents', 'preparing', 'waiting_catalog'].includes(draft.phase) ||
+            (draft.phase === 'analyzing' &&
+              (!draft.analysis_status || draft.analysis_status === 'running')),
+        ),
+      );
+      return liveInterval(live, working, working ? 4000 : false);
+    },
   });
   if (!canEdit || !options.data?.can_review) return null;
   if (!options.data.enabled && !context.data?.drafts?.length) return null;

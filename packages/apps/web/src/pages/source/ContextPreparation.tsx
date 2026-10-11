@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { asRead, documentProgress, type DocumentRecord } from '../../lib/documents';
 import { keys } from '../../lib/query-keys';
+import { liveInterval } from '../../lib/realtime';
+import { useRealtimeQueries } from '../../lib/useRealtime';
 import {
   blocks,
   materialState,
@@ -48,6 +50,15 @@ export function ContextPreparation({
   const { draft } = view;
   const preparing = (PREPARING as readonly string[]).includes(draft.phase);
   const failed = draft.phase === 'failed' && !draft.confirmed_revision;
+  // Each document is read again when its own record changes.
+  const live = useRealtimeQueries(
+    projectId,
+    'document',
+    draft.materials.map((material) => ({
+      resourceId: material.document_id,
+      key: keys.document(projectId, material.document_id),
+    })),
+  );
   const docs = useQueries({
     queries: draft.materials.map((material) => ({
       queryKey: keys.document(projectId, material.document_id),
@@ -55,8 +66,10 @@ export function ContextPreparation({
         const read = await readMaterial(projectId, material.document_id);
         return read && asRead(read);
       },
-      refetchInterval: (query: { state: { data?: DocumentRecord | null } }) =>
-        preparing || query.state.data?.status === 'processing' ? 2500 : false,
+      refetchInterval: (query: { state: { data?: DocumentRecord | null } }) => {
+        const working = preparing || query.state.data?.status === 'processing';
+        return liveInterval(live, working, working ? 2500 : false);
+      },
       refetchOnWindowFocus: false,
     })),
   });

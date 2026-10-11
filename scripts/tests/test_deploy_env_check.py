@@ -18,6 +18,7 @@ def api_with_uploads_off(monkeypatch):
     """The API deployed with the file upload flag off, and local.env leaving it off."""
     monkeypatch.delenv("KNORIA_FILE_UPLOADS", raising=False)
     monkeypatch.delenv("KNORIA_SOURCE_CONTEXT", raising=False)
+    monkeypatch.delenv("KNORIA_REALTIME", raising=False)
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_FILE_UPLOADS": "0"})
 
 
@@ -126,4 +127,31 @@ def test_source_context_is_not_turned_on_before_its_readers_are_deployed(monkeyp
     assert deploy_env_check.main() == 0
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_SOURCE_CONTEXT": "0"})
     monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", "1")
+    assert deploy_env_check.main() == 0
+
+
+@pytest.mark.parametrize("local", [None, "0"])
+def test_a_deploy_that_would_turn_realtime_off_is_refused(monkeypatch, capsys, local):
+    _operator(monkeypatch, {"KNORIA_REALTIME": "1"})
+    if local is not None:
+        monkeypatch.setenv("KNORIA_REALTIME", local)
+
+    assert deploy_env_check.main() == 1
+    assert "realtime notifications are on" in capsys.readouterr().out
+    monkeypatch.setenv("KNORIA_REALTIME", "1")
+    assert deploy_env_check.main() == 0
+
+
+def test_realtime_is_not_turned_on_before_its_endpoint_is_deployed(monkeypatch, capsys):
+    """The first app deploy after the data stream is made with it off (REALTIME.md): an
+    API without the key is a release with no WebSocket API, fanout or ticket route."""
+    _operator(monkeypatch, {"KNORIA_FILE_UPLOADS": "0"})
+    monkeypatch.setenv("KNORIA_REALTIME", "1")
+
+    assert deploy_env_check.main() == 1
+    assert "no realtime endpoint yet" in capsys.readouterr().out
+    monkeypatch.setenv("KNORIA_REALTIME", "0")
+    assert deploy_env_check.main() == 0
+    monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_REALTIME": "0"})
+    monkeypatch.setenv("KNORIA_REALTIME", "1")
     assert deploy_env_check.main() == 0

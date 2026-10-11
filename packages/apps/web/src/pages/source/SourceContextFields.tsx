@@ -7,8 +7,8 @@ import { documentsApi, type DocumentTicket } from '../../lib/documents';
 import { keys } from '../../lib/query-keys';
 import {
   contextApi,
-  contextWorking,
   useContextCapabilities,
+  useContextDraft,
   type ContextMaterial,
 } from '../../lib/source-context';
 import { ContextPreparation } from './ContextPreparation';
@@ -49,13 +49,7 @@ function AttachmentFields({ projectId, sourceId, onChange, folded = true }: Prop
   const started = useRef<
     { requestId: string; tickets: DocumentTicket[]; sent: Set<string> } | undefined
   >(undefined);
-  const prepared = useQuery({
-    queryKey: keys.contextDraft(projectId, draftId ?? ''),
-    queryFn: () => contextApi.get(projectId, draftId!),
-    enabled: !!draftId,
-    refetchInterval: (query) => (contextWorking(query.state.data) ? 2000 : false),
-    refetchOnWindowFocus: false,
-  });
+  const prepared = useContextDraft(projectId, draftId, 2000);
   const saved = useQuery({
     queryKey: keys.sourceContextDrafts(projectId),
     queryFn: () => contextApi.list(projectId),

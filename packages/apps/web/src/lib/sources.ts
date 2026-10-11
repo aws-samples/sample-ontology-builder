@@ -1,5 +1,6 @@
 import i18n from '../i18n';
 import { putFile, request } from './api';
+import { observeChanges, type ChangeObserver, type Topic } from './realtime';
 
 export type AthenaGlueAccess = {
   account_mode?: 'external' | 'current';
@@ -296,23 +297,8 @@ export type FilePreview = {
 };
 export type FileTableInput = CsvTableInput & { json_input?: JsonSelection | null };
 
-function waitForPreview(signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const abort = () => {
-      clearTimeout(timer);
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve();
-    }, 1000);
-    signal.addEventListener('abort', abort, { once: true });
-  });
-}
+/** How often a JSON file being prepared is read again when no change is notified. */
+const PREVIEW_EVERY_MS = 1000;
 
 export const fileApi = {
   async upload(
@@ -322,6 +308,9 @@ export const fileApi = {
     onStage: (stage: FilePreview['status']) => void,
     signal: AbortSignal,
     origin?: { relative_path: string },
+    /** The upload's record changes (useChangeObserver); without it, a read every second. */
+    observe: (project: string, topic: Topic) => ChangeObserver = (project, topic) =>
+      observeChanges(null, project, topic),
   ): Promise<FilePreview> {
     const {
       uploads: [ticket],
@@ -334,14 +323,20 @@ export const fileApi = {
     });
     await putFile(ticket.url, file, onProgress, undefined, signal);
     const path = `${project(projectId)}/file-uploads/${encodeURIComponent(ticket.upload_id)}/preview`;
-    let preview = await request<FilePreview>(path, { method: 'POST', signal });
-    while (preview.status === 'queued' || preview.status === 'preparing') {
-      onStage(preview.status);
-      await waitForPreview(signal);
-      preview = await request<FilePreview>(path, { signal });
+    // Watched before preparing starts: a change while it is asked for is not missed.
+    const changes = observe(projectId, { kind: 'upload', resource_id: ticket.upload_id });
+    try {
+      let preview = await request<FilePreview>(path, { method: 'POST', signal });
+      while (preview.status === 'queued' || preview.status === 'preparing') {
+        onStage(preview.status);
+        await changes.wait(PREVIEW_EVERY_MS, signal);
+        preview = await request<FilePreview>(path, { signal });
+      }
+      if (preview.status === 'failed') throw new Error(preview.error);
+      return preview;
+    } finally {
+      changes.stop();
     }
-    if (preview.status === 'failed') throw new Error(preview.error);
-    return preview;
   },
   createSource: (
     projectId: string,

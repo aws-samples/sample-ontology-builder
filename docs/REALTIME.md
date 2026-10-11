@@ -76,19 +76,34 @@ CSP에는 해당 WebSocket endpoint를 추가한다.
 
 이 문서의 명령은 실행 기록이 아니다. 브라우저 확인·push·배포는 사용자가 진행한다.
 
-처음에는 보안 diff를 검토한 깨끗한 커밋에서 데이터 스트림을 먼저 배포한다.
-기존 data guard가 이 의도적인 설정 변경도 막으므로 다음과 같이 명시한다.
+처음에는 보안 diff를 검토한 깨끗한 커밋에서 세 번에 나누어 배포한다. 앱은 데이터 스트림의
+export를 읽으므로 데이터가 먼저다. 기존 data guard가 이 의도적인 설정 변경도 막으므로
+명시한다. 데이터 diff는 테이블 `StreamSpecification` 추가(교체 없음), 스트림 ARN export 추가,
+그리고 아직 배포되지 않은 af2d56c4의 `json-prepared/` 수명 주기 규칙이다.
 
 ```sh
+# 1. 데이터: 스트림만 추가 (deploy tree, 릴리스 커밋)
 KNORIA_ALLOW_DATA_CHANGE=1 mise run deploy-data
-KNORIA_REALTIME=1 mise run deploy-app
+# 2. 앱, 알림 꺼짐: WebSocket API·router/fanout·역할을 만들고 이벤트 매핑은 꺼 둔다.
+#    IAM이 늘어나므로 보안 diff 행으로 승인한다.
+KNORIA_APPROVAL=never mise run release:deploy <sha>
+# 3. deploy tree의 local.env에 KNORIA_REALTIME=1을 넣고 같은 커밋을 다시 배포한다.
+#    API·answerer 환경, 이벤트 매핑 활성화, config.json만 바뀐다. IAM 변화는 없다.
+mise run release:deploy <sha>
 ```
 
+`deploy_env_check`는 배포된 API에 `KNORIA_REALTIME` 키가 없으면 켜는 배포를 거절한다
+(2단계를 건너뛰지 않게). 켜진 앱을 local.env가 끄는 배포도 거절한다.
 `deploy-app`의 기존 환경·계보·model-smoke·커밋 상태 검사는 그대로 적용된다.
 데이터 테이블 key, GSI, 보존 정책, 기존 저장 필드는 바꾸지 않는다.
 
-`KNORIA_REALTIME=0`으로 배포하면 기존 관찰 방식으로 돌아간다. 이전 앱 코드/IAM으로 되돌려도
-기존 결과를 그대로 읽는다. 추가된 진행 기록과 데이터 스트림은 그대로 두어도 된다.
+이벤트 매핑은 켜진 시점부터(`LATEST`) 읽는다. 꺼져 있던 동안 쌓인 기록은 구독 후 snapshot이
+대신하므로 전달하지 않고, 그 나이로 지연 알람이 켜지지도 않는다.
+
+`KNORIA_ALLOW_ENV_CHANGE=1`과 `KNORIA_REALTIME=0`으로 배포하면 기존 관찰 방식으로
+돌아간다. 이전 앱 코드/IAM으로 되돌려도 기존 결과를 그대로 읽는다. 추가된 진행 기록과
+데이터 스트림은 그대로 두어도 된다. 앱이 스트림 export를 읽는 동안 데이터 스택에서 스트림을
+뺄 수 없으므로, 스트림을 없애려면 앱을 먼저 이전 커밋으로 되돌린다.
 임시 연결 테이블이 삭제되어도 작업과 결과는 영향을 받지 않는다.
 
 ## 화면 전환 범위
@@ -96,14 +111,29 @@ KNORIA_REALTIME=1 mise run deploy-app
 연결 완료: 문서 목록·상세, 일반 질문·에이전트 턴 관찰, 지식 대화, 평가 목록·결과·영향 검토·등록.
 지식 버전·번역 완료도 관련 조회를 갱신한다. 글자 스트림이 있는 답변은 그 스트림을 유지한다.
 
-협업 작업을 기다리는 곳:
+설명 자료 팝업 작업(d6b23a7c) 뒤 연결한 곳:
 
-- `lib/activity.ts`, `pages/source/AnalysisProgress.tsx`: 분석 목록 및 세부 진행 화면
-- `pages/source/SourceDetail.tsx`, `lib/sources.ts`의 JSON 준비 대기
-- `SourceContextFields.tsx`, `SourceContextPanel.tsx`, `SourceContextReview.tsx`
+| 화면 | 다시 읽는 알림 | 꺼짐·복구 중 |
+|---|---|---|
+| `lib/activity.ts` 프로젝트 전체 분석 | 소스별 `analysis`(관련 ID = 소스) | 실행 중 3초, 평소 20초 |
+| `AnalysisProgress.tsx` 최신 분석(`useLatestAnalysis`) | 같은 소스의 `analysis` | 실행 중 3초, 평소 20초 |
+| `AnalysisProgress.tsx` 세부 진행(`useAnalysisProgress`) | 해당 run의 `analysis_progress`·`analysis`, 끝난 뒤 `knowledge` | 실행 중 3초 |
+| `SourceDetail.tsx` 파일 가져오기(`useSourceRecord`) | 해당 `source` | 가져오는 중 4초 |
+| `lib/sources.ts` JSON 준비 | 해당 `upload` | 1초 |
+| `SourceContextFields.tsx`·`SourceContextReview.tsx` 설명 자료 초안(`useContextDraft`) | 초안의 `source_context`, 초안이 시작한 run의 `analysis` | 2초·2.5초 |
+| `SourceContextPanel.tsx` 설명 자료 요약 | 같은 소스의 `source_context`·`analysis`, `knowledge` | 작업 중 4초 |
+| `ContextPreparation.tsx` 문서별 준비 | 각 문서의 `document` | 준비 중 2.5초 |
 
-MCP 페이징 `91a1b400`은 합쳤다. 설명 자료 팝업 작업 반영 뒤 이 화면들을 전환한다.
-세부 진행 API의 화면 연결도 이 단계에서 한다.
+관련 ID 필터는 클라이언트에서만 적용하고 서버에는 종류만 구독한다. 관련 ID가 없는 알림은
+모든 관련 관찰자에게 전달한다(로컬 저장소의 카운터 갱신 등). JSON 준비처럼 React 조회가 아닌
+반복은 `useChangeObserver`로 대기 사이에도 같은 구독을 유지한다. 원본 조회는 viewer 권한인데
+알림이 전체 데이터 권한인 소스 가져오기, 편집자 권한인 JSON 준비는 구독이 거부되어도
+기존 주기로 조회한다.
+
+세부 진행 화면은 기록된 단계만 보인다. 테이블 읽기·해석은 기록된 전체 수에 대한 완료 수,
+관계 찾기는 실행한 쿼리 수(전체량이 없으므로 막대는 진행 중 표시만), 검증·적용은 12단계 중 끝난
+단계와 진행 중인 단계 이름이다. 예전 run·예전 API처럼 기록이 없으면 run의 테이블 수만 쓰고
+고정된 절반을 만들지 않는다. 지식이 후보로 남으면 적용으로 표시하지 않는다.
 
 브라우저에서는 여러 패널의 연결 공유, 새로고침/오프라인 복구 시 같은 작업 ID 유지,
 권한 변경 뒤 캐시 정리, 완료 직후 결과 갱신을 확인한다.

@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { RealtimeClient, liveInterval } from './realtime';
+import { RealtimeClient, combineLive, liveInterval, observeChanges } from './realtime';
 import { ChangedQueries } from './useRealtime';
 
 class Socket {
@@ -195,4 +195,105 @@ test('a snapshot predating subscription is cancelled and a change during a read 
   changes.close();
   stop();
   queries.clear();
+});
+
+test('a related watcher hears its own source and changes that name none, not another source', async () => {
+  const { connection, sockets } = client();
+  const mine = vi.fn();
+  const any = vi.fn();
+  connection.watch('p', { kind: 'analysis', related_id: 's1' }, mine, vi.fn());
+  connection.watch('p', { kind: 'analysis' }, any, vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].open();
+  await vi.advanceTimersByTimeAsync(0);
+  // The relation is filtered here: the server is asked for the kind alone.
+  expect(sockets[0].sent[0]).toMatchObject({
+    subscriptions: [{ project_id: 'p', topics: [{ kind: 'analysis', resource_id: '' }] }],
+  });
+  expect(JSON.stringify(sockets[0].sent[0])).not.toContain('related');
+  sockets[0].ack();
+  mine.mockClear();
+  any.mockClear();
+  const changed = (id: string, related_id: string) =>
+    sockets[0].receive({ type: 'changed', id, project_id: 'p', kind: 'analysis', related_id });
+  changed('e1', 's2');
+  expect(mine).not.toHaveBeenCalled();
+  expect(any).toHaveBeenCalledTimes(1);
+  changed('e2', 's1');
+  expect(mine).toHaveBeenCalledTimes(1);
+  // A local store's counter names no source: every source's history may be it.
+  changed('e3', '');
+  expect(mine).toHaveBeenCalledTimes(2);
+  expect(any).toHaveBeenCalledTimes(3);
+  connection.close();
+});
+
+test('several topics read as one state: live only when all are', () => {
+  expect(combineLive(['live', 'live'])).toBe('live');
+  expect(combineLive(['live', 'connecting'])).toBe('recovering');
+  expect(combineLive(['denied', 'denied'])).toBe('denied');
+  expect(combineLive(['off', 'off'])).toBe('off');
+  expect(combineLive([])).toBe('off');
+});
+
+test('an observed loop waits for its change, a change before the wait is kept, and off it polls', async () => {
+  const { connection, sockets } = client();
+  const changes = observeChanges(connection, 'p', { kind: 'upload', resource_id: 'u1' });
+  const signal = new AbortController().signal;
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].open();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  // The ack's snapshot: read once more at once.
+  await changes.wait(1000, signal);
+  let woke = false;
+  const waiting = changes.wait(1000, signal).then(() => (woke = true));
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(woke).toBe(false);
+  sockets[0].receive({
+    type: 'changed',
+    id: 'x',
+    project_id: 'p',
+    kind: 'upload',
+    resource_id: 'u2',
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(woke).toBe(false);
+  sockets[0].receive({
+    type: 'changed',
+    id: 'y',
+    project_id: 'p',
+    kind: 'upload',
+    resource_id: 'u1',
+  });
+  await waiting;
+  // Changed between two waits: the next one does not sleep.
+  sockets[0].receive({
+    type: 'changed',
+    id: 'z',
+    project_id: 'p',
+    kind: 'upload',
+    resource_id: 'u1',
+  });
+  await changes.wait(1000, signal);
+  // Live and silent, a wait still ends after the long recovery interval.
+  const silent = changes.wait(1000, signal);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await silent;
+  changes.stop();
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(sockets[0].readyState).toBe(WebSocket.CLOSED);
+  connection.close();
+
+  const off = observeChanges(null, 'p', { kind: 'upload', resource_id: 'u1' });
+  let polled = false;
+  const poll = off.wait(1000, signal).then(() => (polled = true));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(polled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await poll;
+  const aborted = new AbortController();
+  const pending = off.wait(1000, aborted.signal);
+  aborted.abort();
+  await expect(pending).rejects.toThrow('Aborted');
 });

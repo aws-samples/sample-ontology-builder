@@ -7,11 +7,20 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import i18n, { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
-import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
+import {
+  analysesApi,
+  formatBytes,
+  type AnalysisProgressRead,
+  type AnalysisRun,
+  type TableStatus,
+} from '../../lib/analyses';
+import { stageProgress, type RunStage } from '../../lib/analysis-steps';
 import { estimatedUsd, formatBudget, formatUsd } from '../../lib/budget';
 import { sourcesApi, importFiles, type AnalysisBudget, type Source } from '../../lib/sources';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { combineLive, liveInterval } from '../../lib/realtime';
+import { useRealtimeQuery } from '../../lib/useRealtime';
 import { AnalysisFlow } from './AnalysisFlow';
 
 const dateTime = (value: Date) =>
@@ -43,21 +52,50 @@ function runStageState(run: AnalysisRun | undefined, stage: Stage): StageState {
   return 'waiting';
 }
 
-/** How far a stage is, 0 to 1. */
-function stageFraction(stage: Stage, state: StageState, run?: AnalysisRun, files?: CsvFile[]) {
+/** How far a stage is, 0 to 1, from what was recorded; null where nothing counts it. */
+function stageFraction(
+  stage: Stage,
+  state: StageState,
+  run?: AnalysisRun,
+  files?: CsvFile[],
+  progress?: AnalysisProgressRead,
+): number | null {
   if (state === 'done') return 1;
   if (state !== 'active') return 0;
-  if (stage === 'import' && files?.length) {
-    return files.filter((f) => f.status !== 'importing').length / files.length;
+  if (stage === 'import') {
+    return files?.length
+      ? files.filter((f) => f.status !== 'importing').length / files.length
+      : null;
   }
-  if (run && run.table_count) {
-    if (stage === 'profile') return run.profiled_done / run.table_count;
-    if (stage === 'interpret') return run.interpreted_done / run.table_count;
-  }
-  return 0.5;
+  return run ? stageProgress(stage, run, progress).fraction : null;
 }
 
-function stageResult(stage: Stage, run?: AnalysisRun, files?: CsvFile[]): string {
+/** What an active stage has done so far, where its worker recorded it. */
+function activeResult(stage: RunStage, run: AnalysisRun, progress?: AnalysisProgressRead) {
+  const at = stageProgress(stage, run, progress);
+  if (stage === 'link' && at.queries !== undefined) {
+    return i18n.t('sources:analysis.result.queries', { count: at.queries });
+  }
+  if (stage === 'publish' && at.done !== undefined && at.total !== undefined) {
+    const { done, total } = at;
+    return at.phase
+      ? i18n.t('sources:analysis.result.verifying', {
+          phase: i18n.t(`sources:analysis.phase.${at.phase}`),
+          done,
+          total,
+        })
+      : i18n.t('sources:analysis.result.verifyingSteps', { done, total });
+  }
+  return '';
+}
+
+function stageResult(
+  stage: Stage,
+  state: StageState,
+  run?: AnalysisRun,
+  files?: CsvFile[],
+  progress?: AnalysisProgressRead,
+): string {
   if (stage === 'import') {
     if (!files?.length) return '';
     const ready = files.filter((f) => f.status === 'ready').length;
@@ -68,6 +106,10 @@ function stageResult(stage: Stage, run?: AnalysisRun, files?: CsvFile[]): string
     );
   }
   if (!run) return '';
+  if (state === 'active' && (stage === 'link' || stage === 'publish')) {
+    const doing = activeResult(stage, run, progress);
+    if (doing) return doing;
+  }
   if (stage === 'profile') {
     return i18n.t('sources:analysis.result.profiled', {
       done: run.tables.length || run.profiled_done,
@@ -95,9 +137,23 @@ function stageResult(stage: Stage, run?: AnalysisRun, files?: CsvFile[]): string
           total: run.table_count,
         });
   }
-  return run.knowledge_version
-    ? i18n.t('sources:analysis.result.published', { version: run.knowledge_version })
-    : '';
+  if (!run.knowledge_version) return '';
+  // A candidate waits for review: it is not said to be applied (analysis-flow.ts too).
+  const publication =
+    progress?.run_id === run.id && progress.status === run.status
+      ? progress.publication
+      : run.knowledge_status === 'candidate' || run.candidate || run.held_candidate
+        ? 'candidate'
+        : run.knowledge_status === 'discarded'
+          ? 'discarded'
+          : undefined;
+  const key =
+    publication === 'candidate'
+      ? 'candidate'
+      : publication === 'discarded'
+        ? 'discarded'
+        : 'published';
+  return i18n.t(`sources:analysis.result.${key}`, { version: run.knowledge_version });
 }
 
 function explain(status: TableStatus, error: string): string {
@@ -112,11 +168,51 @@ function explain(status: TableStatus, error: string): string {
 }
 
 export function useLatestAnalysis(projectId: string, sourceId: string) {
+  // A run's record names its source: this history is read again on the source's runs.
+  const live = useRealtimeQuery(
+    projectId,
+    'analysis',
+    keys.analyses(projectId, sourceId),
+    '',
+    true,
+    true,
+    sourceId,
+  );
   return useQuery({
     queryKey: keys.analyses(projectId, sourceId),
     queryFn: () => analysesApi.list(projectId, sourceId),
     select: (data) => data.analyses[0],
-    refetchInterval: (query) => refetchWhile(query.state.data?.analyses[0]?.status === 'running'),
+    refetchInterval: (query) => {
+      const running = query.state.data?.analyses[0]?.status === 'running';
+      return liveInterval(live, running, refetchWhile(running));
+    },
+  });
+}
+
+/**
+ * The run's phases as recorded (GET …/progress), read on each recorded step while it runs
+ * and once more when it ends, for whether its knowledge was applied or waits as a candidate.
+ */
+export function useAnalysisProgress(projectId: string, sourceId: string, run?: AnalysisRun) {
+  const runId = run?.id ?? '';
+  // Read again when the run ends, realtime or not: what it published is known then.
+  const key = [...keys.analysisProgress(projectId, sourceId, runId), run?.status ?? ''];
+  const running = run?.status === 'running';
+  const steps = useRealtimeQuery(projectId, 'analysis_progress', key, runId, !!run);
+  const record = useRealtimeQuery(projectId, 'analysis', key, runId, !!run);
+  // A candidate applied or discarded later changes what the run's knowledge is.
+  const knowledge = useRealtimeQuery(projectId, 'knowledge', key, '', !!run && !running);
+  const live = combineLive(running ? [steps, record] : [record, knowledge]);
+  return useQuery({
+    queryKey: key,
+    queryFn: () => analysesApi.progress(projectId, sourceId, runId),
+    enabled: !!run,
+    // An older API without the route, or a run gone: the run's own counters are said.
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.status === 'error'
+        ? false
+        : liveInterval(live, running, running ? refetchWhile(true) : false),
   });
 }
 
@@ -180,6 +276,7 @@ export function AnalysisProgress({
   });
   const running = importing || run?.status === 'running';
   const now = useNow(running);
+  const progress = useAnalysisProgress(projectId, sourceId, run).data;
 
   const stages: Stage[] = files ? ['import', ...RUN_STAGES] : RUN_STAGES;
   const states = stages.map((stage): StageState => {
@@ -190,9 +287,12 @@ export function AnalysisProgress({
     return importing ? 'waiting' : runStageState(run, stage);
   });
   const total = stages.reduce((sum, stage) => sum + WEIGHT[stage], 0);
-  const progress =
+  // A stage with nothing to count against adds nothing until it is done: the bar never
+  // runs ahead of what was recorded.
+  const fraction =
     stages.reduce(
-      (sum, stage, i) => sum + WEIGHT[stage] * stageFraction(stage, states[i], run, files),
+      (sum, stage, i) =>
+        sum + WEIGHT[stage] * (stageFraction(stage, states[i], run, files, progress) ?? 0),
       0,
     ) / total;
   const activeIndex = states.findIndex((s) => s === 'active' || s === 'failed');
@@ -259,9 +359,9 @@ export function AnalysisProgress({
             aria-label={t('analysis.progress')}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(progress * 100)}
+            aria-valuenow={Math.round(fraction * 100)}
           >
-            <span style={{ width: `${Math.round(progress * 100)}%` }} />
+            <span style={{ width: `${Math.round(fraction * 100)}%` }} />
           </div>
         )}
         {run && (
@@ -321,7 +421,7 @@ export function AnalysisProgress({
         >
           {stages.map((stage, index) => {
             const state = states[index];
-            const fraction = stageFraction(stage, state, run, files);
+            const part = stageFraction(stage, state, run, files, progress);
             return (
               <li key={stage} data-state={state}>
                 <span className="pipeline-mark" aria-hidden="true">
@@ -336,12 +436,18 @@ export function AnalysisProgress({
                 <strong>{t(`stage.${stage}`)}</strong>
                 <span className="pipeline-what">{t(`analysis.steps.${stage}`)}</span>
                 {state === 'active' && (
-                  <span className="pipeline-bar" aria-hidden="true">
-                    <span style={{ width: `${Math.round(fraction * 100)}%` }} />
+                  <span
+                    className="pipeline-bar"
+                    data-indeterminate={part === null || undefined}
+                    aria-hidden="true"
+                  >
+                    <span
+                      style={part === null ? undefined : { width: `${Math.round(part * 100)}%` }}
+                    />
                   </span>
                 )}
                 <span className="pipeline-result">
-                  {state === 'waiting' ? '' : stageResult(stage, run, files)}
+                  {state === 'waiting' ? '' : stageResult(stage, state, run, files, progress)}
                 </span>
               </li>
             );

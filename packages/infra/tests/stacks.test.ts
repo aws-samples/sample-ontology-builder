@@ -1600,7 +1600,7 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
   app.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
     Enabled: false,
     FunctionResponseTypes: ['ReportBatchItemFailures'],
-    StartingPosition: 'TRIM_HORIZON',
+    StartingPosition: 'LATEST',
     BisectBatchOnFunctionError: true,
     MaximumRetryAttempts: -1,
   });

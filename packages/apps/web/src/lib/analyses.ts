@@ -1,5 +1,6 @@
 import i18n, { locale } from '../i18n';
 import { request } from './api';
+import type { components } from './api/schema.gen';
 
 export type TableStatus = 'profiled' | 'partial' | 'skipped_budget' | 'failed';
 
@@ -53,7 +54,15 @@ export const analysesApi = {
     request<AnalysisRun>(`${base(projectId, sourceId)}/${encodeURIComponent(runId)}`),
   start: (projectId: string, sourceId: string) =>
     request<AnalysisRun>(base(projectId, sourceId), { method: 'POST' }),
+  /** A run's phases as its worker recorded them: small, apart from the history's pages. */
+  progress: (projectId: string, sourceId: string, runId: string) =>
+    request<AnalysisProgressRead>(
+      `${base(projectId, sourceId)}/${encodeURIComponent(runId)}/progress`,
+    ),
 };
+
+export type AnalysisProgressRead = components['schemas']['AnalysisProgress'];
+export type AnalysisStep = components['schemas']['AnalysisStepProgress'];
 
 const STAGES = ['queued', 'profile', 'link', 'interpret', 'publish'] as const;
 type Stage = (typeof STAGES)[number];
