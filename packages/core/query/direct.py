@@ -292,12 +292,19 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         "metrics": metrics,
         "code_lists": {d.id: d.values for d in snapshot.code_domains if d.values},
         **({"code_sets": sets} if (sets := _code_sets(snapshot)) else {}),
+        # A project with no source context is asked as before: its words and meanings.
         "terms": [
             {
                 "term": t.term,
                 "meaning": t.meaning,
-                "synonyms": t.synonyms,
-                "refers": [r.model_dump(exclude_defaults=True) for r in t.refers],
+                **(
+                    {
+                        "synonyms": t.synonyms,
+                        "refers": [r.model_dump(exclude_defaults=True) for r in t.refers],
+                    }
+                    if snapshot.source_context
+                    else {}
+                ),
             }
             for t in snapshot.terms
         ],
