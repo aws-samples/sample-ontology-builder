@@ -9,7 +9,7 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol, Self
+from typing import Any, Literal, Protocol, Self
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
@@ -236,6 +236,10 @@ class Question(BaseModel):
     # Only the first intake write: it must still own its user's slot in that same
     # write. Not stored or served; a delayed intake cannot revive an evicted slot.
     _admitted: bool = PrivateAttr(default=False)
+    # A copy one reader is served with some of it left out (answer_scope.within_scope:
+    # withheld, or without what was said beside its rows): not the question, never
+    # written (unwithheld). Kept by model_copy; not stored or served.
+    _served: bool = PrivateAttr(default=False)
 
     @property
     def rev(self) -> int:
@@ -427,18 +431,29 @@ def _pause(attempt: int) -> None:
     time.sleep(random.uniform(0, 0.05 * 2**attempt))
 
 
+def as_served(question: Question, update: dict[str, Any]) -> Question:
+    """`question` with `update`, as one reader is served it (answer_scope): never written."""
+    served = question.model_copy(update=update)
+    served._served = True
+    return served
+
+
 def unwithheld(question: Question) -> None:
-    """Refused, a question as served withheld (answer_scope): it is not the question, only
-    what one reader may see of it, and written it would lose its answer."""
-    if question.withheld:
-        raise ValueError(f"question {question.id} as served withheld is not written")
+    """Refused, a question as served to one reader (answer_scope): withheld, or with what
+    it said beside its rows left out, it is not the question, only what one reader may
+    see of it, and written it would lose what was left out."""
+    if question.withheld or question._served:
+        raise ValueError(f"question {question.id} as served to one reader is not written")
 
 
 def stored_json(question: Question) -> str:
-    """The question as it is stored: as served, its run's lease, the scope its answer was
-    made within, and its answer's plan_crash record, which are never served (operators
-    read the crash: knoria_ops fallthroughs). A question withheld from its reader is
-    never written: it is not the question, only what one reader may see of it."""
+    """The question as it is stored: as served to a reader of all of its data, and what
+    its served body leaves out: its run's lease, its progress (read by a route of its
+    own), the scope its answer was made within and the one its comparison was asked
+    within, and its answer's plan_crash record (operators read the crash: knoria_ops
+    fallthroughs). A question as one reader is
+    served it (answer_scope.within_scope: withheld, or with some of it left out) is never
+    written (unwithheld): it is not the question, only what that reader may see of it."""
     unwithheld(question)
     body = question.model_dump_json()
     crash = question.answer.plan_crash if question.answer is not None else None

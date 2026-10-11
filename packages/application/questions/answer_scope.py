@@ -28,7 +28,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from application.projects.access import reads_within
-from application.questions.question_store import AnsweredScope, OntopRun, Question
+from application.questions.question_store import AnsweredScope, OntopRun, Question, as_served
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
@@ -497,14 +497,14 @@ def within_scope(question: Question, scope: DataScope) -> Question:
     paths passed on) while the scope it was made within is covered by `scope`, else
     without it; what its comparison said (its SPARQL, its message) while the scope that
     was asked within is; the documents' evidence never, for a member kept to part of the
-    data. Withheld whole (NARROWED) when neither holds. Served,
-    never stored (question_store.stored_json refuses it)."""
+    data. Withheld whole (NARROWED) when neither holds. A copy served with any of it left
+    out is never stored (question_store.as_served: stored_json refuses it)."""
     if scope == EVERYTHING:
         return question
     unsaid = _cleared(question, SAID_QUESTION)
     if not _readable(question, scope):
-        return question.model_copy(
-            update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
+        return as_served(
+            question, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
     held: dict[str, object] = {}
     compared = question.ontop
@@ -515,8 +515,9 @@ def within_scope(question: Question, scope: DataScope) -> Question:
     if not _made_within(question, scope):
         # Its rows read within the scope, and nothing else of it is known to.
         answer = question.answer
-        return question.model_copy(
-            update={**unsaid, **held, "answer": _unsaid(answer) if answer is not None else None}
+        return as_served(
+            question,
+            update={**unsaid, **held, "answer": _unsaid(answer) if answer is not None else None},
         )
     answer = question.answer
     if answer is not None:
@@ -535,4 +536,4 @@ def within_scope(question: Question, scope: DataScope) -> Question:
             held["answer"] = answer.model_copy(update=kept)
     if not held:
         return question
-    return question.model_copy(update=held)
+    return as_served(question, update=held)

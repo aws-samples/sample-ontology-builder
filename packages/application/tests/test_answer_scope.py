@@ -525,3 +525,21 @@ def test_the_scope_a_comparison_was_asked_within_is_stored_but_never_served():
     assert stored["ontop"]["compared_within"]["tables"] == ["dw.sales", "dw.secret"]
     read = Question.model_validate_json(stored_json(question), context=STORED)
     assert read.ontop.compared_within == question.ontop.compared_within
+
+
+def test_a_question_served_with_some_of_it_left_out_is_never_written():
+    """Not withheld, but served without what it said beside its rows (made within a wider
+    scope) or without its evidence: not the question either, and written it would lose
+    what was left out. The question served as it is may be."""
+    question = answered(
+        f"SELECT n FROM {SALES}", reason_shown="dw.secret 대신 셌습니다"
+    ).model_copy(update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))})
+    served = within_scope(question, kept_to(SALES))
+    assert served.withheld == "" and served.answer.reason_shown == ""
+    for copy in (served, served.model_copy(update={"status": "answered"})):
+        with pytest.raises(ValueError):
+            stored_json(copy)
+        with pytest.raises(ValueError):
+            InMemoryQuestionRepository().put(copy)
+    whole = within_scope(question, kept_to(SALES, "dw.secret"))
+    assert whole is question and stored_json(whole)
