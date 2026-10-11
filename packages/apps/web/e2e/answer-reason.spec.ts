@@ -70,7 +70,9 @@ async function asking(page: Page, width?: number) {
 test('how the question was read is on the answer, quiet, between the chart and the notes', async ({
   page,
 }) => {
-  const card = await asking(page);
+  // A card narrow enough for the reading to run past its two lines, so the rest is a click
+  // away (on a wide card it fits, and no button is shown).
+  const card = await asking(page, 700);
   if (shots) await card.screenshot({ path: `${shots}/1-card.png` });
   const reason = card.locator('.answer-reason p');
   await expect(reason).toHaveText(SHOWN);
