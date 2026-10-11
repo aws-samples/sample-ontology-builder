@@ -1,3 +1,4 @@
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -83,13 +84,37 @@ def test_stale_writer_cannot_undo_cancel_and_completed_turn_releases_slot(store)
 
 
 def test_concurrent_intake_only_admits_one_agent(store):
+    """Four intakes each read the user's slot free before any of them writes it: the slot's
+    conditional write admits one, the stale reads admit no second. moto applies a
+    transaction without DynamoDB's isolation (two at once may both pass, CI 2026-10-11), so
+    the writes are taken one at a time here: the condition is what is tested, DynamoDB's
+    own isolation is what it relies on."""
+    all_read = threading.Barrier(4)
+    one_at_a_time = threading.Lock()
+
+    def intake() -> DynamoTurnRepository:
+        repo = DynamoTurnRepository("agent-test")
+        get, write = repo._table.get_item, repo._client.transact_write_items
+
+        def read(**request):
+            found = get(**request)
+            if request.get("Key", {}).get("SK") == "ACTIVE":
+                all_read.wait(10)
+            return found
+
+        def written(**request):
+            with one_at_a_time:
+                return write(**request)
+
+        repo._table.get_item = read
+        repo._client.transact_write_items = written
+        return repo
+
+    repos = [intake() for _ in range(4)]
+
     def submit(index):
         try:
-            return (
-                DynamoTurnRepository("agent-test")
-                .create(turn(f"t{index}", request=f"test-request-{index:04}"))
-                .id
-            )
+            return repos[index].create(turn(f"t{index}", request=f"test-request-{index:04}")).id
         except Refused:
             return None
 
