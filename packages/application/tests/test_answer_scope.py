@@ -279,9 +279,23 @@ def test_every_field_of_an_answer_and_its_spec_is_decided_served_or_not():
     for model, computed, said in (
         (Answer, answer_scope.COMPUTED_ANSWER, answer_scope.SAID_ANSWER),
         (QuerySpec, answer_scope.COMPUTED_SPEC, answer_scope.SAID_SPEC),
+        (Question, answer_scope.COMPUTED_QUESTION, answer_scope.SAID_QUESTION),
+        (OntopRun, answer_scope.COMPUTED_ONTOP, answer_scope.SAID_ONTOP),
     ):
         assert not computed & said
         assert computed | said == set(model.model_fields), model.__name__
+
+
+def test_every_note_code_is_decided_served_or_not():
+    """A note code added to the catalogue is placed too: a narrowed reader is served a
+    note only by a code decided computed (answer_scope.COMPUTED_NOTES)."""
+    from application.questions import answer_scope
+    from core.query.notes import KO, Note
+
+    assert not answer_scope.COMPUTED_NOTES & answer_scope.SAID_NOTES
+    assert set(KO) == answer_scope.COMPUTED_NOTES | answer_scope.SAID_NOTES
+    # Its words are its code's and values': no field of its own to clear.
+    assert set(Note.model_fields) == {"code", "params"}
 
 
 def test_the_queryspecs_own_answer_is_served_without_what_it_assumed_where_not_covered():
@@ -315,3 +329,154 @@ def test_the_queryspecs_own_answer_is_served_without_what_it_assumed_where_not_c
     )
     whole = within_scope(question, kept_to(SALES, "dw.secret"))
     assert whole.answer.spec == spec
+
+
+# Two tables a member could read when they asked: the answer's SQL reads the public one;
+# the private one is named by what was said beside it.
+PUBLIC, PRIVATE = "dw.public", "dw.private"
+PRIVATE_TABLE, PRIVATE_COLUMN = "비공개VIP회원표", "비공개VIP식별자"
+PRIVATE_METRIC = "비공개VIP회원수"
+
+
+def two_tables(**fields):
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+
+    def metric(table: str, label: str) -> MetricKnowledge:
+        return MetricKnowledge(
+            id=f"{table}.n",
+            name="n",
+            label=label,
+            table=table,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+            status="valid",
+        )
+
+    return KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=ASKED,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id=PUBLIC,
+                source_id="s",
+                database="dw",
+                name="public",
+                label="공개 회원",
+                role="event",
+                columns=[ColumnKnowledge(name="id", type="bigint", role="identifier")],
+            ),
+            TableKnowledge(
+                id=PRIVATE,
+                source_id="s",
+                database="dw",
+                name="private",
+                label=PRIVATE_TABLE,
+                role="dimension",
+                columns=[
+                    ColumnKnowledge(
+                        name="private_id", type="bigint", role="identifier", label=PRIVATE_COLUMN
+                    )
+                ],
+            ),
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[metric(PUBLIC, "회원 수"), metric(PRIVATE, PRIVATE_METRIC)],
+        **fields,
+    )
+
+
+def computed(spec: dict, snapshot=None) -> Question:
+    """`spec` answered by the QuerySpec over the two tables, its SQL reading the public
+    one alone; stored made within both."""
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+
+    class Model:
+        def converse(self, **_request):
+            content = [{"toolUse": {"input": spec}}]
+            return {"output": {"message": {"content": content}}, "usage": {}}
+
+    read: list[str] = []
+
+    def run(table, sql, *_args, **_kwargs):
+        read.append(table)
+        return QueryResult(columns=["m0"], rows=[["1"]], scanned_bytes=0)
+
+    found = answer(
+        "회원 건수",
+        snapshot or two_tables(),
+        client=Model(),
+        model_id="fake",
+        run_sql=run,
+        today=ASKED.date(),
+    )
+    assert found.status == "answered" and found.engine == "queryspec" and read == [PUBLIC]
+    return Question(
+        id="question-4",
+        project_id="p",
+        question="회원 건수",
+        asked_by="vera",
+        asked_at=ASKED,
+        status="answered",
+        answer=found,
+        answered_within=AnsweredScope.of(kept_to(PUBLIC, PRIVATE)),
+    )
+
+
+COUNTED = {"answerable": True, "measures": [{"metric": f"{PUBLIC}.n", "label": "건수"}]}
+
+
+def test_the_models_reason_kept_as_a_note_is_not_served_where_its_scope_is_not_covered():
+    """The path keeps the model's reason among the notes too (a text note, its ids said
+    by their labels): cleared from reason_shown and spec.reason, it was served there
+    (2026-10-11 review: the private column's label)."""
+    reason = f"{PRIVATE}.private_id 대신 공개 회원의 행을 셌습니다."
+    question = computed(COUNTED | {"reason": reason})
+    assert any(n.code == "text" and PRIVATE_COLUMN in n.text for n in question.answer.notes)
+    served = within_scope(question, kept_to(PUBLIC))
+    assert served.withheld == "" and served.answer.rows == [["1"]]
+    assert all(n.code != "text" for n in served.answer.notes)
+    assert PRIVATE_COLUMN not in served.model_dump_json()
+    whole = within_scope(question, kept_to(PUBLIC, PRIVATE))
+    assert whole.answer.notes == question.answer.notes
+
+
+def test_a_note_naming_another_definition_is_not_served_where_its_scope_is_not_covered():
+    """Two definitions of one figure: the answer counted the public one, its note names
+    the private one, metric and table, neither of which its SQL read (2026-10-11
+    review); the notes of what it computed stay."""
+    from core.knowledge.model import DefinitionPair
+
+    pair = DefinitionPair(metrics=(f"{PUBLIC}.n", f"{PRIVATE}.n"), agree=False)
+    question = computed(COUNTED, two_tables(definition_pairs=[pair]))
+    codes = [n.code for n in question.answer.notes]
+    assert "figure.other_definition" in codes
+    served = within_scope(question, kept_to(PUBLIC))
+    assert served.withheld == "" and served.answer.rows == [["1"]]
+    assert [n.code for n in served.answer.notes] == [
+        c for c in codes if c != "figure.other_definition"
+    ]
+    body = served.model_dump_json()
+    assert PRIVATE_TABLE not in body and PRIVATE_METRIC not in body
+    assert within_scope(question, kept_to(PUBLIC, PRIVATE)).answer.notes == question.answer.notes
+
+
+def test_a_note_is_served_by_its_code_and_each_phrase_said_inside_it():
+    from core.query.notes import note
+
+    gap = note("measure.gap", measure="건수", per="회원", unit=note("unit.day"))
+    worded = note("measure.gap", measure="건수", per="회원", unit=note("text", text="dw.secret"))
+    question = answered(f"SELECT n FROM {SALES}", notes=[gap, worded]).model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
+    )
+    assert within_scope(question, kept_to(SALES)).answer.notes == [gap]

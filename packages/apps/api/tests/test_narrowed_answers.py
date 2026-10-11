@@ -223,3 +223,117 @@ def test_a_run_that_fails_is_held_to_the_scope_it_ran_within_not_one_narrowed_si
     assert set(kept.answered_within.tables or []) == {TABLE, other}
     again = client.get(f"/projects/{project_id}/questions/{failed['id']}", headers=vera)
     assert again.json()["withheld"] == "access.narrowed" and hidden not in again.text
+
+
+@pytest.fixture
+def wider(app, client, as_user, asked):
+    """vera kept to two tables, the answer's and another (`hidden`: a column of the
+    other), as a question of hers is answered; narrowed to the answer's table after."""
+    project_id, _, _ = asked
+    other = next(t for t in app.state.question_runner.snapshot(project_id).tables if t.id != TABLE)
+    hidden = f"{other.id}.{other.columns[0].name}"
+    scope(client, project_id, as_user("alice"), [TABLE, other.id])
+    return project_id, other, hidden
+
+
+def served_narrowed(client, as_user, project_id, question, hidden):
+    """Each read of `question` by vera narrowed to the answer's table: its rows, and
+    nothing that names `hidden`."""
+    scope(client, project_id, as_user("alice"), [TABLE])
+    served = reads(client, project_id, question, as_user("vera"))
+    for read in served:
+        body = json.dumps(read, ensure_ascii=False)
+        assert read["withheld"] == "" and FIGURE in body
+        assert hidden not in body
+    return served
+
+
+def test_a_word_taught_from_the_answer_in_the_wider_scope_is_not_served_narrowed(
+    client, as_user, model, wider
+):
+    """vera confirmed how the answer read a word (an assumption naming the other table's
+    column) while she could read it: the term taught (knowledge_added) names it, and was
+    served after she was narrowed, beside the answer's rows (2026-10-11 review)."""
+    project_id, other, hidden = wider
+    vera = as_user("vera")
+    column = hidden.rsplit(".", 1)[1]
+    model.spec = COUNTED | {
+        "assumed_terms": [
+            {
+                "term": "회원",
+                "meaning": f"{hidden}의 회원으로 읽었습니다.",
+                "refers": [{"table": other.id, "column": column}],
+            }
+        ]
+    }
+    question = ask(client, project_id, vera)
+    remembered = client.post(
+        f"/projects/{project_id}/questions/{question['id']}/remember",
+        json={"assumption": 0},
+        headers=vera,
+    )
+    assert remembered.status_code == 200
+    assert hidden in remembered.json()["knowledge_added"]["meaning"]
+    for read in served_narrowed(client, as_user, project_id, question, hidden):
+        assert read["knowledge_added"] is None and read["remembered"] == []
+
+
+def compared(app, monkeypatch, model, project_id, question, spec, sql=""):
+    """`question` compared through the worker's own path: the model's SPARQL (`spec`),
+    translated to `sql` and run on the answer's table ("": none translated)."""
+    from datetime import UTC, datetime
+
+    from application.questions.question_store import OntopRun
+    from knoria_worker import analysis_worker
+
+    runner, stored = app.state.question_runner, app.state.questions
+    kept = stored.get(project_id, question["id"])
+    running = OntopRun(status="running", started_at=datetime.now(UTC))
+    stored.put(kept.model_copy(update={"ontop": running}))
+    read: list[str] = []
+
+    def query(table, sql, *_checked):
+        read.append(table)
+        return QueryResult(["n"], [[FIGURE]], 0)
+
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
+    monkeypatch.setattr(runner, "translate", lambda *_: {"sql": sql} if sql else {"error": "-"})
+    monkeypatch.setattr(runner, "later_runner", lambda *_: lambda _: query)
+    model.spec = spec
+    done = analysis_worker._compare({"project_id": project_id, "question_id": question["id"]})
+    assert all(t == TABLE for t in read)
+    return done["status"]
+
+
+def test_what_the_comparison_said_in_the_wider_scope_is_not_served_narrowed(
+    app, client, as_user, model, monkeypatch, wider
+):
+    """The comparison, asked while vera could read both tables, found no answer and said
+    why naming the other's column: its message was served with the answer's rows after
+    she was narrowed (2026-10-11 review)."""
+    project_id, _, hidden = wider
+    question = ask(client, project_id, as_user("vera"))
+    said = {"answerable": False, "reason": f"{hidden}의 뜻을 확인해야 합니다.", "sparql": ""}
+    assert compared(app, monkeypatch, model, project_id, question, said) == "not_answerable"
+    assert hidden in app.state.questions.get(project_id, question["id"]).ontop.message
+    for read in served_narrowed(client, as_user, project_id, question, hidden):
+        assert read["ontop"]["status"] == "not_answerable" and read["ontop"]["message"] == ""
+
+
+def test_the_comparisons_sparql_is_not_served_narrowed(
+    app, client, as_user, model, monkeypatch, wider
+):
+    """The comparison's SQL read the answer's table alone, and its SPARQL named the other
+    table's column (a prefix): checked by no read, it was served after vera was narrowed
+    (2026-10-11 review). Its SQL and rows, which the scope check read, are."""
+    project_id, _, hidden = wider
+    question = ask(client, project_id, as_user("vera"))
+    sparql = (
+        f"PREFIX hidden: <urn:{hidden}>\nSELECT (COUNT(?r) AS ?n) WHERE {{ ?r a <urn:counted> }}"
+    )
+    said = {"answerable": True, "reason": "", "sparql": sparql}
+    sql = f"SELECT COUNT(*) AS n FROM {TABLE}"
+    assert compared(app, monkeypatch, model, project_id, question, said, sql) == "answered"
+    assert app.state.questions.get(project_id, question["id"]).ontop.sparql == sparql
+    for read in served_narrowed(client, as_user, project_id, question, hidden):
+        assert read["ontop"]["sparql"] == "" and read["ontop"]["rows"] == [[FIGURE]]

@@ -9,6 +9,13 @@ alone: no rows, no SQL, no numbers, no spec, and why (`withheld`, a code the scr
 says in the reader's words). A member kept to part of the data is never shown what the
 documents say (evidence): documents describe every table.
 
+One whose SQL reads within the scope, made within a wider one the scope no longer
+covers, is served as computed alone, field by field (COMPUTED_* and SAID_* below): its
+rows, its SQL and the notes that say what that SQL computed; not what was said in the
+wider scope beside them (the model's reasons and words, a note naming another
+definition or table, a word taught from the answer, the comparison's SPARQL and its
+message).
+
 Every read of a stored question for a person goes through `within_scope`: the API's
 question routes, the conversation's history, the answerer's stream, the steward's
 opening on a question, the turns a follow-up is read in the light of.
@@ -20,9 +27,10 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from application.projects.access import reads_within
-from application.questions.question_store import Question
+from application.questions.question_store import OntopRun, Question
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING, DataScope
+from core.query.notes import Note
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
@@ -129,7 +137,7 @@ COMPUTED_ANSWER = frozenset(
         "columns",
         "column_types",
         "rows",
-        "notes",
+        "notes",  # those of COMPUTED_NOTES alone, below
         "knowledge_version",
         "elapsed_ms",
         "tokens",
@@ -177,6 +185,259 @@ COMPUTED_SPEC = frozenset(
 SAID_SPEC = frozenset(
     {"reason", "chat", "unsupported", "used_terms", "assumed_terms", "clarify", "parts"}
 )
+# The question's own record (who asked it, when, how its run went: the path and step
+# codes, no words) is served with what was computed. Not served: what its asker was told
+# or taught beside the answer, each made within the wider scope: the run's error, the
+# word a confirmed assumption or a clarification's answer taught (its meaning names the
+# table and column it read the word as), the answer to the clarification asked back.
+COMPUTED_QUESTION = frozenset(
+    {
+        "id",
+        "project_id",
+        "conversation_id",
+        "question",
+        "asked_by",
+        "asked_at",
+        "status",
+        "stage",
+        "step",
+        "tried",
+        "progress",  # stage and step codes, as `stage` and `step`
+        "started_at",
+        "finished_at",
+        "answer",  # its computed fields alone (COMPUTED_ANSWER)
+        "ontop",  # its computed fields alone (COMPUTED_ONTOP)
+        "answered_within",  # never served at all (Question: exclude)
+        "verified_id",
+        "parts",  # each part served as it is read (its own within_scope)
+        "parent_id",
+        "model_id",
+        "cancel_requested",
+        "lease",  # never served at all (Question: exclude)
+        "withheld",
+    }
+)
+SAID_QUESTION = frozenset(
+    {
+        "error",
+        "term_answer",
+        "knowledge_added",
+        "applied_answer",
+        # Ambiguous, so not served: the indices of the assumptions confirmed name nothing,
+        # but each points to one of assumed_terms, which is not served.
+        "remembered",
+    }
+)
+# The comparison: its SQL is checked as the answer's is (_sql_said), and its rows,
+# columns and whether they agree are what that SQL read. Its SPARQL (read by no check: a
+# prefix or a class may name any table) and its message (the model's words, or an
+# error's) are not served.
+COMPUTED_ONTOP = frozenset(
+    {
+        "status",
+        "sql",
+        "columns",
+        "column_types",
+        "rows",
+        "started_at",
+        "truncated",
+        "same_as_answer",
+        "elapsed_ms",
+    }
+)
+SAID_ONTOP = frozenset({"sparql", "message"})
+# An answer's notes, by code (core.query.notes.KO; each code is one or the other,
+# test_answer_scope holds them to it). Served: a note whose values say what this answer's
+# SQL computed, by the labels of what it read (its periods, partitions, rows left out,
+# the tables it met, what its rows held, what it scanned), or nothing at all (how the run
+# went: read again, the catalog trimmed). Not served: words as they were written (the
+# model's reason, a metric's caveat, an error), a note naming knowledge beside what was
+# read (another definition of the figure, a table alike, a namesake metric, a table
+# written and not read, a term's default), and a refusal said before any SQL ran (its
+# names are of what the path would have read). A code not here (a newer release's) is
+# not served.
+COMPUTED_NOTES = frozenset(
+    {
+        # Phrases said inside other notes.
+        "unit.day",
+        "unit.hour",
+        "unit.minute",
+        "all",
+        "whose.same",
+        "whose.each",
+        "point.column",
+        "point.latest",
+        "point.earliest",
+        "span.before",
+        "span.before_range",
+        "span.within",
+        "span.range",
+        "window.phrase",
+        "between",
+        "later.day",
+        "later.week",
+        "later.month",
+        "later.span",
+        "having.sum",
+        "having.count",
+        "having.count_distinct",
+        "having.avg",
+        "having.min",
+        "having.max",
+        "periods.day",
+        "periods.week",
+        "periods.month",
+        "periods.year",
+        "relative.today",
+        "relative.yesterday",
+        "relative.this_week",
+        "relative.last_week",
+        "relative.this_month",
+        "relative.last_month",
+        "relative.this_year",
+        "relative.last_year",
+        "relative.last_n_days",
+        "relative.last_n_months",
+        "relative.named_month",
+        "relative.named_day",
+        "relative.named_range",
+        "relative.from_day",
+        "period.each_bucket",
+        "period.the_period",
+        # What the SQL counted, and how.
+        "during.each",
+        "during.once",
+        "groups.elsewhere",
+        "groups.other_identifier",  # the identifier its SQL reads in place of the row's
+        "presence.has",
+        "presence.lacks",
+        "measure.window",
+        "measure.gap",
+        "measure.gap_no_subject",
+        "measure.between",
+        "condition.entries",
+        "condition.holders",
+        "rows.excluded",
+        "rows.inherited",  # the rule's table is one its SQL joins
+        "rows.inherited_day",
+        "rows.inherited_row_day",
+        "join.newest_day",
+        "rows.hidden_rule",  # names nothing
+        "membership.has",
+        "membership.lacks",
+        "rows_in.within",
+        "rows_in.ever",
+        "rows_in.latest",
+        "rows_in.undated",
+        "rows_in.conditions",
+        "rows_in.own_period",
+        "rows_in.period_partial",
+        "rows_in.having",
+        "rows_in.no_subject",
+        "rows_in.range_partial",
+        "rows_in.partial",
+        "window.rows",
+        "window.rows_partial",
+        "period.snapshot",
+        "period.snapshot_last",
+        "period.on",
+        "measure.period_on",
+        "measure.partition_range",
+        "measure.bucket_on",
+        "period.no_data",
+        "period.whole",
+        "period.latest",
+        "period.late_rows",
+        "period.partition_lag",
+        "period.spine_from_rows",
+        "period.lag_unmeasured",
+        "period.partition_other",
+        "period.newest_unmeasured",
+        "period.newest_unsized",
+        "period.range",
+        "period.relative",
+        "period.unstated",  # names nothing
+        "period.covered_until",
+        "period.read_back",
+        "across.axis",
+        "across.dates",
+        "across.met",
+        "across.met_along",
+        "empty.snapshot",
+        "empty.snapshot_days",
+        "empty.snapshot_average",
+        "empty.after_newest",
+        "empty.before_earliest",
+        "groups.lookback_only",  # the groups its own rows carried
+        "groups.lookback_only_more",
+        "shift.previous",
+        "shift.year_ago",
+        "top.per_group",
+        "compare.kept",
+        "compare.unknown",
+        "compare.none_kept",
+        "over.twice",
+        "over.population",
+        "over.population_any",
+        "over.top_share",
+        "funnel.steps",
+        "funnel.same_day",
+        # The tables it read: the one picked earlier in the conversation, each of several.
+        "table.chosen_before",
+        "table.each",
+        "filter.value_unnamed",
+        "filter.null_kept",
+        "scan.all_partitions",
+        "scan.no_newest",
+        "scan.lag",
+        "scan.lag_unmeasured",
+        "date.form_unmeasured",
+        # What its SQL scanned, in bytes and days.
+        "cost.cap",
+        "cost.estimate",
+        "cost.estimate_fits",
+        "cost.cap_whole",
+        # How the run went, naming nothing.
+        "answer.retried_unreadable",
+        "answer.retried_relative_days",
+        "answer.retried_compile",
+        "answer.retried_run",
+        "answer.retried_picked_none",
+        "answer.retried_empty",
+        "answer.retried_doubted",
+        "answer.retried_constant_figure",
+        "answer.constant_figure_kept",
+        "answer.catalog_linked",
+        "answer.catalog_trimmed",
+        "answer.truncated",
+        "answer.truncated_newest",
+    }
+)
+SAID_NOTES = frozenset(
+    {
+        # Words as they were written.
+        "text",
+        "metric.caveat",
+        "answer.retried",  # the model's reason, as it was stored before kinds
+        "source.unreachable",  # the error's words
+        # Knowledge beside what was read.
+        "figure.other_definition",
+        "figure.project_definition",
+        "table.alike",
+        "table.default_scope",
+        "metric.read_as",  # the senses of namesake metrics it did not count
+        "measure.namesake_period",  # a namesake metric it did not count
+        "over.table_ignored",  # a table written and not read
+        # Refusals, before any SQL ran: what the path would have read.
+        "metric.sense_missing",
+        "sense.event_period",
+        "sense.no_time",
+        "sense.state_newest",
+        "sense.snapshot_state",
+        "point.none",
+        "point.none_any",
+    }
+)
 
 
 def _cleared(record: BaseModel, said: frozenset[str]) -> dict[str, object]:
@@ -185,9 +446,18 @@ def _cleared(record: BaseModel, said: frozenset[str]) -> dict[str, object]:
     return {name: fields[name].get_default(call_default_factory=True) for name in said}
 
 
+def _computed_note(note: Note) -> bool:
+    """Whether `note` says what its answer's SQL computed alone (COMPUTED_NOTES): its code
+    and each phrase said inside it."""
+    return note.code in COMPUTED_NOTES and all(
+        _computed_note(value) for value in note.params.values() if isinstance(value, Note)
+    )
+
+
 def _unsaid(answer: Answer) -> Answer:
-    """`answer` as computed alone (COMPUTED_ANSWER, COMPUTED_SPEC): its rows, SQL, notes
-    and the spec's computed fields; nothing the model said beside them. Its spec stays
+    """`answer` as computed alone (COMPUTED_ANSWER, COMPUTED_SPEC, COMPUTED_NOTES): its
+    rows, SQL, computed notes and the spec's computed fields; nothing the model said
+    beside them. Its spec stays
     only as the SQL's own (compiled from it), whose reads the scope was checked against: a
     later path's answer carries the QuerySpec's reading, which may name a metric, table or
     column its SQL never read, as may the estimate of what the spec's SQL would have
@@ -201,38 +471,44 @@ def _unsaid(answer: Answer) -> Answer:
     return answer.model_copy(
         update={
             **_cleared(answer, SAID_ANSWER),
+            "notes": [n for n in answer.notes if _computed_note(n)],
             "spec": spec,
             "estimate": answer.estimate if own else None,
         }
     )
 
 
+def _uncompared(compared: OntopRun) -> OntopRun:
+    """The comparison as computed alone (COMPUTED_ONTOP): its SQL's rows, not its SPARQL
+    or what it said."""
+    return compared.model_copy(update=_cleared(compared, SAID_ONTOP))
+
+
 def within_scope(question: Question, scope: DataScope) -> Question:
     """`question` as its reader, held to `scope` now, may see it. Its rows while every
     SQL showing them reads within `scope`; what it says beside them (a message, an error,
-    its reading of the question, the paths passed on) while the scope it was made within
-    is covered by `scope`, else without it; the documents' evidence never, for a member
-    kept to part of the data. Withheld whole (NARROWED) when neither holds. Served, never
-    stored (question_store.stored_json refuses it)."""
+    its reading of the question, a note of other knowledge, a word taught from it, the
+    comparison's SPARQL and message, the paths passed on) while the scope it was made
+    within is covered by `scope`, else without it; the documents' evidence never, for a
+    member kept to part of the data. Withheld whole (NARROWED) when neither holds. Served,
+    never stored (question_store.stored_json refuses it)."""
     if scope == EVERYTHING:
         return question
+    unsaid = _cleared(question, SAID_QUESTION)
     if not _readable(question, scope):
         return question.model_copy(
-            update={
-                "answer": None,
-                "ontop": None,
-                "error": "",
-                "knowledge_added": None,
-                "applied_answer": None,
-                "term_answer": None,
-                "remembered": [],
-                "withheld": NARROWED,
-            }
+            update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
     if not _made_within(question, scope):
         # Its rows read within the scope, and nothing else of it is known to.
-        answer = _unsaid(question.answer) if question.answer is not None else None
-        return question.model_copy(update={"answer": answer, "error": ""})
+        answer, compared = question.answer, question.ontop
+        return question.model_copy(
+            update={
+                **unsaid,
+                "answer": _unsaid(answer) if answer is not None else None,
+                "ontop": _uncompared(compared) if compared is not None else None,
+            }
+        )
     answer = question.answer
     if answer is None:
         return question
