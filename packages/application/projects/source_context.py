@@ -468,10 +468,18 @@ class ContextService:
                 root = f"{source.config.glue_database}.{tables[0].table_name}"
                 selection = tables[0].json_input
                 if selection:
+                    # Only a manifest that is gone falls back to the catalog's paths; an
+                    # error reading one that is there is not hidden as its absence.
                     try:
-                        manifest = JsonManifest.model_validate_json(
-                            self.artifacts.get_json(selection.manifest_key)
-                        )
+                        stored = self.artifacts.get_json(selection.manifest_key)
+                    except Exception as error:
+                        if not missing(error):
+                            raise
+                        stored = None
+                    if stored is None:
+                        origins.extend(from_catalog(physical[n], root=n == root) for n in names)
+                    else:
+                        manifest = JsonManifest.model_validate_json(stored)
                         if any(t.json_input.revision != manifest.revision() for t in tables):
                             raise ContextError("JSON 변환 계획의 버전이 다릅니다.")
                         mapped = {
@@ -488,10 +496,6 @@ class ContextService:
                             root,
                         )
                         origins.extend(from_manifest(manifest, mapped, physical))
-                    except Exception as error:
-                        if not missing(error):
-                            raise
-                        origins.extend(from_catalog(physical[n], root=n == root) for n in names)
                 else:
                     origins.extend(physical_catalog(physical[n]) for n in names)
                 datasets.append(
