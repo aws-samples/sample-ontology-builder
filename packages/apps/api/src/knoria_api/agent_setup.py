@@ -7,6 +7,7 @@ from application.questions.agent_service import AgentService
 from application.questions.agent_store import InMemoryTurnRepository
 from application.settings import Settings
 from knoria_api.mcp_backend import backend
+from knoria_api.realtime import local, observed
 
 
 def attach(app: FastAPI, settings: Settings) -> None:
@@ -17,7 +18,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
     )
     app.state.agent_chat = settings.agent_chat
     app.state.agent_service = AgentService(
-        turns,
+        observed(turns, "agent_turn", local(app)),
         app.state.projects,
         app.state.knowledge,
         app.state.conversations,

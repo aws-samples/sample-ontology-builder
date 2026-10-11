@@ -7,6 +7,7 @@ HTTP endpoint. The underlying question routes still own intake, admission and di
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import cast
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
@@ -16,6 +17,7 @@ from mcp_contract.api import KnoriaApi
 from mcp_contract.client import ProjectClient
 from mcp_contract.server import build_server
 
+from application.observing import polling_watch
 from knoria_api import (
     agent_intake,
     documents,
@@ -26,6 +28,7 @@ from knoria_api import (
     source_context,
 )
 from knoria_api.auth import Principal, current_principal
+from knoria_api.realtime import Runtime
 
 ENDPOINTS = (
     projects.list_projects,
@@ -122,10 +125,15 @@ async def project_client(
         # Actual SDK client: tool validation, errors and resources are shared with HTTP MCP.
         # No cache may outlive a scope change; no elicitation may replay a mutating call.
         server = build_server(KnoriaApi(api_client), wait_s=0)
+        realtime = cast(Runtime | None, getattr(api.state, "realtime", None))
         failure: BaseException | None = None
         async with Client(server, cache=None, input_required_max_rounds=0) as client:
             try:
-                yield ProjectClient(client, project_id)
+                yield ProjectClient(
+                    client,
+                    project_id,
+                    realtime.watch(principal, project_id) if realtime else polling_watch,
+                )
             except BaseException as error:
                 # Close normally before propagating a caller's refusal: the SDK's task
                 # group otherwise wraps a 403/409/429 in an ExceptionGroup (HTTP 500).

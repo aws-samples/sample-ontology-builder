@@ -98,6 +98,9 @@ class Translation:
     # A version published is loaded into the graph, as every other.
     load_graph: Callable[[str, int], None]
     batch: int = BATCH
+    # Also notifies a round that made no version (all forms failed or were fenced).
+    # The S3 record is committed before this signal.
+    changed: Callable[[str], None] | None = None
 
     def run(
         self, project_id: str, round_: int = 0, remaining_s: Callable[[], float] = lambda: math.inf
@@ -152,6 +155,11 @@ class Translation:
             more=done < len(work),
         )
         self.artifacts.put_json(record_key(project_id), record.model_dump_json())
+        if self.changed is not None:
+            try:
+                self.changed(project_id)
+            except Exception:
+                log.warning("translation.notification_unavailable", exc_info=True)
         log.info("translate.round %s", record.model_dump_json(exclude={"at"}))
         return record
 

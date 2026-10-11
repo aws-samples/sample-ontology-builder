@@ -1,0 +1,156 @@
+import json
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from adapters.persistence.realtime import DynamoRegistry
+from adapters.persistence.realtime_access import DynamoAuthority
+from adapters.persistence.realtime_events import changed
+from adapters.persistence.realtime_notice import DynamoNotice
+from application.realtime import Connection, Subscription, Topic, digest, issue_ticket
+from application.refusals import Refused
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName="realtime",
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        yield DynamoRegistry("realtime")
+
+
+def test_ticket_consumption_is_atomic_and_expiry_does_not_depend_on_ttl_cleanup(registry):
+    token, _ = issue_ticket(registry, "alice", 500, now=100)
+    assert registry.consume(digest(token), 120).user == "alice"
+    assert registry.consume(digest(token), 120) is None
+    token, _ = issue_ticket(registry, "alice", 500, now=100)
+    assert registry.consume(digest(token), 161) is None
+
+
+def test_subscription_and_project_index_change_atomically_and_disconnect_removes_both(registry):
+    connection = Connection(id="c", user="alice", expires_at=500)
+    registry.connect(connection)
+    one = Subscription(project_id="one", topics=[Topic(kind="document")], grant="checked")
+    two = Subscription(project_id="two", topics=[Topic(kind="question")], grant="checked")
+    updated = connection.model_copy(update={"revision": 2, "subscriptions": [one, two]})
+    assert registry.replace(updated, 0)
+    assert registry.members("one") == [updated]
+    assert registry.members("two") == [updated]
+    assert not registry.replace(connection, 0)
+    newest = updated.model_copy(update={"revision": 3, "subscriptions": [two]})
+    assert registry.replace(newest, 2)
+    assert registry.members("one") == []
+    registry.remove("c")
+    assert registry.get("c") is None and registry.members("two") == []
+    assert not registry.replace(
+        updated, 3
+    )  # A subscribe racing after disconnect cannot resurrect it.
+
+
+@pytest.mark.parametrize(
+    "prefix,field,body,kind,user",
+    [
+        (
+            "QUESTION",
+            "question",
+            {"asked_by": "alice", "answer": {"rows": [["private"]]}},
+            "question",
+            "alice",
+        ),
+        ("ANALYSIS", "run", {"source_id": "s", "catalog_key": "secret"}, "analysis", ""),
+        ("DOCUMENT", "document", {"text": "private"}, "document", ""),
+        (
+            "SOURCE_CONTEXT_DRAFT",
+            "body",
+            {"source_id": "s", "claims": ["private"]},
+            "source_context",
+            "",
+        ),
+    ],
+)
+def test_stream_projects_only_allowlisted_identifiers(prefix, field, body, kind, user):
+    event = changed("event", {"PK": "PROJECT#p", "SK": f"{prefix}#id", field: json.dumps(body)})
+    assert event.kind == kind and event.user == user
+    wire = json.dumps(event.message())
+    assert "private" not in wire and "secret" not in wire and "alice" not in wire
+
+
+def test_internal_records_and_individual_query_hashes_never_fan_out():
+    for partition, key in [
+        ("PROJECT#p", "RUNLOCK#s"),
+        ("PROJECT#p", "ANALYSIS_PROGRESS#r#UNIT#link#query"),
+        ("USER#alice", "PROJECT#p"),
+        ("PROJECT#p", "AGENTREQUEST#request"),
+    ]:
+        assert changed("event", {"PK": partition, "SK": key}) is None
+    assert (
+        changed("event", {"PK": "PROJECT#p", "SK": "ANALYSIS_PROGRESS#r#STEP#link"}).resource_id
+        == "r"
+    )
+
+
+def test_deployed_authority_reads_only_permission_attributes(registry, monkeypatch):
+    registry._table.put_item(Item={"PK": "PROJECT#p", "SK": "META", "name": "private name"})
+    registry._table.put_item(
+        Item={
+            "PK": "PROJECT#p",
+            "SK": "MEMBER#bob",
+            "role": "viewer",
+            "scope_tables": ["dw.visible"],
+        }
+    )
+    authority = DynamoAuthority("realtime")
+    calls = []
+    get = authority._table.get_item
+
+    def read(**kwargs):
+        calls.append(kwargs)
+        return get(**kwargs)
+
+    monkeypatch.setattr(authority._table, "get_item", read)
+    allowed, grant = authority.select("p", "bob", [Topic(kind="question"), Topic(kind="analysis")])
+    assert [t.kind for t in allowed] == ["question"] and grant
+    assert all(c["ConsistentRead"] and c["ProjectionExpression"] for c in calls)
+    assert [c["Key"]["SK"] for c in calls] == ["META", "MEMBER#bob"]
+    assert "name" not in calls[0]["ProjectionExpression"]
+    registry._table.put_item(Item={"PK": "PROJECT#p", "SK": "META", "deleting_at": "now"})
+    with pytest.raises(Refused):
+        authority.grant("p", "bob", [Topic(kind="question")])
+
+
+def test_external_result_notice_changes_each_time_and_contains_no_result_body(registry):
+    notice = DynamoNotice("realtime")
+    notice.knowledge("p")
+    key = {"PK": "PROJECT#p", "SK": "NOTICE#knowledge"}
+    first = registry._table.get_item(Key=key)["Item"]
+    notice.knowledge("p")
+    latest = registry._table.get_item(Key=key)["Item"]
+    assert latest["revision"] != first["revision"]
+    assert set(latest) == {"PK", "SK", "revision"}
+    assert changed("event", latest).kind == "knowledge"
+
+
+@pytest.mark.parametrize(
+    "prefix", ["SOURCE_CONTEXT_DRAFT", "SOURCE_CONTEXT_HEAD", "SOURCE_CONTEXT_RUN"]
+)
+def test_source_context_mutable_records_emit_the_same_safe_topic(prefix):
+    event = changed(
+        "event",
+        {
+            "PK": "PROJECT#p",
+            "SK": f"{prefix}#id",
+            "body": '{"source_id":"s","private":"words"}',
+        },
+    )
+    assert (event.kind, event.resource_id, event.related_id) == ("source_context", "id", "s")
+    assert "words" not in json.dumps(event.message())

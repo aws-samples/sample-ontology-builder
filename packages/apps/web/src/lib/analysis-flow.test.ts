@@ -89,3 +89,46 @@ test('as many as the run has interpreted are interpreted, and the knowledge hold
     'db.d': 'read!',
   });
 });
+
+test('a failed interpretation is not successful knowledge even when older knowledge was retained', () => {
+  const finished = run({
+    status: 'succeeded',
+    stage: 'done',
+    knowledge_version: 4,
+    tables: read(['a', 'profiled'], ['b', 'profiled']) as AnalysisRun['tables'],
+    interpreted_tables: ['db.a', 'db.b'],
+    failed_tables: { 'db.b': 'interpretation failed' },
+  });
+  expect(columns(flowOf(['db.a', 'db.b'], finished))).toEqual({
+    'db.a': 'knowledge',
+    'db.b': 'interpreted!',
+  });
+});
+
+test.each([
+  { candidate: true },
+  { held_candidate: 'incomplete' },
+  { knowledge_status: 'candidate' },
+  { knowledge_status: 'discarded' },
+])('a candidate is ready for review, not yet in the knowledge: %j', (publication) => {
+  const finished = run({
+    status: 'succeeded',
+    stage: 'done',
+    knowledge_version: 4,
+    tables: read(['a', 'profiled']) as AnalysisRun['tables'],
+    ...publication,
+  });
+  expect(columns(flowOf(['db.a'], finished))).toEqual({ 'db.a': 'interpreted' });
+});
+
+test('a requested candidate that actually published the first version is in the knowledge', () => {
+  const finished = run({
+    status: 'succeeded',
+    stage: 'done',
+    knowledge_version: 1,
+    tables: read(['a', 'profiled']) as AnalysisRun['tables'],
+    candidate: true,
+    knowledge_status: 'published',
+  });
+  expect(columns(flowOf(['db.a'], finished))).toEqual({ 'db.a': 'knowledge' });
+});

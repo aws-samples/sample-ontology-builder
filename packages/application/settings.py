@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     cognito_client_id: str = ""
     # Empty means in-memory storage, for local development and tests.
     table_name: str = ""
+    # Notifications can be rolled back independently of job/snapshot storage.
+    realtime: bool = False
+    realtime_url: str = ""
+    realtime_table_name: str = ""
     artifact_bucket: str = ""
     # Empty means stages run inline in the API process (local development).
     analysis_state_machine_arn: str = ""

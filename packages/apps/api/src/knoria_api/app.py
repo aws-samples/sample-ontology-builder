@@ -21,6 +21,7 @@ from adapters.models.bedrock import question_client
 from adapters.models.document_pipeline import document_client, read_with_bedrock
 from adapters.models.evaluation import evaluation_client, grader
 from adapters.models.translation import translate_with_bedrock
+from adapters.persistence.analysis_progress import DynamoProgressRepository
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
@@ -35,6 +36,7 @@ from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
 )
+from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
@@ -52,6 +54,7 @@ from application.analysis.analysis import (
 )
 from application.analysis.analysis_store import InMemoryAnalysisRepository
 from application.analysis.deadlines import Overdue
+from application.analysis.progress import InMemoryProgressRepository
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
@@ -101,6 +104,7 @@ from knoria_api import (
     agent_setup,
     agent_turns,
     analyses,
+    analysis_progress,
     chat,
     context_setup,
     csp_reports,
@@ -116,6 +120,7 @@ from knoria_api import (
     projects,
     question_progress,
     questions,
+    realtime,
     source_context,
     sources,
 )
@@ -160,6 +165,11 @@ def create_app(
         if settings.evaluation_function_name
         else None
     )
+    app.state.analysis_progress = (
+        DynamoProgressRepository(settings.table_name)
+        if settings.table_name
+        else InMemoryProgressRepository()
+    )
     if settings.table_name:
         app.state.projects = project_repository or DynamoProjectRepository(settings.table_name)
         app.state.sources = DynamoSourceRepository(settings.table_name)
@@ -184,6 +194,7 @@ def create_app(
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.verified = InMemoryVerifiedRepository()
+    realtime.attach(app, settings)
     # A job past its deadline reads as failed wherever it is read from here (deadlines.py).
     # Settled records written back, guarded: the API writes questions, runs and documents.
     app.state.questions = Overdue(app.state.questions, deadlines.question, keep=True)
@@ -220,6 +231,11 @@ def create_app(
                 translate=translate_fn or translate_with_bedrock(settings.llm_model_id),
                 model_id=settings.llm_model_id,
                 load_graph=graph_loader,
+                changed=(
+                    DynamoNotice(settings.table_name).knowledge
+                    if settings.table_name
+                    else lambda project: realtime.knowledge_changed(app, project)
+                ),
             ),
             background=translate_fn is None,
         )
@@ -242,6 +258,7 @@ def create_app(
             translations=lambda project_id: app.state.translations(project_id),
             context_for_run=lambda run: app.state.source_context.for_run(run),
             context_current=lambda run, revision: app.state.source_context.current(run, revision),
+            progress=app.state.analysis_progress,
         )
         starter = InlineStarter(pipeline)
     app.state.analysis_starter = starter
@@ -353,10 +370,17 @@ def create_app(
         else InMemoryDocumentFiles()
     )
     context_setup.attach(app, settings)
+    app.state.source_context_records = realtime.observed(
+        app.state.source_context_records, "source_context", realtime.local(app)
+    )
+    app.state.source_context.records = app.state.source_context_records
     app.state.evaluation_imports = (
         DynamoImportRepository(settings.table_name, app.state.artifacts)
         if settings.table_name
         else InMemoryImportRepository()
+    )
+    app.state.evaluation_imports = realtime.observed(
+        app.state.evaluation_imports, "evaluation_import", realtime.local(app)
     )
     app.state.evaluation_registration = Registration(
         app.state.evaluation_imports,
@@ -474,12 +498,14 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(sources.router)
     app.include_router(analyses.router)
+    app.include_router(analysis_progress.router)
     app.include_router(csv_sources.router)
     app.include_router(file_sources.router)
     app.include_router(source_context.router)
     app.include_router(knowledge.router)
     app.include_router(questions.router)
     app.include_router(question_progress.router)
+    app.include_router(realtime.router)
     app.include_router(chat.router)
     agent_setup.attach(app, settings)
     app.include_router(agent_turns.router)

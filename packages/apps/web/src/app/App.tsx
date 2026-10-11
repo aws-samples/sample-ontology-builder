@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { GlassDefs } from '../components/Glass';
 import { KnowledgeLoader } from '../components/KnowledgeLoader';
 import { ApiError } from '../lib/api';
+import { RealtimeProvider } from '../lib/useRealtime';
 import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-router';
 import { AppShell } from './AppShell';
 import { NotFound, RouteError } from './RouteError';
@@ -65,11 +66,13 @@ export function App() {
   );
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Every motion is instant for a reader who asks for less of it. */}
-      <MotionConfig reducedMotion="user">
-        <GlassDefs />
-        <RouterProvider router={router} />
-      </MotionConfig>
+      <RealtimeProvider>
+        {/* Every motion is instant for a reader who asks for less of it. */}
+        <MotionConfig reducedMotion="user">
+          <GlassDefs />
+          <RouterProvider router={router} />
+        </MotionConfig>
+      </RealtimeProvider>
     </QueryClientProvider>
   );
 }

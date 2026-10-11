@@ -13,6 +13,8 @@ import { RegistrationDrafts } from './RegistrationDrafts';
 import { RegistrationFilesDialog } from './RegistrationFilesDialog';
 import { RegistrationHistory } from './RegistrationHistory';
 import './registration.css';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 
 export default function EvaluationRegistration({ projectId }: { projectId: string }) {
   const { t } = useTranslation('evaluation');
@@ -44,12 +46,23 @@ export default function EvaluationRegistration({ projectId }: { projectId: strin
     queryKey: [...importKeys.all(projectId), 'list'],
     queryFn: () => registrationApi.list(projectId),
   });
+  const observing = useRealtimeQuery(
+    projectId,
+    'evaluation_import',
+    [...importKeys.session(projectId, sessionId), offset],
+    sessionId ?? '',
+    !!sessionId,
+  );
   const query = useQuery({
     queryKey: [...importKeys.session(projectId, sessionId), offset],
     queryFn: () => registrationApi.get(projectId, sessionId!, offset),
     enabled: !!sessionId,
-    refetchInterval: (q) =>
-      q.state.data && ['thinking', 'registering'].includes(q.state.data.status) ? 2500 : false,
+    refetchInterval: (q) => {
+      const running = Boolean(
+        q.state.data && ['thinking', 'registering'].includes(q.state.data.status),
+      );
+      return liveInterval(observing, running, running ? 2500 : false);
+    },
   });
   const session = query.data;
   const validSelected = new Map(

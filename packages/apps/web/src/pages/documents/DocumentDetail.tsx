@@ -37,6 +37,8 @@ import { DocumentViewer, PageReading, type Mark } from './DocumentViewer';
 import { DocumentWorking } from './DocumentWorking';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Tab = 'summary' | 'page' | 'entities' | 'relations' | 'statements' | 'proposals';
@@ -154,13 +156,20 @@ export function DocumentDetail({
   const [confirming, setConfirming] = useState(false);
   // While it is analysed, the analysis before is put away, until asked for.
   const [showPrevious, setShowPrevious] = useState(false);
+  const live = useRealtimeQuery(
+    projectId,
+    'document',
+    keys.document(projectId, documentId),
+    documentId,
+  );
   const doc = useQuery({
     queryKey: keys.document(projectId, documentId),
     queryFn: async () => asRead(await documentsApi.get(projectId, documentId)),
-    refetchInterval: (query) =>
-      refetchWhile(
-        query.state.data?.status === 'processing' || query.state.data?.status === 'uploaded',
-      ),
+    refetchInterval: (query) => {
+      const running =
+        query.state.data?.status === 'processing' || query.state.data?.status === 'uploaded';
+      return liveInterval(live, running, refetchWhile(running));
+    },
   });
   const analysed = doc.data?.analysis_version !== null && doc.data?.analysis_version !== undefined;
   const outline = useQuery({

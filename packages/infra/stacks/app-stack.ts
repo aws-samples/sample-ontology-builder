@@ -84,6 +84,7 @@ import type { Construct } from 'constructs';
 import { McpEndpoint } from '../constructs/mcp-endpoint.js';
 import { Monitoring } from '../constructs/monitoring.js';
 import { PythonFunction } from '../constructs/python-function.js';
+import { Realtime } from '../constructs/realtime.js';
 import { webSecurityHeaders } from '../constructs/web-security.js';
 import { loginBrandingSettings } from './login-branding.js';
 
@@ -129,6 +130,8 @@ export interface AppStackProps extends StackProps {
   fileUploads?: boolean;
   /** New context writers are enabled only after every reader understands snapshot schema 2. */
   sourceContext?: boolean;
+  /** Enable notifications after the data stream and the new app readers are deployed. */
+  realtime?: boolean;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /**
@@ -280,6 +283,15 @@ export class AppStack extends Stack {
       reservedConcurrentExecutions: 50,
     });
     const apiRole = apiFunction.role!;
+    const realtime = new Realtime(this, 'Realtime', {
+      repoRoot: props.repoRoot,
+      table: props.table,
+      enabled: props.realtime ?? false,
+    });
+    realtime.grantTickets(apiRole);
+    apiFunction.addEnvironment('KNORIA_REALTIME', props.realtime ? '1' : '0');
+    apiFunction.addEnvironment('KNORIA_REALTIME_TABLE_NAME', realtime.table.tableName);
+    apiFunction.addEnvironment('KNORIA_REALTIME_URL', realtime.url);
     // What their calls need (docs/aws-calls.txt), no more: CDK's grantReadWriteData and
     // grantReadWrite add streams, table descriptions and object locks and tags.
     grantItems(props.table, apiRole);
@@ -1256,6 +1268,7 @@ export class AppStack extends Stack {
       cognitoDomain: domain.baseUrl(),
       csvUploadBucket: props.datalake.bucketName,
       documentBucket: props.documents.bucketName,
+      realtimeUrl: realtime.url,
     });
     const apiOrigin = new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
       customHeaders: { 'x-knoria-origin': originValue },
@@ -1637,6 +1650,9 @@ export class AppStack extends Stack {
       ...environment,
       KNORIA_QUESTION_FUNCTION_NAME: chatQuestionWorker.functionName,
       KNORIA_AGENT_CHAT: props.agentChat ? '1' : '0',
+      KNORIA_REALTIME: props.realtime ? '1' : '0',
+      KNORIA_REALTIME_TABLE_NAME: realtime.table.tableName,
+      KNORIA_REALTIME_URL: realtime.url,
     };
     apiFunction.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
     const answerer = new Runtime(this, 'Answerer', {
@@ -1652,6 +1668,7 @@ export class AppStack extends Stack {
       requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
       environmentVariables: answererEnvironment,
     });
+    realtime.grantTickets(answerer.role);
     answerer.role.addToPrincipalPolicy(
       new PolicyStatement({
         actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
@@ -1742,6 +1759,7 @@ export class AppStack extends Stack {
       answerStream: props.answerStream ?? false,
       agentChat: props.agentChat ?? false,
       fileUploads: props.fileUploads ?? false,
+      realtime: props.realtime ?? false,
     };
     const website = new BucketDeployment(this, 'DeploySite', {
       destinationBucket: site,
@@ -1764,6 +1782,9 @@ export class AppStack extends Stack {
 
     const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
     monitoring.watchFunction('Api', apiFunction);
+    monitoring.watchFunction('RealtimeRouter', realtime.router);
+    monitoring.watchFunction('RealtimeFanout', realtime.fanout);
+    monitoring.watchStream('RealtimeFanout', realtime.fanout);
     monitoring.watchFunction('Mcp', mcp.function);
     monitoring.watchFunction('McpQuestions', mcpQuestionWorker);
     monitoring.watchAsyncDrops('McpQuestions', mcpQuestionWorker);
@@ -1782,6 +1803,7 @@ export class AppStack extends Stack {
     monitoring.watchAnswers();
 
     new CfnOutput(this, 'AppUrl', { value: appUrl });
+    new CfnOutput(this, 'RealtimeUrl', { value: realtime.url });
     new CfnOutput(this, 'AlarmTopicArn', { value: monitoring.topic.topicArn });
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });

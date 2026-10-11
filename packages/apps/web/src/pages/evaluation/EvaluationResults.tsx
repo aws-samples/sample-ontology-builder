@@ -8,6 +8,8 @@ import { formatBytes } from '../../lib/analyses';
 import { evaluationsApi, evaluationKeys, type EvaluationOutcome } from '../../lib/evaluations';
 import type { QuestionModel } from '../../lib/questions';
 import { EvaluationAnswerView } from './EvaluationAnswerView';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 
 export function EvaluationResults({
   projectId,
@@ -26,11 +28,21 @@ export function EvaluationResults({
   const [filter, setFilter] = useState<EvaluationOutcome>();
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const live = useRealtimeQuery(
+    projectId,
+    'evaluation',
+    [...evaluationKeys.run(projectId, runId), offset, filter],
+    runId,
+  );
   const query = useQuery({
     queryKey: [...evaluationKeys.run(projectId, runId), offset, filter],
     queryFn: () => evaluationsApi.run(projectId, runId, offset, filter),
-    refetchInterval: (q) =>
-      !q.state.data || ['queued', 'running'].includes(q.state.data.status) ? 2000 : false,
+    refetchInterval: (q) => {
+      const running = q.state.data
+        ? ['queued', 'running'].includes(q.state.data.status)
+        : q.state.status === 'pending';
+      return liveInterval(live, running, running ? 2000 : false);
+    },
   });
   const refresh = () => void cache.invalidateQueries({ queryKey: evaluationKeys.all(projectId) });
   const action = useMutation({

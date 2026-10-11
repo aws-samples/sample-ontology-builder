@@ -28,6 +28,8 @@ import { useKnowledge } from '../source/KnowledgeView';
 import './steward.css';
 import { keys } from '../../lib/query-keys';
 import { EvaluationButton } from '../evaluation/EvaluationDialog';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 
 /** What the conversation opens with: what it is about, and words to start from. */
 export type StewardStart = { about?: ChatAbout; seed?: string };
@@ -329,6 +331,13 @@ export function StewardChat({
   const [live, setLive] = useState<Live | null>(null);
   // The reply is said once it is whole, not word by word as it streams.
   const [replied, setReplied] = useState('');
+  const observing = useRealtimeQuery(
+    projectId,
+    'knowledge_chat',
+    keys.knowledge.chat(projectId, chatId),
+    chatId ?? '',
+    chatId !== null && live === null,
+  );
   const earlier = useQuery({
     queryKey: keys.knowledge.chats(projectId),
     queryFn: () => chatApi.list(projectId),
@@ -344,7 +353,10 @@ export function StewardChat({
     queryFn: () => chatApi.get(projectId, chatId!),
     enabled: chatId !== null && live === null,
     // A turn still running elsewhere (another tab) is recorded when it ends.
-    refetchInterval: (query) => (query.state.data?.status === 'thinking' ? 2000 : false),
+    refetchInterval: (query) => {
+      const running = query.state.data?.status === 'thinking';
+      return liveInterval(observing, running, running ? 2000 : false);
+    },
   });
   const put = (next: KnowledgeChat) => {
     onChatId(next.id);

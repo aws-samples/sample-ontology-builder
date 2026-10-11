@@ -13,6 +13,8 @@ import './impact.css';
 import { keys } from '../../lib/query-keys';
 import { evaluationKeys, evaluationsApi } from '../../lib/evaluations';
 import { EvaluationDialog } from '../evaluation/EvaluationDialog';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 
 const SHOWN_REACH = 8;
 const SHOWN_QUESTIONS = 5;
@@ -66,12 +68,21 @@ export function ImpactView({
     retry: false,
   });
   const data: Impact | undefined = impact.data;
+  const live = useRealtimeQuery(
+    projectId,
+    'evaluation',
+    [...evaluationKeys.all(projectId), 'latest', data?.impact_token],
+    '',
+    !!data?.impact_token,
+  );
   const assessment = useQuery({
     queryKey: [...evaluationKeys.all(projectId), 'latest', data?.impact_token],
     queryFn: () => evaluationsApi.latest(projectId, data!.impact_token),
     enabled: !!data?.impact_token,
-    refetchInterval: (q) =>
-      q.state.data && ['queued', 'running'].includes(q.state.data.status) ? 2000 : false,
+    refetchInterval: (q) => {
+      const running = Boolean(q.state.data && ['queued', 'running'].includes(q.state.data.status));
+      return liveInterval(live, running, running ? 2000 : false);
+    },
   });
   const evaluated = assessment.data?.id ? assessment.data : null;
   const summary = evaluated?.summary;

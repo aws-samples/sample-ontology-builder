@@ -72,6 +72,7 @@ new AppStack(app, 'Knoria-App', {
   agentChat: agentChat(process.env.KNORIA_AGENT_CHAT),
   fileUploads: fileUploads(process.env.KNORIA_FILE_UPLOADS),
   sourceContext: sourceContext(process.env.KNORIA_SOURCE_CONTEXT),
+  realtime: realtime(process.env.KNORIA_REALTIME),
   stopQuestions: stopQuestions(process.env.KNORIA_STOP_QUESTIONS),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
@@ -163,6 +164,12 @@ function sourceContext(value: string | undefined): boolean {
   if (!value || value === '0') return false;
   if (value === '1') return true;
   throw new Error(`KNORIA_SOURCE_CONTEXT is 0 or 1, not ${value}`);
+}
+
+function realtime(value: string | undefined): boolean {
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  throw new Error(`KNORIA_REALTIME is 0 or 1, not ${value}`);
 }
 
 function eraseRedrive(value: string | undefined): 'off' | 'dry_run' | 'on' | undefined {

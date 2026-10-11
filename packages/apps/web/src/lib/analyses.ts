@@ -30,6 +30,11 @@ export type AnalysisRun = {
   // What of its tables the engine turned away, by kind: held from the previous version.
   unverified?: Record<string, number>;
   knowledge_version: number | null;
+  knowledge_status?: string | null;
+  candidate?: boolean;
+  held_candidate?: string;
+  failed_tables?: Record<string, string>;
+  partial_tables?: Record<string, string>;
   started_at: string;
   finished_at: string | null;
   error: string;

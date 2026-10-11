@@ -13,6 +13,8 @@ from application.settings import Settings
 class Principal:
     sub: str
     username: str
+    # Set only from verified claims; bounds a realtime ticket's connection lifetime.
+    expires_at: int | None = None
 
 
 class Unauthenticated(Exception):
@@ -49,7 +51,11 @@ class CognitoAuthenticator:
             raise Unauthenticated(str(error)) from error
         if claims["token_use"] != "access" or claims.get("client_id") != self._client_id:
             raise Unauthenticated("not an access token for this client")
-        return Principal(sub=claims["sub"], username=claims.get("username", claims["sub"]))
+        return Principal(
+            sub=claims["sub"],
+            username=claims.get("username", claims["sub"]),
+            expires_at=int(claims["exp"]),
+        )
 
 
 class DevAuthenticator:

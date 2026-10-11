@@ -183,3 +183,58 @@ def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
     assert [j.id for j in after.joins if kept_table.id in (j.child_table, j.parent_table)] == [
         j.id for j in kept_joins
     ]
+
+
+def test_progress_endpoint_reports_real_phases_and_authoritative_publication(
+    app, client, as_user, profiler
+):
+    from application.projects.access import Role
+    from core.query.firewall import DataScope
+
+    alice = as_user("alice")
+    project = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    profiler.fail.add("user_mst")
+    source = client.post(
+        f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
+    ).json()
+    [run] = app.state.analyses.list(project, source["id"])
+    url = f"/projects/{project}/sources/{source['id']}/analyses/{run.id}/progress"
+    response = client.get(url, headers=alice)
+    assert response.status_code == 200
+    shown = response.json()
+    assert shown["status"] == "succeeded" and shown["publication"] == "candidate"
+    assert shown["observed"] and shown["failed_tables"] == 1
+    assert shown["graph"] == "none"
+    steps = {step["phase"]: step for step in shown["steps"]}
+    assert steps["profile"]["completed"] == 1
+    assert steps["profile"]["failed"] == 1
+    assert steps["verify_metrics"]["completed"] > 0
+    assert steps["verify_metrics"]["total"] is None
+    assert steps["publish"]["state"] == "completed"
+    assert "SELECT" not in response.text and "s3://" not in response.text
+    assert client.get(url, headers=as_user("bob")).status_code == 404
+    app.state.projects.add_member(project, "bob", Role.VIEWER)
+    app.state.projects.set_scope(project, "bob", DataScope(tables=frozenset({"game_dw.sales_txn"})))
+    assert client.get(url, headers=as_user("bob")).status_code == 403
+    assert client.get(url.replace(source["id"], "other"), headers=alice).status_code == 404
+
+
+def test_legacy_run_has_no_invented_detailed_progress(app, client, as_user):
+    alice = as_user("alice")
+    project = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    app.state.analyses.put(
+        AnalysisRun(
+            id="old",
+            project_id=project,
+            source_id="s",
+            catalog_key="k",
+            status="running",
+            stage="publish",
+            budget_bytes=1,
+            table_count=2,
+            started_at=datetime.now(UTC),
+        )
+    )
+    shown = client.get(f"/projects/{project}/sources/s/analyses/old/progress", headers=alice).json()
+    assert shown["observed"] is False and shown["steps"] == []
+    assert shown["publication"] == "none"

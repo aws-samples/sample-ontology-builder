@@ -11,7 +11,16 @@ import botocore.session
 from botocore import xform_name
 
 ROOT = Path(__file__).parents[3]
-SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
+SERVICES = [
+    "athena",
+    "dynamodb",
+    "glue",
+    "lambda",
+    "s3",
+    "stepfunctions",
+    "sts",
+    "apigatewaymanagementapi",
+]
 
 
 def listed() -> dict[str, tuple[str, str]]:
@@ -85,7 +94,7 @@ import aws_sites  # noqa: E402
 EVERY = aws_sites.modules()
 SITES = aws_sites.sites(EVERY)
 # Our own roles; customer is a customer's session.
-RUN = ("worker", "api", "steward", "answerer", "evaluator", "mcp")
+RUN = ("worker", "api", "steward", "answerer", "evaluator", "mcp", "realtime")
 
 
 def declared(site: tuple[str, str]) -> set[str]:

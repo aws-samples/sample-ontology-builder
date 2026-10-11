@@ -4,6 +4,7 @@ import asyncio
 import copy
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
@@ -142,35 +143,46 @@ class ModelTools:
             call.status, turn.status = "running", "running"
             turn.advance("query", call.id)
             await self.checkpoint(turn)
-            # No LLM call polls. Split children keep the original slot until all finish.
-            while True:
-                await self.check(turn)
-                result = await self.client.call("get_question", question_id=call.question_id)
-                if result.get("withheld"):
-                    return result
-                if turn.advance(
-                    "review" if result.get("step") == "review" else "query",
-                    call.id,
-                    stage=str(result.get("stage", "")),
-                    step=str(result.get("step", "")),
-                ):
-                    await self.checkpoint(turn)
-                if result["status"] == "split":
-                    parts = []
-                    for part in result.get("parts", []):
-                        child = await self.client.call("get_question", question_id=part)
-                        parts.append(child)
-                    if any(p["status"] == "running" for p in parts):
-                        await asyncio.sleep(self.poll_seconds)
-                        continue
-                    result["part_results"] = parts
-                    return result
-                if result["status"] != "running":
-                    return result
-                await asyncio.sleep(self.poll_seconds)
+            return await self._wait_question(turn, call)
         if call.name in {"list_metrics", "get_metric", "describe_knowledge", "get_source_context"}:
             args["version"] = turn.knowledge_version
         try:
             return await self.client.call(call.name, **args)
         except McpCallError as error:
             return {"tool_error": True, "status_code": error.status, "message": error.detail}
+
+    async def _wait_question(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
+        # Observe this user's questions, including split children whose IDs arrive later.
+        # Only durable reads follow a wake-up; ask/reply is never repeated by this loop.
+        async with self.client.watch("question", "", self.poll_seconds) as changes:
+            while True:
+                await self.check(turn)
+                result = await self.client.call("get_question", question_id=call.question_id)
+                if result.get("withheld"):
+                    return result
+                advanced = turn.advance(
+                    "review" if result.get("step") == "review" else "query",
+                    call.id,
+                    stage=str(result.get("stage", "")),
+                    step=str(result.get("step", "")),
+                )
+                # Keeping a worker lease is independent of how often UI progress changes.
+                if advanced or (
+                    turn.lease_until and (turn.lease_until - datetime.now(UTC)).total_seconds() < 60
+                ):
+                    await self.checkpoint(turn)
+                if result["status"] == "split":
+                    parts = [
+                        await self.client.call("get_question", question_id=part)
+                        for part in result.get("parts", [])
+                    ]
+                    if any(p["status"] == "running" for p in parts):
+                        await changes.wait(
+                            max(0, (turn.deadline - datetime.now(UTC)).total_seconds())
+                        )
+                        continue
+                    result["part_results"] = parts
+                    return result
+                if result["status"] != "running":
+                    return result
+                await changes.wait(max(0, (turn.deadline - datetime.now(UTC)).total_seconds()))

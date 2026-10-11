@@ -1,0 +1,167 @@
+import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { keys } from './query-keys';
+import { RealtimeClient, type LiveState, type RealtimeKind } from './realtime';
+
+/** Coalesce bursts, but always reread if a change arrives while a previous read is in flight. */
+export class ChangedQueries {
+  private pending = new Map<
+    string,
+    { key: QueryKey; exact: boolean; dirty: boolean; running: boolean }
+  >();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
+  private generation = 0;
+
+  constructor(private queries: QueryClient) {}
+
+  changed(key: QueryKey, exact: boolean) {
+    if (this.closed) return;
+    const id = JSON.stringify([key, exact]);
+    const pending = this.pending.get(id);
+    if (pending) pending.dirty = true;
+    else this.pending.set(id, { key, exact, dirty: true, running: false });
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.timer || this.closed) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      for (const [id, entry] of this.pending) {
+        if (entry.running || !entry.dirty) continue;
+        entry.dirty = false;
+        entry.running = true;
+        const generation = this.generation;
+        void (async () => {
+          try {
+            // Cancel even an initial read begun before the subscription ack. Its late
+            // response must not replace the snapshot read after the subscription.
+            await this.queries.cancelQueries({ queryKey: entry.key, exact: entry.exact });
+            if (!this.closed && generation === this.generation)
+              await this.queries.invalidateQueries({ queryKey: entry.key, exact: entry.exact });
+          } finally {
+            if (generation === this.generation) {
+              entry.running = false;
+              if (entry.dirty && !this.closed) this.schedule();
+              else this.pending.delete(id);
+            }
+          }
+        })();
+      }
+    }, 120);
+  }
+
+  start() {
+    this.closed = false;
+  }
+
+  close() {
+    this.closed = true;
+    this.generation++;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.pending.clear();
+  }
+}
+
+type Realtime = { connection: RealtimeClient; queries: ChangedQueries };
+const Context = createContext<Realtime | null>(null);
+
+export function RealtimeProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const realtime = useMemo(() => {
+    const connection = new RealtimeClient((project) => {
+      // Reset removes cached scoped results immediately and cancels earlier reads.
+      void queryClient.resetQueries({ queryKey: keys.project(project) });
+      void queryClient.invalidateQueries({ queryKey: keys.projects });
+      return true;
+    });
+    const queries = new ChangedQueries(queryClient);
+    return { connection, queries };
+  }, [queryClient]);
+  useEffect(() => {
+    const { connection, queries } = realtime;
+    connection.start();
+    queries.start();
+    const refresh = () => {
+      if (!document.hidden) connection.refresh();
+    };
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      connection.close();
+      queries.close();
+    };
+  }, [realtime]);
+  return <Context.Provider value={realtime}>{children}</Context.Provider>;
+}
+
+/** The query retains its REST function, errors and fallback while the transport reconnects. */
+export function useRealtimeQuery(
+  project: string,
+  kind: RealtimeKind,
+  key: QueryKey,
+  resourceId = '',
+  enabled = true,
+  exact = true,
+): LiveState {
+  const realtime = useContext(Context);
+  const [state, setState] = useState<LiveState>('off');
+  const stableKey = JSON.stringify(key);
+  useEffect(() => {
+    if (!realtime || !enabled || !project) return;
+    const queryKey = JSON.parse(stableKey) as QueryKey;
+    return realtime.connection.watch(
+      project,
+      { kind, resource_id: resourceId },
+      () => realtime.queries.changed(queryKey, exact),
+      setState,
+    );
+  }, [realtime, project, kind, stableKey, resourceId, enabled, exact]);
+  return enabled && realtime ? state : 'off';
+}
+
+/** A variable number of running jobs, each refreshing only its own result query. */
+export function useRealtimeQueries(
+  project: string,
+  kind: RealtimeKind,
+  entries: { resourceId: string; key: QueryKey }[],
+): LiveState {
+  const realtime = useContext(Context);
+  const [state, setState] = useState<LiveState>('off');
+  const signature = JSON.stringify(entries);
+  useEffect(() => {
+    const current = JSON.parse(signature) as { resourceId: string; key: QueryKey }[];
+    if (!realtime || !project || !current.length) return;
+    let active = true;
+    const states = current.map((): LiveState => 'connecting');
+    const stops = current.map((entry, index) =>
+      realtime.connection.watch(
+        project,
+        { kind, resource_id: entry.resourceId },
+        () => realtime.queries.changed(entry.key, true),
+        (next) => {
+          if (!active) return;
+          states[index] = next;
+          setState(
+            states.every((s) => s === 'live')
+              ? 'live'
+              : states.every((s) => s === 'denied')
+                ? 'denied'
+                : states.every((s) => s === 'off')
+                  ? 'off'
+                  : 'recovering',
+          );
+        },
+      ),
+    );
+    return () => {
+      active = false;
+      for (const stop of stops) stop();
+    };
+  }, [realtime, project, kind, signature]);
+  return realtime && entries.length ? state : 'off';
+}

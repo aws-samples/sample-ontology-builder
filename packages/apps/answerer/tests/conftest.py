@@ -35,10 +35,10 @@ def source_queries():
     return fakes.FakeSourceQueries()
 
 
-@pytest.fixture
-def app(model, source_queries):
+@pytest.fixture(params=[False, True], ids=["poll-fallback", "realtime"])
+def app(model, source_queries, request):
     built = fakes.create_app(
-        settings=fakes.Settings(auth_mode="dev"),
+        settings=fakes.Settings(auth_mode="dev", realtime=request.param),
         authenticator=fakes.HeaderAuthenticator(),
         athena_glue=fakes.FakeConnector(),
         profile_fn=fakes.FakeProfiler(),

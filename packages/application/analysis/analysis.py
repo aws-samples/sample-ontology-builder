@@ -26,6 +26,7 @@ from application.analysis.analysis_store import (
     save_profile,
 )
 from application.analysis.deadlines import START_FAILED
+from application.analysis.progress import ProgressRepository, Reporter
 from application.analysis.round_reads import (
     Factory,
     RoundPaused,
@@ -226,6 +227,11 @@ class Pipeline:
     # Starts the forms of the other languages for a project whose version this run made
     # active (application.knowledge.translation); none given, none are started.
     translations: TranslationStarter | None = None
+    # Separate, optional observation records. Older runs and workers need none.
+    progress: ProgressRepository | None = None
+
+    def _report(self, run: AnalysisRun) -> Reporter:
+        return Reporter(self.progress, run.project_id, run.id)
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
         run = self.runs.get(event["project_id"], event["run_id"])
@@ -240,6 +246,7 @@ class Pipeline:
             run = run.model_copy(update={"context_revision": context.id if context else ""})
             self.runs.put(run)
         catalog = load_catalog(self.artifacts, run.catalog_key)
+        self._report(run).begin("profile", "tables", len(catalog.tables))
         self.runs.put(run.model_copy(update={"stage": "profile"}))
         return {
             "tables": [
@@ -249,6 +256,9 @@ class Pipeline:
 
     def profile(self, event: dict[str, Any]) -> dict[str, Any]:
         run = self._run(event)
+        report = self._report(run)
+        report.begin("profile", "tables", run.table_count)
+        report.record("profile", _table_id(event), "running")
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
         table = next(
@@ -261,6 +271,11 @@ class Pipeline:
         save_profile(self.artifacts, run, profile)
         self.runs.add_progress(
             run.project_id, run.id, "profiled", table.database + "." + table.name
+        )
+        report.record(
+            "profile",
+            _table_id(event),
+            "failed" if profile.status in ("failed", "skipped_budget") else "completed",
         )
         return TableResult(
             database=profile.database,
@@ -281,6 +296,9 @@ class Pipeline:
         )
         save_profile(self.artifacts, run, profile)
         self.runs.add_progress(run.project_id, run.id, "profiled", _table_id(event))
+        report = self._report(run)
+        report.begin("profile", "tables", run.table_count)
+        report.record("profile", _table_id(event), "failed")
         return TableResult(
             database=profile.database,
             table=profile.table,
@@ -301,6 +319,8 @@ class Pipeline:
         (round_reads.py): the relationships come out as one round would have found them.
         """
         run = self._run(event)
+        report = self._report(run)
+        report.finish("profile")
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
         self.runs.put(run.model_copy(update={"stage": "link"}))
@@ -331,14 +351,15 @@ class Pipeline:
             save_every_s=None,
         )
         try:
-            result = discover(
-                profiles,
-                filters,
-                # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
-                every_row(reads.factory(self.query_factory)(source, consume)),
-                markers=self._markers(run.project_id, run.source_id),
-                provided=structural_links(source, self.artifacts, profiles),
-            )
+            with report.phase("link"):
+                result = discover(
+                    profiles,
+                    filters,
+                    # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
+                    report.query(every_row(reads.factory(self.query_factory)(source, consume))),
+                    markers=self._markers(run.project_id, run.source_id),
+                    provided=structural_links(source, self.artifacts, profiles),
+                )
         except RoundPaused:
             reads.save()
             log.info(
@@ -392,6 +413,9 @@ class Pipeline:
     def interpret(self, event: dict[str, Any]) -> dict[str, Any]:
         """Explain one table with the model, grounded in its profile and measured joins."""
         run = self._run(event)
+        report = self._report(run)
+        report.begin("interpret", "tables", run.table_count)
+        report.record("interpret", _table_id(event), "running")
         if run.stage != "interpret":
             self.runs.put(run.model_copy(update={"stage": "interpret"}))
         catalog = load_catalog(self.artifacts, run.catalog_key)
@@ -435,6 +459,7 @@ class Pipeline:
             interpretation_key(run, table.database, table.name), result.model_dump_json()
         )
         self.runs.add_progress(run.project_id, run.id, "interpreted", table_id)
+        report.record("interpret", table_id, "failed" if result.status == "failed" else "completed")
         metrics = len(result.interpretation.metrics) if result.interpretation else 0
         return {
             "table": table_id,
@@ -456,6 +481,9 @@ class Pipeline:
             interpretation_key(run, event["database"], event["table"]), result.model_dump_json()
         )
         self.runs.add_progress(run.project_id, run.id, "interpreted", _table_id(event))
+        report = self._report(run)
+        report.begin("interpret", "tables", run.table_count)
+        report.record("interpret", _table_id(event), "failed")
         return {
             "table": _table_id(event),
             "status": "failed",
@@ -480,13 +508,15 @@ class Pipeline:
         made before kept (round_reads.py).
         """
         run = self._run(event)
+        report = self._report(run)
+        report.finish("interpret")
         self.runs.put(run.model_copy(update={"stage": "publish"}))
         round_ = int(event.get("round", 0))
         reads = RoundReads(
             self.artifacts, publish_reads_key(run), resumed=round_ > 0, remaining_s=remaining_s
         )
         try:
-            published = self._publish(event, run, reads.factory(self.query_factory))
+            published = self._publish(event, run, reads.factory(self.query_factory), report)
         except RoundPaused:
             reads.save()
             log.info(
@@ -499,7 +529,7 @@ class Pipeline:
         return {**published, "continue": False, "round": round_}
 
     def _publish(
-        self, event: dict[str, Any], run: AnalysisRun, query_factory: Factory
+        self, event: dict[str, Any], run: AnalysisRun, query_factory: Factory, report: Reporter
     ) -> dict[str, Any]:
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
@@ -518,29 +548,34 @@ class Pipeline:
             )
             for i in ids
         }
-        fresh = assemble(
-            project_id=run.project_id,
-            # Numbered again when it is published over the active version (below).
-            version=next_version(self.knowledge, run.project_id),
-            source_id=run.source_id,
-            run_id=run.id,
-            catalog=catalog,
-            profiles=profiles,
-            relationships=[Relationship.model_validate(r) for r in linked["relationships"]],
-            interpretations=interpretations,
-            dictionary_rows=linked.get("dictionary_rows", {}),
-            shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
-        ).model_copy(update={"base_language": self.languages(run.project_id)[0]})
+        with report.phase("assemble", "version"):
+            fresh = assemble(
+                project_id=run.project_id,
+                # Numbered again when it is published over the active version (below).
+                version=next_version(self.knowledge, run.project_id),
+                source_id=run.source_id,
+                run_id=run.id,
+                catalog=catalog,
+                profiles=profiles,
+                relationships=[Relationship.model_validate(r) for r in linked["relationships"]],
+                interpretations=interpretations,
+                dictionary_rows=linked.get("dictionary_rows", {}),
+                shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
+            ).model_copy(update={"base_language": self.languages(run.project_id)[0]})
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
         # A query the engine turned away for its load is asked again: a failure that
         # stood would stand as a verdict (a metric invalid, a key not unique) until the
         # next analysis.
-        query = retrying(every_row(query_factory(source, consume)))
+        query = report.query(retrying(every_row(query_factory(source, consume))))
         # How far each date is from its partition: one pruned query per partitioned table.
-        fresh = measure_lags(fresh, profiles, query)
+        with report.phase("partition_lag"):
+            fresh = measure_lags(fresh, profiles, query)
         # A plan is asked of the source once for this publish, whoever asks for it.
         planned = plans_once(query)
-        fresh = verify_keys(verify_metrics(fresh, planned), query)
+        with report.phase("verify_metrics"):
+            fresh = verify_metrics(fresh, planned)
+        with report.phase("verify_keys"):
+            fresh = verify_keys(fresh, query)
         # What each metric's number is in time (events, a day's state, a total to date),
         # from how its columns move across the newest days: one query per snapshot table,
         # all of them within a cap of their own, a share of the run's budget.
@@ -550,11 +585,12 @@ class Pipeline:
         # the stages after it. On 2026-10-04 one movement query stopped at its cap spent the
         # whole share, and the family pick and the person key were not measured.
         movements_budget = int(semantics_budget * MOVEMENT_SHARE)
-        fresh, movements = measure_semantics(
-            fresh,
-            lambda cap: every_row(query_factory(source, measuring, cap)),
-            movements_budget,
-        )
+        with report.phase("time_semantics"):
+            fresh, movements = measure_semantics(
+                fresh,
+                lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                movements_budget,
+            )
         # The reserve and what the movements left of theirs: the scope values (DAYS partitions
         # a read) leave PUBLISH_SHARE of the reserve to the stages read at publish, on the
         # knowledge as published, so neither starves the other (2026-10-04: the scope values
@@ -566,14 +602,18 @@ class Pipeline:
         held_for_publish = int((semantics_budget - movements_budget) * PUBLISH_SHARE)
         # Which code value each table of a family (one per game) holds the rows of: a term
         # naming the code then picks the table (knowledge/discriminator.py).
-        fresh, scopes = measure_scope_values(
-            fresh,
-            lambda cap: every_row(query_factory(source, measuring, cap)),
-            max(0, left - held_for_publish),
-        )
+        with report.phase("scope_values"):
+            fresh, scopes = measure_scope_values(
+                fresh,
+                lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                max(0, left - held_for_publish),
+            )
         # A family member reads the code sets keyed by its own scope value (code_sets.py).
         fresh = by_scope(fresh)
-        fresh = verify_identities(verify_exclusions(fresh, query), query)
+        with report.phase("verify_exclusions"):
+            fresh = verify_exclusions(fresh, query)
+        with report.phase("verify_identities"):
+            fresh = verify_identities(fresh, query)
         # What is left, for the row identities and the definition pairs read on the knowledge
         # as published (below), each measured once whatever the publish tries.
         left -= sum(s.scanned_bytes or 0 for s in scopes)
@@ -642,13 +682,14 @@ class Pipeline:
             # keyed by another identifier), read on the knowledge as merged: its concepts,
             # not one run's grouping of them, say which identifiers are of one thing
             # (row_identity.py). Before the replay: a person's word on it wins.
-            snapshot, identities = measure_row_identities(
-                snapshot,
-                profiles,
-                lambda cap: every_row(query_factory(source, measuring, cap)),
-                left,
-                done=identified,
-            )
+            with report.phase("row_identities"):
+                snapshot, identities = measure_row_identities(
+                    snapshot,
+                    profiles,
+                    lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                    left,
+                    done=identified,
+                )
             # People's corrections come after the analysis: they win where both speak.
             snapshot, skipped = replay(snapshot)
             # Each item's words in the other languages, as the version before held them:
@@ -656,20 +697,24 @@ class Pipeline:
             snapshot = carried(snapshot, previous)
             # What the analysis did not verify itself (a published metric it kept, an edit
             # that redefined one) is checked against the tables as they now are.
-            snapshot = verify_changed(snapshot, fresh, planned, holds_time_on(catalog, profiles))
+            with report.phase("verify_changes"):
+                snapshot = verify_changed(
+                    snapshot, fresh, planned, holds_time_on(catalog, profiles)
+                )
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
             # Two metrics named as one figure counting one entity on two tables, by day:
             # one figure written twice or two definitions of it, for a person to decide
             # (definitions.py), nominated on the knowledge as published: people's labels
             # and synonyms name most namesakes, and the fresh analysis holds none of them.
-            snapshot, pairs = measure_definition_pairs(
-                snapshot,
-                lambda cap: every_row(query_factory(source, measuring, cap)),
-                left - sum(r.scanned_bytes or 0 for r in identities),
-                source_id=run.source_id,
-                done=paired,
-            )
+            with report.phase("definition_pairs"):
+                snapshot, pairs = measure_definition_pairs(
+                    snapshot,
+                    lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                    left - sum(r.scanned_bytes or 0 for r in identities),
+                    source_id=run.source_id,
+                    done=paired,
+                )
             unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
             # A label that names metrics of different semantics: distinct labels proposed.
             snapshot = propose_labels(snapshot, run.id)
@@ -701,17 +746,17 @@ class Pipeline:
             if context and self.context_current and not self.context_current(run, context):
                 held = "source_context.stale: 분석 중 설명 자료나 데이터 구조가 바뀌었습니다."
             try:
-                version = publish_version(
-                    self.artifacts,
-                    self.knowledge,
-                    snapshot,
-                    origin=run.id,
-                    applied="automatic",
-                    replaces=active.version if active else None,
-                    # The first knowledge of a project has nothing to be a candidate beside,
-                    # unless it is held for a table not read.
-                    candidate=(run.candidate and active is not None) or bool(held),
-                )
+                with report.phase("publish", "version"):
+                    version = publish_version(
+                        self.artifacts,
+                        self.knowledge,
+                        snapshot,
+                        origin=run.id,
+                        applied="automatic",
+                        replaces=active.version if active else None,
+                        # A first version with a table not read waits as a candidate.
+                        candidate=(run.candidate and active is not None) or bool(held),
+                    )
             except VersionConflict:
                 if attempt + 1 == PUBLISH_TRIES:
                     raise
@@ -739,6 +784,7 @@ class Pipeline:
             self._run(event).model_copy(
                 update={
                     "knowledge_version": version.version,
+                    "knowledge_status": version.status,
                     "skipped_edits": skipped,
                     "unverified": unverified,
                     "failed_tables": failed,

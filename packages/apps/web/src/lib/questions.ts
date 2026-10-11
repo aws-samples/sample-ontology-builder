@@ -294,9 +294,11 @@ export const questionsApi = {
     );
     return { questions: read.questions.map(asShown) };
   },
-  question: async (projectId: string, questionId: string) =>
+  question: async (projectId: string, questionId: string, signal?: AbortSignal) =>
     asShown(
-      await request<Question>(`${chat(projectId)}/questions/${encodeURIComponent(questionId)}`),
+      await request<Question>(`${chat(projectId)}/questions/${encodeURIComponent(questionId)}`, {
+        signal,
+      }),
     ),
   ask: (projectId: string, question: string, conversationId?: string, modelId?: string) =>
     request<Question>(`${chat(projectId)}/questions`, {

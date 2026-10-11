@@ -21,6 +21,7 @@ from application.refusals import Refused
 from application.settings import Settings, get_settings
 from core.source_context.model import ContextError
 from knoria_api.auth import Principal, Unauthenticated
+from knoria_api.realtime import attach as attach_realtime
 
 
 class NoBearerAuthenticator:
@@ -59,6 +60,7 @@ def backend(settings: Settings | None = None) -> FastAPI:
     )
     app.state.document_files = S3DocumentFiles(settings.document_bucket)
     app.state.stop_questions = settings.stop_questions
+    attach_realtime(app, settings)
     app.state.question_starter = LambdaQuestionStarter(settings.question_function_name)
     # The shared intake routes use only the runner's model selection. Every answer is
     # a durable worker job; accidental local answering must fail before doing work.

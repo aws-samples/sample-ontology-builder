@@ -30,6 +30,8 @@ import { DocumentUploadDialog } from './DocumentUploadDialog';
 import './documents.css';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 
 // One row per name; earlier attempts are selected inside the document detail.
 export const PAGE_SIZE = 20;
@@ -43,6 +45,7 @@ const uploadedAt = () =>
   });
 
 export function useDocuments(projectId: string, enabled = true) {
+  const live = useRealtimeQuery(projectId, 'document', keys.documents(projectId), '', enabled);
   return useQuery({
     queryKey: keys.documents(projectId),
     enabled,
@@ -51,14 +54,14 @@ export function useDocuments(projectId: string, enabled = true) {
       return { documents: documents.map(asRead) };
     },
     select: (data) => data.documents,
-    refetchInterval: (query) =>
-      refetchWhile(
-        Boolean(
-          query.state.data?.documents.some(
-            (d) => d.status === 'processing' || d.status === 'uploaded',
-          ),
+    refetchInterval: (query) => {
+      const running = Boolean(
+        query.state.data?.documents.some(
+          (d) => d.status === 'processing' || d.status === 'uploaded',
         ),
-      ),
+      );
+      return liveInterval(live, running, refetchWhile(running));
+    },
   });
 }
 

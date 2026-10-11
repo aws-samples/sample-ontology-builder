@@ -3,13 +3,14 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from mcp_contract.agent import ModelTools
 
+from application.observing import polling_watch
 from application.questions.agent_loop import AgentLoop, AgentModel, untrusted
 from application.questions.agent_models import ENDED, AgentTurn, TurnView, view
 from application.questions.agent_service import AgentService
@@ -20,6 +21,7 @@ from knoria_api.agent_intake import AgentBinding
 from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client
 from knoria_api.questions import get_question
+from knoria_api.realtime import Runtime
 
 _RUNNING: dict[str, asyncio.Task[None]] = {}
 _OBSERVERS: dict[tuple[str, str], set[asyncio.Queue[TurnView]]] = {}
@@ -148,15 +150,21 @@ async def stream(
         }
         return
     updates: asyncio.Queue[TurnView] | None = None
+    observers = AsyncExitStack()
     try:
         turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
         updates = asyncio.Queue(maxsize=32)
         _OBSERVERS.setdefault((project, turn_id), set()).add(updates)
+        api = services.base.api
+        principal = Principal(user, user)
+        realtime = cast(Runtime | None, getattr(api.state, "realtime", None))
+        watch = realtime.watch(principal, project) if realtime else polling_watch
+        changes = await observers.enter_async_context(
+            watch("agent_turn", turn_id, services.base.poll_seconds)
+        )
         claimed = await asyncio.to_thread(services.agent.claim, turn)
         if claimed is not None:
             launch(services, claimed)
-        api = services.base.api
-        principal = Principal(user, user)
         shown = await asyncio.to_thread(
             get_question, project, turn_id, principal, api.state.projects, api.state.questions
         )
@@ -205,12 +213,31 @@ async def stream(
                     launch(services, reclaimed)
             if not updates.empty():
                 continue
-            yield {"type": "working"}
-            # A run in another process is observed from its durable checkpoint on timeout.
-            with suppress(TimeoutError):
-                pending = await asyncio.wait_for(
-                    updates.get(), timeout=max(services.base.poll_seconds, 0.1)
-                )
+            # Heartbeats keep the SSE alive without reading its full durable records.
+            # A remote checkpoint, a local draft, or the existing lease/deadline wakes it.
+            now = datetime.now(UTC)
+            deadline = min(turn.deadline, turn.lease_until or turn.deadline)
+            changed_task = asyncio.create_task(changes.wait((deadline - now).total_seconds()))
+            local_task = asyncio.create_task(updates.get())
+            try:
+                while True:
+                    done, _ = await asyncio.wait(
+                        [changed_task, local_task],
+                        timeout=services.base.heartbeat,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if done:
+                        if local_task in done:
+                            pending = local_task.result()
+                        if changed_task in done:
+                            changed_task.result()
+                        break
+                    yield {"type": "working"}
+            finally:
+                for task in (changed_task, local_task):
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
     except (Refused, TurnChanged) as error:
         yield {
             "type": "error",
@@ -221,6 +248,7 @@ async def stream(
             else "다른 실행이 이 턴을 처리 중입니다.",
         }
     finally:
+        await observers.aclose()
         if updates is not None:
             listeners = _OBSERVERS.get((project, turn_id))
             if listeners is not None:

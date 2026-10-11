@@ -27,6 +27,8 @@ import {
   type AgentTurn,
   type AgentConnection,
 } from '../../lib/agentChat';
+import { useRealtimeQueries, useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 
 /**
  * The questions of the conversation open, from asked to settled: the conversations and
@@ -51,6 +53,16 @@ export function useQuestionLifecycle({
 }) {
   const queryClient = useQueryClient();
   const [connections, setConnections] = useState<Record<string, AgentConnection>>({});
+  const liveTurns = useRealtimeQuery(
+    projectId,
+    'agent_turn',
+    keys.agentTurns(projectId, current),
+    '',
+    enabled &&
+      current !== null &&
+      agentChat() &&
+      !Object.values(connections).some((state) => ['live', 'connecting'].includes(state)),
+  );
   const conversations = useQuery({
     queryKey: keys.conversations(projectId),
     queryFn: () => questionsApi.conversations(projectId),
@@ -72,12 +84,14 @@ export function useQuestionLifecycle({
     },
     // Read only where agent chat is on: off, the screen asks what it asked before.
     enabled: enabled && current !== null && agentChat(),
-    refetchInterval: (q) =>
-      q.state.data?.turns?.some(
-        (turn) => turnActive(turn) && !['live', 'connecting'].includes(connections[turn.id]),
-      )
-        ? 2000
-        : false,
+    refetchInterval: (q) => {
+      const running = Boolean(
+        q.state.data?.turns?.some(
+          (turn) => turnActive(turn) && !['live', 'connecting'].includes(connections[turn.id]),
+        ),
+      );
+      return liveInterval(liveTurns, running, running ? 2000 : false);
+    },
   });
   // The questions the answerer is streaming to this screen: their steps and their answer
   // come as they happen, so they are not read again while the stream lasts.
@@ -88,21 +102,32 @@ export function useQuestionLifecycle({
   const runningQuestions = (questions.data?.questions ?? []).filter(
     (q) => isRunning(q) && !streaming.has(q.id),
   );
+  const liveQuestions = useRealtimeQueries(
+    projectId,
+    'question',
+    runningQuestions.map((q) => ({
+      resourceId: q.id,
+      key: keys.question(projectId, q.conversation_id, q.id),
+    })),
+  );
   useQueries({
     queries: runningQuestions.map((running) => ({
       queryKey: keys.question(projectId, running.conversation_id, running.id),
-      queryFn: async () => {
-        const read = await questionsApi.question(projectId, running.id);
-        queryClient.setQueryData<{ questions: Question[] }>(
-          keys.conversation(projectId, read.conversation_id),
-          (held) => held && { questions: held.questions.map((q) => (q.id === read.id ? read : q)) },
-        );
+      queryFn: async ({ signal }) => {
+        const read = await questionsApi.question(projectId, running.id, signal);
+        if (!signal.aborted) {
+          queryClient.setQueryData<{ questions: Question[] }>(
+            keys.conversation(projectId, read.conversation_id),
+            (held) =>
+              held && { questions: held.questions.map((q) => (q.id === read.id ? read : q)) },
+          );
+        }
         return read;
       },
       initialData: running,
       initialDataUpdatedAt: questions.dataUpdatedAt,
       staleTime: 0,
-      refetchInterval: () => pollEvery(running.asked_at),
+      refetchInterval: () => liveInterval(liveQuestions, true, pollEvery(running.asked_at)),
     })),
   });
   const compare = useMutation({
