@@ -454,3 +454,21 @@ def test_clarification_is_left_to_user_and_their_reply_is_host_executed(
     )
     assert all(t["toolSpec"]["name"] != "reply" for t in second_model.requests[0]["tools"])
     assert "user_clarification_result" in json.dumps(second_model.requests[0]["messages"])
+
+
+def test_internal_names_in_the_final_words_are_counted_never_logged(
+    app, client, as_user, connected, enabled, capsys, caplog
+):
+    routing = Model(
+        tool("list_metrics", {}),
+        ModelReply([{"text": "결제 건수(game_dw.sales_txn.sales_txn_rows)는 count(*)로 셉니다."}]),
+    )
+    receipt = create(client, as_user, connected)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    assert events[-2]["question"]["status"] == "chat"
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if "{" in line]
+    counted = [line for line in lines if "AgentInternalNames" in line]
+    assert len(counted) == 1 and counted[0]["AgentInternalNames"] == 2
+    assert counted[0]["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Model"]]
+    assert "sales_txn" not in json.dumps(counted) + caplog.text
+    assert "agent.internal_names" in caplog.text
