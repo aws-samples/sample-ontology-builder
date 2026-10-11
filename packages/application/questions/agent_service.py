@@ -243,8 +243,12 @@ class AgentService:
             if turn.status in ENDED:
                 return turn
             turn.cancel_requested = True
-            if turn.lease_until is None:
-                turn.status, turn.finished_at = "cancelled", datetime.now(UTC)
+            now = datetime.now(UTC)
+            # No runner holds it (never claimed, or its runner gone past its lease): no
+            # one else will end it. A runner still alive past its lease stops at its next
+            # check and writes the same end.
+            if turn.lease_until is None or turn.lease_until <= now:
+                turn.status, turn.finished_at = "cancelled", now
             try:
                 self.turns.save(turn)
                 break
