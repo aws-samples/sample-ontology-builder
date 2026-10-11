@@ -211,12 +211,6 @@ class DocumentPipeline:
             self.files.put_json(
                 material_key(document.project_id, material.ref), material.model_dump_json()
             )
-            self.files.put_json(
-                material_key(document.project_id, material.ref) + ".segments",
-                json.dumps(
-                    [s.model_dump(mode="json") for s in prepared.segments], ensure_ascii=False
-                ),
-            )
         else:
             prepared = prepare(document.name, document.media_type, original)
         # What a page's text is read of and by: kept while both are the same.

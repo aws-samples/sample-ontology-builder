@@ -2,7 +2,6 @@
 
 import contextlib
 import hashlib
-import json
 import logging
 import re
 import uuid
@@ -10,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any
 
 from application.artifacts import ArtifactStore
 from application.documents.document_store import (
@@ -97,10 +96,6 @@ def load_revisions(artifacts: ArtifactStore, snapshot: KnowledgeSnapshot) -> lis
             raise ContextError("설명 자료가 이 지식 버전의 범위와 다릅니다.")
         revisions.append(revision)
     return revisions
-
-
-class ContextStarter(Protocol):
-    def start(self, draft: ContextDraft, mode: str = "prepare") -> None: ...
 
 
 @dataclass
@@ -347,13 +342,7 @@ class ContextService:
     def _prepare_material(self, doc: Document, ref: MaterialRef, original: bytes) -> Material:
         if ref.purpose == "schema":
             ref = ref.model_copy(update={"sha256": hashlib.sha256(original).hexdigest()})
-            result, prepared = read_schema(original, ref)
-            self.files.put_json(
-                material_key(doc.project_id, ref) + ".segments",
-                json.dumps(
-                    [s.model_dump(mode="json") for s in prepared.segments], ensure_ascii=False
-                ),
-            )
+            result, _ = read_schema(original, ref)
         else:
             analysis = load_analysis(self.files, doc.project_id, doc.id, ref.analysis_version)
             claims = []
