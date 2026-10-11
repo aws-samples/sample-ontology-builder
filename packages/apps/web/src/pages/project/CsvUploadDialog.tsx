@@ -14,6 +14,8 @@ import {
   type Source,
 } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
+import { SourceContextFields, NO_ATTACHMENT } from '../source/SourceContextFields';
+import { useConnectionContext } from '../../lib/source-context';
 
 const TYPES: ColumnType[] = ['string', 'bigint', 'double', 'date', 'timestamp', 'boolean'];
 
@@ -50,6 +52,8 @@ export function CsvUploadDialog({
   const queryClient = useQueryClient();
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
+  const [attachment, setAttachment] = useState(NO_ATTACHMENT);
+  const connectionContext = useConnectionContext(projectId);
   const [dragging, setDragging] = useState(false);
   const [inspecting, setInspecting] = useState<string | null>(null);
 
@@ -83,14 +87,14 @@ export function CsvUploadDialog({
   const inspected = items.find((item) => item.key === inspecting);
   const busy = items.some((item) => !item.preview && !item.error);
   const submit = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const tables = ready.map((item) => ({
         upload_id: item.preview!.upload_id,
         spec: item.spec!,
       }));
-      return source
-        ? csvApi.addTables(projectId, source.id, tables)
-        : csvApi.createSource(projectId, name.trim(), tables);
+      if (source) return csvApi.addTables(projectId, source.id, tables);
+      const draftId = await connectionContext(attachment.draftId, { name: name.trim(), tables });
+      return csvApi.createSource(projectId, name.trim(), tables, draftId);
     },
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: keys.sources(projectId) });
@@ -102,6 +106,7 @@ export function CsvUploadDialog({
   function close() {
     setItems([]);
     setName('');
+    setAttachment(NO_ATTACHMENT);
     setInspecting(null);
     setDragging(false);
     submit.reset();
@@ -250,13 +255,20 @@ export function CsvUploadDialog({
             {submit.error.message}
           </p>
         )}
+        {!source && <SourceContextFields projectId={projectId} onChange={setAttachment} />}
         <div className="connect-actions">
           <Button variant="ghost" onClick={close}>
             {t('csv.cancel')}
           </Button>
           <Button
             type="submit"
-            disabled={ready.length === 0 || busy || (!source && !name.trim()) || submit.isPending}
+            disabled={
+              ready.length === 0 ||
+              busy ||
+              (!source && !name.trim()) ||
+              submit.isPending ||
+              !attachment.ready
+            }
           >
             {submit.isPending
               ? t('detail.importing')

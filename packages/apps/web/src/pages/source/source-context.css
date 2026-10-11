@@ -1,0 +1,367 @@
+.source-context-attach,
+.source-context-panel {
+  margin-block: 1.15rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 65%, transparent);
+}
+
+.context-section-heading,
+.context-section-heading strong,
+.context-material,
+.context-inline-actions,
+.context-toolbar,
+.context-binding-top,
+.context-pager,
+.context-term-title,
+.context-review-footer,
+.context-review-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.context-section-heading,
+.context-binding-top,
+.context-inline-actions,
+.context-term-title,
+.context-review-footer {
+  justify-content: space-between;
+}
+
+.context-section-heading > span,
+.context-binding-status,
+.context-counts,
+.context-dataset small,
+.context-material small {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.context-file-picker {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  cursor: pointer;
+  color: var(--ink);
+  padding: 0.5rem 0;
+}
+
+.context-attachments,
+.context-bindings,
+.context-proof-fields {
+  list-style: none;
+  margin: 0.75rem 0;
+  padding: 0;
+}
+
+.context-attachments > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(8rem, auto) auto;
+  gap: 0.65rem;
+  align-items: center;
+  padding-block: 0.5rem;
+}
+
+.context-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 0.45rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.context-icon-button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.context-prepared > p > span,
+.context-job > span {
+  display: block;
+  margin-top: 0.4rem;
+}
+
+.context-materials,
+.context-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.2rem;
+}
+
+.context-material {
+  font-size: var(--text-sm);
+  margin-block: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.source-context-dialog {
+  width: min(1080px, calc(100vw - 2rem));
+  max-width: none;
+  max-height: min(92dvh, 1000px);
+  padding: 1.25rem 1.5rem 0;
+}
+
+.source-context-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.source-context-dialog .dialog-header {
+  flex: 0 0 auto;
+}
+
+.context-review-body {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 0.25rem 1.25rem;
+  scrollbar-gutter: stable;
+}
+
+.context-review-intro {
+  margin-top: 0;
+  line-height: 1.6;
+}
+
+.context-tabs {
+  display: flex;
+  gap: 0.4rem;
+  border-bottom: 1px solid var(--line);
+  margin: 1.2rem 0;
+}
+
+.context-tabs [role='tab'] {
+  background: none;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0.75rem 0.8rem;
+  cursor: pointer;
+}
+
+.context-tabs [role='tab'][aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.context-dataset {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(8rem, 0.6fr);
+  gap: 1rem;
+  align-items: center;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.context-dataset > div {
+  min-width: 0;
+}
+
+.context-dataset strong,
+.context-dataset code,
+.context-dataset small {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-bottom: 0.3rem;
+}
+
+.context-dataset code,
+.context-binding-targets,
+.context-proof-fields code {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+
+.context-dataset-list {
+  margin-bottom: 1rem;
+}
+
+.context-missing {
+  margin-top: 1.2rem;
+}
+
+.context-missing ul {
+  columns: 2;
+  padding-left: 1rem;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.context-toolbar {
+  flex-wrap: wrap;
+  margin-bottom: 0.8rem;
+}
+
+.context-toolbar input {
+  flex: 1 1 14rem;
+}
+
+.context-bindings > li {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.context-binding-top {
+  flex-wrap: wrap;
+}
+
+.context-binding-top label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.context-binding-top code {
+  overflow-wrap: anywhere;
+}
+
+.context-binding-top input,
+.context-proof-fields input {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
+}
+
+.context-bindings p {
+  margin: 0.6rem 0;
+  line-height: 1.5;
+}
+
+.context-binding-targets code {
+  display: block;
+}
+
+.context-citation {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  margin-top: 0.7rem;
+}
+
+.context-citation summary,
+.context-missing summary {
+  cursor: pointer;
+}
+
+.context-citation blockquote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.5rem 0 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--line);
+}
+
+.context-pager {
+  justify-content: center;
+  margin-top: 1rem;
+  font-size: var(--text-sm);
+  flex-wrap: wrap;
+}
+
+.context-term {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.context-term-title .field {
+  flex: 1;
+}
+
+.context-term .field {
+  margin-bottom: 0.8rem;
+}
+
+.context-term-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.context-collection-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.context-collection-chips > span {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding-left: 0.5rem;
+  font-size: var(--text-2xs);
+}
+
+.context-proof-fields li {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.context-proof-fields label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.context-proof-fields small {
+  display: block;
+  margin-top: 0.2rem;
+}
+
+.context-review-footer {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--line);
+  padding: 1rem 0;
+  flex-wrap: wrap;
+}
+
+.context-review-footer > div {
+  flex-wrap: wrap;
+}
+
+.context-job {
+  padding: 0.75rem 0;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+@media (max-width: 700px) {
+  .context-dataset,
+  .context-term-grid {
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+
+  .source-context-dialog {
+    padding-inline: 1rem;
+  }
+
+  .context-review-footer {
+    align-items: stretch;
+  }
+
+  .context-review-footer > div {
+    margin-left: auto;
+  }
+
+  .context-missing ul {
+    columns: 1;
+  }
+}

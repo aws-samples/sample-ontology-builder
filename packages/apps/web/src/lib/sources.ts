@@ -198,10 +198,16 @@ export const sourcesApi = {
     name: string,
     config: AthenaGlueConfig,
     analysisBudgetBytes?: number | null,
+    contextDraftId?: string,
   ) =>
     request<SourceView>(base(projectId), {
       method: 'POST',
-      body: JSON.stringify({ name, config, analysis_budget_bytes: analysisBudgetBytes }),
+      body: JSON.stringify({
+        name,
+        config,
+        analysis_budget_bytes: analysisBudgetBytes,
+        context_draft_id: contextDraftId,
+      }),
     }),
   recapture: (projectId: string, sourceId: string) =>
     request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}/capture`, {
@@ -241,10 +247,15 @@ export const csvApi = {
       { method: 'POST' },
     );
   },
-  createSource: (projectId: string, name: string, tables: CsvTableInput[]) =>
+  createSource: (
+    projectId: string,
+    name: string,
+    tables: CsvTableInput[],
+    contextDraftId?: string,
+  ) =>
     request<Source>(`${project(projectId)}/csv-sources`, {
       method: 'POST',
-      body: JSON.stringify({ name, tables }),
+      body: JSON.stringify({ name, tables, context_draft_id: contextDraftId }),
     }),
   addTables: (projectId: string, sourceId: string, tables: CsvTableInput[]) =>
     request<Source>(`${project(projectId)}/sources/${encodeURIComponent(sourceId)}/csv-tables`, {
@@ -310,6 +321,7 @@ export const fileApi = {
     onProgress: (fraction: number) => void,
     onStage: (stage: FilePreview['status']) => void,
     signal: AbortSignal,
+    origin?: { relative_path: string },
   ): Promise<FilePreview> {
     const {
       uploads: [ticket],
@@ -317,7 +329,7 @@ export const fileApi = {
       uploads: { upload_id: string; url: string }[];
     }>(`${project(projectId)}/file-uploads`, {
       method: 'POST',
-      body: JSON.stringify({ files: [file.name] }),
+      body: JSON.stringify({ files: [origin ? { name: file.name, ...origin } : file.name] }),
       signal,
     });
     await putFile(ticket.url, file, onProgress, undefined, signal);
@@ -331,10 +343,15 @@ export const fileApi = {
     if (preview.status === 'failed') throw new Error(preview.error);
     return preview;
   },
-  createSource: (projectId: string, name: string, tables: FileTableInput[]) =>
+  createSource: (
+    projectId: string,
+    name: string,
+    tables: FileTableInput[],
+    contextDraftId?: string,
+  ) =>
     request<Source>(`${project(projectId)}/file-sources`, {
       method: 'POST',
-      body: JSON.stringify({ name, tables }),
+      body: JSON.stringify({ name, tables, context_draft_id: contextDraftId }),
     }),
   addTables: (projectId: string, sourceId: string, tables: FileTableInput[]) =>
     request<Source>(`${base(projectId)}/${encodeURIComponent(sourceId)}/file-tables`, {

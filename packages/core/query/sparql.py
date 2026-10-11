@@ -47,6 +47,7 @@ from core.knowledge.semantics import (
 )
 from core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from core.query.context import converse_within
+from core.query.grounding import catalog_context
 from core.query.notes import Note, note, texts
 from core.query.path import StatedPeriod
 from core.query.trim import TRIM_ORDER, Fitted, fit
@@ -241,6 +242,11 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "property": str(column_property(snapshot, table.id, c.name)),
                         "label": c.label,
                         "type": _value_type(table, c),
+                        **(
+                            {"description": c.description[:1000]}
+                            if table.source_id in snapshot.source_context and c.description
+                            else {}
+                        ),
                         **({"values": c.values} if c.values else {}),
                         **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                     }
@@ -301,6 +307,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         if t.id not in offered
     ]
     return {
+        **catalog_context(snapshot),
         "terms": terms,
         "tables": tables,
         "metrics": metrics,

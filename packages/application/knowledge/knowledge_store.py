@@ -247,8 +247,9 @@ def publish_version(
         )
     # What concepts are, where they appear and how they relate follows from the rest; each
     # item's words in other languages, from its own as they now are (forms.settled).
+    required_schema = max(snapshot.schema_version, 2 if snapshot.source_context else 1)
     snapshot = settled(derive_concepts(snapshot)).model_copy(
-        update={"schema_version": SNAPSHOT_SCHEMA}
+        update={"schema_version": required_schema}
     )
     if (
         active is not None
@@ -273,7 +274,7 @@ def publish_version(
         joins=len(snapshot.joins),
         metrics=len(snapshot.metrics),
         valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
-        schema_version=SNAPSHOT_SCHEMA,
+        schema_version=required_schema,
         status="candidate" if candidate else "published",
         base_version=replaces,
     )

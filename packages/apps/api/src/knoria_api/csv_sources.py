@@ -66,6 +66,7 @@ class TableInput(BaseModel):
 class CsvSourceInput(BaseModel):
     name: Name
     tables: list[TableInput] = Field(min_length=1, max_length=MAX_FILES)
+    context_draft_id: str | None = Field(default=None, max_length=160)
 
 
 class TablesInput(BaseModel):
@@ -212,6 +213,7 @@ def _tables(
 
 @router.post("/csv-sources", status_code=201)
 def create_csv_source(
+    request: Request,
     project_id: str,
     body: CsvSourceInput,
     principal: CurrentPrincipal,
@@ -223,6 +225,23 @@ def create_csv_source(
 ) -> Source:
     require(projects, project_id, principal.sub, Role.EDITOR)
     source_id = f"source-{uuid.uuid4().hex[:12]}"
+    if body.context_draft_id:
+        from application.projects.access import require_whole_data
+        from core.source_context.model import digest
+        from knoria_api.source_context import enabled, service
+
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+        enabled(request)
+        draft, existing = service(request).reserve_connection(
+            project_id,
+            body.context_draft_id,
+            digest(body.model_dump(mode="json", exclude={"context_draft_id"})),
+        )
+        if existing:
+            if existing.status == "ready":
+                request.app.state.source_context.capture_ready(existing)
+            return existing
+        source_id = draft.source_id
     now = datetime.now(UTC)
     source = Source(
         id=source_id,
@@ -238,13 +257,23 @@ def create_csv_source(
         updated_at=now,
         created_by=principal.username,
     )
-    return _start(sources, starter, source)
+    return _start(sources, starter, source, new=True)
 
 
-def _start(sources: SourceRepository, starter: CsvImportStarter, source: Source) -> Source:
+def _start(
+    sources: SourceRepository, starter: CsvImportStarter, source: Source, *, new: bool = False
+) -> Source:
     """`source`, importing, stored and its import started; failed when it cannot start,
     not left importing (every change to it would wait)."""
-    sources.put(source)
+    if new:
+        from application.projects.source_store import SourceExists
+
+        try:
+            sources.put_new(source)
+        except SourceExists:
+            return source_or_404(sources, source.project_id, source.id)
+    else:
+        sources.put(source)
     try:
         starter.start(source)
     except Exception:

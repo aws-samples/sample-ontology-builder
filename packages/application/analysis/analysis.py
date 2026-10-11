@@ -86,6 +86,8 @@ from core.knowledge.verify import (
     verify_keys,
     verify_metrics,
 )
+from core.source_context.model import ContextError, Revision
+from core.source_context.project import apply_context, enrich_catalog
 from core.sources.catalog import Catalog, Table
 from core.stopping import Stopped
 
@@ -210,6 +212,8 @@ class Pipeline:
     profile_fn: ProfileFn = field(kw_only=True)
     query_factory: QueryFactory = field(kw_only=True)
     knowledge: KnowledgeRepository = field(default_factory=InMemoryKnowledgeRepository)
+    context_for_run: Callable[[AnalysisRun], Revision | None] | None = None
+    context_current: Callable[[AnalysisRun, Revision], bool] | None = None
     interpret_fn: InterpretFn = field(kw_only=True)
     # What share of a run's budget its time-semantics measurement may scan.
     semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
@@ -231,6 +235,10 @@ class Pipeline:
 
     def prepare(self, event: dict[str, Any]) -> dict[str, Any]:
         run = self._run(event)
+        if self.context_for_run:
+            context = self.context_for_run(run)
+            run = run.model_copy(update={"context_revision": context.id if context else ""})
+            self.runs.put(run)
         catalog = load_catalog(self.artifacts, run.catalog_key)
         self.runs.put(run.model_copy(update={"stage": "profile"}))
         return {
@@ -387,6 +395,10 @@ class Pipeline:
         if run.stage != "interpret":
             self.runs.put(run.model_copy(update={"stage": "interpret"}))
         catalog = load_catalog(self.artifacts, run.catalog_key)
+        if self.context_for_run:
+            context = self.context_for_run(run)
+            if context:
+                catalog = enrich_catalog(catalog, context)
         tables = {f"{t.database}.{t.name}": t for t in catalog.tables}
         table_id = f"{event['database']}.{event['table']}"
         table = tables[table_id]
@@ -613,6 +625,19 @@ class Pipeline:
                 run.source_id,
                 held=frozenset(failed),
             )
+            context = self.context_for_run(run) if self.context_for_run else None
+            if context:
+                required = {
+                    target.table
+                    for binding in context.context.bindings
+                    if binding.accepted
+                    for target in binding.targets
+                }
+                if required & set(failed):
+                    raise ContextError("설명 자료를 적용할 테이블을 분석하지 못했습니다.")
+                snapshot = apply_context(snapshot, context)
+            elif previous and previous.source_context.get(run.source_id):
+                raise ContextError("분석 시작 이후 설명 자료가 적용되었습니다. 다시 분석해 주세요.")
             # Who a row is where its identifier holds its no-value marker by group (a group
             # keyed by another identifier), read on the knowledge as merged: its concepts,
             # not one run's grouping of them, say which identifiers are of one thing
@@ -673,6 +698,8 @@ class Pipeline:
                 if active is None and failed
                 else ""
             )
+            if context and self.context_current and not self.context_current(run, context):
+                held = "source_context.stale: 분석 중 설명 자료나 데이터 구조가 바뀌었습니다."
             try:
                 version = publish_version(
                     self.artifacts,
@@ -881,16 +908,27 @@ def start_run(
     default_budget_bytes: int,
     *,
     candidate: bool = False,
+    run_id: str | None = None,
+    pin_context: Callable[[AnalysisRun], Revision | None] | None = None,
 ) -> AnalysisRun:
     """The run may scan what the source is set to (its analysis budget), or
     `default_budget_bytes` when it is set to nothing.
     `candidate`: the run publishes its knowledge without making it active."""
     if source.capture is None:
         raise ValueError(f"source {source.id} has no captured catalog yet")
+    if run_id is not None:
+        existing = runs.get(source.project_id, run_id)
+        if existing:
+            if (existing.source_id, existing.catalog_key) != (
+                source.id,
+                source.capture.catalog_key,
+            ):
+                raise ValueError("분석 ID가 다른 연결이나 캡처에 사용됐습니다.")
+            return existing
     if any(r.status == "running" for r in runs.list(source.project_id, source.id)):
         raise AlreadyRunning(source.id)
     run = AnalysisRun(
-        id=f"analysis-{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}",
+        id=run_id or f"analysis-{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}",
         project_id=source.project_id,
         source_id=source.id,
         catalog_key=source.capture.catalog_key,
@@ -901,6 +939,9 @@ def start_run(
         started_at=datetime.now(UTC),
         candidate=candidate,
     )
+    if pin_context:
+        context = pin_context(run)
+        run.context_revision = context.id if context else ""
     # Held before the run is written: a start at the same moment, past the check above
     # too, is refused here rather than making a second run.
     try:

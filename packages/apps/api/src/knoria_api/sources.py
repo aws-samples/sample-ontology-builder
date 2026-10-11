@@ -20,15 +20,18 @@ from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
     Source,
+    SourceExists,
     SourceRepository,
     catalog_key,
     load_catalog,
     save_catalog,
 )
 from core.query.firewall import EVERYTHING, DataScope, visible
+from core.source_context.model import digest
 from core.sources import athena_glue
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from core.sources.catalog import Catalog
+from knoria_api import source_context
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 
@@ -49,6 +52,7 @@ class SourceInput(BaseModel):
     config: AthenaGlueConfig
     # Omitted or null: use the deployment default, including for the initial analysis.
     analysis_budget_bytes: AnalysisBudgetBytes | None = None
+    context_draft_id: str | None = Field(default=None, max_length=160)
 
 
 class AnalysisBudget(BaseModel):
@@ -217,13 +221,27 @@ def create_source(
     require(projects, project_id, principal.sub, Role.EDITOR)
     if body.analysis_budget_bytes is not None:
         require(projects, project_id, principal.sub, Role.OWNER)
-    held = {d.lower() for s in sources.list(project_id) for d in databases_of(s)}
+    source_id = f"source-{uuid.uuid4().hex[:12]}"
+    if body.context_draft_id:
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+        source_context.enabled(request)
+        draft, existing = request.app.state.source_context.reserve_connection(
+            project_id,
+            body.context_draft_id,
+            digest(body.model_dump(mode="json", exclude={"context_draft_id"})),
+        )
+        if existing:
+            request.app.state.source_context.capture_ready(existing)
+            return SourceOut.of(existing, default_budget)
+        source_id = draft.source_id
+    held = {
+        d.lower() for s in sources.list(project_id) if s.id != source_id for d in databases_of(s)
+    }
     shared = sorted(d for d in body.config.databases if d.lower() in held)
     if shared:
         raise HTTPException(
             409, f"이 프로젝트의 다른 소스가 이미 읽는 데이터베이스입니다: {', '.join(shared)}"
         )
-    source_id = f"source-{uuid.uuid4().hex[:12]}"
     try:
         if body.config.account_mode == "current":
             require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
@@ -237,6 +255,8 @@ def create_source(
         capture = _capture(connector, artifacts, project_id, source_id, body.config)
     except SourceUnreachable as error:
         raise _unreachable(error) from error
+    # A capture may outlast a deletion or permission change in another request.
+    require(projects, project_id, principal.sub, Role.EDITOR)
     now = datetime.now(UTC)
     source = Source(
         id=source_id,
@@ -252,7 +272,12 @@ def create_source(
         settings_changed_by=principal.username if body.analysis_budget_bytes is not None else "",
         settings_changed_at=now if body.analysis_budget_bytes is not None else None,
     )
-    sources.put(source)
+    try:
+        sources.put_new(source)
+    except SourceExists:
+        source = source_or_404(sources, project_id, source_id)
+    if request.app.state.source_context.capture_ready(source):
+        return SourceOut.of(source, default_budget)
     # The initial analysis starts on its own; a failure to start is recorded on the run
     # and does not undo a source that was captured successfully.
     with contextlib.suppress(Exception):
@@ -261,6 +286,7 @@ def create_source(
             request.app.state.analysis_starter,
             source,
             default_budget,
+            pin_context=request.app.state.source_context.pin,
         )
     return SourceOut.of(source, default_budget)
 
@@ -408,6 +434,7 @@ def get_catalog(
 
 @router.post("/{source_id}/capture")
 def recapture(
+    request: Request,
     project_id: str,
     source_id: str,
     principal: CurrentPrincipal,
@@ -430,4 +457,5 @@ def recapture(
         raise _unreachable(error) from error
     updated = source.model_copy(update={"capture": capture, "last_error": "", "updated_at": now})
     sources.put(updated)
+    request.app.state.source_context.capture_ready(updated)
     return SourceOut.of(updated, default_budget)

@@ -5,7 +5,7 @@ import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_contract.api import ApiError, KnoriaApi
-from mcp_contract.knowledge import definition, describe, metrics
+from mcp_contract.knowledge import definition, describe, metrics, source_context
 from mcp_contract.server import build_server
 
 from application.knowledge.knowledge_store import KnowledgeVersion
@@ -105,6 +105,37 @@ def test_full_metric_keeps_filters_and_distinguishes_active_and_candidate_knowle
     assert candidate["knowledge_status"] == "candidate"
     assert candidate["selection"] == "explicit_version"
     assert known.state.knowledge.active("alpha").version == 1
+
+
+def test_context_tool_uses_explicit_version_and_current_scope(known):
+    view = read(known, lambda api: source_context(api, "alpha", 2, 0, 10), "limited")
+    assert view["knowledge_version"] == 2
+    assert view["knowledge_status"] == "candidate"
+    assert view["selection"] == "explicit_version"
+    assert view["tables"] == [] and view["terms"] == []
+    assert "private.payroll" not in str(view)
+    with pytest.raises(ApiError):
+        read(known, lambda api: source_context(api, "alpha", None, 0, 10), "bob")
+
+
+def test_context_read_is_available_in_the_private_bridge_without_context_writer_state(known):
+    from knoria_api.auth import Principal
+    from knoria_api.mcp_bridge import project_client
+
+    del known.state.source_context
+    del known.state.source_context_records
+    del known.state.source_context_starter
+
+    async def scenario():
+        async with project_client(
+            known, Principal(sub="limited", username="limited"), "alpha"
+        ) as client:
+            view = await client.call("get_source_context", version=2)
+            assert view["knowledge_version"] == 2
+            assert view["tables"] == []
+            assert "private.payroll" not in str(view)
+
+    asyncio.run(scenario())
 
 
 def test_knowledge_tools_and_versions_obey_table_scope_and_preserve_unverified_status(known):

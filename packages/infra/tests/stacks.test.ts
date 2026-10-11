@@ -82,6 +82,7 @@ beforeAll(() => {
     specEngine: 'plan',
     splitQuestions: true,
     fileUploads: true,
+    sourceContext: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
   data = Template.fromStack(dataStack);
@@ -192,6 +193,36 @@ test('file writers are opt-in and have a separate import workflow', () => {
 });
 
 describe('app', () => {
+  test('source context is opt-in, waits durably, and submits only pinned analysis IDs', () => {
+    const [, api] = lambdaNamed('Api');
+    const [, enabled] = lambdaNamed('Api', configuredApp);
+    const [, worker] = lambdaNamed('AnalysisWorker');
+    expect(api.Properties.Environment.Variables.KNORIA_SOURCE_CONTEXT).toBe('0');
+    expect(enabled.Properties.Environment.Variables.KNORIA_SOURCE_CONTEXT).toBe('1');
+    expect(
+      api.Properties.Environment.Variables.KNORIA_SOURCE_CONTEXT_STATE_MACHINE_ARN,
+    ).toBeDefined();
+    expect(
+      worker.Properties.Environment.Variables.KNORIA_SOURCE_CONTEXT_STATE_MACHINE_ARN,
+    ).toBeUndefined();
+    const machines = Object.entries(app.findResources('AWS::StepFunctions::StateMachine'));
+    const [, machine] = machines.find(([id]) => id.startsWith('SourceContext'))!;
+    expect(machine.Properties.StateMachineType ?? 'STANDARD').toBe('STANDARD');
+    expect(machine.Properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
+    const definition = JSON.stringify(machine.Properties.DefinitionString);
+    for (const state of [
+      'context_prepare',
+      'context_apply',
+      'WaitForContextDocuments',
+      'WaitForContextSource',
+      'StartContextAnalysis',
+    ])
+      expect(definition).toContain(state);
+    expect(definition).toContain('StepFunctions.ExecutionAlreadyExists');
+    expect(definition).not.toContain('material_refs');
+    expect(definition).not.toContain('bindings');
+  });
+
   test('scanned pages are read for their lines by a container image on arm64', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       PackageType: 'Image',
@@ -808,7 +839,9 @@ describe('app', () => {
     // It reads knowledge, questions and documents, not the whole artifacts bucket the
     // previous image (which answered in place) read.
     for (const resource of resourcesOf(statements, 's3:GetObject'))
-      expect(resource).toMatch(/\/projects\/\*\/(knowledge|questions|documents)\/\*"/);
+      expect(resource).toMatch(
+        /\/projects\/\*\/(?:(knowledge|questions|documents)\/\*|sources\/\*\/context\/\*\/revision\.json)"/,
+      );
   });
 
   test('config.json names the answerer, and the web streams from it only when answerStream is set', () => {
@@ -1240,9 +1273,9 @@ describe('app', () => {
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
     // Errors and throttles of eight functions, the two question workers' dropped async
-    // invocations, four kinds of run, the API's 5xx, and the answers' failed share,
+    // invocations, five kinds of run, the API's 5xx, and the answers' failed share,
     // latency and model cost.
-    expect(alarms).toHaveLength(8 * 2 + 2 + 4 + 1 + 3);
+    expect(alarms).toHaveLength(8 * 2 + 2 + 5 + 1 + 3);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -1251,7 +1284,7 @@ describe('app', () => {
     );
     expect(functions.every((f) => f.Properties.TracingConfig?.Mode === 'Active')).toBe(true);
     const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
-    expect(machines).toHaveLength(4);
+    expect(machines).toHaveLength(5);
     for (const machine of machines) {
       expect(machine.Properties.TracingConfiguration).toEqual({ Enabled: true });
       expect(machine.Properties.LoggingConfiguration.Level).toBe('ERROR');

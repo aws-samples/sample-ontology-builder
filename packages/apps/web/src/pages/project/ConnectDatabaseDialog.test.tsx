@@ -26,6 +26,9 @@ function serve(routes: Record<string, Handler>) {
         // Asked when the dialog opens; not one of the calls a test follows.
         return new Response(JSON.stringify({ external_id: 'knoria-p1' }), { status: 200 });
       }
+      if (path.endsWith('/source-context/capabilities')) {
+        return new Response(JSON.stringify({ enabled: false, can_review: false }), { status: 200 });
+      }
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ path, body });
       const [status, payload] = routes[path](body);

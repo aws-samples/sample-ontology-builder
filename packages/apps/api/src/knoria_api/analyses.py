@@ -42,6 +42,7 @@ router = APIRouter(prefix="/projects/{project_id}/sources/{source_id}/analyses",
 
 @router.post("", status_code=202)
 def start_analysis(
+    request: Request,
     project_id: str,
     source_id: str,
     principal: CurrentPrincipal,
@@ -54,7 +55,9 @@ def start_analysis(
     require(projects, project_id, principal.sub, Role.EDITOR)
     source = source_or_404(sources, project_id, source_id)
     try:
-        return start_run(runs, starter, source, default_budget)
+        return start_run(
+            runs, starter, source, default_budget, pin_context=request.app.state.source_context.pin
+        )
     except AlreadyRunning as error:
         raise HTTPException(409, "이 소스의 분석이 이미 진행 중입니다.") from error
 

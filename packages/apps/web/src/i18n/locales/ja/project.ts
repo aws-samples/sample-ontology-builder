@@ -129,7 +129,12 @@ export default {
     beforeNote: '先に試して答えられなかった経路とその理由',
     directSql: 'モデルが書いたSQL',
     directNote: '同じ知識と規則を見て書き、同じ権限チェックを通して実行しました',
-    engine: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: '直接書いたSQL' },
+    engine: {
+      queryspec: 'QuerySpec',
+      ontop: 'Ontop',
+      direct: '直接書いたSQL',
+      linking: 'データ探索',
+    },
     kind: {
       shape: '表せない計算',
       not_answerable: '答えられないと判断',
@@ -139,6 +144,7 @@ export default {
       empty: '数値がすべて空',
       intent: '解釈に失敗',
       failed: '失敗',
+      linking: { miss: '必要なデータが見つかりません' },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
     },
   },

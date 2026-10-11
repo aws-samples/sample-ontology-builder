@@ -134,7 +134,12 @@ export default {
     beforeNote: 'Tried first, did not answer, and why',
     directSql: 'SQL the model wrote',
     directNote: 'Written over the same knowledge and rules, run through the same access checks',
-    engine: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'Model-written SQL' },
+    engine: {
+      queryspec: 'QuerySpec',
+      ontop: 'Ontop',
+      direct: 'Model-written SQL',
+      linking: 'Data search',
+    },
     kind: {
       shape: 'A calculation it cannot express',
       not_answerable: 'Judged unanswerable',
@@ -144,6 +149,7 @@ export default {
       empty: 'Every figure came back empty',
       intent: 'Could not interpret',
       failed: 'Failed',
+      linking: { miss: 'Required data not found' },
       sparql: { construct_missing: 'The SPARQL lacks the row-to-row calculation asked' },
     },
   },

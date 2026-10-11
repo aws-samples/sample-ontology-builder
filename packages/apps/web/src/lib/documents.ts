@@ -159,7 +159,31 @@ export type DocumentAnalysis = {
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/documents`;
 const one = (projectId: string, id: string) => `${base(projectId)}/${encodeURIComponent(id)}`;
 
+export type DocumentTicket = { document: DocumentRecord; url: string };
+
+async function tickets(projectId: string, files: File[]): Promise<DocumentTicket[]> {
+  const result = await request<{ uploads: DocumentTicket[] }>(base(projectId), {
+    method: 'POST',
+    body: JSON.stringify({ files: files.map((file) => file.name) }),
+  });
+  return result.uploads;
+}
+
+async function send(
+  ticket: DocumentTicket,
+  file: File,
+  progress: (fraction: number) => void,
+): Promise<void> {
+  await putFile(ticket.url, file, progress, ticket.document.media_type);
+}
+
+const complete = (projectId: string, id: string) =>
+  request<DocumentRecord>(`${one(projectId, id)}/complete`, { method: 'POST' });
+
 export const documentsApi = {
+  tickets,
+  send,
+  complete,
   list: (projectId: string) => request<{ documents: DocumentRecord[] }>(base(projectId)),
   get: (projectId: string, id: string) => request<DocumentRecord>(one(projectId, id)),
   /** Uploads each file to its presigned URL, then starts its analysis. */
@@ -168,16 +192,11 @@ export const documentsApi = {
     files: File[],
     onProgress: (name: string, fraction: number) => void,
   ): Promise<DocumentRecord[]> {
-    const { uploads } = await request<{ uploads: { document: DocumentRecord; url: string }[] }>(
-      base(projectId),
-      { method: 'POST', body: JSON.stringify({ files: files.map((f) => f.name) }) },
-    );
+    const uploads = await tickets(projectId, files);
     return Promise.all(
       uploads.map(async ({ document, url }, i) => {
-        await putFile(url, files[i], (f) => onProgress(files[i].name, f), document.media_type);
-        return request<DocumentRecord>(`${one(projectId, document.id)}/complete`, {
-          method: 'POST',
-        });
+        await send({ document, url }, files[i], (f) => onProgress(files[i].name, f));
+        return complete(projectId, document.id);
       }),
     );
   },

@@ -16,7 +16,15 @@ from mcp_contract.api import KnoriaApi
 from mcp_contract.client import ProjectClient
 from mcp_contract.server import build_server
 
-from knoria_api import agent_intake, documents, knowledge, projects, question_progress, questions
+from knoria_api import (
+    agent_intake,
+    documents,
+    knowledge,
+    projects,
+    question_progress,
+    questions,
+    source_context,
+)
 from knoria_api.auth import Principal, current_principal
 
 ENDPOINTS = (
@@ -24,6 +32,7 @@ ENDPOINTS = (
     knowledge.active_knowledge,
     knowledge.list_versions,
     knowledge.knowledge_version,
+    source_context.effective,
     documents.list_documents,
     documents.get_document,
     documents.list_segments,
@@ -60,6 +69,7 @@ def private_api(
     for router in (
         projects.router,
         knowledge.router,
+        source_context.router,
         documents.router,
         questions.router,
         question_progress.router,

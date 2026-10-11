@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 MAX_API_BYTES = 16 * 1024**2
 MAX_TOOL_BYTES = 96_000
 _GET = re.compile(
-    r"^/projects(?:/[^/]+/(?:knowledge(?:/versions(?:/[0-9]+)?)?"
+    r"^/projects(?:/[^/]+/(?:knowledge(?:/versions(?:/[0-9]+)?|/source-context)?"
     r"|documents(?:/[^/]+(?:/(?:segments|analysis))?)?"
     r"|conversations(?:/[^/]+/questions)?|question-options"
     r"|questions/[^/]+(?:/progress)?))?$"

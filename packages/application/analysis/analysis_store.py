@@ -98,6 +98,8 @@ class AnalysisRun(BaseModel):
     label_notes: list[str] = []
     # Its knowledge is published as a candidate, not made active (knowledge_store).
     candidate: bool = False
+    # None: not pinned yet; "": explicitly no context; otherwise an immutable revision.
+    context_revision: str | None = None
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""

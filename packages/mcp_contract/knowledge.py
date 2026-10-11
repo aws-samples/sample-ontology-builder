@@ -4,6 +4,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from core.query.grounding import RULES
 from mcp_contract.api import Api, bounded, project_path
 from mcp_contract.views import metric_view
 
@@ -24,6 +25,32 @@ async def snapshot(
         "applied": record["applied"],
         "selection": "active" if version is None else "explicit_version",
     }
+
+
+async def source_context(
+    api: Api, project_id: str, version: int | None, offset: int, limit: int
+) -> dict[str, Any]:
+    # Read the selected version first so its status and the context cannot race an
+    # activation. The API filters the context with the same current permission scope.
+    _, selected = await snapshot(api, project_id, version)
+    number = selected["knowledge_version"]
+    body = await api.get(
+        project_path(project_id) + "/knowledge/source-context", params={"version": number}
+    )
+    tables = [{"table": table, **value} for table, value in body.get("tables", {}).items()]
+    terms, collections = body.get("terms", []), body.get("collections", [])
+    total = max(len(tables), len(terms), len(collections))
+    return bounded(
+        {
+            **selected,
+            "rules": RULES,
+            "tables": tables[offset : offset + limit],
+            "terms": terms[offset : offset + limit],
+            "collections": collections[offset : offset + limit],
+            "totals": {"tables": len(tables), "terms": len(terms), "collections": len(collections)},
+            "next_offset": offset + limit if offset + limit < total else None,
+        }
+    )
 
 
 def version_view(record: dict[str, Any]) -> dict[str, Any]:

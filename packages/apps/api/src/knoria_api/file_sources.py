@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from application.analysis.deadlines import failed_import
-from application.projects.access import Role, require
+from application.projects.access import Role, require, require_whole_data
 from application.projects.csv_import import PREPARED_GONE, glue_database_for, prepared_gone
 from application.projects.csv_warehouse import PREVIEW_BYTES, Upload
 from application.projects.json_import import JsonPreparer, expired, manifest_of, queued
@@ -25,10 +25,12 @@ from application.projects.source_store import (
     catalog_key,
     save_catalog,
 )
+from core.source_context.model import UploadOrigin, digest
 from core.sources.csv_files import CsvTableSpec
 from core.sources.json_files import JsonImport, JsonManifest, is_json
 from core.sources.json_sql import validate_spec
 from knoria_api import csv_sources as csv
+from knoria_api import source_context
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources
@@ -51,6 +53,15 @@ class FileTableInput(csv.TableInput):
 class FileSourceInput(BaseModel):
     name: csv.Name
     tables: list[FileTableInput] = Field(min_length=1, max_length=512)
+    context_draft_id: str | None = Field(default=None, max_length=160)
+
+
+class FileDescriptor(UploadOrigin):
+    name: csv.FileName
+
+
+class FileUploadRequest(BaseModel):
+    files: list[csv.FileName | FileDescriptor] = Field(min_length=1, max_length=128)
 
 
 class FileTablesInput(BaseModel):
@@ -86,14 +97,31 @@ def enabled(request: Request) -> None:
 def create_uploads(
     request: Request,
     project_id: str,
-    body: csv.UploadRequest,
+    body: FileUploadRequest,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     uploads: csv.Uploads,
     warehouse: csv.Warehouse,
 ) -> csv.UploadTickets:
     enabled(request)
-    return csv.create_uploads(project_id, body, principal, projects, uploads, warehouse)
+    tickets = csv.create_uploads(
+        project_id,
+        csv.UploadRequest(
+            files=[file if isinstance(file, str) else file.name for file in body.files]
+        ),
+        principal,
+        projects,
+        uploads,
+        warehouse,
+    )
+    for file, ticket in zip(body.files, tickets.uploads, strict=True):
+        if isinstance(file, FileDescriptor):
+            request.app.state.source_context_records.put_origin(
+                project_id,
+                ticket.upload_id,
+                UploadOrigin.model_validate(file.model_dump(exclude={"name"})),
+            )
+    return tickets
 
 
 def _json_preview(upload: Upload, artifacts: Artifacts) -> FilePreview:
@@ -291,6 +319,8 @@ def _start(
     uploads: csv.Uploads,
     source: Source,
     json_uploads: list[Upload],
+    *,
+    new: bool = False,
 ) -> Source:
     if len(source.model_dump_json().encode()) > MAX_SOURCE_BYTES:
         raise HTTPException(
@@ -305,7 +335,7 @@ def _start(
                 )
             if not upload.json_owner:
                 acquired.append(upload)
-        return csv._start(sources, starter, source)
+        return csv._start(sources, starter, source, new=new)
     except Exception:
         # A created source owns its originals even when starting its import failed.
         stored = sources.get(source.project_id, source.id)
@@ -334,8 +364,21 @@ def create_source(
 ) -> Source:
     enabled(request)
     require(projects, project_id, principal.sub, Role.EDITOR)
-    tables, json_uploads = _tables(uploads, artifacts, project_id, body.tables, set())
     source_id = "source-" + uuid.uuid4().hex[:12]
+    if body.context_draft_id:
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+        source_context.enabled(request)
+        draft, existing = source_context.service(request).reserve_connection(
+            project_id,
+            body.context_draft_id,
+            digest(body.model_dump(mode="json", exclude={"context_draft_id"})),
+        )
+        if existing:
+            if existing.status == "ready":
+                request.app.state.source_context.capture_ready(existing)
+            return existing
+        source_id = draft.source_id
+    tables, json_uploads = _tables(uploads, artifacts, project_id, body.tables, set())
     now = datetime.now(UTC)
     source = Source(
         id=source_id,
@@ -353,7 +396,7 @@ def create_source(
         updated_at=now,
         created_by=principal.username,
     )
-    return _start(sources, starter, uploads, source, json_uploads)
+    return _start(sources, starter, uploads, source, json_uploads, new=True)
 
 
 @router.post("/sources/{source_id}/file-tables", status_code=202)

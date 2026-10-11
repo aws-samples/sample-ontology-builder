@@ -241,6 +241,19 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
 
     @server.tool(annotations=READ)
     @limited
+    async def get_source_context(
+        project_id: Id,
+        version: Version | None = None,
+        offset: Offset = 0,
+        limit: Limit = 20,
+    ) -> dict[str, Any]:
+        """Read approved source meanings, service/region identities and data availability.
+        Uses the selected knowledge version and current table scope. Missing source rows
+        cannot be replaced by reference IDs. Unconfirmed document claims are not returned."""
+        return await knowledge.source_context(api, project_id, version, offset, limit)
+
+    @server.tool(annotations=READ)
+    @limited
     async def list_documents(
         project_id: Id, query: Words = "", offset: Offset = 0, limit: Limit = 20
     ) -> dict[str, Any]:

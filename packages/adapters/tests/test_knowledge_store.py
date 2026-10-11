@@ -141,7 +141,9 @@ def test_knowledge_a_newer_release_wrote_is_not_written_over_by_this_one():
     first = publish_version(
         artifacts, knowledge, snapshot(1, "run1"), origin="x", applied="automatic", replaces=None
     )
-    assert first.schema_version == SNAPSHOT_SCHEMA
+    # Unused opt-in features keep the previous reader floor.
+    assert first.schema_version == 1
+    assert first.schema_version <= SNAPSHOT_SCHEMA
     # A newer release published v2; this one, rolled back to, would drop what it added.
     newer = first.model_copy(update={"version": 2, "schema_version": SNAPSHOT_SCHEMA + 1})
     knowledge.claim(newer)

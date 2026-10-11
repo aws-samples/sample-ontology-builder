@@ -87,6 +87,51 @@ def create(client, project, as_user, *previews):
     )
 
 
+def test_file_import_with_context_waits_for_review_without_changing_the_manifest(
+    app, client, warehouse, project_id, as_user, monkeypatch
+):
+    from core.sources.catalog import Column
+    from packages.apps.api.tests.test_source_context import attach
+
+    view = attach(app, client, as_user, project_id)
+    data = upload(client, warehouse, project_id, as_user, "sales_txn.json", [{"guid": "one"}])
+    captured = warehouse.capture
+    specs = {table["spec"]["table_name"]: table["spec"] for table in data["tables"]}
+
+    def capture(database):
+        # The general warehouse fake exposes a placeholder column named "c". This
+        # binding test needs the physical columns its JSON import actually declared.
+        catalog = captured(database)
+        for table in catalog.tables:
+            table.columns = [
+                Column(name=column["name"], type=column["type"])
+                for column in specs[table.name]["columns"]
+            ]
+        return catalog
+
+    monkeypatch.setattr(warehouse, "capture", capture)
+    revision = data["tables"][0]["json_input"]["revision"]
+    response = client.post(
+        f"/projects/{project_id}/file-sources",
+        json={
+            "name": "With context",
+            "tables": inputs(data),
+            "context_draft_id": view["draft"]["id"],
+        },
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 201, response.text
+    source = response.json()
+    assert source["status"] == "ready"
+    assert not app.state.analyses.list(project_id, source["id"])
+    assert source["config"]["tables"][0]["json_input"]["revision"] == revision
+    read = client.get(
+        f"/projects/{project_id}/source-context/{view['draft']['id']}", headers=as_user("alice")
+    ).json()
+    assert read["draft"]["phase"] == "review"
+    assert read["counts"]["exact"] == 1
+
+
 def test_csv_and_json_arrays_create_one_source_and_related_tables(
     client, warehouse, project_id, as_user, profiler
 ):

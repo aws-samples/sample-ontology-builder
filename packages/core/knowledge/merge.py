@@ -153,6 +153,8 @@ def replace_source(
             "terms": active.terms,
             "relation_types": active.relation_types,
             "edits": active.edits,
+            "source_context": {**active.source_context, **fresh.source_context},
+            "schema_version": max(active.schema_version, fresh.schema_version),
         }
     )
     return _stamped(merged, run)

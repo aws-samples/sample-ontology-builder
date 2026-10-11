@@ -15,6 +15,7 @@ from application.analysis.deadlines import PARTS_AT_ONCE, QUESTION_DEADLINE, STA
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
+from application.projects.source_context import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import within_scope
@@ -56,6 +57,7 @@ from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from core.source_context.project import runtime_view
 from core.sources import scope_policy
 from core.stopping import Cancelled
 from core.stopping import check as check_stopped
@@ -563,16 +565,24 @@ class QuestionRunner(TermLearning, NewestData):
                 else f"지식 v{self.version}이(가) 없습니다."
             )
         snapshot = load_snapshot(self.artifacts, version)
-        if user is None:
-            return snapshot
-        snapshot = visible(snapshot, scope if scope is not None else self.scopes(project_id, user))
-        taught = [
-            change
-            for pending in reversed(self.changes.pending_by(project_id, user))
-            for change in pending.changes
-            if isinstance(change, TermAdd)
-        ]
-        return apply_changes(snapshot, taught) if taught else snapshot
+        within = (
+            scope if scope is not None else self.scopes(project_id, user) if user else EVERYTHING
+        )
+        snapshot = visible(snapshot, within)
+        if user is not None:
+            taught = [
+                change
+                for pending in reversed(self.changes.pending_by(project_id, user))
+                for change in pending.changes
+                if isinstance(change, TermAdd)
+            ]
+            if taught:
+                snapshot = apply_changes(snapshot, taught)
+        if snapshot.source_context:
+            snapshot._source_context = runtime_view(
+                snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
+            )
+        return snapshot
 
     def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
         """A steward's measurement over the knowledge its person sees."""

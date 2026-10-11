@@ -102,6 +102,7 @@ from knoria_api import (
     agent_turns,
     analyses,
     chat,
+    context_setup,
     csp_reports,
     csv_sources,
     documents,
@@ -115,6 +116,7 @@ from knoria_api import (
     projects,
     question_progress,
     questions,
+    source_context,
     sources,
 )
 from knoria_api.auth import Authenticator, build_authenticator
@@ -238,6 +240,8 @@ def create_app(
             questions=app.state.questions,
             languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
             translations=lambda project_id: app.state.translations(project_id),
+            context_for_run=lambda run: app.state.source_context.for_run(run),
+            context_current=lambda run, revision: app.state.source_context.current(run, revision),
         )
         starter = InlineStarter(pipeline)
     app.state.analysis_starter = starter
@@ -267,6 +271,8 @@ def create_app(
                 app.state.artifacts,
                 app.state.analyses,
                 settings.analysis_budget_bytes,
+                context_ready=lambda source: app.state.source_context.capture_ready(source),
+                context_pin=lambda run: app.state.source_context.pin(run),
             ),
             starter,
         )
@@ -346,6 +352,7 @@ def create_app(
         if settings.document_bucket
         else InMemoryDocumentFiles()
     )
+    context_setup.attach(app, settings)
     app.state.evaluation_imports = (
         DynamoImportRepository(settings.table_name, app.state.artifacts)
         if settings.table_name
@@ -377,6 +384,12 @@ def create_app(
                 query_factory=source_query,
                 model_client=document_client,
                 languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
+                material_purpose=app.state.source_context_records.purpose,
+                on_ready=(
+                    None
+                    if settings.source_context_state_machine_arn
+                    else app.state.source_context.document_finished
+                ),
             )
         )
 
@@ -463,6 +476,7 @@ def create_app(
     app.include_router(analyses.router)
     app.include_router(csv_sources.router)
     app.include_router(file_sources.router)
+    app.include_router(source_context.router)
     app.include_router(knowledge.router)
     app.include_router(questions.router)
     app.include_router(question_progress.router)
