@@ -100,3 +100,16 @@ test('markdown shows its words at once, and is drawn when its renderer has come'
   expect(await findByRole('listitem')).toHaveTextContent('one');
   expect(container.querySelector('strong')).toHaveTextContent('bold');
 });
+
+test('emphasis closes before Korean or Japanese written right after it', () => {
+  const { container } = render(
+    <MarkdownRender
+      text={'**일간 활성 사용자 수(DAU)**는 접속한 사용자 수, **売上（税込）**です'}
+    />,
+  );
+  expect([...container.querySelectorAll('strong')].map((s) => s.textContent)).toEqual([
+    '일간 활성 사용자 수(DAU)',
+    '売上（税込）',
+  ]);
+  expect(container.textContent).not.toContain('**');
+});

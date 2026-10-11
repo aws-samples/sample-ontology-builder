@@ -1,4 +1,5 @@
 import Markdown, { type Components } from 'react-markdown';
+import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import './ui.css';
 
@@ -40,11 +41,13 @@ const components: Components = {
 /**
  * The one place a model's markdown is rendered: tables, lists, emphasis, code. Loaded on
  * its own (ModelMarkdown.tsx), so pages that show none do not carry the markdown parser.
+ * Emphasis closes before Korean or Japanese written right after it (remark-cjk-friendly):
+ * CommonMark alone leaves `**활성 사용자(DAU)**는` as written, asterisks and all.
  */
 export default function MarkdownRender({ text }: { text: string }) {
   return (
     <Markdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkCjkFriendly]}
       skipHtml
       urlTransform={followable}
       components={components}
