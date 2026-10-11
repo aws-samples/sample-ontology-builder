@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from application.projects.access import Role, require
 from application.questions.agent_models import TurnInput, TurnView, view
 from application.questions.agent_service import AgentService
 from application.questions.question_intake import conversation_or_404
@@ -70,8 +71,6 @@ def list_turns(
     principal: CurrentPrincipal,
     agent: Service,
 ) -> TurnsResponse:
-    from application.projects.access import Role, require
-
     require(agent.projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(agent.conversations, project_id, conversation_id, principal.sub)
     return TurnsResponse(
