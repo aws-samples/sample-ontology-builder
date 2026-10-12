@@ -10,7 +10,12 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
-DocumentStage = Literal["prepare", "extract", "resolve", "summarize", "index", "publish", "done"]
+# A stored stage is one the release before reads too: one it does not know fails every
+# document of the project as it lists them (10ddcd62 takes these five). Steps added
+# since are said beside it (Document.step).
+DocumentStage = Literal["prepare", "extract", "resolve", "publish", "done"]
+# Within "resolve": the document read whole, then its search index made.
+DocumentStep = Literal["summarize", "index"]
 SegmentKind = Literal["page", "slide", "sheet", "section", "audio", "video"]
 EvidenceOrigin = Literal["native", "ocr", "vision", "rendered"]
 
@@ -53,6 +58,7 @@ class Document(BaseModel):
     uploaded_at: datetime
     status: DocumentStatus = "uploaded"
     stage: DocumentStage | None = None
+    step: DocumentStep | None = None
     # When its analysis last started: past its deadline processing, it failed.
     started_at: datetime | None = None
     segments: int = 0

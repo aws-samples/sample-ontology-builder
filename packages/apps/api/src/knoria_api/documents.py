@@ -218,6 +218,7 @@ def _start(
         update={
             "status": "processing",
             "stage": "prepare",
+            "step": None,
             "extracted": 0,
             "error": "",
             "started_at": started_at,

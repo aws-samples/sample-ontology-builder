@@ -28,6 +28,8 @@ export type DocumentRecord = {
   uploaded_at: string;
   status: DocumentStatus;
   stage: DocumentStage | null;
+  /** Within resolve: the document read whole, then indexed (stored apart from stage). */
+  step?: 'summarize' | 'index' | null;
   /** When its analysis last started. */
   started_at?: string | null;
   segments: number;
@@ -327,7 +329,8 @@ export function documentProgress(doc: DocumentRecord): string {
         : 'documents:progress.analyzed',
     );
   if (doc.status === 'uploaded') return i18n.t('documents:progress.uploading');
-  const stage = doc.stage ? stageLabel(doc.stage) : i18n.t('documents:progress.preparing');
+  const shown = doc.step ?? doc.stage;
+  const stage = shown ? stageLabel(shown) : i18n.t('documents:progress.preparing');
   return doc.stage === 'extract' && doc.segments
     ? `${stage} ${doc.extracted}/${doc.segments}`
     : stage;
