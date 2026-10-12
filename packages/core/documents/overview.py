@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.bedrock import READING_ANSWER_TOKENS
 from core.documents.extract import Quote, Validated, locate
 from core.documents.model import (
     DocumentFinding,
@@ -87,7 +88,7 @@ def bedrock_overview(client: Any, model: str, language: str = "ko") -> Invoke:
                 ],
                 "toolChoice": {"tool": {"name": "record_overview"}},
             },
-            inferenceConfig={"maxTokens": 8000},
+            inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
         )
 
     return invoke

@@ -45,11 +45,13 @@ LONG_CALL_READ_S = 420
 #   most one ceiling at a time, beside an input of up to 50k (the intent prompt over a
 #   linked catalog): its reservation is the prompt's, not the ceiling's.
 # An answer of a few fields: linking's table list, review's verdict, a term drafted from
-# a person's words, an evaluation's grade. The most measured: 657 (a term, Haiku 5.5).
+# a person's words, an evaluation's grade, a page region read again (a document's
+# read_region, core.documents.page_tools). The most measured: 657 (a term, Haiku 5.5).
 SHORT_ANSWER_TOKENS = 4_000
 # An answer that is a whole reading: intent's QuerySpec, direct's SQL, a SPARQL query,
-# the shape names gathered, the probes written. The most measured: 3,223 (intent, Haiku
-# 5.5).
+# the shape names gathered, the probes written, a document's overview (at most 30
+# findings; one cut is asked again for 6, core.documents.overview). The most measured:
+# 3,223 (intent, Haiku 5.5).
 READING_ANSWER_TOKENS = 8_000
 
 
