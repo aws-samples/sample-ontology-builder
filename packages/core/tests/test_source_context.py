@@ -109,7 +109,10 @@ def test_an_unreadable_or_over_budget_dictionary_is_not_reported_complete():
         )
 
 
-def test_a_dictionary_whose_used_range_is_misreported_is_read_whole_and_entities_are_refused():
+@pytest.mark.parametrize("include_references", [False, True])
+def test_a_dictionary_whose_used_range_is_misreported_is_read_whole_and_entities_are_refused(
+    include_references,
+):
     import zipfile
 
     data = workbook([("dictionary", [HEAD, ["A", "Enroll", "devices", "id", "", "String", "ID"]])])
@@ -120,7 +123,7 @@ def test_a_dictionary_whose_used_range_is_misreported_is_read_whole_and_entities
             if entry.filename.startswith("xl/worksheets/"):
                 body = re.sub(rb'<dimension ref="[^"]*"', b'<dimension ref="A1"', body)
             after.writestr(entry, body)
-    found = read_schema(out.getvalue(), REF)[0]
+    found = read_schema(out.getvalue(), REF, include_references=include_references)[0]
     assert [c.path for c in found.claims] == [["k:id"]]
     entity = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as before, zipfile.ZipFile(entity, "w") as after:
@@ -130,7 +133,7 @@ def test_a_dictionary_whose_used_range_is_misreported_is_read_whole_and_entities
                 body = b'<!DOCTYPE x [<!ENTITY e "e">]>' + body.split(b"?>", 1)[-1]
             after.writestr(entry, body)
     with pytest.raises(ContextError, match="외부 정의"):
-        read_schema(entity.getvalue(), REF)
+        read_schema(entity.getvalue(), REF, include_references=include_references)
 
 
 def test_conflicting_documents_require_one_explicit_definition_and_never_waive_a_type_mismatch():

@@ -113,7 +113,8 @@ test('preparing: each document shows its own progress, a reading one its pieces 
   show(draft('waiting_documents'));
   await loaded('schema.xlsx', 'guide.pdf');
   expect(await within(row('guide.pdf')).findByText('분석 중')).toBeInTheDocument();
-  expect(row('guide.pdf')).toHaveTextContent('참고 문서 · 내용 읽기 3/10');
+  expect(row('guide.pdf')).toHaveTextContent('내용 읽기 3/10');
+  expect(screen.queryByText('참고 문서')).not.toBeInTheDocument();
   expect(within(row('schema.xlsx')).getByText('분석 완료')).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('2개 중 1개 분석 완료');
 });

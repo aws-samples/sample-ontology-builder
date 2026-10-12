@@ -80,7 +80,6 @@ export function ContextPreparation({
     const state = materialState(doc);
     return {
       id: material.document_id,
-      purpose: material.purpose,
       name: doc?.name ?? ref?.name ?? upload?.name ?? t('loading'),
       doc,
       // An upload under way is said as such; the document itself still says "uploaded".
@@ -158,13 +157,9 @@ export function ContextPreparation({
             <FileText size={15} aria-hidden="true" />
             <span className="context-prep-name">
               <strong title={row.name}>{row.name}</strong>
-              <small>
-                {t(`purpose.${row.purpose}`)}
-                {/* Which step of its analysis, beside what it is for: "내용 읽기 3/10". */}
-                {row.uploading === null && row.state === 'analyzing' && row.doc && (
-                  <> · {documentProgress(row.doc)}</>
-                )}
-              </small>
+              {row.uploading === null && row.state === 'analyzing' && row.doc && (
+                <small>{documentProgress(row.doc)}</small>
+              )}
             </span>
             <span className="context-prep-chip">
               {row.uploading !== null

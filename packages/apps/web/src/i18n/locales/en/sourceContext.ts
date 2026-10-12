@@ -2,16 +2,10 @@ export default {
   attachTitle: 'Source documentation',
   optional: 'Optional',
   attachHint:
-    'Attach a schema, glossary or data guide. Review its mapping to actual tables before analysis.',
+    'Upload documents to automatically read table details, business terms and rules, and compare them with your data for analysis.',
   chooseFiles: 'Attach documentation',
-  purposeOf: 'Purpose of {{name}}',
-  purpose: {
-    schema: 'Schema workbook',
-    glossary: 'Business glossary',
-    guide: 'Reference document',
-  },
   removeFile: 'Remove {{name}}',
-  prepare: 'Prepare documents',
+  prepare: 'Upload documents',
   uploading: 'Uploading documents',
   preparingFiles: 'Reading documents',
   tooMany: 'Attach up to 16 documents at a time.',

@@ -3,7 +3,7 @@
 import io
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from zipfile import BadZipFile, ZipFile
 
 from core.documents.model import Segment
@@ -90,6 +90,13 @@ class SheetLimits:
 SHEET_LIMITS = SheetLimits()
 
 
+@dataclass
+class PreparedWorkbook(Prepared):
+    # Segments fully covered by typed declarations. A schema row with extra columns
+    # (SQL, notes, etc.) still needs document extraction, without duplicating its text.
+    schema_segments: list[int] = field(default_factory=list)
+
+
 def normalized(text: str) -> str:
     return re.sub(r"[\s_\-().]+", "", unicodedata.normalize("NFKC", text)).casefold()
 
@@ -169,8 +176,17 @@ def _field(
 
 
 def read_schema(
-    data: bytes, ref: MaterialRef, limits: SheetLimits = SHEET_LIMITS
-) -> tuple[Material, Prepared]:
+    data: bytes,
+    ref: MaterialRef,
+    limits: SheetLimits = SHEET_LIMITS,
+    *,
+    include_references: bool = False,
+) -> tuple[Material, PreparedWorkbook]:
+    """Read declared fields; optionally keep other content for document extraction.
+
+    A connection attachment can be a dictionary, a guide, or both. Reference segments
+    stay separate from typed declarations so extraction skips only what was fully read.
+    """
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter
 
@@ -192,6 +208,7 @@ def read_schema(
     collections: dict[str, Collection] = {}
     claims = []
     segments = []
+    schema_segments = []
     warnings = []
     row_count = text_chars = 0
     try:
@@ -201,6 +218,23 @@ def read_schema(
             header: dict[str, int] = {}
             names: list[str] = []
             batch: list[tuple[int, list[str]]] = []
+            references: list[list[str]] = []
+
+            def flush_references(title: str, references: list[list[str]]) -> None:
+                if not references:
+                    return
+                # Column letters keep the first content row as data, including a title
+                # or a definition before the dictionary's own header.
+                columns = [get_column_letter(i + 1) for i in range(max(map(len, references)))]
+                segments.append(
+                    Segment(
+                        index=len(segments),
+                        kind="sheet",
+                        title=title,
+                        text=_table([columns, *references]),
+                    )
+                )
+                references.clear()
 
             def flush(
                 title: str,
@@ -213,6 +247,15 @@ def read_schema(
                 text = _table([names, *(values for _, values in batch)])
                 segment = Segment(index=len(segments), kind="sheet", title=title, text=text)
                 segments.append(segment)
+                if not include_references or not any(
+                    value.strip()
+                    and column not in header.values()
+                    and normalized(names[column] if column < len(names) else "")
+                    not in {"no", "순번", "번호", "#"}
+                    for _, values in batch
+                    for column, value in enumerate(values)
+                ):
+                    schema_segments.append(segment.index)
                 lines = text.splitlines(keepends=True)
                 offsets = [0]
                 for line in lines:
@@ -341,27 +384,43 @@ def read_schema(
                 found = _header(values)
                 if found:
                     flush(sheet.title, header, names, batch)
+                    flush_references(sheet.title, references)
                     header, names = found, values
                     continue
-                if not header:
-                    continue
                 values += [""] * max(0, len(names) - len(values))
+                fields = {key: values[header[key]] if key in header else "" for key in _HEADERS}
+                path, _ = _field(fields, header, names)
+                is_declaration = fields["collection"].strip() and (
+                    path
+                    or fields["term"].strip()
+                    or fields["description"].strip()
+                    or fields["collection_label"].strip()
+                )
+                if not is_declaration:
+                    if include_references:
+                        flush(sheet.title, header, names, batch)
+                        references.append(values)
+                        if len(references) >= limits.segment_rows:
+                            flush_references(sheet.title, references)
+                    continue
+                flush_references(sheet.title, references)
                 batch.append((number, values))
                 if len(batch) >= limits.segment_rows:
                     flush(sheet.title, header, names, batch)
             flush(sheet.title, header, names, batch)
-            if not header:
+            flush_references(sheet.title, references)
+            if not header and not include_references:
                 warnings.append(
                     f"{sheet.title}: 테이블·컬럼(또는 필드 경로) 헤더가 없어 "
                     "스키마로 읽지 않았습니다."
                 )
     finally:
         book.close()
-    if not claims:
+    if not claims and not include_references:
         raise ContextError(
             "테이블명과 컬럼명(또는 컬렉션과 필드 경로)이 있는 스키마 항목을 찾지 못했습니다."
         )
     return (
         Material(ref=ref, collections=list(collections.values()), claims=claims, warnings=warnings),
-        Prepared(segments=segments),
+        PreparedWorkbook(segments=segments, schema_segments=schema_segments),
     )
