@@ -27,6 +27,30 @@ LONG_OUTPUT_TOKENS = 32_000
 # How long a call writing up to LONG_OUTPUT_TOKENS waits for its answer (Converse answers
 # whole, at the end): 32k at 80 tokens a second, well under the speed measured.
 LONG_CALL_READ_S = 420
+# The ceilings of the calls a question makes (and the probes and shape names asked beside
+# them), whose answer is of a known, bounded size. The 5.5 models reason before they
+# answer, unasked, and the reasoning is written from the same maxTokens: a ceiling sized
+# for the answer alone is eaten. Linking's table list at 400 was cut on a live 202-table
+# catalog 2 of 2 on Sonnet 5.5, and on a 201-table synthetic one 9 of 12 on Haiku 5.5 and
+# 1 of 12 on Sonnet; review's verdict at 600, 1 of 3 on Haiku. A cut answer is no answer:
+# linking falls back to BM25 alone, review lets the answer be (2026-10-12; the cut is
+# said now: adapters.models.forced_tool.cut).
+# Each is a few times the most measured with every 5.5 model, and bounded:
+# - time: a question's call waits 120 s for its answer (adapters.models.bedrock
+#   QUESTION_CONFIG), an evaluation's grade 60 s (adapters.models.evaluation): at 80
+#   tokens a second, under the speeds measured, 8k is 100 s and 4k 50 s, each written
+#   within its wait;
+# - quota: a request takes its maxTokens from the tokens-a-minute quota as it starts
+#   (LONG_OUTPUT_TOKENS). A question's calls are made one after another, so it holds at
+#   most one ceiling at a time, beside an input of up to 50k (the intent prompt over a
+#   linked catalog): its reservation is the prompt's, not the ceiling's.
+# An answer of a few fields: linking's table list, review's verdict, a term drafted from
+# a person's words, an evaluation's grade. The most measured: 657 (a term, Haiku 5.5).
+SHORT_ANSWER_TOKENS = 4_000
+# An answer that is a whole reading: intent's QuerySpec, direct's SQL, a SPARQL query,
+# the shape names gathered, the probes written. The most measured: 3,223 (intent, Haiku
+# 5.5).
+READING_ANSWER_TOKENS = 8_000
 
 
 @dataclass(frozen=True)

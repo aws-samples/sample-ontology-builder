@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from core.bedrock import SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.context import converse_within
 from core.query.intent import fitted_catalog
@@ -108,7 +109,7 @@ def term_from_text(
             ],
             "toolChoice": {"tool": {"name": "record_term"}},
         },
-        inferenceConfig={"maxTokens": 2000},
+        inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
     )
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)

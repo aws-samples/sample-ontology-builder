@@ -29,7 +29,7 @@ from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
-from core.bedrock import tokens_of
+from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.counted import counted_entity
 from core.knowledge.definitions import catalog_marks
 from core.knowledge.labels import table_labels
@@ -490,7 +490,7 @@ def _write(
         messages=messages,
         toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sparql"}}},
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
-        inferenceConfig={"maxTokens": 4000},
+        inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
     )
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
