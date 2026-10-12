@@ -8,7 +8,7 @@ from typing import Any
 import boto3
 from botocore.config import Config
 
-from adapters.models.bedrock import drop_foreign_key
+from adapters.models.bedrock import model_client
 
 MODEL = "amazon.nova-2-multimodal-embeddings-v1:0"
 DIMENSIONS = 1024
@@ -22,15 +22,14 @@ class DocumentEmbeddings:
 
     @cached_property
     def client(self) -> Any:
-        drop_foreign_key()
-        return boto3.client(
-            "bedrock-runtime",
-            region_name=self.region,
-            config=Config(
+        # The one factory (it drops a foreign Bedrock key); the embeddings' region is theirs.
+        return model_client(
+            Config(
                 read_timeout=60,
                 retries={"mode": "adaptive", "max_attempts": 3},
                 max_pool_connections=16,
             ),
+            session=boto3.Session(region_name=self.region),
         )
 
     def __call__(self, text: str, purpose: str) -> list[float]:
