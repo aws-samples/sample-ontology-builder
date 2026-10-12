@@ -17,7 +17,9 @@ def test_every_image_a_dockerfile_builds_on_is_named_by_its_digest():
     for dockerfile in DOCKERFILES:
         text = dockerfile.read_text()
         images = re.findall(r"^FROM\s+(\S+)", text, re.M)
-        images += re.findall(r"COPY\s+--from=(\S+)", text)
+        # A stage built above (FROM ... AS name) is copied from by its name, not an image.
+        stages = set(re.findall(r"^FROM\s+\S+\s+AS\s+(\S+)", text, re.M | re.I))
+        images += [i for i in re.findall(r"COPY\s+--from=(\S+)", text) if i not in stages]
         assert images, dockerfile
         for image in images:
             assert re.search(r"@sha256:[0-9a-f]{64}$", image), f"{dockerfile.parent.name}: {image}"
