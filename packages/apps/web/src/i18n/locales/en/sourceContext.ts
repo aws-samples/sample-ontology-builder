@@ -1,6 +1,13 @@
 export default {
   attachTitle: 'Source documentation',
   optional: 'Optional',
+  step: {
+    title: 'Documentation review',
+    description: 'Match document descriptions and business terms to actual tables.',
+    reviewHint: 'Review and apply the documentation to start analysis.',
+    waiting: 'Waiting for documentation review',
+    done: '{{count}} documents · Review complete',
+  },
   attachHint:
     'Upload documents to automatically read table details, business terms and rules, and compare them with your data for analysis.',
   chooseFiles: 'Attach documentation',

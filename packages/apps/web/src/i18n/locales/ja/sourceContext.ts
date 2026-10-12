@@ -1,6 +1,13 @@
 export default {
   attachTitle: '接続の説明資料',
   optional: '任意',
+  step: {
+    title: '説明資料の確認',
+    description: '文書の説明や業務用語を実際のテーブルに対応付けます。',
+    reviewHint: '資料を確認して適用すると分析を開始します。',
+    waiting: '説明資料の確認待ち',
+    done: '資料 {{count}}件 · 確認済み',
+  },
   attachHint:
     '文書をアップロードすると、テーブル情報や業務用語・ルールを自動で読み取り、実際のデータと照合して分析に使います。',
   chooseFiles: '説明資料を添付',

@@ -1,6 +1,13 @@
 export default {
   attachTitle: '연결 설명 자료',
   optional: '선택',
+  step: {
+    title: '설명 자료 검토',
+    description: '문서의 설명과 업무 용어를 실제 테이블에 연결합니다.',
+    reviewHint: '자료를 검토하고 적용하면 분석을 시작합니다.',
+    waiting: '설명 자료 검토 대기',
+    done: '자료 {{count}}개 · 검토 완료',
+  },
   attachHint:
     '문서를 올리면 테이블 정보와 업무 용어·규칙을 자동으로 읽고, 실제 데이터와 대조해 분석에 활용합니다.',
   chooseFiles: '설명 자료 첨부',

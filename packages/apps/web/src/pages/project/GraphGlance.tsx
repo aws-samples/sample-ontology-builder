@@ -164,8 +164,8 @@ export function GraphGlance({
         const b = { x: a.x + (full.x - a.x) * reach, y: a.y + (full.y - a.y) * reach };
         const line = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
         const w = Math.min(weight(near.id), weight(far.id));
-        line.addColorStop(0, `rgb(${near.hue} / ${(e.strong ? 0.34 : 0.16) * w})`);
-        line.addColorStop(1, `rgb(${far.hue} / ${(e.strong ? 0.34 : 0.16) * w})`);
+        line.addColorStop(0, `rgb(${near.hue} / ${(e.strong ? 0.26 : 0.12) * w})`);
+        line.addColorStop(1, `rgb(${far.hue} / ${(e.strong ? 0.26 : 0.12) * w})`);
         ctx.strokeStyle = line;
         ctx.lineWidth = e.strong ? 1.4 : 1;
         ctx.beginPath();
@@ -175,7 +175,7 @@ export function GraphGlance({
         // The growing tip is bright, like a line being drawn.
         if (reach < 1) {
           const tip = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, 5);
-          tip.addColorStop(0, 'rgb(217 243 246 / 0.9)');
+          tip.addColorStop(0, 'rgb(217 243 246 / 0.7)');
           tip.addColorStop(1, 'rgb(217 243 246 / 0)');
           ctx.fillStyle = tip;
           ctx.fillRect(b.x - 5, b.y - 5, 10, 10);
@@ -191,7 +191,7 @@ export function GraphGlance({
         const px = a.x + (b.x - a.x) * p;
         const py = a.y + (b.y - a.y) * p;
         const bead = ctx.createRadialGradient(px, py, 0, px, py, 6);
-        bead.addColorStop(0, `rgb(217 243 246 / ${(along ? 0.9 : 0.55) * Math.sin(p * Math.PI)})`);
+        bead.addColorStop(0, `rgb(217 243 246 / ${(along ? 0.67 : 0.38) * Math.sin(p * Math.PI)})`);
         bead.addColorStop(1, 'rgb(217 243 246 / 0)');
         ctx.fillStyle = bead;
         ctx.fillRect(px - 6, py - 6, 12, 12);
@@ -214,7 +214,7 @@ export function GraphGlance({
         const w = weight(n.id);
         const halo = r * (n.lit ? 2.6 : 1.8) * breathe * Math.max(1, w);
         const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, halo);
-        glow.addColorStop(0, `rgb(${n.hue} / ${Math.min(0.6, (n.lit ? 0.4 : 0.18) * w)})`);
+        glow.addColorStop(0, `rgb(${n.hue} / ${Math.min(0.5, (n.lit ? 0.32 : 0.14) * w)})`);
         glow.addColorStop(1, `rgb(${n.hue} / 0)`);
         ctx.fillStyle = glow;
         ctx.fillRect(x - halo, y - halo, halo * 2, halo * 2);

@@ -56,6 +56,27 @@
   font-size: var(--text-2xs);
 }
 
+.context-panel-heading {
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.context-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.context-panel-summary {
+  margin-top: 0.75rem;
+}
+
+.context-panel-summary > p {
+  margin: 0 0 0.25rem;
+}
+
 .context-file-picker {
   display: inline-flex;
   gap: 0.5rem;

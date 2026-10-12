@@ -244,13 +244,6 @@ export function SourceDetail({
         <SourceSettingsButton label={t('settings.open')} onClick={() => setSettingsOpen(true)} />
       </header>
 
-      <SourceContextPanel
-        key={`${projectId}:${sourceId}`}
-        projectId={projectId}
-        sourceId={sourceId}
-        canEdit={canEdit}
-      />
-
       {(recapture.isError || data.last_error) && (
         <p className="form-error source-error" role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
@@ -282,15 +275,23 @@ export function SourceDetail({
           />
         )}
         {tab === 'analysis' && (
-          <>
-            <AnalysisProgress
-              projectId={projectId}
-              sourceId={sourceId}
-              canEdit={canEdit}
-              source={data}
-              budget={data.analysis_budget}
-            />
-          </>
+          <SourceContextPanel
+            key={`${projectId}:${sourceId}`}
+            projectId={projectId}
+            sourceId={sourceId}
+            canEdit={canEdit}
+          >
+            {(preparation) => (
+              <AnalysisProgress
+                projectId={projectId}
+                sourceId={sourceId}
+                canEdit={canEdit}
+                source={data}
+                budget={data.analysis_budget}
+                preparation={preparation}
+              />
+            )}
+          </SourceContextPanel>
         )}
         {tab === 'tables' && (
           <TableExplorer

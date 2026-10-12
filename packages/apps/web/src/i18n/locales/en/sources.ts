@@ -46,6 +46,7 @@ export default {
     flow: {
       failed: 'failed',
       label: 'How the tables become knowledge',
+      help: 'About these lists',
       key: 'The catalog contains all tables. Each stage keeps the tables that have reached it, even as they progress further.',
       catalog: 'Catalog',
       read: 'Read',
