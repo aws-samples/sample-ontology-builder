@@ -637,3 +637,44 @@ def test_a_body_bound_before_choices_were_kept_reads_its_collections_as_chosen(
     view = call(client, as_user, "post", path + "/rebind", version=view["draft"]["version"])
     assert view["matched"]
     assert {m["basis"] for m in view["matches"]} == {"person"}
+
+
+def test_an_analysis_that_succeeded_is_not_timed_out_by_the_draft_s_deadline(
+    app, client, as_user, project
+):
+    """A draft says analyzing while its run works, and the run says how it ended. Read
+    more than the draft's job deadline after it was confirmed, a run that succeeded is
+    still the candidate it made, not a job that ran out of time; a draft analyzing with
+    no run yet still is one."""
+    from datetime import UTC, datetime, timedelta
+
+    from application.projects.source_context import JOB_DEADLINE
+
+    root = f"/projects/{project}"
+    source = call(client, as_user, "post", root + "/sources", name="Sales", config=CONFIG)
+    view = approved(
+        client, as_user, project, attach(app, client, as_user, project, source_id=source["id"])
+    )
+    path = root + f"/source-context/{view['draft']['id']}"
+    done = call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
+    assert done["analysis"]["status"] == "succeeded" and done["draft"]["phase"] == "analyzing"
+    records = app.state.source_context.records
+    key = (project, view["draft"]["id"])
+
+    def aged(**update):
+        stored = records._drafts[key]
+        past = datetime.now(UTC) - JOB_DEADLINE - timedelta(minutes=1)
+        records._drafts[key] = stored.model_copy(update={"updated_at": past, **update})
+
+    def read():
+        response = client.get(path, headers=as_user("alice"))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    aged()
+    now = read()
+    assert now["draft"]["phase"] == "analyzing" and not now["draft"]["error"]
+    assert now["draft"]["candidate"] and now["analysis"]["status"] == "succeeded"
+    aged(analysis_id="")
+    now = read()
+    assert now["draft"]["phase"] == "confirmed" and now["draft"]["error"]
