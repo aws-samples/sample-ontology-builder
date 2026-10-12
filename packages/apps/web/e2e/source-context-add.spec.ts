@@ -15,7 +15,8 @@ type Doc = { status: string; stage?: string | null; extracted?: number; failed?:
 type State = { phase: string; error?: string; docs: Record<string, Doc> };
 
 const FILES = [
-  { id: 'doc-schema', name: '회원 스키마.xlsx', media: XLSX, purpose: 'schema' },
+  // Every attachment is sent as a guide; the analysis reads a workbook's schema by itself.
+  { id: 'doc-schema', name: '회원 스키마.xlsx', media: XLSX, purpose: 'guide' },
   {
     id: 'doc-guide',
     name: '데이터 가이드 2026 개정판.pdf',
@@ -226,7 +227,7 @@ async function attach(dialog: Locator) {
     .setInputFiles(
       FILES.map((file) => ({ name: file.name, mimeType: file.media, buffer: Buffer.from('x') })),
     );
-  await dialog.getByRole('button', { name: '자료 준비' }).click();
+  await dialog.getByRole('button', { name: '자료 올리기' }).click();
 }
 
 const row = (dialog: Locator, name: string) =>
@@ -334,7 +335,7 @@ test('leaving the failed document out goes on with the others, nothing sent agai
   const creates = calls.filter((call) => call.path === 'create');
   expect(creates).toHaveLength(2);
   expect((creates[1].body as { materials: unknown[] }).materials).toEqual([
-    { document_id: 'doc-schema', purpose: 'schema' },
+    { document_id: 'doc-schema', purpose: 'guide' },
   ]);
   expect(calls.some((call) => call.path === 'cancel:context-1')).toBe(true);
   await expect(dialog.getByRole('button', { name: '검토하기' })).toBeEnabled();
