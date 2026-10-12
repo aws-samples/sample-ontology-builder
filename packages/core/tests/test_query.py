@@ -3553,3 +3553,36 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
     )  # fmt: skip
     assert extra.column == "dw.sales.test_yn" and doubt.column == ""
     assert "database.table.column" in SYSTEM
+
+
+def test_a_crash_in_core_is_logged_by_its_files_never_its_message(caplog):
+    """The spec path's crash says where in knoria's own code it was raised (file:function:
+    line from the folder holding core): since the packages left knoria_* (/var/task/core,
+    application, adapters) every crash was logged with no frame. The message, which may
+    hold the data, never."""
+    from core.query import answer as answering
+    from core.query.answer import failure_of
+
+    def raising(*_args, **_kwargs):
+        raise IndexError("고객 값")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(answering, "by_sense", raising)
+        with caplog.at_level("WARNING", logger="core.query.answer"):
+            result = ask(FakeModel(by_country().model_dump(mode="json")), lambda *_: result_rows())
+    assert result.status == "failed"
+    logged = next(r.getMessage() for r in caplog.records if "spec_path_failed" in r.getMessage())
+    said = json.loads(logged.split(" ", 1)[1])
+    assert said["error"] == "IndexError" and "고객 값" not in logged
+    assert said["frames"][0].startswith("core/query/answer.py:_by_spec:")
+    assert said["frames"][-1].startswith("core/tests/test_query.py:raising:")
+    # A library's frame and Python's own are left out; an app's package is kept.
+    try:
+        json.loads("{")
+    except ValueError as error:
+        at = error.__traceback__.tb_lineno
+        name = "test_a_crash_in_core_is_logged_by_its_files_never_its_message"
+        assert failure_of(error)["frames"] == [f"core/tests/test_query.py:{name}:{at}"]
+    assert answering._own_file("/var/task/knoria_worker/handler.py") == "knoria_worker/handler.py"
+    assert answering._own_file("/x/site-packages/pydantic/main.py") is None
+    assert answering._own_file(str(answering._ROOT / "numpy" / "core" / "x.py")) is None

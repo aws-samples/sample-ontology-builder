@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import pathlib
 import time
 import traceback
 from collections.abc import Callable, Sequence
@@ -362,13 +363,39 @@ def _by_spec(
 _PATH_FAILED = "질문을 계산하는 중 오류가 나 이 경로로 답하지 못했습니다."
 
 
+# Where knoria's own packages sit: the folder holding core (packages/ in the repo,
+# /var/task in a Lambda, where the libraries sit beside them).
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_OWN = frozenset({"core", "application", "adapters", "mcp_contract"})
+
+
+def _own_file(filename: str) -> str | None:
+    """A traceback frame's file as a path from knoria's own packages (core/query/answer.py,
+    knoria_worker/handler.py), or None for a library's or Python's own."""
+    parts = pathlib.PurePath(filename).parts
+    if "site-packages" in parts or "dist-packages" in parts:
+        return None
+    try:
+        under = pathlib.Path(filename).resolve().relative_to(_ROOT).parts
+    except OSError, ValueError:
+        under = ()
+    if under and under[0] in _OWN:
+        return "/".join(under)
+    # An app's package (knoria_api, knoria_worker, ...): under packages/apps/*/src in the
+    # repo, beside core in a Lambda.
+    for at, part in enumerate(parts):
+        if part.startswith("knoria_"):
+            return "/".join(parts[at:])
+    return None
+
+
 def failure_of(error: BaseException) -> dict[str, Any]:
     """An unexpected exception as a log can keep it: its type and where it was raised in
     knoria's code (file:function:line), never its message, which may hold the data."""
     frames = [
-        f"{f.filename.rsplit('/', 1)[-1]}:{f.name}:{f.lineno}"
+        f"{own}:{f.name}:{f.lineno}"
         for f in traceback.extract_tb(error.__traceback__)
-        if "/knoria_" in f.filename
+        if (own := _own_file(f.filename)) is not None
     ]
     return {"error": type(error).__name__, "frames": frames}
 
