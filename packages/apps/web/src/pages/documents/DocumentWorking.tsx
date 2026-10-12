@@ -30,7 +30,7 @@ export function DocumentWorking({
 }) {
   const { t } = useTranslation('documents');
   const now = useNow(true);
-  const at = Math.max(0, STAGES.indexOf(doc.stage ?? 'prepare'));
+  const at = Math.max(0, STAGES.indexOf(doc.step ?? doc.stage ?? 'prepare'));
   const reading = doc.stage === 'extract' && doc.segments > 0;
   return (
     <section className="document-working" aria-labelledby="document-working-title">

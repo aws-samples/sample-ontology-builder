@@ -726,7 +726,7 @@ class DocumentPipeline:
             )
             for index in range(document.segments)
         ]
-        self._save(self._document(event).model_copy(update={"stage": "summarize"}))
+        self._save(self._document(event).model_copy(update={"step": "summarize"}))
         overview = summarize_document(
             segments,
             resolved,
@@ -789,7 +789,7 @@ class DocumentPipeline:
             **resolved.model_dump(),
         )
         if self.index_document:
-            self._save(self._document(event).model_copy(update={"stage": "index"}))
+            self._save(self._document(event).model_copy(update={"step": "index"}))
             try:
                 self.index_document(document, analysis, segments)
                 analysis = analysis.model_copy(update={"search_indexed": True})
@@ -805,7 +805,7 @@ class DocumentPipeline:
                 )
                 analysis = analysis.model_copy(update={"quality": quality})
         self._document(event)  # A late result from an older attempt cannot publish.
-        self._save(self._document(event).model_copy(update={"stage": "publish"}))
+        self._save(self._document(event).model_copy(update={"stage": "publish", "step": None}))
         save_analysis(self.files, analysis)
         self._save_outline(document, analysis)
         if document.previous_publication and document.previous_publication.content_version is None:

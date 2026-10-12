@@ -4262,7 +4262,9 @@ export interface components {
              */
             status: "uploaded" | "processing" | "analyzed" | "failed";
             /** Stage */
-            stage?: ("prepare" | "extract" | "resolve" | "summarize" | "index" | "publish" | "done") | null;
+            stage?: ("prepare" | "extract" | "resolve" | "publish" | "done") | null;
+            /** Step */
+            step?: ("summarize" | "index") | null;
             /** Started At */
             started_at?: string | null;
             /**

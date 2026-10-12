@@ -12221,8 +12221,6 @@
          "prepare",
          "extract",
          "resolve",
-         "summarize",
-         "index",
          "publish",
          "done"
         ]
@@ -12232,6 +12230,21 @@
        }
       ],
       "title": "Stage"
+     },
+     "step": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "summarize",
+         "index"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Step"
      },
      "started_at": {
       "anyOf": [

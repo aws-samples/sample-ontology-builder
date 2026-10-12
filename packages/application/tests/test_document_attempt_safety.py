@@ -83,7 +83,8 @@ def attempt(request):
     running = published.model_copy(
         update={
             "status": "processing",
-            "stage": "summarize",
+            "stage": "resolve",
+            "step": "summarize",
             "started_at": now + timedelta(minutes=1),
             "processing_started_at": now + timedelta(minutes=1),
             "processing_version": 2,
