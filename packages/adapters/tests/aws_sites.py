@@ -184,6 +184,8 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
     found: dict[tuple[str, str], set[str]] = {}
     for module in every.values():
         here = {s for s in SERVICES if re.search(rf'client\(\s*"{s}"', module.text)}
+        if "model_client(" in module.text:  # the one bedrock-runtime factory's client
+            here.add("bedrock-runtime")
         if 'resource("dynamodb")' in module.text or "self._table" in module.text:
             here.add("dynamodb")
         for node in module.tree.body:
