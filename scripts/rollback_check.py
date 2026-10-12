@@ -46,6 +46,7 @@ CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
 DOCUMENT = "document-rollback"
+FAILED_DOCUMENT = "document-rollback-failed"
 USER = "alice"
 TABLE = "knoria-rollback-check"
 BUCKET = "knoria-rollback-check"
@@ -624,7 +625,7 @@ def _write() -> dict[str, Any]:
             Relationship,
         )
     from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-    from core.documents.model import Document
+    from core.documents.model import Document, DocumentPublication, DocumentQuality
     from core.knowledge.edit import (
         Change,
         ColumnUpdate,
@@ -893,8 +894,40 @@ def _write() -> dict[str, Any]:
             summary="운영 정책",
             concepts={"game": 1},
             failed_batches={1: "Task timed out"},
+            # A pinned content version, its quality and its semantic index (2026-10-12).
+            quality=DocumentQuality(state="partial", segments=2, described=1, issues=["표"]),
+            content_version=1,
+            processing_version=1,
+            processing_started_at=AT,
+            search_indexed=True,
         )
     )
+    # One failed while summarizing (a step inside resolve), its published analysis kept to
+    # fall back to.
+    DynamoDocumentRepository(TABLE).put(
+        Document(
+            id=FAILED_DOCUMENT,
+            project_id=PROJECT,
+            name="요금표.xlsx",
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            size=4096,
+            uploaded_by=USER,
+            uploaded_at=AT - timedelta(days=1),
+            status="failed",
+            stage="resolve",
+            step="summarize",
+            error="Task timed out",
+            segments=1,
+            analysis_version=1,
+            content_version=1,
+            processing_version=2,
+            processing_started_at=AT,
+            previous_publication=DocumentPublication(
+                analysis_version=1, content_version=1, segments=1, summary="요금표"
+            ),
+        )
+    )
+    _document_content(artifacts)
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
             id=VERIFIED,
@@ -1230,6 +1263,97 @@ def _write() -> dict[str, Any]:
         "evaluation": evaluation,
         "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
     }
+
+
+def _document_content(artifacts: Any) -> None:
+    """A document's segment and analysis as an Office reading keeps them: its cells, the
+    vision's spans beside the native text, the region checks, and the document overview.
+    The release before reads the compatibility keys (DocumentPipeline publishes there)."""
+    from application.documents.document_store import save_analysis, save_segment
+    from core.documents.model import (
+        Box,
+        DocumentAnalysis,
+        DocumentCell,
+        DocumentFinding,
+        DocumentOverview,
+        DocumentQuality,
+        DocumentStatement,
+        Evidence,
+        GeneratedSpan,
+        PageAnalysis,
+        PageCheck,
+        RegionTranscription,
+        Segment,
+    )
+
+    box = Box(left=0.1, top=0.1, width=0.5, height=0.2)
+    native = "A1 매출\nB1 =SUM(B2:B3)"
+    read = "[이미지의 글자 판독]\n7월 매출 12억"
+    text = f"{native}\n\n{read}"
+    save_segment(
+        artifacts,
+        PROJECT,
+        DOCUMENT,
+        Segment(
+            index=0,
+            kind="sheet",
+            title="매출",
+            text=text,
+            source_text=native,
+            origin="rendered",
+            generated=[GeneratedSpan(start=len(native) + 2, end=len(text), box=box)],
+            cells=[
+                DocumentCell(address="A1", value="매출", start=0, end=5),
+                DocumentCell(
+                    address="B1",
+                    formula="=SUM(B2:B3)",
+                    cached_value="1200",
+                    number_format="#,##0",
+                    comment="억 단위",
+                    start=6,
+                    end=len(native),
+                ),
+            ],
+            merged_ranges=["A1:A2"],
+            issues=["차트의 시각적 배치는 렌더링이 필요합니다."],
+            analysis=PageAnalysis(
+                summary="7월 매출",
+                status="partial",
+                checks=[PageCheck(question="표 머리글은?", answer="매출", box=box, rotation=90)],
+                transcriptions=[RegionTranscription(text="7월 매출 12억", box=box, uncertain=True)],
+            ),
+        ),
+    )
+    evidence = Evidence(segment=0, quote="매출", start=2, end=4, box=box, origin="rendered")
+    save_analysis(
+        artifacts,
+        DocumentAnalysis(
+            project_id=PROJECT,
+            document_id=DOCUMENT,
+            version=1,
+            created_at=AT,
+            model="rollback",
+            prompt_version="rollback",
+            summary="매출 집계표",
+            statements=[
+                DocumentStatement(
+                    id="overview-0", kind="fact", text="매출을 집계한다", evidence=evidence
+                )
+            ],
+            overview=DocumentOverview(
+                document_type="집계표",
+                purpose="월 매출",
+                topics=["매출"],
+                findings=[DocumentFinding(text="매출을 집계한다", evidence=[evidence])],
+                method="grounded",
+                model="rollback",
+                prompt_version="document-overview-2",
+            ),
+            quality=DocumentQuality(state="partial", segments=1, cells=2),
+            content_version=1,
+            search_indexed=True,
+        ),
+    )
 
 
 CONTEXT_DRAFT = "context-rollback"
@@ -1578,8 +1702,31 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     def document() -> str:
         repo = DynamoDocumentRepository(TABLE)
         got = repo.get(PROJECT, DOCUMENT)
-        assert got is not None and [d.id for d in repo.list(PROJECT)] == [DOCUMENT]
+        assert got is not None and [d.id for d in repo.list(PROJECT)] == [
+            DOCUMENT,
+            FAILED_DOCUMENT,
+        ]
         return _lost(_stored(f"DOCUMENT#{DOCUMENT}", "document"), got, beside="extracted")[2:]
+
+    def failed_document() -> str:
+        got = DynamoDocumentRepository(TABLE).get(PROJECT, FAILED_DOCUMENT)
+        assert got is not None and got.status == "failed"
+        stored = _stored(f"DOCUMENT#{FAILED_DOCUMENT}", "document")
+        return f"stage {got.stage}{_lost(stored, got, beside='extracted')}"
+
+    def document_content() -> str:
+        from application.documents.document_store import (
+            analysis_key,
+            load_analysis,
+            load_segment,
+            segment_key,
+        )
+
+        segment = load_segment(artifacts, PROJECT, DOCUMENT, 0)
+        analysis = load_analysis(artifacts, PROJECT, DOCUMENT, 1)
+        lost = _lost(artifacts.get_json(segment_key(PROJECT, DOCUMENT, 0)), segment)
+        lost += _lost(artifacts.get_json(analysis_key(PROJECT, DOCUMENT, 1)), analysis)
+        return f"{len(segment.text)} chars, {len(analysis.statements)} statements{lost}"
 
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
@@ -1738,6 +1885,8 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("change set", change_set),
         ("verified query", verified_query),
         ("document", document),
+        ("document failed mid-summary", failed_document),
+        ("document segment + analysis", document_content),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),
