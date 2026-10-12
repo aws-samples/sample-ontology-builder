@@ -436,9 +436,13 @@ def test_what_only_a_figure_shows_can_be_quoted():
             ],
         ),
     )
-    assert page.text.startswith("3분기 매출 추이\n\n[그림: 월별 매출] 7~9월 막대")
+    assert page.text.startswith("3분기 매출 추이\n\n[이미지 판독: 월별 매출] 7~9월 막대")
+    assert page.source_text == "3분기 매출 추이"
     evidence = locate(page, "8월 매출은 12억")
     assert evidence is not None and evidence.box is None
+    assert evidence.origin == "vision"
+    assert locate(page, "3분기 매출 추이").origin == "native"
+    assert with_analysis(page, page.analysis).text == page.text
 
 
 def test_what_documents_say_about_an_answer_is_read_from_their_graphs():

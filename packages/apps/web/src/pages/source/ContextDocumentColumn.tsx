@@ -58,7 +58,7 @@ export function ContextDocumentColumn({
             ? query.error.message
             : query.isPending
               ? t('loading')
-              : state === 'analyzing' && doc
+              : doc && (state === 'analyzing' || doc.quality?.state === 'partial')
                 ? documentProgress(doc)
                 : t(`doc.${state}`);
           return (

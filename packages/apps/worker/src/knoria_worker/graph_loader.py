@@ -39,6 +39,18 @@ def load(endpoint: str, name: str, turtle: str) -> int:
     return len(lines)
 
 
+def load_document(endpoint: str, name: str, turtle: str) -> int:
+    """One mutation transaction replaces one version; earlier document versions stay intact."""
+    parsed = Graph()
+    parsed.parse(data=turtle, format="turtle")
+    triples = parsed.serialize(format="nt")
+    update = f"CLEAR SILENT GRAPH <{name}>; INSERT DATA {{ GRAPH <{name}> {{ {triples} }} }}"
+    if len(update.encode()) > 32 * 1024**2:
+        raise ValueError("Document graph exceeds the atomic publication size limit")
+    graph.update(endpoint, update)
+    return len(parsed)
+
+
 def graphs_of(endpoint: str, prefix: str) -> list[str]:
     """The named graph `prefix` and those under it (`prefix/...`): a document's own, not
     another's whose id begins alike."""
@@ -76,15 +88,15 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         dropped = drop_others(endpoint, graph_name(project_id, ""), set())
         return {"dropped": len(dropped)}
     if "document_id" in event:
-        # A document's graph: its latest analysis replaces the ones before; none drops it.
+        # Readers select the published document version. Keep earlier versions available
+        # if a reanalysis fails or an old citation is inspected.
         document = event["document_id"]
         prefix = graph_name(project_id, f"document/{document}")
         if event.get("key") is None:
             return {"dropped": drop_others(endpoint, prefix, set())}
         name = document_graph_name(project_id, document, int(event["version"]))
         turtle = S3ArtifactStore(settings.document_bucket).get_json(event["key"])
-        triples = load(endpoint, name, turtle)
-        drop_others(endpoint, prefix, {name})
+        triples = load_document(endpoint, name, turtle)
         return {"loaded": True, "graph": name, "triples": triples}
     version = repo.get(project_id, int(event["version"]))
     if version is None:

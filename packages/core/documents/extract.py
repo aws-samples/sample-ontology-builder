@@ -403,12 +403,16 @@ def locate(segment: Segment, quote: str) -> Evidence | None:
         if found is None:
             return None
         start, end = found.start(), found.end()
+    generated = next(
+        (span for span in segment.generated if span.start < end and start < span.end), None
+    )
     return Evidence(
         segment=segment.index,
         quote=text[start:end],
         start=start,
         end=end,
-        box=box_of(segment, start, end),
+        box=generated.box if generated else box_of(segment, start, end),
+        origin=generated.origin if generated else segment.origin,
     )
 
 

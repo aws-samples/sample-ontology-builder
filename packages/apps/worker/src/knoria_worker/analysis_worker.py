@@ -17,13 +17,19 @@ import boto3
 from adapters.execution import logs
 from adapters.execution.deployed_runner import deployed_runner
 from adapters.execution.document_pipeline import lambda_graph_loader, lambda_ocr
+from adapters.execution.office_renderer import lambda_renderer
 from adapters.execution.ontop_engine import ontop_engine
 from adapters.execution.project_deletion import graph_counter, graph_dropper
 from adapters.execution.question_starters import LambdaQuestionStarter, graph_loader
 from adapters.execution.source_catalog import connect
 from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
-from adapters.models.document_pipeline import document_client, read_with_bedrock
+from adapters.models.document_embeddings import DocumentEmbeddings
+from adapters.models.document_pipeline import (
+    document_client,
+    overview_with_bedrock,
+    read_with_bedrock,
+)
 from adapters.models.translation import translate_with_bedrock
 from adapters.persistence.analysis_progress import DynamoProgressRepository
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
@@ -51,6 +57,7 @@ from adapters.warehouse.project_deletion import athena_executions, glue_dropper,
 from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis.analysis import Pipeline
 from application.documents.document_pipeline import DocumentPipeline
+from application.documents.document_search import DocumentSearch
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
@@ -210,6 +217,18 @@ def _documents() -> DocumentPipeline:
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
         read_fn=read_with_bedrock(settings.llm_model_id),
+        summary_invoke=overview_with_bedrock(settings.llm_model_id),
+        render_office=lambda_renderer(
+            settings.document_renderer_function_name, S3DocumentFiles(settings.document_bucket)
+        ),
+        index_document=DocumentSearch(
+            DynamoDocumentRepository(settings.table_name),
+            S3DocumentFiles(settings.document_bucket),
+            DocumentEmbeddings(
+                settings.document_embedding_model, settings.document_embedding_region
+            ),
+            settings.document_embedding_model,
+        ).index,
         graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
         sources=DynamoSourceRepository(settings.table_name),
         ocr_fn=lambda_ocr(settings.ocr_function_name),

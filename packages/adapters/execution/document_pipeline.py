@@ -43,10 +43,18 @@ def lambda_graph_loader(function_name: str) -> GraphLoader | None:
     def load(
         project_id: str, document_id: str, key: str | None, version: int | None = None
     ) -> None:
-        lambdas.start(
-            function_name,
-            {"project_id": project_id, "document_id": document_id, "key": key, "version": version},
-        )
+        body = {
+            "project_id": project_id,
+            "document_id": document_id,
+            "key": key,
+            "version": version,
+        }
+        if key is None:
+            lambdas.start(function_name, body)
+            return
+        result = lambdas.call(function_name, body, read_timeout=300)
+        if not result.get("loaded"):
+            raise RuntimeError("Document graph publication was not confirmed")
 
     return load
 
@@ -60,5 +68,11 @@ class StepFunctionsDocumentStarter:
         self._sfn.start_execution(
             stateMachineArn=self._arn,
             name=f"{document.id}-{datetime.now(UTC):%H%M%S%f}"[:80],
-            input=json.dumps({"project_id": document.project_id, "document_id": document.id}),
+            input=json.dumps(
+                {
+                    "project_id": document.project_id,
+                    "document_id": document.id,
+                    "started_at": document.started_at.isoformat() if document.started_at else None,
+                }
+            ),
         )

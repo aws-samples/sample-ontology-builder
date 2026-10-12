@@ -12,6 +12,7 @@ from botocore import xform_name
 
 ROOT = Path(__file__).parents[3]
 SERVICES = [
+    "bedrock-runtime",
     "athena",
     "dynamodb",
     "glue",

@@ -22,12 +22,17 @@ def original_key(document: Document) -> str:
     return f"{document_prefix(document.project_id, document.id)}/original/{document.name}"
 
 
-def segment_key(project_id: str, document_id: str, index: int) -> str:
-    return f"{document_prefix(project_id, document_id)}/segments/{index:05d}.json"
+def content_prefix(project_id: str, document_id: str, version: int | None = None) -> str:
+    root = document_prefix(project_id, document_id)
+    return f"{root}/content/v{version:04d}" if version is not None else root
 
 
-def page_key(project_id: str, document_id: str, index: int) -> str:
-    return f"{document_prefix(project_id, document_id)}/pages/{index:05d}.png"
+def segment_key(project_id: str, document_id: str, index: int, version: int | None = None) -> str:
+    return f"{content_prefix(project_id, document_id, version)}/segments/{index:05d}.json"
+
+
+def page_key(project_id: str, document_id: str, index: int, version: int | None = None) -> str:
+    return f"{content_prefix(project_id, document_id, version)}/pages/{index:05d}.png"
 
 
 def analysis_key(project_id: str, document_id: str, version: int) -> str:
@@ -42,13 +47,17 @@ class JsonFiles(Protocol):
     def get_json(self, key: str) -> str: ...
 
 
-def save_segment(artifacts: JsonFiles, project_id: str, document_id: str, s: Segment) -> None:
-    artifacts.put_json(segment_key(project_id, document_id, s.index), s.model_dump_json())
+def save_segment(
+    artifacts: JsonFiles, project_id: str, document_id: str, s: Segment, version: int | None = None
+) -> None:
+    artifacts.put_json(segment_key(project_id, document_id, s.index, version), s.model_dump_json())
 
 
-def load_segment(artifacts: JsonFiles, project_id: str, document_id: str, index: int) -> Segment:
+def load_segment(
+    artifacts: JsonFiles, project_id: str, document_id: str, index: int, version: int | None = None
+) -> Segment:
     return Segment.model_validate_json(
-        artifacts.get_json(segment_key(project_id, document_id, index))
+        artifacts.get_json(segment_key(project_id, document_id, index, version))
     )
 
 
@@ -65,11 +74,15 @@ def load_analysis(
     )
 
 
-def outline_key(project_id: str, document_id: str) -> str:
-    return f"{document_prefix(project_id, document_id)}/outline.json"
+def outline_key(project_id: str, document_id: str, version: int | None = None) -> str:
+    return f"{content_prefix(project_id, document_id, version)}/outline.json"
 
 
 class DocumentRepository(Protocol):
+    def put_if_current(self, document: Document) -> bool:
+        """Update only while the document's analysis attempt is still current."""
+        ...
+
     def put(self, document: Document) -> None:
         """Write `document`; its extracted count stays the counter's (add_extracted)."""
 
@@ -82,7 +95,14 @@ class DocumentRepository(Protocol):
         """Newest first."""
 
     def delete(self, project_id: str, document_id: str) -> None: ...
-    def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
+    def add_extracted(
+        self,
+        project_id: str,
+        document_id: str,
+        count: int,
+        batch: int,
+        expected: Document | None = None,
+    ) -> None:
         """Count the segments of `batch`, whose extraction finished, once: parallel
         workers add at once, and a batch the state machine asks again is not more."""
 
@@ -108,6 +128,15 @@ class InMemoryDocumentRepository:
             kept = self._items.get(key)
             counted = kept.extracted if kept else document.extracted
             self._items[key] = document.model_copy(update={"extracted": counted})
+
+    def put_if_current(self, document: Document) -> bool:
+        with self._lock:
+            key = (document.project_id, document.id)
+            current = self._items.get(key)
+            if current is None or current.started_at != document.started_at:
+                return False
+            self._items[key] = document.model_copy(update={"extracted": current.extracted})
+            return True
 
     def settle_overdue(self, read: Document, settled: Document) -> bool:
         with self._lock:
@@ -137,9 +166,21 @@ class InMemoryDocumentRepository:
     def delete(self, project_id: str, document_id: str) -> None:
         self._items.pop((project_id, document_id), None)
 
-    def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
+    def add_extracted(
+        self,
+        project_id: str,
+        document_id: str,
+        count: int,
+        batch: int,
+        expected: Document | None = None,
+    ) -> None:
         with self._lock:
             key = (project_id, document_id)
+            current = self._items.get(key)
+            if current is None or (
+                expected is not None and current.started_at != expected.started_at
+            ):
+                return
             done = self._batches.setdefault(key, set())
             if batch in done:
                 return

@@ -9,7 +9,7 @@ import {
   type DocumentStage,
 } from '../../lib/documents';
 
-const STAGES: DocumentStage[] = ['prepare', 'extract', 'resolve', 'publish'];
+const STAGES: DocumentStage[] = ['prepare', 'extract', 'resolve', 'summarize', 'index', 'publish'];
 
 /**
  * A document being analysed, where its results would be: the stages as a rail, lit as far

@@ -44,6 +44,7 @@ function PageImage({
   marks,
   lines,
   onPick,
+  version,
 }: {
   projectId: string;
   documentId: string;
@@ -51,12 +52,16 @@ function PageImage({
   marks: Mark[];
   lines: boolean;
   onPick: (id: string) => void;
+  version?: number;
 }) {
   const { t } = useTranslation('documents');
   const [broken, setBroken] = useState(false);
   const page = useQuery({
-    queryKey: keys.documentPart(projectId, documentId, 'page', segment.index),
-    queryFn: () => documentsApi.page(projectId, documentId, segment.index),
+    queryKey: [
+      ...keys.documentPart(projectId, documentId, 'page', segment.index),
+      version ?? 'legacy',
+    ],
+    queryFn: () => documentsApi.page(projectId, documentId, segment.index, version),
     staleTime: 50 * 60 * 1000, // the URL is signed for an hour
   });
   if (page.isError || broken) {
@@ -122,6 +127,26 @@ export function PageReading({ analysis }: { analysis: PageAnalysis }) {
       </h4>
       {analysis.purpose && <p className="page-purpose">{analysis.purpose}</p>}
       <p>{analysis.summary}</p>
+      {!!analysis.checks?.length && (
+        <details className="page-figure">
+          <summary>{t('reading.checks', { count: analysis.checks.length })}</summary>
+          {analysis.checks.map((check, index) => (
+            <section key={index}>
+              <strong>{check.question}</strong>
+              <p>{check.answer}</p>
+              {check.status !== 'read' && <small>{t('reading.checkIncomplete')}</small>}
+            </section>
+          ))}
+        </details>
+      )}
+      {!!analysis.transcriptions?.length && (
+        <section className="page-figure">
+          <h5>{t('reading.transcriptions')}</h5>
+          {analysis.transcriptions.map((reading, index) => (
+            <blockquote key={index}>{reading.text}</blockquote>
+          ))}
+        </section>
+      )}
       {(analysis.key_information?.length ?? 0) > 0 && (
         <section className="page-figure">
           <h5>{t('reading.keyInformation')}</h5>
@@ -178,6 +203,7 @@ export function DocumentViewer({
   onPick,
   sourceFocused = false,
   onFocusSource,
+  version,
 }: {
   projectId: string;
   documentId: string;
@@ -192,6 +218,7 @@ export function DocumentViewer({
   onPick: (id: string) => void;
   sourceFocused?: boolean;
   onFocusSource?: () => void;
+  version?: number;
 }) {
   const { t } = useTranslation('documents');
   const root = useRef<HTMLDivElement>(null);
@@ -359,6 +386,7 @@ export function DocumentViewer({
                   <PageImage
                     projectId={projectId}
                     documentId={documentId}
+                    version={version}
                     segment={segment}
                     marks={own}
                     lines={lines}

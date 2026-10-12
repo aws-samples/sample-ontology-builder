@@ -1227,3 +1227,25 @@
 .document-working-previous[aria-expanded='true'] svg {
   transform: rotate(180deg);
 }
+.document-reading-quality {
+  margin-block: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.document-reading-quality[data-state='partial'],
+.document-reading-quality[data-state='failed'] {
+  border-color: rgb(var(--warm-rgb) / 35%);
+}
+
+.document-reading-quality p {
+  margin: 6px 0;
+  color: var(--muted);
+}
+
+.document-reading-quality summary {
+  cursor: pointer;
+}

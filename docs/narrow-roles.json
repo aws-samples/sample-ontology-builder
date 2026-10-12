@@ -5,6 +5,7 @@
     "role": "McpExecutionRole",
     "entry": "knoria_mcp/lambda_handler.py",
     "actions": [
+      "bedrock:InvokeModel",
       "dynamodb:GetItem",
       "dynamodb:BatchGetItem",
       "dynamodb:Query",

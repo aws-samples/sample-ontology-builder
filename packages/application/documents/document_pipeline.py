@@ -20,7 +20,9 @@ from typing import Any, Protocol, cast
 
 from application.analysis.analysis import QueryFactory
 from application.artifacts import ArtifactStore
+from application.documents.content_snapshot import snapshot_legacy_content
 from application.documents.document_store import (
+    DocumentBusy,
     DocumentFiles,
     DocumentRepository,
     document_prefix,
@@ -52,14 +54,19 @@ from core.documents.model import (
     Box,
     Document,
     DocumentAnalysis,
+    DocumentQuality,
     Outline,
     OutlineItem,
     PageAnalysis,
     Segment,
 )
+from core.documents.overview import PROMPT_VERSION as OVERVIEW_PROMPT_VERSION
+from core.documents.overview import Invoke as OverviewInvoke
+from core.documents.overview import OverviewDraft, summarize_document
 from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import Prepared, UnsupportedDocument, prepare
 from core.documents.rdf import document_graph
+from core.documents.rendering import MODERN_TYPES, OFFICE_TYPES, OfficeRender, combine_rendering
 from core.documents.resolve import resolve
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
 from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
@@ -67,7 +74,7 @@ from core.outside_errors import answered
 from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
 from core.source_context.model import Material, MaterialRef, Purpose
-from core.source_context.schema_sheet import read_schema
+from core.source_context.workbook import read_workbook
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -191,6 +198,9 @@ class DocumentPipeline:
     languages: Callable[[str], tuple[str, ...]] = lambda _: STORED_LANGUAGES
     material_purpose: Callable[[str, str], str] = lambda _project, _document: ""
     on_ready: Callable[[str, str], None] | None = None
+    summary_invoke: OverviewInvoke | None = None
+    render_office: Callable[[Document, int], OfficeRender] | None = None
+    index_document: Callable[[Document, DocumentAnalysis, list[Segment]], None] | None = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -199,7 +209,27 @@ class DocumentPipeline:
         document = self.documents.get(event["project_id"], event["document_id"])
         if document is None:
             raise LookupError(f"document {event['document_id']} not found")
+        token = event.get("request", {}).get("started_at")
+        if token is not None and document.started_at != datetime.fromisoformat(token):
+            raise DocumentBusy(document.id)
+        if event.get("version") and document.processing_version not in {0, event["version"]}:
+            raise DocumentBusy(document.id)
         return document
+
+    def _save(self, document: Document) -> None:
+        if not self.documents.put_if_current(document):
+            raise DocumentBusy(document.id)
+
+    def _previous_content(self, document: Document) -> dict[str, Any]:
+        previous = document.previous_publication
+        if previous is None or previous.analysis_version != document.analysis_version:
+            return {}
+        return {
+            "content_version": previous.content_version,
+            "quality": previous.quality.model_copy(deep=True) if previous.quality else None,
+            "summary": previous.summary,
+            "segments": previous.segments,
+        }
 
     def _snapshot(self, project_id: str) -> KnowledgeSnapshot | None:
         active = self.knowledge.active(project_id)
@@ -211,10 +241,74 @@ class DocumentPipeline:
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
         original = self.files.read(original_key(document), document.file_version)
         purpose = self.material_purpose(document.project_id, document.id)
-        version = (document.analysis_version or 0) + 1
+        same_attempt = (
+            document.status == "processing"
+            and document.processing_version > (document.analysis_version or 0)
+            and document.processing_started_at == document.started_at
+        )
+        version = (
+            document.processing_version
+            if same_attempt
+            else max(document.analysis_version or 0, document.processing_version) + 1
+        )
+        prior = (
+            document.previous_publication
+            if same_attempt and document.previous_publication is not None
+            else document.publication()
+        )
+        document = document.model_copy(
+            update={
+                "processing_version": version,
+                "processing_started_at": document.started_at,
+                "previous_publication": prior,
+            }
+        )
+        self._save(document)
+
+        def image_sink(index: int, image: bytes) -> str:
+            self._document(event)
+            key = page_key(document.project_id, document.id, index, version)
+            self.files.write(key, image, "image/png")
+            return key
+
+        rendered = None
+        rendering_issue = ""
+        native, media_type = original, document.media_type
+        suffix = OFFICE_TYPES.get(media_type)
+        if suffix and self.render_office:
+            visual = suffix != ".xlsx"
+            if not visual:
+                from core.documents.archive import office_archive
+
+                with office_archive(original) as archive:
+                    visual = any(
+                        name.startswith(("xl/drawings/", "xl/charts/"))
+                        for name in archive.namelist()
+                    )
+            if visual:
+                try:
+                    rendered = self.render_office(document, version)
+                    if suffix in MODERN_TYPES:
+                        if (
+                            rendered.native is None
+                            or rendered.native_media_type != MODERN_TYPES[suffix][0]
+                        ):
+                            raise UnsupportedDocument("Office 원문 구조를 변환하지 못했습니다.")
+                        native, media_type = rendered.native, rendered.native_media_type
+                except Exception as error:
+                    if suffix in MODERN_TYPES:
+                        raise UnsupportedDocument(
+                            "이 Office 문서의 변환을 완료하지 못했습니다."
+                        ) from error
+                    rendering_issue = f"페이지 렌더링을 완료하지 못했습니다: {type(error).__name__}"
+        elif suffix in MODERN_TYPES:
+            raise UnsupportedDocument("이 Office 형식에는 문서 변환기가 필요합니다.")
+        elif suffix in {".docx", ".pptx"}:
+            rendering_issue = "페이지 렌더링이 준비되지 않아 원본 구조와 삽입 이미지를 읽었습니다."
         prepared: Prepared
+        material = None
+        schema_segments: list[int] = []
         if purpose:
-            schema_segments: list[int] = []
             ref = MaterialRef(
                 document_id=document.id,
                 purpose=cast(Purpose, purpose),
@@ -223,24 +317,49 @@ class DocumentPipeline:
                 sha256=hashlib.sha256(original).hexdigest(),
                 name=document.name,
             )
-            if purpose == "schema" or document.media_type.endswith("spreadsheetml.sheet"):
-                material, workbook = read_schema(
-                    original, ref, include_references=purpose != "schema"
+            if purpose == "schema" or media_type.endswith("spreadsheetml.sheet"):
+                material, workbook = read_workbook(
+                    native, ref, include_references=purpose != "schema"
                 )
                 prepared = workbook
                 schema_segments = workbook.schema_segments
             else:
                 material = Material(ref=ref)
-                prepared = prepare(document.name, document.media_type, original)
-            # Keep typed declarations private to this run until the reference text has
-            # also been extracted. A context cannot mistake the partial material for done.
+                prepared = prepare(document.name, media_type, native, image_sink=image_sink)
+        else:
+            prepared = prepare(document.name, media_type, native, image_sink=image_sink)
+        if rendered is not None:
+            native_first = media_type.endswith("spreadsheetml.sheet")
+            page_offset = (
+                len([segment for segment in prepared.segments if segment.text.strip()])
+                if native_first
+                else 0
+            )
+            rendered_pages = prepare(
+                document.name,
+                "application/pdf",
+                rendered.pdf,
+                image_sink=lambda index, data: image_sink(page_offset + index, data),
+            )
+            prepared, mapping = combine_rendering(
+                prepared,
+                rendered_pages,
+                native_first=native_first,
+                converted=native is not original,
+            )
+            schema_segments = [mapping[index] for index in schema_segments if index in mapping]
+            if material is not None:
+                for claim in material.claims:
+                    claim.citation = claim.citation.model_copy(
+                        update={"segment": mapping[claim.citation.segment]}
+                    )
+        if rendering_issue and prepared.segments:
+            prepared.segments[0].issues.append(rendering_issue)
+        if material is not None:
             self.files.put_json(_material_key(document, version), material.model_dump_json())
             self.files.put_json(
-                _schema_segments_key(document, version),
-                json.dumps(schema_segments),
+                _schema_segments_key(document, version), json.dumps(schema_segments)
             )
-        else:
-            prepared = prepare(document.name, document.media_type, original)
         # What a page's text is read of and by: kept while both are the same.
         reader = "|".join(
             [
@@ -248,6 +367,7 @@ class DocumentPipeline:
                 self.model_id,
                 hashlib.sha256((READ_PROMPT + BLOCK["text"]).encode()).hexdigest()[:12],
                 OCR_READER,
+                rendered.reader if rendered is not None else "native-office-2",
             ]
         )
         segments = list(prepared.segments)
@@ -257,7 +377,7 @@ class DocumentPipeline:
                 f"최대 {MOST_PAGES}쪽까지 분석합니다."
             )
         for index, image in prepared.images.items():
-            key = page_key(document.project_id, document.id, index)
+            key = page_key(document.project_id, document.id, index, version)
             self.files.write(key, image, "image/png")
             segments[index] = segments[index].model_copy(update={"image_key": key})
         unread = set(prepared.unread)
@@ -266,6 +386,25 @@ class DocumentPipeline:
                 kept = self._segment(document, segment.index)
                 if kept is not None and not kept.unread and kept.text:
                     if kept.read_by == reader:
+                        source_text = (
+                            kept.source_text if kept.source_text is not None else kept.text
+                        )
+                        save_segment(
+                            self.files,
+                            document.project_id,
+                            document.id,
+                            kept.model_copy(
+                                update={
+                                    "image_key": segment.image_key,
+                                    "text": source_text,
+                                    "source_text": source_text,
+                                    "analysis": None,
+                                    "generated": [],
+                                }
+                            ),
+                            version,
+                        )
+                        unread.discard(segment.index)
                         continue  # read of this file by this reader: kept
                     same_file = kept.read_by.split("|")[0] == reader.split("|")[0]
                     said = {
@@ -275,19 +414,34 @@ class DocumentPipeline:
                     }
                     log.info("document.page_reread %s", json.dumps(said))
                 segment = segment.model_copy(update={"unread": True})
-            save_segment(self.files, document.project_id, document.id, segment)
+            if segment.source_text is None:
+                segment = segment.model_copy(update={"source_text": segment.text})
+            save_segment(self.files, document.project_id, document.id, segment, version)
+        self._save(
+            document.model_copy(
+                update={
+                    "content_version": version,
+                    "processing_version": version,
+                    "processing_started_at": document.started_at,
+                    "segments": len(segments),
+                    "quality": None,
+                }
+            )
+        )
         return {
             "project_id": document.project_id,
             "document_id": document.id,
-            "version": (document.analysis_version or 0) + 1,
-            "unread": [i for i in sorted(unread) if (s := self._segment(document, i)) and s.unread],
+            "version": version,
+            "unread": sorted(unread),
             "segments": len(segments),
             "reader": reader,
         }
 
     def _segment(self, document: Document, index: int) -> Segment | None:
         try:
-            return load_segment(self.files, document.project_id, document.id, index)
+            return load_segment(
+                self.files, document.project_id, document.id, index, document.content_version
+            )
         except Exception as error:
             if isinstance(error, KeyError | FileNotFoundError) or answered(error):
                 return None
@@ -298,7 +452,9 @@ class DocumentPipeline:
         found its lines, the two paired line by line. A page read already is not read
         again: asked twice, or a run cut short and asked again, goes on from there."""
         document = self._document(event)
-        segment = load_segment(self.files, document.project_id, document.id, event["index"])
+        segment = load_segment(
+            self.files, document.project_id, document.id, event["index"], document.content_version
+        )
         if not segment.unread:
             return {"index": segment.index, "read": False}
         read = self.read_fn
@@ -310,22 +466,24 @@ class DocumentPipeline:
         done = segment.model_copy(
             update={
                 "text": text,
+                "source_text": text,
+                "origin": "ocr" if detected else "vision",
                 "blocks": align(text, detected),
                 "unread": False,
                 "read_by": event["reader"],
             }
         )
-        save_segment(self.files, document.project_id, document.id, done)
+        save_segment(self.files, document.project_id, document.id, done, document.content_version)
         return {"index": segment.index, "read": True}
 
     def batches(self, event: dict[str, Any]) -> dict[str, Any]:
         """Its segments, every page read, cut into the batches the extraction reads."""
         document = self._document(event)
         segments = [
-            load_segment(self.files, document.project_id, document.id, i)
+            load_segment(self.files, document.project_id, document.id, i, document.content_version)
             for i in range(event["segments"])
         ]
-        self.documents.put(
+        self._save(
             document.model_copy(
                 update={"stage": "extract", "segments": len(segments), "extracted": 0}
             )
@@ -343,9 +501,7 @@ class DocumentPipeline:
         document = self._document(event)
         purpose = self.material_purpose(document.project_id, document.id)
         schema_segments: set[int] = set()
-        if purpose == "schema":
-            schema_segments.update(event["segments"])
-        elif purpose:
+        if purpose:
             try:
                 schema_segments.update(
                     json.loads(
@@ -356,11 +512,13 @@ class DocumentPipeline:
                 # Documents already in flight before automatic reading have no manifest.
                 if not missing(error):
                     raise
+                if purpose == "schema":
+                    schema_segments.update(event["segments"])
         reference_segments = [i for i in event["segments"] if i not in schema_segments]
         if not reference_segments:
             # Schema rows already carry exact, typed evidence. No page/model extraction.
             empty = Validated(
-                summary="스키마 설명 자료",
+                summary="",
                 entities=[],
                 relations=[],
                 statements=[],
@@ -372,12 +530,16 @@ class DocumentPipeline:
                 _part_key(document, event["version"], event["number"]), empty.model_dump_json()
             )
             self.documents.add_extracted(
-                document.project_id, document.id, len(event["segments"]), event["number"]
+                document.project_id,
+                document.id,
+                len(event["segments"]),
+                event["number"],
+                expected=document,
             )
             return {"number": event["number"], "entities": 0}
         snapshot = self._snapshot(document.project_id)
         segments = [
-            load_segment(self.files, document.project_id, document.id, i)
+            load_segment(self.files, document.project_id, document.id, i, document.content_version)
             for i in reference_segments
         ]
         segments = self._read_pages(document, segments)
@@ -407,7 +569,11 @@ class DocumentPipeline:
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
         )
         self.documents.add_extracted(
-            document.project_id, document.id, len(event["segments"]), event["number"]
+            document.project_id,
+            document.id,
+            len(event["segments"]),
+            event["number"],
+            expected=document,
         )
         return {"number": event["number"], "entities": len(part.entities)}
 
@@ -449,16 +615,67 @@ class DocumentPipeline:
                 return segment  # a retried batch
             image = self.files.read(segment.image_key) if segment.image_key else None
             analyzed = with_analysis(segment, read(segment, image))
-            save_segment(self.files, document.project_id, document.id, analyzed)
+            save_segment(
+                self.files, document.project_id, document.id, analyzed, document.content_version
+            )
             return analyzed
 
         with ThreadPoolExecutor(max_workers=BATCH_SEGMENTS) as pool:
             return list(pool.map(one, segments))
 
+    def _overview_reader(self, document: Document) -> OverviewInvoke | None:
+        if self.summary_invoke is None:
+            return None
+        original = self.summary_invoke
+
+        def invoke(body: dict[str, Any]) -> dict[str, Any]:
+            identity = hashlib.sha256(
+                (
+                    self.model_id + OVERVIEW_PROMPT_VERSION + json.dumps(body, sort_keys=True)
+                ).encode()
+            ).hexdigest()
+            key = f"{_work_prefix(document, document.processing_version)}/overview/{identity}.json"
+            try:
+                return json.loads(self.files.get_json(key))
+            except Exception as error:
+                if not missing(error):
+                    raise
+            result = original(body)
+            if result.get("stopReason") != "max_tokens":
+                for block in result.get("output", {}).get("message", {}).get("content", []):
+                    if "toolUse" not in block:
+                        continue
+                    try:
+                        parsed = OverviewDraft.model_validate(block["toolUse"]["input"])
+                    except ValueError:
+                        continue
+                    cached = {
+                        "output": {
+                            "message": {
+                                "content": [
+                                    {
+                                        "toolUse": {
+                                            "name": "record_overview",
+                                            "toolUseId": "cached",
+                                            "input": parsed.model_dump(),
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                    self.files.put_json(key, json.dumps(cached, ensure_ascii=False))
+                    break
+            return result
+
+        return invoke
+
     def publish(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
         version = event["version"]
-        self.documents.put(document.model_copy(update={"stage": "resolve"}))
+        if document.status == "analyzed" and document.analysis_version == version:
+            return {"version": version, "already_published": True}
+        self._save(document.model_copy(update={"stage": "resolve"}))
         parts = [
             Validated.model_validate_json(
                 self.files.get_json(_part_key(document, version, b["number"]))
@@ -483,13 +700,14 @@ class DocumentPipeline:
                     "status": "analyzed",
                     "stage": "done",
                     "failed_batches": failed,
+                    **self._previous_content(document),
                     "error": (
                         f"다시 분석하던 중 {len(failed)}개 묶음이 실패해 이전 분석을 "
                         "유지합니다. 다시 분석해 주세요."
                     ),
                 }
             )
-            self.documents.put(kept)
+            self._save(kept)
             return {"version": document.analysis_version, "kept": True, "failed": sorted(failed)}
         material = None
         if self.material_purpose(document.project_id, document.id):
@@ -502,26 +720,115 @@ class DocumentPipeline:
                     raise
         snapshot = self._snapshot(document.project_id)
         resolved = resolve(parts, snapshot, document.project_id, self._lookup(snapshot))
+        segments = [
+            load_segment(
+                self.files, document.project_id, document.id, index, document.content_version
+            )
+            for index in range(document.segments)
+        ]
+        self._save(self._document(event).model_copy(update={"stage": "summarize"}))
+        overview = summarize_document(
+            segments,
+            resolved,
+            material,
+            self._overview_reader(document),
+            self._base(document.project_id),
+        )
+        overview.overview.model = self.model_id if self.summary_invoke else ""
+        overview.overview.prompt_version = (
+            OVERVIEW_PROMPT_VERSION if self.summary_invoke else "structural"
+        )
+        known_statements = {(s.kind, s.term, s.text) for s in resolved.statements}
+        statements = [
+            *resolved.statements,
+            *(s for s in overview.statements if (s.kind, s.term, s.text) not in known_statements),
+        ]
+        issues = [
+            f"{s.title or s.index}: {issue}"
+            for s in segments
+            for issue in [
+                *s.issues,
+                *(s.analysis.uncertainties if s.analysis else []),
+            ]
+        ]
+        issues.extend(overview.overview.issues)
+        issues.extend(f"묶음 {number}: {why}" for number, why in failed.items())
+        quality = DocumentQuality(
+            state="partial" if issues else "complete",
+            segments=len(segments),
+            described=sum(s.analysis is not None for s in segments),
+            images=sum(bool(s.image_key) for s in segments),
+            tables=overview.overview.schema_tables,
+            cells=sum(len(s.cells) for s in segments),
+            issues=list(dict.fromkeys(issues)),
+        )
+        resolved = resolved.model_copy(
+            update={"summary": overview.summary, "statements": statements}
+        )
         analysis = DocumentAnalysis(
             project_id=document.project_id,
             document_id=document.id,
             version=version,
             created_at=datetime.now(UTC),
             model=(
-                SCHEMA_PARSER_VERSION
-                if self.material_purpose(document.project_id, document.id) == "schema"
-                else self.model_id
+                self.model_id
+                if self.summary_invoke or any(s.analysis for s in segments)
+                else SCHEMA_PARSER_VERSION
             ),
             prompt_version=(
-                SCHEMA_PARSER_VERSION
-                if self.material_purpose(document.project_id, document.id) == "schema"
-                else PROMPT_VERSION
+                PROMPT_VERSION
+                if any(s.analysis for s in segments)
+                else OVERVIEW_PROMPT_VERSION
+                if self.summary_invoke
+                else SCHEMA_PARSER_VERSION
             ),
             knowledge_version=snapshot.version if snapshot else None,
+            content_version=document.content_version,
+            overview=overview.overview,
+            quality=quality,
             **resolved.model_dump(),
         )
+        if self.index_document:
+            self._save(self._document(event).model_copy(update={"stage": "index"}))
+            try:
+                self.index_document(document, analysis, segments)
+                analysis = analysis.model_copy(update={"search_indexed": True})
+            except Exception as error:
+                quality = quality.model_copy(
+                    update={
+                        "state": "partial",
+                        "issues": [
+                            *quality.issues,
+                            f"문서 의미 검색 준비 실패: {type(error).__name__}",
+                        ],
+                    }
+                )
+                analysis = analysis.model_copy(update={"quality": quality})
+        self._document(event)  # A late result from an older attempt cannot publish.
+        self._save(self._document(event).model_copy(update={"stage": "publish"}))
         save_analysis(self.files, analysis)
         self._save_outline(document, analysis)
+        if document.previous_publication and document.previous_publication.content_version is None:
+            snapshot_legacy_content(self.files, document)
+            # Only the CURRENT attempt's recovery pointer changes. The historical
+            # analysis JSON remains byte-for-byte untouched.
+            document = document.model_copy(
+                update={
+                    "previous_publication": document.previous_publication.model_copy(
+                        update={
+                            "content_version": document.previous_publication.analysis_version,
+                        }
+                    ),
+                }
+            )
+            self._save(document)
+        if material is not None:
+            material = with_statements(material, analysis.statements)
+            material.warnings = list(dict.fromkeys([*material.warnings, *quality.issues]))
+            self.files.put_json(
+                material_key(document.project_id, material.ref), material.model_dump_json()
+            )
+        self._publish_compatibility_content(document)
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
         turtle = document_graph(
             document, analysis, approved, self._base(document.project_id)
@@ -536,14 +843,9 @@ class DocumentPipeline:
             if self.material_purpose(document.project_id, document.id)
             else self._propose(document, analysis, snapshot)
         )
-        if material is not None:
-            material = with_statements(material, analysis.statements)
-            self.files.put_json(
-                material_key(document.project_id, material.ref), material.model_dump_json()
-            )
         # All pieces and their combined material are published before this run is removed.
         self.files.delete_prefix(_work_prefix(document, version))
-        self.documents.put(
+        self._save(
             self._document(event).model_copy(
                 update={
                     "status": "analyzed",
@@ -553,6 +855,9 @@ class DocumentPipeline:
                     "summary": analysis.summary[:1000],
                     "concepts": dict(Counter(e.concept for e in analysis.entities)),
                     "failed_batches": failed,
+                    "quality": quality,
+                    "previous_publication": None,
+                    "search_indexed": analysis.search_indexed,
                 }
             )
         )
@@ -569,6 +874,26 @@ class DocumentPipeline:
             "statements": len(analysis.statements),
             "change": change,
         }
+
+    def _publish_compatibility_content(self, document: Document) -> None:
+        """Old readers can read the latest result; new readers pin its immutable version."""
+        if document.content_version is None:
+            return
+        for index in range(document.segments):
+            segment = load_segment(
+                self.files, document.project_id, document.id, index, document.content_version
+            )
+            save_segment(self.files, document.project_id, document.id, segment)
+            if segment.image_key:
+                self.files.write(
+                    page_key(document.project_id, document.id, index),
+                    self.files.read(segment.image_key),
+                    "image/png",
+                )
+        outline = self.files.get_json(
+            outline_key(document.project_id, document.id, document.content_version)
+        )
+        self.files.put_json(outline_key(document.project_id, document.id), outline)
 
     def _lookup(self, snapshot: KnowledgeSnapshot | None) -> Callable[[Lookup], QueryResult] | None:
         if snapshot is None or self.sources is None:
@@ -595,7 +920,9 @@ class DocumentPipeline:
         latest = self.documents.get(document.project_id, document.id) or document
         items = []
         for index in range(latest.segments):
-            segment = load_segment(self.files, document.project_id, document.id, index)
+            segment = load_segment(
+                self.files, document.project_id, document.id, index, document.content_version
+            )
             items.append(
                 OutlineItem(
                     index=index,
@@ -611,7 +938,8 @@ class DocumentPipeline:
             )
         outline = Outline(document_id=document.id, analysis_version=analysis.version, items=items)
         self.files.put_json(
-            outline_key(document.project_id, document.id), outline.model_dump_json()
+            outline_key(document.project_id, document.id, document.content_version),
+            outline.model_dump_json(),
         )
 
     def _propose(
@@ -701,14 +1029,29 @@ class DocumentPipeline:
         return change.id
 
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
-        document = self._document(event)
+        try:
+            document = self._document(event)
+        except DocumentBusy:
+            return {"stale": event["document_id"]}
+        if document.status == "analyzed" and document.stage == "done":
+            return {"stale": document.id}
         cause = event.get("error", {})
         message = cause.get("Cause") or cause.get("Error") or str(cause) or "분석에 실패했습니다."
-        with contextlib.suppress(ValueError, AttributeError):
-            message = json.loads(message).get("errorMessage", message)
-        self.documents.put(
-            document.model_copy(update={"status": "failed", "error": message[:1000]})
+        if not isinstance(message, str):
+            message = json.dumps(message, ensure_ascii=False, default=str)
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            decoded = json.loads(message).get("errorMessage")
+            if isinstance(decoded, str):
+                message = decoded
+        failed = document.model_copy(
+            update={
+                **self._previous_content(document),
+                "status": "failed",
+                "error": message[:1000],
+            }
         )
+        if not self.documents.put_if_current(failed):
+            return {"stale": document.id}
         return {"failed": document.id}
 
     def _each(self, batch: dict[str, Any]) -> dict[str, Any]:
@@ -723,7 +1066,13 @@ class DocumentPipeline:
 
     def run(self, document: Document) -> None:
         """All steps in this process: local runs and tests."""
-        ids = {"project_id": document.project_id, "document_id": document.id}
+        ids = {
+            "project_id": document.project_id,
+            "document_id": document.id,
+            "request": {
+                "started_at": document.started_at.isoformat() if document.started_at else None
+            },
+        }
         try:
             prepared = self.prepare(ids)
             # As the state machine's ReadPages, one page an item.

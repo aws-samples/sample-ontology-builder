@@ -118,6 +118,7 @@ class LocalRealtime:
 WRITES = frozenset(
     {
         "put",
+        "put_if_current",
         "put_new",
         "save",
         "create",

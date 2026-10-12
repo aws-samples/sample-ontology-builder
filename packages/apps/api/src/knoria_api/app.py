@@ -13,12 +13,18 @@ from adapters.execution.csv_import import StepFunctionsCsvImportStarter
 from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
 from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.json_import import LambdaJsonPreparer
+from adapters.execution.office_renderer import docker_renderer
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
-from adapters.models.document_pipeline import document_client, read_with_bedrock
+from adapters.models.document_embeddings import DocumentEmbeddings
+from adapters.models.document_pipeline import (
+    document_client,
+    overview_with_bedrock,
+    read_with_bedrock,
+)
 from adapters.models.evaluation import evaluation_client, grader
 from adapters.models.translation import translate_with_bedrock
 from adapters.persistence.analysis_progress import DynamoProgressRepository
@@ -57,6 +63,7 @@ from application.analysis.deadlines import Overdue
 from application.analysis.progress import InMemoryProgressRepository
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
+from application.documents.document_search import DocumentSearch
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.chat_store import InMemoryChatRepository
@@ -389,6 +396,12 @@ def create_app(
         app.state.projects,
     )
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
+    app.state.document_search = DocumentSearch(
+        app.state.documents,
+        app.state.document_files,
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+    )
     if settings.document_state_machine_arn:
         app.state.document_starter = StepFunctionsDocumentStarter(
             settings.document_state_machine_arn
@@ -403,6 +416,13 @@ def create_app(
                 app.state.knowledge_changes,
                 settings.llm_model_id,
                 read_fn=read_with_bedrock(settings.llm_model_id),
+                summary_invoke=overview_with_bedrock(settings.llm_model_id),
+                render_office=(
+                    docker_renderer(settings.document_renderer_image, app.state.document_files)
+                    if settings.auth_mode == "dev"
+                    else None
+                ),
+                index_document=app.state.document_search.index,
                 graph_loader=app.state.document_graph_loader,
                 sources=app.state.sources,
                 query_factory=source_query,

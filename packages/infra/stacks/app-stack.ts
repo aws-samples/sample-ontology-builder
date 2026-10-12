@@ -1136,6 +1136,54 @@ export class AppStack extends Stack {
     // What the OCR image is (its sources' digest): a page read by another is read again.
     worker.addEnvironment('KNORIA_OCR_READER', ocrReader(props.repoRoot));
 
+    const renderer = new DockerImageFunction(this, 'DocumentRenderer', {
+      tracing: Tracing.ACTIVE,
+      code: DockerImageCode.fromImageAsset(
+        path.join(props.repoRoot, 'packages/apps/document-renderer'),
+        {
+          platform: Platform.LINUX_ARM64,
+        },
+      ),
+      architecture: Architecture.ARM_64,
+      logGroup: new LogGroup(this, 'DocumentRendererLogs', {
+        retention: RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+      memorySize: 4096,
+      ephemeralStorageSize: Size.gibibytes(1),
+      timeout: Duration.minutes(5),
+      reservedConcurrentExecutions: 4,
+      environment: {
+        KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
+        KNORIA_RENDERER_VERSION: rendererReader(props.repoRoot),
+      },
+    });
+    renderer.addToRolePolicy(
+      new PolicyStatement({
+        actions: ['s3:GetObject', 's3:GetObjectVersion'],
+        resources: [props.documents.arnForObjects('projects/*/documents/*/original/*')],
+      }),
+    );
+    renderer.addToRolePolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [
+          props.documents.arnForObjects('projects/*/documents/*/content/*/rendered.pdf'),
+          props.documents.arnForObjects('projects/*/documents/*/content/*/converted.*'),
+        ],
+      }),
+    );
+    new Policy(this, 'RenderOfficeDocuments', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [renderer.functionArn],
+        }),
+      ],
+    });
+    worker.addEnvironment('KNORIA_DOCUMENT_RENDERER_FUNCTION_NAME', renderer.functionName);
+
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).
     grantObjects(props.documents, apiRole);
@@ -1143,6 +1191,7 @@ export class AppStack extends Stack {
     const documentIds = {
       'project_id.$': '$$.Execution.Input.project_id',
       'document_id.$': '$$.Execution.Input.document_id',
+      'request.$': '$$.Execution.Input',
     };
     // One batch of a document's segments (a Map item).
     const batch = {
@@ -1151,6 +1200,7 @@ export class AppStack extends Stack {
       'version.$': '$.version',
       'number.$': '$.number',
       'segments.$': '$.segments',
+      'request.$': '$$.Execution.Input',
     };
     // Each page without a text layer read on its own (OCR and the vision model), eight at
     // once: a run cut short is asked again from the pages not yet read.
@@ -1170,6 +1220,7 @@ export class AppStack extends Stack {
         'document_id.$': '$.document_id',
         'index.$': '$.index',
         'reader.$': '$.reader',
+        'request.$': '$$.Execution.Input',
       }),
     );
     const extractBatches = new MapState(this, 'ExtractBatches', {
@@ -1385,6 +1436,8 @@ export class AppStack extends Stack {
       KNORIA_CURRENT_ACCOUNT_CONNECTIONS: props.currentAccountConnections ?? '{}',
       KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN: props.currentAccountScopedReaderRoleArn ?? '',
       KNORIA_LLM_MODEL_ID: props.llmModelId,
+      KNORIA_DOCUMENT_EMBEDDING_MODEL: 'amazon.nova-2-multimodal-embeddings-v1:0',
+      KNORIA_DOCUMENT_EMBEDDING_REGION: 'us-east-1',
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
@@ -1739,10 +1792,24 @@ export class AppStack extends Stack {
         KNORIA_ARTIFACT_BUCKET: environment.KNORIA_ARTIFACT_BUCKET,
         KNORIA_DOCUMENT_BUCKET: environment.KNORIA_DOCUMENT_BUCKET,
         KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
+        KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
+        KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
         KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
         KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
         KNORIA_COMMIT: environment.KNORIA_COMMIT,
       },
+    });
+
+    new Policy(this, 'InvokeDocumentEmbeddings', {
+      roles: [apiRole, workerRole, mcp.role],
+      statements: [
+        new PolicyStatement({
+          actions: ['bedrock:InvokeModel'],
+          resources: [
+            `arn:${this.partition}:bedrock:us-east-1::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0`,
+          ],
+        }),
+      ],
     });
 
     const runtimeConfig = {
@@ -1794,6 +1861,7 @@ export class AppStack extends Stack {
     monitoring.watchFunction('GraphLoader', graphLoader);
     monitoring.watchFunction('GraphReader', graphReader);
     monitoring.watchFunction('DocumentOcr', ocr);
+    monitoring.watchFunction('DocumentRenderer', renderer);
     monitoring.watchMachine('Analysis', analysis);
     monitoring.watchMachine('CsvImport', csvImport);
     monitoring.watchMachine('FileImport', fileImport);
@@ -1965,6 +2033,22 @@ export function ocrReader(repoRoot: string): string {
     if (existsSync(file)) digest.update(`${name}\n`).update(readFileSync(file));
   }
   return `ocr-${digest.digest('hex').slice(0, 12)}`;
+}
+
+export function rendererReader(repoRoot: string): string {
+  const digest = createHash('sha256');
+  for (const name of [
+    'Dockerfile',
+    'requirements.txt',
+    'handler.py',
+    'convert.py',
+    'uno_convert.py',
+  ]) {
+    digest
+      .update(`${name}\n`)
+      .update(readFileSync(path.join(repoRoot, 'packages/apps/document-renderer', name)));
+  }
+  return `office-${digest.digest('hex').slice(0, 12)}`;
 }
 
 /**

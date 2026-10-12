@@ -1908,6 +1908,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/documents/search/meaning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Document Meanings */
+        get: operations["search_document_meanings_projects__project_id__documents_search_meaning_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/documents/{document_id}": {
         parameters: {
             query?: never;
@@ -4245,7 +4262,7 @@ export interface components {
              */
             status: "uploaded" | "processing" | "analyzed" | "failed";
             /** Stage */
-            stage?: ("prepare" | "extract" | "resolve" | "publish" | "done") | null;
+            stage?: ("prepare" | "extract" | "resolve" | "summarize" | "index" | "publish" | "done") | null;
             /** Started At */
             started_at?: string | null;
             /**
@@ -4284,6 +4301,22 @@ export interface components {
             failed_batches: {
                 [key: string]: string;
             };
+            quality?: components["schemas"]["DocumentQuality"] | null;
+            /** Content Version */
+            content_version?: number | null;
+            /**
+             * Processing Version
+             * @default 0
+             */
+            processing_version: number;
+            /** Processing Started At */
+            processing_started_at?: string | null;
+            previous_publication?: components["schemas"]["DocumentPublication"] | null;
+            /**
+             * Search Indexed
+             * @default false
+             */
+            search_indexed: boolean;
         };
         /** DocumentAnalysis */
         DocumentAnalysis: {
@@ -4339,6 +4372,55 @@ export interface components {
              * @default []
              */
             rejected: string[];
+            overview?: components["schemas"]["DocumentOverview"] | null;
+            quality?: components["schemas"]["DocumentQuality"] | null;
+            /** Content Version */
+            content_version?: number | null;
+            /**
+             * Search Indexed
+             * @default false
+             */
+            search_indexed: boolean;
+        };
+        /**
+         * DocumentCell
+         * @description Spreadsheet values remain separate from formulas and their last cached result.
+         */
+        DocumentCell: {
+            /** Address */
+            address: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /**
+             * Formula
+             * @default
+             */
+            formula: string;
+            /** Cached Value */
+            cached_value?: string | null;
+            /**
+             * Number Format
+             * @default
+             */
+            number_format: string;
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /**
+             * Start
+             * @default 0
+             */
+            start: number;
+            /**
+             * End
+             * @default 0
+             */
+            end: number;
         };
         /** DocumentEntity */
         DocumentEntity: {
@@ -4395,10 +4477,139 @@ export interface components {
              */
             about: string;
         };
+        /** DocumentFinding */
+        DocumentFinding: {
+            /** Text */
+            text: string;
+            /** Evidence */
+            evidence: components["schemas"]["Evidence"][];
+        };
         /** DocumentList */
         DocumentList: {
             /** Documents */
             documents: components["schemas"]["Document"][];
+        };
+        /** DocumentOverview */
+        DocumentOverview: {
+            /**
+             * Document Type
+             * @default
+             */
+            document_type: string;
+            /**
+             * Purpose
+             * @default
+             */
+            purpose: string;
+            /**
+             * Topics
+             * @default []
+             */
+            topics: string[];
+            /**
+             * Findings
+             * @default []
+             */
+            findings: components["schemas"]["DocumentFinding"][];
+            /**
+             * Schema Tables
+             * @default 0
+             */
+            schema_tables: number;
+            /**
+             * Schema Fields
+             * @default 0
+             */
+            schema_fields: number;
+            /**
+             * Schema Names
+             * @default []
+             */
+            schema_names: string[];
+            /**
+             * Method
+             * @default fallback
+             * @enum {string}
+             */
+            method: "grounded" | "structural" | "fallback";
+            /**
+             * Issues
+             * @default []
+             */
+            issues: string[];
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Prompt Version
+             * @default
+             */
+            prompt_version: string;
+        };
+        /**
+         * DocumentPublication
+         * @description Published metadata retained while a new attempt is in progress.
+         */
+        DocumentPublication: {
+            /** Analysis Version */
+            analysis_version: number;
+            /** Content Version */
+            content_version?: number | null;
+            /**
+             * Segments
+             * @default 0
+             */
+            segments: number;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            quality?: components["schemas"]["DocumentQuality"] | null;
+        };
+        /**
+         * DocumentQuality
+         * @description What was actually read; a completed job can still contain unread content.
+         */
+        DocumentQuality: {
+            /**
+             * State
+             * @default complete
+             * @enum {string}
+             */
+            state: "complete" | "partial" | "failed";
+            /**
+             * Segments
+             * @default 0
+             */
+            segments: number;
+            /**
+             * Described
+             * @default 0
+             */
+            described: number;
+            /**
+             * Images
+             * @default 0
+             */
+            images: number;
+            /**
+             * Tables
+             * @default 0
+             */
+            tables: number;
+            /**
+             * Cells
+             * @default 0
+             */
+            cells: number;
+            /**
+             * Issues
+             * @default []
+             */
+            issues: string[];
         };
         /** DocumentRelation */
         DocumentRelation: {
@@ -4982,6 +5193,12 @@ export interface components {
             /** End */
             end: number;
             box?: components["schemas"]["Box"] | null;
+            /**
+             * Origin
+             * @default native
+             * @enum {string}
+             */
+            origin: "native" | "ocr" | "vision" | "rendered";
         };
         /** Example */
         Example: {
@@ -5102,6 +5319,7 @@ export interface components {
              * @default []
              */
             facts: string[];
+            box?: components["schemas"]["Box"] | null;
         };
         /**
          * FileConfig
@@ -5378,6 +5596,23 @@ export interface components {
              * @enum {string}
              */
             unit: "day" | "hour" | "minute";
+        };
+        /**
+         * GeneratedSpan
+         * @description The searchable text includes visual readings, explicitly marked as such.
+         */
+        GeneratedSpan: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /**
+             * Origin
+             * @default vision
+             * @enum {string}
+             */
+            origin: "native" | "ocr" | "vision" | "rendered";
+            box?: components["schemas"]["Box"] | null;
         };
         /** Group */
         Group: {
@@ -6469,6 +6704,47 @@ export interface components {
              * @default
              */
             model: string;
+            /**
+             * Status
+             * @default complete
+             * @enum {string}
+             */
+            status: "complete" | "partial" | "failed";
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["PageCheck"][];
+            /**
+             * Transcriptions
+             * @default []
+             */
+            transcriptions: components["schemas"]["RegionTranscription"][];
+        };
+        /**
+         * PageCheck
+         * @description A bounded additional reading, including why and which image area it examined.
+         */
+        PageCheck: {
+            /** Question */
+            question: string;
+            /**
+             * Answer
+             * @default
+             */
+            answer: string;
+            box?: components["schemas"]["Box"] | null;
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+            /**
+             * Status
+             * @default read
+             * @enum {string}
+             */
+            status: "read" | "failed" | "refused";
         };
         /**
          * PairRead
@@ -7361,6 +7637,17 @@ export interface components {
                 [key: string]: string | number;
             };
         };
+        /** RegionTranscription */
+        RegionTranscription: {
+            /** Text */
+            text: string;
+            box?: components["schemas"]["Box"] | null;
+            /**
+             * Uncertain
+             * @default false
+             */
+            uncertain: boolean;
+        };
         /** Register */
         Register: {
             /** Revision */
@@ -7892,6 +8179,34 @@ export interface components {
              * @default
              */
             read_by: string;
+            /** Source Text */
+            source_text?: string | null;
+            /**
+             * Origin
+             * @default native
+             * @enum {string}
+             */
+            origin: "native" | "ocr" | "vision" | "rendered";
+            /**
+             * Generated
+             * @default []
+             */
+            generated: components["schemas"]["GeneratedSpan"][];
+            /**
+             * Cells
+             * @default []
+             */
+            cells: components["schemas"]["DocumentCell"][];
+            /**
+             * Merged Ranges
+             * @default []
+             */
+            merged_ranges: string[];
+            /**
+             * Issues
+             * @default []
+             */
+            issues: string[];
         };
         /** SegmentPage */
         SegmentPage: {
@@ -13397,6 +13712,44 @@ export interface operations {
             };
         };
     };
+    search_document_meanings_projects__project_id__documents_search_meaning_get: {
+        parameters: {
+            query: {
+                query: string;
+                document_id?: string | null;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_document_projects__project_id__documents__document_id__get: {
         parameters: {
             query?: never;
@@ -13496,6 +13849,7 @@ export interface operations {
             query?: {
                 start?: number;
                 limit?: number;
+                version?: number | null;
             };
             header?: never;
             path: {
@@ -13528,7 +13882,9 @@ export interface operations {
     };
     get_outline_projects__project_id__documents__document_id__outline_get: {
         parameters: {
-            query?: never;
+            query?: {
+                version?: number | null;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -13560,7 +13916,9 @@ export interface operations {
     };
     get_page_image_projects__project_id__documents__document_id__pages__index__get: {
         parameters: {
-            query?: never;
+            query?: {
+                version?: number | null;
+            };
             header?: never;
             path: {
                 project_id: string;

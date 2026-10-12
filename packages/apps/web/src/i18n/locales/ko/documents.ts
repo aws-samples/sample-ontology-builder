@@ -3,6 +3,8 @@ export default {
     prepare: '원문 나누기',
     extract: '내용 읽기',
     resolve: '데이터와 잇기',
+    summarize: '문서 전체 종합',
+    index: '의미 검색 준비',
     publish: '지식에 적용',
     done: '완료',
   },
@@ -18,6 +20,7 @@ export default {
     hidePrevious: '이전 분석 접기',
   },
   progress: {
+    partial: '분석 완료 · 확인 필요',
     working: '분석 중',
     failed: '분석 실패',
     analyzed: '분석 완료',
@@ -105,6 +108,21 @@ export default {
     analysisResult: '분석 결과',
   },
   analysis: {
+    documentType: '문서 종류',
+    topics: '주요 주제',
+    schemaStructure: '문서에 선언된 구조',
+    schemaCounts: '테이블·컬렉션 {{tables}}개 · 필드 {{fields}}개',
+    schemaNames: '테이블·컬렉션 목록',
+    schemaLegacySummary:
+      'DB 연결을 설명하는 스키마 문서입니다. 테이블·컬럼의 구조와 설명을 읽어 연결 자료로 보관한 분석입니다. 문서에 선언된 구조와 실제 DB의 연결은 연결 설명 자료에서 확인할 수 있습니다.',
+    groundedFindings: '핵심 내용 · 누르면 원문 근거로 이동',
+    quality: {
+      complete: '문서 읽기 완료',
+      partial: '읽은 내용 중 확인이 필요한 부분이 있습니다',
+      failed: '문서를 읽지 못했습니다',
+    },
+    readingCounts: '조각 {{segments}}개 · 이미지 {{images}}개 · 셀 {{cells}}개',
+    readingIssues: '확인이 필요한 항목 {{count}}개',
     tabs: {
       page: '분석',
       summary: '요약',
@@ -157,6 +175,9 @@ export default {
     readText: '판독한 글자',
   },
   reading: {
+    checks: '추가 판독 {{count}}회',
+    checkIncomplete: '이 부분은 확인을 완료하지 못했습니다.',
+    transcriptions: '이미지에서 읽은 원문',
     noAnalysis: '이 쪽의 AI 분석이 없습니다.',
     blank: '빈 쪽입니다 · 읽을 내용이 없습니다',
     decorative: '장식 쪽입니다 · 읽을 내용이 없습니다',

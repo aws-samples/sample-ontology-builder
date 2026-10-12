@@ -1,13 +1,14 @@
 import asyncio
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_contract.api import ApiError, KnoriaApi
-from mcp_contract.documents import evidence, knowledge, listed, revision, search
+from mcp_contract.documents import evidence, knowledge, listed, revision, search, version_revision
 
-from application.documents.document_store import save_segment
-from core.documents.model import Segment
+from application.documents.document_store import outline_key, save_analysis, save_segment
+from core.documents.model import DocumentAnalysis, Outline, OutlineItem, Segment
 
 
 def run(api_app, use, user="alice"):
@@ -128,3 +129,56 @@ def test_unread_source_gaps_are_not_lost_on_later_search_pages(api_app, monkeypa
             api_app, lambda api, cursor=cursor: search(api, "alpha", "team", None, 10, cursor)
         )
     assert found["scan_complete"] and not found["complete"]
+
+
+def test_versioned_evidence_survives_reanalysis_and_never_reads_unpublished_artifacts(api_app):
+    document = api_app.state.documents.get("alpha", "policy").model_copy(
+        update={
+            "id": "versioned",
+            "name": "versioned.txt",
+            "analysis_version": 2,
+            "content_version": 2,
+            "segments": 1,
+            "status": "processing",
+        }
+    )
+    api_app.state.documents.put(document)
+    for version in (1, 2, 3):
+        save_segment(
+            api_app.state.document_files,
+            "alpha",
+            "versioned",
+            Segment(index=0, kind="section", text=f"Evidence version {version}"),
+            version,
+        )
+        save_analysis(
+            api_app.state.document_files,
+            DocumentAnalysis(
+                project_id="alpha",
+                document_id="versioned",
+                version=version,
+                created_at=datetime.now(UTC),
+                model="test",
+                prompt_version="test",
+                summary=f"Summary {version}",
+                content_version=version,
+            ),
+        )
+        api_app.state.document_files.put_json(
+            outline_key("alpha", "versioned", version),
+            Outline(
+                document_id="versioned",
+                analysis_version=version,
+                items=[OutlineItem(index=0, kind="section")],
+            ).model_dump_json(),
+        )
+    stamp = version_revision(document.model_dump(mode="json"), 1)
+    found = run(api_app, lambda api: evidence(api, "alpha", "versioned", 0, 0, 200, stamp, 1))
+    assert found["text"] == "Evidence version 1"
+    assert found["document"]["analysis_version"] == 1
+    assert found["document"]["summary"] == "Summary 1"
+    assert not found["document"]["is_current_analysis"]
+    assert "/analyses/1/" in found["uri"]
+    with pytest.raises(ApiError) as refused:
+        run(api_app, lambda api: evidence(api, "alpha", "versioned", 0, 0, 200, "", 3))
+    assert refused.value.status == 404

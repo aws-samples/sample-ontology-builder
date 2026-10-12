@@ -26,6 +26,7 @@ SOURCES = [
     ROOT / "packages/apps/mcp/src",
 ]
 SERVICES = [
+    "bedrock-runtime",
     "athena",
     "dynamodb",
     "glue",

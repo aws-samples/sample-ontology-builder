@@ -41,6 +41,7 @@ athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
 bedrock-runtime ConverseStream | bedrock:InvokeModelWithResponseStream | answerer
+bedrock-runtime InvokeModel | bedrock:InvokeModel | api worker mcp
 dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
 dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime
