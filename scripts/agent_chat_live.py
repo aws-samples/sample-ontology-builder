@@ -26,15 +26,21 @@ from adapters.models.agent_streaming import StreamingClaudeAgentModel
 from adapters.models.bedrock import model_client
 from application.questions.agent_models import TurnInput
 from application.questions.agent_words import leaks, names_read
+from application.questions.question_intake import ClarificationReply
 from application.questions.question_models import claude_only
 from core.analysis.interpret import Filter
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_answerer.agent_stream import AgentServices, stream
 from knoria_answerer.stream import Services
 
-# Each case is one conversation: its questions, asked in turn.
-CASES = [
+# A step that picks on the clarification the conversation last asked (the agent's own, or
+# the engine's under its turn): the option's index, and whether the person keeps the word.
+Pick = dict[str, Any]
+# Each case is one conversation: its questions (or picks), asked in turn.
+CASES: list[tuple[str, list[str | Pick]]] = [
     ("ambiguous", ["AU 정의가 뭐야", "일간 활성 사용자 수를 말한 거야"]),
+    ("ambiguous_pick", ["AU 정의가 뭐야", {"pick": 0, "remember": True}]),
+    ("usage_period", ["모델별 평균 사용 기간을 알려줘", {"pick": 0, "remember": True}]),
     ("exact", ["매출 정의가 뭐야?"]),
     ("document", ["문서에서 정한 환불 요청 가능 기간은 며칠이야?"]),
     ("data", ["2026년 7월 1일부터 3일까지 매출 합계를 알려줘"]),
@@ -55,8 +61,89 @@ USERS = [
 ]
 
 
+DEVICES = [
+    ("d1", "X1", "2026-07-01", 120, 96.5),
+    ("d2", "X1", "2026-07-02", 340, 88.0),
+    ("d3", "X2", "2026-07-02", 80, 99.1),
+    ("d4", "X2", "2026-07-03", 410, 81.7),
+]
+
+
+def devices(world: World, snapshot: KnowledgeSnapshot) -> None:
+    """A device table whose metrics come close to, and none of which is, 'average usage
+    period': cycles, battery health, how many devices."""
+    world.db.execute(
+        "CREATE TABLE shop.devices (device_id VARCHAR, model VARCHAR, day VARCHAR, "
+        "charge_cycles BIGINT, battery_health DOUBLE)"
+    )
+    world.db.executemany("INSERT INTO shop.devices VALUES (?, ?, ?, ?, ?)", DEVICES)
+    world.db.execute(
+        'CREATE VIEW shop."devices$partitions" AS SELECT DISTINCT day FROM shop.devices'
+    )
+    table = TableKnowledge(
+        id="shop.devices",
+        source_id="fixture",
+        database="shop",
+        name="devices",
+        label="디바이스 상태 기록",
+        role="snapshot",
+        grain="디바이스의 하루 상태 1건",
+        rows=len(DEVICES),
+        columns=[
+            ColumnKnowledge(
+                name="device_id", type="string", label="디바이스 ID", role="identifier"
+            ),
+            ColumnKnowledge(name="model", type="string", label="모델", role="dimension"),
+            ColumnKnowledge(name="day", type="string", label="기록일", role="time"),
+            ColumnKnowledge(
+                name="charge_cycles", type="bigint", label="충전 사이클", role="measure"
+            ),
+            ColumnKnowledge(
+                name="battery_health", type="double", label="배터리 건강도(%)", role="measure"
+            ),
+        ],
+        temporal_partition_keys=["day"],
+        latest_partition={"day": "2026-07-03"},
+        earliest_partition={"day": "2026-07-01"},
+    )
+    common: dict[str, Any] = {"table": table.id, "time_column": "day", "time_semantics": "event"}
+    snapshot.tables.append(table)
+    snapshot.metrics.extend(
+        [
+            MetricKnowledge(
+                id="shop.devices.average_charge_cycles",
+                name="average_charge_cycles",
+                label="평균 충전 사이클",
+                description="디바이스별 누적 충전 사이클 수의 평균.",
+                aggregation="avg",
+                target_column="charge_cycles",
+                **common,
+            ),
+            MetricKnowledge(
+                id="shop.devices.average_battery_health",
+                name="average_battery_health",
+                label="평균 배터리 건강도",
+                description="디바이스 배터리 건강도(%)의 평균.",
+                aggregation="avg",
+                target_column="battery_health",
+                **common,
+            ),
+            MetricKnowledge(
+                id="shop.devices.device_count",
+                name="device_count",
+                label="디바이스 수",
+                description="기록된 서로 다른 디바이스 수.",
+                aggregation="count_distinct",
+                target_column="device_id",
+                **common,
+            ),
+        ]
+    )
+
+
 def widen(world: World) -> None:
-    """Add a users table and two active-user metrics, which both answer to 'AU'."""
+    """Add a users table and two active-user metrics, which both answer to 'AU'; and a
+    device table (devices)."""
     world.db.execute("CREATE TABLE shop.user_events (user_id BIGINT, day VARCHAR, plan VARCHAR)")
     world.db.executemany("INSERT INTO shop.user_events VALUES (?, ?, ?)", USERS)
     world.db.execute(
@@ -142,6 +229,7 @@ def widen(world: World) -> None:
         ]
         widened.tables.append(service_table)
         widened.metrics.extend(service_metrics)
+    devices(world, widened)
     state.artifacts.put_json("fixture/knowledge.json", widened.model_dump_json())
 
 
@@ -165,13 +253,50 @@ def card(question: Any) -> dict[str, Any]:
         "clarification": answer.clarification.model_dump(mode="json")
         if answer and answer.clarification
         else None,
+        "term_answer": question.term_answer.model_dump(mode="json")
+        if question.term_answer
+        else None,
+        "knowledge_added": question.knowledge_added.model_dump(mode="json")
+        if question.knowledge_added
+        else None,
+        "applied_answer": question.applied_answer.model_dump(mode="json")
+        if question.applied_answer
+        else None,
     }
 
 
+def answering(world: World, conversation: str) -> tuple[str, str]:
+    """The clarification the person answers next, as the web's card sends it: the newest
+    one asked in the conversation (the agent's own, or the engine's under its turn), and
+    the original request of the turn that holds it (useQuestionLifecycle.originalQuestion)."""
+    shown = world.app.state.questions.in_conversation(PROJECT, conversation)
+    waiting = [q for q in shown if q.status == "needs_clarification"]
+    if not waiting:
+        raise LookupError("no clarification to answer in this conversation")
+    asked = waiting[-1]
+    owner = next((q for q in shown if q.id == asked.agent_turn_id), asked)
+    return asked.id, owner.question
+
+
 async def ask(
-    world: World, model_id: str, client: Any, index: int, text: str, conversation: str | None
+    world: World,
+    model_id: str,
+    client: Any,
+    index: int,
+    step: str | Pick,
+    conversation: str | None,
 ) -> dict[str, Any]:
     service = world.app.state.agent_service
+    reply: dict[str, Any] = {}
+    if isinstance(step, str):
+        text = step
+    else:
+        assert conversation is not None
+        reply_to, text = answering(world, conversation)
+        reply = {
+            "reply_to": reply_to,
+            "reply": ClarificationReply(option=step["pick"], remember=step["remember"]),
+        }
     turn = service.create(
         PROJECT,
         USER,
@@ -180,6 +305,7 @@ async def ask(
             request_id=f"live-transcript-{index:04d}",
             model_id=model_id,
             conversation_id=conversation,
+            **reply,
         ),
     )
     services = AgentServices(
@@ -206,6 +332,8 @@ async def ask(
     shown = world.app.state.questions.in_conversation(PROJECT, turn.conversation_id)
     return {
         "question": text,
+        "picked": None if isinstance(step, str) else step,
+        "reply_to": reply.get("reply_to", ""),
         "conversation_id": turn.conversation_id,
         "status": turn.status,
         "reference_day": str(turn.reference_day),
@@ -223,6 +351,14 @@ async def ask(
             for c in turn.calls
         ],
         "text": turn.text,
+        "own_clarification": turn.clarification.model_dump(mode="json")
+        if turn.clarification
+        else None,
+        "own_choices": [c.model_dump(mode="json") for c in turn.choices],
+        "pending_changes": [
+            c.model_dump(mode="json", include={"id", "title", "status", "changes", "origin"})
+            for c in world.app.state.knowledge_changes.pending_by(PROJECT, USER)
+        ],
         "leaks": leaks(turn.text, names_read(turn.messages)),
         "cards": [card(q) for q in shown],
         "model_calls": turn.model_calls,
@@ -247,6 +383,8 @@ async def run(model_id: str, client: Any, only: set[str]) -> dict[str, Any]:
                 turns.append(
                     await ask(world, model_id, client, index * 10 + step, text, conversation)
                 )
+                if not isinstance(text, str):
+                    print(f"{case}[{step}] picked {text} on {turns[-1]['reply_to']}")
                 print(f"{case}[{step}]: {turns[-1]['status']} leaks={turns[-1]['leaks']}")
             transcripts[case] = turns
         finally:

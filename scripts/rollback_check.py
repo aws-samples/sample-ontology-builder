@@ -584,7 +584,12 @@ def _write() -> dict[str, Any]:
     from adapters.persistence.source_store import DynamoSourceRepository
     from adapters.persistence.verified_store import DynamoVerifiedRepository
     from application.projects.source_store import Source, catalog_key, save_catalog
-    from application.questions.agent_models import AgentTurn, ChoiceInput, ClarifyInput
+    from application.questions.agent_models import (
+        AgentTurn,
+        ChoiceGround,
+        ChoiceInput,
+        ClarifyInput,
+    )
     from application.questions.question_store import (
         AnsweredScope,
         Conversation,
@@ -730,13 +735,25 @@ def _write() -> dict[str, Any]:
             "question_ids": [],
             "text": "어느 서비스 기준으로 확인할까요?",
             "clarification": ClarifyInput(
+                kind="choice",
                 term="서비스",
                 question="어느 서비스 기준으로 확인할까요?",
                 options=[
-                    ChoiceInput(label="알파", meaning="알파 서비스의 지표"),
-                    ChoiceInput(label="베타", meaning="베타 서비스의 지표"),
+                    ChoiceInput(
+                        label="알파", description="알파 서비스의 지표", ref="game.alpha.au"
+                    ),
+                    ChoiceInput(label="베타", description="베타 서비스의 지표", ref="game.beta.au"),
                 ],
             ).clarification(),
+            # What each option stands for, kept on the turn alone (agent_choices).
+            "choices": [
+                ChoiceGround(ref="game.alpha.au", kind="metric", table="game.alpha"),
+                ChoiceGround(ref="game.beta.au", kind="metric", table="game.beta"),
+            ],
+            # A word an earlier answer to one of its term clarifications taught.
+            "knowledge_added": KnowledgeAdded(
+                term="AU", meaning="일간 활성 사용자 수", change_id="change-rollback"
+            ),
         }
     )
     choice = DynamoTurnRepository(TABLE).create(choice)
@@ -1488,7 +1505,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert choice is not None and choice.status == "needs_clarification"
         assert choice.answer is not None and choice.answer.clarification is not None
         assert [option.label for option in choice.answer.clarification.options] == ["알파", "베타"]
-        return "turn text, choices and result reference read; private checkpoint preserved"
+        assert choice.knowledge_added is not None and choice.knowledge_added.term == "AU"
+        return (
+            "turn text, choices, a taught word and result reference read; "
+            "private checkpoint preserved"
+        )
 
     def plan_answered() -> str:
         got = questions().get(PROJECT, PLAN_QUESTION)

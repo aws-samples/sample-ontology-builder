@@ -9,6 +9,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
+from application.questions.agent_choices import asked_back
 from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
 from mcp_contract.client import McpCallError, ProjectClient
 
@@ -29,15 +30,28 @@ ALLOWED = frozenset(
 HIDDEN = frozenset({"project_id", "conversation_id", "model_id", "version", "remember"})
 
 
+# What the first-screen model is told of a tool beyond its shared MCP description.
+FIRST_SCREEN = {
+    "ask": (
+        " Pass every request for numbers here, even when a word in it matches no definition "
+        "exactly: the engine asks the person back with choices and learns their answer."
+    ),
+}
+
+
 def clarification_schema() -> dict[str, Any]:
     return {
         "toolSpec": {
             "name": "clarify",
             "description": (
-                "Ask the person to choose the shared service or business definition before "
-                "querying any part. Offer 2-4 distinct choices grounded in the knowledge you "
-                "read. Use labels and plain meanings, never IDs or SQL. This ends the turn "
-                "with clickable choices. Call clarify alone, with no other tool in that response."
+                "Ask the person back with choice buttons, for what is not a calculation: which "
+                "meaning a word they asked about has (kind term), or which document, item or "
+                "shared service a request is about (kind choice). A calculation goes to ask "
+                "instead, which asks back itself. Offer 2-6 distinct candidates from this "
+                "turn's tool results: each with its label, one line on what it is, and as ref "
+                "the id a tool result gave it. Never IDs or SQL in the words. This ends the turn; "
+                "the person's pick (or their own words) comes back as the next input. Call "
+                "clarify alone, with no other tool in that response."
             ),
             "inputSchema": {"json": ClarifyInput.model_json_schema()},
         }
@@ -51,13 +65,22 @@ def model_schema(source: dict[str, Any]) -> dict[str, Any]:
     }
     schema["required"] = [k for k in schema.get("required", []) if k not in HIDDEN]
     schema["additionalProperties"] = False
+    note = FIRST_SCREEN.get(source["name"], "")
     return {
         "toolSpec": {
             "name": source["name"],
-            "description": source["description"][:2000],
+            "description": source["description"][: 2000 - len(note)] + note,
             "inputSchema": {"json": schema},
         }
     }
+
+
+def model_schemas(listed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The tools the first-screen model is sent, by name: the shared MCP tools it may use,
+    their hidden arguments taken out, and the host's own clarify."""
+    found = {s["name"]: model_schema(s) for s in listed if s["name"] in ALLOWED}
+    found["clarify"] = clarification_schema()
+    return found
 
 
 class ModelTools:
@@ -76,12 +99,7 @@ class ModelTools:
 
     async def schemas(self) -> list[dict[str, Any]]:
         if not self._specs:
-            self._specs = {
-                s["name"]: model_schema(s)
-                for s in await self.client.tool_schemas()
-                if s["name"] in ALLOWED
-            }
-            self._specs["clarify"] = clarification_schema()
+            self._specs = model_schemas(await self.client.tool_schemas())
         return list(self._specs.values())
 
     async def execute(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
@@ -100,7 +118,11 @@ class ModelTools:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
         await self.check(turn)
         if call.name == "clarify":
-            turn.clarification = ClarifyInput.model_validate(args).clarification()
+            # Each option must stand for an id this turn's tool results gave.
+            asked = asked_back(args, turn.messages)
+            if isinstance(asked, str):
+                return {"tool_error": True, "message": asked}
+            turn.clarification, turn.choices = asked
             return {
                 "status": "needs_clarification",
                 "clarification": turn.clarification.model_dump(mode="json"),

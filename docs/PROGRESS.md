@@ -1226,3 +1226,14 @@ Sonnet·Opus·Haiku 5.5의 실제 스트리밍 도구 호출, Sonnet 5.5의 합�
 | **보안 diff:** 이 작업은 IAM을 바꾸지 않는다. 02ba7e20의 diff를 배포된 d6b23a7c 대비 `cdk diff`로 다시 확인했다. App: 추가 24·변경(코드/환경) 외 IAM은 API·answerer의 연결 테이블 `TICKET#*` PutItem, Realtime 역할의 연결 테이블 Get/Query/Put/Delete, `PROJECT#*` 키·6개 속성 GetItem, 스트림 읽기, `live/*/@connections/*` ManageConnections, 로그 쓰기뿐. Data: 테이블 `StreamSpecification` 추가(교체·삭제 없음), 스트림 ARN export 추가, af2d56c4의 `json-prepared/` 수명 주기 규칙(미배포분) | `docs/local/realtime/cdkdiff-*.log`, 합성 비교 | Data → App(꺼짐, `KNORIA_APPROVAL=never`) → local.env `KNORIA_REALTIME=1` → App 순서(REALTIME.md). 앱이 export를 읽는 동안 스트림은 데이터 스택에서 뺄 수 없다 |
 | 스트림을 `NEW_IMAGE`로 줄였다. 라우팅 값은 새 이미지에 있고 이전 본문을 24시간 남기지 않는다. `KEYS_ONLY`는 질문·초안 본문을 다시 읽는 넓은 `GetItem`이 필요해 쓰지 않았다. 삭제는 키만으로 전달한다(비공개 항목 삭제는 누구에게도 안 감, 멤버 삭제는 그대로 resync) | Data `cdk diff`: `StreamSpecification` 추가(`NEW_IMAGE`, 교체 없음)·export·수명 주기 규칙. fanout 키만 있는 기록 테스트 | 스트림 미배포라 교체 없음. 배포 후 바꾸려면 스트림 교체(새 ARN)와 App의 import 해제가 먼저 필요 |
 | 전달 실패를 연결 단위로 가둔다. Gone 삭제, Forbidden 즉시 삭제·닫기, throttle·5xx·네트워크는 연결마다 3번(0.05·0.2초) 뒤 삭제·닫기, 그 밖의 오류는 그 연결만 건너뜀. botocore 자체 재시도는 끄고(1회, 연결 2초·읽기 3초) 한도는 서비스가 갖는다. 구독자를 읽지 못한 프로젝트만 첫 기록부터 부분 배치 응답으로 재시도하고, 매핑은 재시도 5번·기록 나이 5분·bisect | application 6개, adapters 분류 6개, worker 부분 배치·키 전용 2개, infra 매핑 설정 검사 | **보안 diff:** IAM 변화 없음. 알림 역할의 권한·리소스 그대로 |
+
+### 첫 화면 에이전트의 되묻기를 선택 카드로 (2026-10-12, 00d38816 위)
+
+실제 대화에서 "모델별 평균 사용 기간을 알려줘"에 에이전트가 `list_metrics` 뒤 후보 세 개를
+말로 나열하고 되물었다. 데이터 질문이 엔진의 되묻기(선택 카드·기억하기)를 거치지 않았다.
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 프롬프트 `agent-chat-4`: 숫자를 묻는 요청은 용어가 모호해도 `ask`로 넘긴다(첫 화면 `ask` 설명에도 한 줄). 에이전트의 되묻기는 계산이 아닌 질문과 공유 서비스 선택만, 말이 아닌 `clarify`로 한다. `ask` 결과나 분할된 부분 하나가 되묻기면 실행기가 턴을 끝내고 모델에 그 카드를 주지 않는다. 분할된 부분의 카드에 답하면 웹이 원래 요청을 보낸다 | 실제 Sonnet 5.5 합성 대화(`docs/local/agent-choices/live-1.json`): 평균 사용 기간·AU 몇 명 → 바로 ask, 엔진의 카드, 고른 뒤 reply·기억하기·답. AU 정의 → clarify 카드 5개, 고른 뒤 정의 답. 서비스 선택·문서·데이터 회귀 없음. `test_agent`의 모호한 데이터 질문·분할 부분 테스트 | 커밋 되돌림 |
+| `clarify`: `kind`(term/choice), 2–6개 선택지, 선택지마다 `ref`. ref는 이번 턴 도구 결과의 지표·용어·개념·문서 ID만 받는다. ID는 턴의 `choices`(추가 필드)에 남고 Question 투영은 기존 필드만 쓴다. term 선택의 기억하기는 API 접수에서 엔진과 같은 검토 대기 변경으로(턴이 정한 ID로 한 번), 아니면 그 턴의 적용한 답(`applied_answer`)으로 보인다 | `test_agent_choices`, `test_agent`(없는 ID 거절, 기억하기 한 번, choice는 배우지 않음), 웹 단위·e2e(선택 버튼·기억하기·1440/390 화면), model-smoke `agent_chat.clarify` | 이전 릴리스는 Question 투영(선택 카드·배운 말)을 읽는다(rollback_check). 추가 필드는 이전 reader가 무시한다 |
+| **보안 diff:** 없음. IAM·원격 MCP schema·저장 키 변경 없음. 변경 제안은 이미 변경 저장소를 쓰는 API 함수의 턴 접수에서만 쓰고, answerer는 쓰지 않는다 | answerer backend에 변경 저장소가 없어도 동작(`test_deployed_answerer_only_dispatches…`) | – |

@@ -407,3 +407,236 @@ test('a broken connection offers recovery without resubmitting, including on a n
     await c.clean();
   }
 });
+
+const usage = {
+  kind: 'term',
+  term: '평균 사용 기간',
+  question: "'평균 사용 기간'은 어떤 값을 말하나요?",
+  options: [
+    {
+      label: '평균 충전 사이클',
+      description: '디바이스별 누적 충전 사이클 수의 평균',
+      meaning: '평균 사용 기간은 디바이스의 평균 충전 사이클이다.',
+      refers: [],
+    },
+    {
+      label: '평균 배터리 건강도',
+      description: '디바이스 배터리 건강도(%)의 평균',
+      meaning: '평균 사용 기간은 배터리 건강도의 평균이다.',
+      refers: [],
+    },
+    {
+      label: '첫 기록일부터 마지막 기록일까지',
+      description: '디바이스마다 기록된 기간의 평균 일수',
+      meaning: '평균 사용 기간은 첫 기록일과 마지막 기록일 사이 일수의 평균이다.',
+      refers: [],
+    },
+  ],
+};
+
+async function shoot(page: Page, path: (name: string) => string, name: string) {
+  for (const [width, height] of [
+    [1440, 1000],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    // The card's whole question, its choices and its answer button, in the thread's scroll.
+    await page.locator('.clarify .clarify-actions').first().scrollIntoViewIfNeeded();
+    await expect(page.locator('.clarify .clarify-actions button').first()).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await page.screenshot({ path: path(`${name}-${width}.png`), animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+}
+
+test("a calculation's word the engine asks back is answered on its card, under the user's turn", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const c = await conversation(page);
+  try {
+    // The agent passed the calculation on; the engine split it and one part asks back.
+    const split = { ...c.child, id: 'query-split', status: 'split', parts: ['query-part'] };
+    const asked = {
+      ...c.child,
+      id: 'query-part',
+      parent_id: split.id,
+      question: '모델별 평균 사용 기간',
+      status: 'needs_clarification',
+      answer: {
+        ...c.child.answer,
+        status: 'needs_clarification',
+        rows: [],
+        columns: [],
+        sql: '',
+        clarification: usage,
+      },
+    };
+    const root = {
+      ...c.root,
+      question: '모델별 평균 사용 기간을 알려줘',
+      status: 'chat',
+      parts: [split.id],
+      answer: { ...asked.answer, status: 'chat', clarification: null, message: usage.question },
+    };
+    c.setQuestions([root, split, asked]);
+    await c.progress({
+      status: 'completed',
+      calls: [
+        { id: 'read', name: 'list_metrics', status: 'completed', elapsed_ms: 200 },
+        { id: 'calculate', name: 'ask', status: 'completed', elapsed_ms: 900 },
+      ],
+      question_ids: [split.id],
+    });
+    await c.emit({ type: 'answer', question_id: root.id, question: root, answer: root.answer });
+    await c.emit({ type: 'done', question_id: root.id });
+    const thread = page.locator('.question-thread');
+    const card = thread.locator('.agent-results .clarify');
+    await expect(card.getByRole('radio')).toHaveCount(4);
+    // Asked once, on the card: the turn does not repeat it in its own words.
+    await expect(thread.getByText(usage.question)).toHaveCount(1);
+    await expect(thread.locator('.qa-question')).toHaveText([root.question]);
+    await shoot(page, (name) => info.outputPath(name), 'engine-choice');
+
+    let replies = 0;
+    await page.route(`**/api/projects/${c.id}/chat/turns`, (route) => {
+      const body = route.request().postDataJSON();
+      // The part's card continues the user's own request, not the part's wording.
+      expect(body.question).toBe(root.question);
+      expect(body.reply_to).toBe(asked.id);
+      expect(body.reply).toMatchObject({ option: 0, remember: true });
+      replies++;
+      return route.fulfill({
+        status: 202,
+        json: { turn: { ...c.turn, id: 'turn-picked', revision: 1 }, question: root },
+      });
+    });
+    await card.getByRole('radio', { name: /평균 충전 사이클/ }).click();
+    await card.getByRole('checkbox', { name: /평균 사용 기간/ }).check();
+    await card.getByRole('button', { name: '답하기' }).click();
+    await expect.poll(() => replies).toBe(1);
+  } finally {
+    await c.clean();
+  }
+});
+
+test("the agent's own question about a word is choice buttons, and the word kept is said", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const c = await conversation(page);
+  try {
+    const own = {
+      kind: 'term',
+      term: 'AU',
+      question: "'AU'와 정확히 일치하는 정의는 없습니다. 어떤 지표를 말씀하시나요?",
+      options: [
+        {
+          label: '일간 활성 사용자 수',
+          description: '하루 동안 한 번 이상 접속한 서로 다른 사용자 수',
+          meaning: '하루 동안 한 번 이상 접속한 서로 다른 사용자 수',
+          refers: [],
+        },
+        {
+          label: '월간 활성 사용자 수',
+          description: '한 달 동안 한 번 이상 접속한 서로 다른 사용자 수',
+          meaning: '한 달 동안 한 번 이상 접속한 서로 다른 사용자 수',
+          refers: [],
+        },
+        {
+          label: '표준 활성 유저 수',
+          description: '서비스별 당일 접속한 고유 유저 수',
+          meaning: '서비스별 당일 접속한 고유 유저 수',
+          refers: [],
+        },
+      ],
+    };
+    const choice = {
+      ...c.root,
+      question: 'AU 정의가 뭐야',
+      parts: [],
+      status: 'needs_clarification',
+      answer: {
+        ...c.child.answer,
+        status: 'needs_clarification',
+        rows: [],
+        columns: [],
+        sql: '',
+        clarification: own,
+      },
+    };
+    c.setQuestions([choice]);
+    await c.progress({
+      status: 'completed',
+      calls: [
+        { id: 'read', name: 'list_metrics', status: 'completed', elapsed_ms: 200 },
+        { id: 'ask-back', name: 'clarify', status: 'completed', elapsed_ms: 10 },
+      ],
+    });
+    await c.emit({
+      type: 'answer',
+      question_id: c.root.id,
+      question: choice,
+      answer: choice.answer,
+    });
+    await c.emit({ type: 'done', question_id: c.root.id });
+    const card = page.locator('.question-thread .clarify');
+    await expect(card.getByRole('radio')).toHaveCount(4);
+    await expect(card.getByRole('checkbox', { name: /AU/ })).toBeVisible();
+    await shoot(page, (name) => info.outputPath(name), 'own-choice');
+
+    const learned = {
+      term: 'AU',
+      meaning: '일간 활성 사용자 수: 하루 동안 한 번 이상 접속한 서로 다른 사용자 수',
+      change_id: 'change-20261012000000000000-abcdef',
+    };
+    const next = {
+      ...choice,
+      id: 'turn-kept',
+      status: 'chat',
+      term_answer: { question_id: c.root.id, option: 0, text: null, remember: true },
+      knowledge_added: learned,
+      answer: {
+        ...choice.answer,
+        status: 'chat',
+        clarification: null,
+        message: '**일간 활성 사용자 수**는 하루 동안 한 번 이상 접속한 서로 다른 사용자 수입니다.',
+      },
+    };
+    const nextTurn = {
+      ...c.turn,
+      id: next.id,
+      status: 'completed',
+      revision: 1,
+      calls: [{ id: 'definition', name: 'get_metric', status: 'completed', elapsed_ms: 200 }],
+    };
+    await page.route(`**/api/projects/${c.id}/chat/turns`, (route) => {
+      const body = route.request().postDataJSON();
+      expect(body.reply_to).toBe(c.root.id);
+      expect(body.question).toBe(choice.question);
+      expect(body.reply).toMatchObject({ option: 0, remember: true });
+      c.setQuestions([{ ...choice, status: 'clarified' }, next]);
+      return route.fulfill({ status: 202, json: { turn: nextTurn, question: next } });
+    });
+    await card.getByRole('radio', { name: /일간 활성 사용자 수/ }).click();
+    await card.getByRole('checkbox', { name: /AU/ }).check();
+    await card.getByRole('button', { name: '답하기' }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
+      .toBe(2);
+    await c.emit({ type: 'agent_turn', turn: nextTurn });
+    await c.emit({ type: 'answer', question_id: next.id, question: next, answer: next.answer });
+    await c.emit({ type: 'done', question_id: next.id });
+    const kept = page.locator('.question-thread .knowledge-added');
+    await expect(kept).toContainText('AU');
+    await kept.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: info.outputPath('own-choice-kept-1440.png'),
+      animations: 'disabled',
+    });
+  } finally {
+    await c.clean();
+  }
+});

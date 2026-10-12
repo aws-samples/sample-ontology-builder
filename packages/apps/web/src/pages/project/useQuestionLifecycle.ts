@@ -276,8 +276,11 @@ export function useQuestionLifecycle({
   const fetched = current ? (questions.data?.questions ?? []) : [];
   const { pending, thread } = threadOf(fetched, sent, current);
   function originalQuestion(id: string) {
-    const owner = turns.data?.turns?.find((turn) => turn.question_ids.includes(id));
-    return thread.find((q) => q.id === (owner?.id ?? id))?.question ?? '';
+    // A split part's card belongs to the turn that asked its parent (its agent_turn_id).
+    const owner =
+      turns.data?.turns?.find((turn) => turn.question_ids.includes(id))?.id ||
+      thread.find((q) => q.id === id)?.agent_turn_id;
+    return thread.find((q) => q.id === (owner || id))?.question ?? '';
   }
   // Opening a conversation resumes observing its saved turn, not asking it again.
   useEffect(() => {

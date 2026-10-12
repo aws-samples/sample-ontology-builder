@@ -11,6 +11,10 @@ from knoria_answerer.agent_stream import AgentServices, stream
 from knoria_answerer.stream import Services
 from packages.apps.answerer.tests.test_answerer import COUNTED
 
+# The two metrics the fixture's analyzed source has (list_metrics).
+SALES = "game_dw.sales_txn.sales_txn_rows"
+USERS = "game_dw.user_mst.user_mst_rows"
+
 
 def tool(name, arguments, id="call-1"):
     return ModelReply([{"toolUse": {"toolUseId": id, "name": name, "input": arguments}}])
@@ -268,13 +272,15 @@ def test_service_choice_precedes_all_queries_and_resumes_the_original_request_an
     choice = tool(
         "clarify",
         {
+            "kind": "choice",
             "term": "서비스",
             "question": "어느 서비스의 표준 AU와 사업 AU를 함께 볼까요?",
             "options": [
-                {"label": "알파", "meaning": "알파 서비스의 두 지표"},
-                {"label": "베타", "meaning": "베타 서비스의 두 지표"},
+                {"label": "알파", "description": "알파 서비스의 두 지표", "ref": SALES},
+                {"label": "베타", "description": "베타 서비스의 두 지표", "ref": USERS},
             ],
         },
+        "choose-1",
     )
     # Even if a model proposes a query alongside the choice, no query precedes the choice.
     choice.content.extend(tool("ask", {"question": "사업 AU"}, "must-not-run").content)
@@ -284,7 +290,7 @@ def test_service_choice_precedes_all_queries_and_resumes_the_original_request_an
     turn.calendar_day = date(2026, 7, 30)
     enabled.turns.save(turn)
     source_queries.sql.clear()
-    events = run(app, Model(choice), connected, turn.id)
+    events = run(app, Model(tool("list_metrics", {}), choice), connected, turn.id)
     assert source_queries.sql == []
     assert events[-2]["question"]["status"] == "needs_clarification"
     assert [o["label"] for o in events[-2]["question"]["answer"]["clarification"]["options"]] == [
@@ -667,6 +673,206 @@ def test_clarification_is_left_to_user_and_their_reply_is_host_executed(
     )
     assert all(t["toolSpec"]["name"] != "reply" for t in second_model.requests[0]["tools"])
     assert "user_clarification_result" in json.dumps(second_model.requests[0]["messages"])
+
+
+def test_a_data_question_with_an_unmatched_word_goes_to_ask_and_shows_the_engines_card(
+    app, client, as_user, connected, enabled, model
+):
+    """The person's word matches no definition: the agent passes the calculation to ask,
+    the engine asks back with its own choices, and the turn ends on that card (no model
+    call sees it to paraphrase). The person's pick, kept, is learned through the engine's
+    remember, and the agent goes on from its result."""
+    from packages.apps.answerer.tests.test_answerer import CLARIFY
+
+    model.spec = CLARIFY
+    asked = "하늘별 결제 건수 알려줘"
+    first_model = Model(
+        tool("list_metrics", {}), tool("ask", {"question": "하늘별 결제 건수"}, "call-2")
+    )
+    first = create(client, as_user, connected, question=asked)
+    events = run(app, first_model, connected, first["turn"]["id"])
+    first_turn = enabled.get(connected, first["turn"]["id"], "alice")
+    assert first_turn.status == "completed" and len(first_model.requests) == 2
+    assert [c.name for c in first_turn.calls] == ["list_metrics", "ask"]
+    child = app.state.questions.get(connected, first_turn.question_ids[0])
+    assert child.status == "needs_clarification" and child.agent_turn_id == first_turn.id
+    assert [o.label for o in child.answer.clarification.options] == ["sales_txn의 게임"]
+    # The turn's own words are the engine's question, which the web shows once, on the card.
+    assert events[-2]["question"]["answer"]["message"] == child.answer.clarification.question
+    model.spec = COUNTED
+    second = create(
+        client,
+        as_user,
+        connected,
+        nonce="agent-request-remember",
+        question=asked,
+        conversation_id=first_turn.conversation_id,
+        reply_to=child.id,
+        reply={"option": 0, "remember": True},
+    )
+    second_model = Model(ModelReply([{"text": "하늘별 기준으로 조회했습니다."}]))
+    run(app, second_model, connected, second["turn"]["id"])
+    turn = enabled.get(connected, second["turn"]["id"], "alice")
+    assert turn.status == "completed" and turn.text == "하늘별 기준으로 조회했습니다."
+    assert app.state.questions.get(connected, child.id).status == "clarified"
+    again = app.state.questions.get(connected, turn.question_ids[0])
+    assert again.term_answer.question_id == child.id and again.term_answer.remember
+    learned = again.knowledge_added
+    assert learned is not None and learned.term == "하늘별" and learned.change_id
+    change = app.state.knowledge_changes.get(connected, learned.change_id)
+    assert change.status == "pending" and change.author == "alice"
+    assert "user_clarification_result" in json.dumps(second_model.requests[0]["messages"])
+
+
+def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
+    app, client, as_user, connected, enabled, model
+):
+    """One part of a split calculation is asked back: the person's choice comes first,
+    and the model is not given the card to answer or paraphrase."""
+    compound = "결제 건수와 그 게임의 유저 수"
+    ambiguous = "그 게임의 유저 수"
+
+    class Asking(type(model)):
+        def converse(self, **request):
+            text = json.dumps(request["messages"], ensure_ascii=False)
+            if ambiguous in text and "결제 건수와" not in text:
+                asked = {"kind": "choice", "term": "그 게임", "question": "어느 게임인가요?"}
+                spec = {"answerable": False, "clarify": asked}
+            elif "결제 건수와" in text:
+                spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", ambiguous]}
+            else:
+                spec = COUNTED
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    app.state.question_runner.model_client = Asking
+    app.state.question_runner.split_questions = True
+    routing = Model(tool("ask", {"question": compound}))
+    receipt = create(client, as_user, connected, question=compound)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert turn.status == "completed" and len(routing.requests) == 1
+    assert events[-2]["question"]["answer"]["message"] == "어느 게임인가요?"
+    parent = app.state.questions.get(connected, turn.question_ids[0])
+    parts = [app.state.questions.get(connected, id) for id in parent.parts]
+    assert sorted(p.status for p in parts) == ["answered", "needs_clarification"]
+    assert all(p.agent_turn_id == turn.id for p in parts)
+
+
+def own_choice(kind, refs, id="ask-1"):
+    return tool(
+        "clarify",
+        {
+            "kind": kind,
+            "term": "건수",
+            "question": "'건수'와 정확히 같은 정의가 없습니다. 어느 것을 말씀하시나요?",
+            "options": [
+                {"label": "결제 건수", "description": "결제 기록의 행 수", "ref": refs[0]},
+                {"label": "회원 건수", "description": "회원 기록의 행 수", "ref": refs[1]},
+            ],
+        },
+        id,
+    )
+
+
+def test_the_agents_own_choices_stand_for_ids_its_tools_read_and_a_kept_term_is_learned(
+    app, client, as_user, connected, enabled, source_queries
+):
+    """A definition question (not a calculation) is asked back by the agent itself, with
+    choice buttons. An option naming an id no tool result gave is refused back to the
+    model. The person's pick, kept, waits for review as the engine's words do, and the
+    agent continues from it, told which metric the option stands for."""
+    asked = "건수 정의가 뭐야?"
+    routing = Model(
+        own_choice("term", [SALES, "game_dw.invented.metric"], "too-soon"),
+        tool("list_metrics", {}, "read-1"),
+        own_choice("term", [SALES, "game_dw.invented.metric"], "invented"),
+        own_choice("term", [SALES, USERS], "grounded"),
+    )
+    receipt = create(client, as_user, connected, question=asked)
+    source_queries.sql.clear()
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert [(c.name, c.status) for c in turn.calls] == [
+        ("clarify", "failed"),
+        ("list_metrics", "completed"),
+        ("clarify", "failed"),
+        ("clarify", "completed"),
+    ]
+    refused = json.dumps(routing.requests[3]["messages"][-1], ensure_ascii=False)
+    assert "game_dw.invented.metric" in refused and "tool_error" in refused
+    shown = events[-2]["question"]
+    assert shown["status"] == "needs_clarification" and source_queries.sql == []
+    assert shown["answer"]["clarification"]["kind"] == "term"
+    assert [o["label"] for o in shown["answer"]["clarification"]["options"]] == [
+        "결제 건수",
+        "회원 건수",
+    ]
+    # The ids stay on the turn; the person reads labels.
+    assert SALES not in json.dumps(shown, ensure_ascii=False)
+    assert [c.ref for c in turn.choices] == [SALES, USERS]
+    assert turn.choices[0].table == "game_dw.sales_txn"
+
+    reply = {"option": 0, "remember": True}
+    body = {"question": asked, "conversation_id": turn.conversation_id, "reply_to": turn.id}
+    second = create(client, as_user, connected, nonce="own-choice-kept-0001", reply=reply, **body)
+    again = create(client, as_user, connected, nonce="own-choice-kept-0001", reply=reply, **body)
+    assert again["turn"]["id"] == second["turn"]["id"]
+    continued = enabled.get(connected, second["turn"]["id"], "alice")
+    learned = continued.knowledge_added
+    assert learned is not None and learned.term == "건수" and learned.change_id
+    pending = app.state.knowledge_changes.pending_by(connected, "alice")
+    assert [c.id for c in pending] == [learned.change_id]  # once, though asked twice
+    [taught] = pending[0].changes
+    assert taught.term.meaning == "결제 건수: 결제 기록의 행 수"
+    assert [r.table for r in taught.term.refers] == ["game_dw.sales_txn"]
+    assert second["question"]["knowledge_added"]["change_id"] == learned.change_id
+    assert app.state.questions.get(connected, turn.id).status == "clarified"
+
+    answer = Model(ModelReply([{"text": "결제 건수는 결제 기록의 행 수입니다."}]))
+    run(app, answer, connected, second["turn"]["id"])
+    continued = enabled.get(connected, second["turn"]["id"], "alice")
+    assert continued.status == "completed" and continued.reply_applied
+    context = json.dumps(answer.requests[0]["messages"], ensure_ascii=False)
+    assert f'\\"ref\\": \\"{SALES}\\"' in context and "결제 기록의 행 수" in context
+    assert continued.display().knowledge_added == learned
+
+
+def test_a_choice_of_item_or_an_unkept_answer_teaches_no_word_for_review(
+    app, client, as_user, connected, enabled
+):
+    for kind, remember, nonce in (
+        ("choice", True, "pick-a-choice-kept"),
+        ("term", False, "pick-a-term-unkept"),
+    ):
+        receipt = create(client, as_user, connected, nonce=f"{nonce}-asked", question="건수?")
+        run(
+            app,
+            Model(tool("list_metrics", {}), own_choice(kind, [SALES, USERS])),
+            connected,
+            receipt["turn"]["id"],
+        )
+        turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+        second = create(
+            client,
+            as_user,
+            connected,
+            nonce=nonce,
+            question="건수?",
+            conversation_id=turn.conversation_id,
+            reply_to=turn.id,
+            reply={"option": 1, "remember": remember},
+        )
+        continued = enabled.get(connected, second["turn"]["id"], "alice")
+        assert continued.knowledge_added is None
+        applied = continued.applied_answer
+        assert (applied.meaning if applied else None) == (
+            "회원 건수: 회원 기록의 행 수" if kind == "term" else None
+        )
+        run(app, Model(ModelReply([{"text": "확인했습니다."}])), connected, continued.id)
+    assert app.state.knowledge_changes.pending_by(connected, "alice") == []
 
 
 def test_internal_names_in_the_final_words_are_counted_never_logged(
