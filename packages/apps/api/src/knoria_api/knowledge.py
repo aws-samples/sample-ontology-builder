@@ -1,5 +1,6 @@
 """The project's active knowledge and its versions: what each version changed and where
-it came from, going back to an earlier one, and what is new lately."""
+it came from, going back to an earlier one, applying or discarding a candidate, and what
+is new lately."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
@@ -8,16 +9,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from mcp_contract.api import ApiError
 from mcp_contract.data import encoded, page
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository
 from application.knowledge.knowledge_store import (
+    DecisionRefused,
     KnowledgeRepository,
     KnowledgeVersion,
+    StaleCandidate,
+    VersionConflict,
+    discard_version,
     find_version,
     load_snapshot,
     next_version,
+    promote_version,
     publish_version,
 )
 from application.knowledge.translation import TranslationRecord, last_record
@@ -227,10 +233,15 @@ def version_changes(
     require(projects, project_id, principal.sub, Role.VIEWER)
     scope = projects.scope_of(project_id, principal.sub)
     version = _version(knowledge, project_id, number)
-    # The version it was made from; before that was kept, the one numbered before it.
+    active = knowledge.active(project_id)
+    # A candidate waiting is read against the knowledge it would replace: what applying it
+    # changes. Any other, against the version it was made from; before that was kept, the
+    # one numbered before it.
     earlier = [v for v in knowledge.list(project_id) if v.version < number]
     previous = (
-        find_version(knowledge, project_id, version.base_version)
+        active
+        if version.status == "candidate" and active is not None
+        else find_version(knowledge, project_id, version.base_version)
         if version.base_version is not None
         else None
     ) or (max(earlier, key=lambda v: v.version) if earlier else None)
@@ -290,7 +301,7 @@ def restore_version(
         raise HTTPException(409, "이미 지금 버전입니다.")
     earlier = _version(knowledge, project_id, number)
     if earlier.status != "published":
-        # A candidate is promoted or discarded by an operator, after its evaluation.
+        # A candidate is applied or discarded (promote, discard below), not gone back to.
         raise HTTPException(409, "적용된 적 없는 후보 버전은 되돌릴 대상이 아닙니다.")
     restored = load_snapshot(artifacts, earlier).model_copy(
         update={"version": next_version(knowledge, project_id), "created_at": datetime.now(UTC)}
@@ -306,6 +317,79 @@ def restore_version(
     if version.version != active.version:
         request.app.state.published(project_id, version.version)
     return version
+
+
+class Decision(BaseModel):
+    """Why a candidate is applied or discarded: kept with the version (its decisions)."""
+
+    model_config = ConfigDict(extra="forbid")
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+def _candidate(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:
+    version = _version(knowledge, project_id, number)
+    if version.status != "candidate":
+        raise HTTPException(409, "검토를 기다리는 후보 버전이 아닙니다.")
+    return version
+
+
+@router.post("/versions/{number}/promote")
+def promote_candidate(
+    project_id: str,
+    number: int,
+    body: Decision,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> KnowledgeVersion:
+    """Apply a candidate: the active version becomes it, recorded with who and why, as an
+    operator's promotion is (knoria_ops.py promote); the version it replaces stays, to go
+    back to. Only a candidate made from the active version: one made from an earlier
+    version lacks what was published since (people's edits among them), and is refused,
+    never forced from here; its analysis run again makes one over the active version."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    _candidate(knowledge, project_id, number)
+    try:
+        promoted = promote_version(
+            artifacts, knowledge, project_id, number, by=principal.sub, reason=body.reason
+        )
+    except StaleCandidate as error:
+        made = f"v{error.base}에서" if error.base is not None else "기준을 알 수 없이"
+        raise HTTPException(
+            409,
+            f"후보 v{number}은(는) {made} 만들어졌고, 그 뒤 지금 지식 v{error.active}이 "
+            "적용되었습니다. 그 사이의 변경이 후보에 없어 적용하지 않습니다. 분석을 다시 "
+            "실행해 지금 지식 위에 새 후보를 만들거나 이 후보를 버리세요.",
+        ) from error
+    except DecisionRefused as error:
+        raise HTTPException(409, str(error)) from error
+    except VersionConflict as error:
+        raise HTTPException(
+            409, "그 사이 지식이 바뀌었습니다. 버전 목록을 다시 확인하세요."
+        ) from error
+    request.app.state.published(project_id, promoted.version)
+    return promoted
+
+
+@router.post("/versions/{number}/discard")
+def discard_candidate(
+    project_id: str,
+    number: int,
+    body: Decision,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+) -> KnowledgeVersion:
+    """Discard a candidate, recorded with who and why: the active version stays; the
+    candidate's files stay, to be looked at, and it is never made active."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    _candidate(knowledge, project_id, number)
+    try:
+        return discard_version(knowledge, project_id, number, by=principal.sub, reason=body.reason)
+    except DecisionRefused as error:
+        raise HTTPException(409, str(error)) from error
 
 
 class Recent(BaseModel):

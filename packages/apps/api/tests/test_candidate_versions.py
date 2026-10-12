@@ -291,6 +291,142 @@ def test_the_worker_promotes_and_discards_and_says_why_it_refuses(
     assert "후보가 아닙니다" in refused["refused"]
 
 
+def _decide(client, as_user, project_id, number, action, user="alice", reason="검토 후 적용"):
+    return client.post(
+        f"/projects/{project_id}/knowledge/versions/{number}/{action}",
+        json={"reason": reason},
+        headers=as_user(user),
+    )
+
+
+def test_an_editor_applies_a_candidate_from_the_screen_and_its_history_says_who_and_why(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    loaded: list[tuple[str, int]] = []
+    app.state.graph_loader = lambda project, version: loaded.append((project, version))
+    # What applying it changes: the candidate read against the active version.
+    changes = client.get(
+        f"/projects/{project_id}/knowledge/versions/2/changes", headers=as_user("alice")
+    ).json()
+    assert changes["previous"] == 1 and changes["version"]["status"] == "candidate"
+    assert ("game_dw.refund_txn", "added") in {(r["id"], r["how"]) for r in changes["reached"]}
+    assert _decide(client, as_user, project_id, 2, "promote", reason="  ").status_code == 422
+
+    promoted = _decide(client, as_user, project_id, 2, "promote")
+    assert promoted.status_code == 200
+    body = promoted.json()
+    assert (body["version"], body["status"]) == (2, "published")
+    [decision] = body["decisions"]
+    assert (decision["action"], decision["by"], decision["reason"]) == (
+        "promote",
+        "alice",
+        "검토 후 적용",
+    )
+    assert (decision["replaced"], decision["forced"]) == (1, False)
+    assert app.state.knowledge.active(project_id).version == 2
+    assert loaded == [(project_id, 2)]  # its graph, as a published version's
+    listed = client.get(
+        f"/projects/{project_id}/knowledge/versions", headers=as_user("alice")
+    ).json()["versions"]
+    assert [(v["version"], v["status"]) for v in listed] == [(2, "published"), (1, "published")]
+    # Applied once: it is no candidate to apply or discard again.
+    assert _decide(client, as_user, project_id, 2, "promote").status_code == 409
+    assert _decide(client, as_user, project_id, 2, "discard").status_code == 409
+    assert _decide(client, as_user, project_id, 9, "promote").status_code == 404
+
+
+def test_an_editor_discards_a_candidate_and_the_active_version_stays(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    discarded = _decide(client, as_user, project_id, 2, "discard", reason="조인이 틀림")
+    assert discarded.status_code == 200
+    body = discarded.json()
+    assert body["status"] == "discarded"
+    assert [(d["action"], d["by"], d["reason"]) for d in body["decisions"]] == [
+        ("discard", "alice", "조인이 틀림")
+    ]
+    assert app.state.knowledge.active(project_id).version == 1
+    assert _decide(client, as_user, project_id, 2, "promote").status_code == 409
+    # A published version is gone back to (restore), not discarded.
+    assert _decide(client, as_user, project_id, 1, "discard").status_code == 409
+
+
+def test_only_an_editor_of_all_the_data_applies_or_discards_a_candidate(
+    app, client, project_id, as_user, connector
+):
+    from application.projects.access import Role
+    from core.query.firewall import DataScope
+
+    candidate(app, client, project_id, as_user, connector)
+    app.state.projects.add_member(project_id, "vic", Role.VIEWER)
+    # An editor kept to part of the data (the screen gives a scope to viewers only; the
+    # check is the data's, not the role's): what a candidate adds is the whole data's.
+    app.state.projects.add_member(project_id, "eve", Role.EDITOR)
+    app.state.projects.set_scope(
+        project_id, "eve", DataScope(tables=frozenset({"game_dw.sales_txn"}))
+    )
+    for user, status in (("vic", 403), ("eve", 403), ("mallory", 404)):
+        for action in ("promote", "discard"):
+            refused = _decide(client, as_user, project_id, 2, action, user=user)
+            assert refused.status_code == status, (user, action, refused.status_code)
+    found = versions(app, project_id)
+    assert (found[2].status, found[2].decisions) == ("candidate", [])
+    assert app.state.knowledge.active(project_id).version == 1
+
+
+def test_a_candidate_made_before_a_newer_version_is_not_applied_from_the_screen(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    # An editor's edit applied while v2 waits: v3, made from v1, is not in v2.
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    refused = _decide(client, as_user, project_id, 2, "promote")
+    assert refused.status_code == 409
+    assert "v1에서" in refused.json()["detail"] and "v3" in refused.json()["detail"]
+    assert "force" not in refused.json()["detail"]  # nothing the screen offers
+    assert app.state.knowledge.active(project_id).version == 3
+    assert versions(app, project_id)[2].decisions == []
+    # Its changes are read against the active version: the edit it lacks is told too.
+    changes = client.get(
+        f"/projects/{project_id}/knowledge/versions/2/changes", headers=as_user("alice")
+    ).json()
+    assert changes["previous"] == 3
+    # Discarding it loses nothing: still the screen's to do.
+    assert _decide(client, as_user, project_id, 2, "discard").status_code == 200
+
+
+@pytest.fixture
+def realtime(settings):
+    settings.realtime = True
+
+
+def test_applying_a_candidate_notifies_the_knowledge_readers(
+    realtime, app, client, project_id, as_user, connector
+):
+    from application.realtime import PROTOCOL
+
+    candidate(app, client, project_id, as_user, connector)
+    token = client.post("/realtime/ticket", headers=as_user("alice")).json()["ticket"]
+    with client.websocket_connect("/realtime/socket", subprotocols=[PROTOCOL, token]) as socket:
+        socket.send_json(
+            {
+                "action": "subscribe",
+                "revision": 1,
+                "subscriptions": [{"project_id": project_id, "topics": [{"kind": "knowledge"}]}],
+            }
+        )
+        assert socket.receive_json()["type"] == "subscribed"
+        assert _decide(client, as_user, project_id, 2, "promote").status_code == 200
+        event = socket.receive_json()
+        assert (event["kind"], event["project_id"]) == ("knowledge", project_id)
+
+
 def test_the_graph_is_not_loaded_for_a_candidate(
     app, client, project_id, as_user, connector, settings
 ):

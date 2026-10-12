@@ -2875,6 +2875,130 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/versions/{number}/promote": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Promote Candidate",
+    "description": "Apply a candidate: the active version becomes it, recorded with who and why, as an\noperator's promotion is (knoria_ops.py promote); the version it replaces stays, to go\nback to. Only a candidate made from the active version: one made from an earlier\nversion lacks what was published since (people's edits among them), and is refused,\nnever forced from here; its analysis run again makes one over the active version.",
+    "operationId": "promote_candidate_projects__project_id__knowledge_versions__number__promote_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "number",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Number"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Decision"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeVersion"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/versions/{number}/discard": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Discard Candidate",
+    "description": "Discard a candidate, recorded with who and why: the active version stays; the\ncandidate's files stay, to be looked at, and it is never made active.",
+    "operationId": "discard_candidate_projects__project_id__knowledge_versions__number__discard_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "number",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Number"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Decision"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeVersion"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/recent": {
    "get": {
     "tags": [
@@ -11519,6 +11643,23 @@
     ],
     "title": "DatePoint",
     "description": "A date of each counted row: a column it joins to, or one picked among the rows of\nits subject in another table (the player's first purchase)."
+   },
+   "Decision": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "reason"
+    ],
+    "title": "Decision",
+    "description": "Why a candidate is applied or discarded: kept with the version (its decisions)."
    },
    "DefinitionDay": {
     "properties": {
