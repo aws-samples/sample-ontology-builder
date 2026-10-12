@@ -10,8 +10,11 @@ import { keys } from '../../lib/query-keys';
 const ACCEPT = [
   '.pdf',
   '.docx',
+  '.doc',
   '.pptx',
+  '.ppt',
   '.xlsx',
+  '.xls',
   '.md',
   '.txt',
   '.html',

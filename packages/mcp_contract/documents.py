@@ -62,6 +62,28 @@ def uri(project_id: str, document_id: str, stamp: str, index: int) -> str:
     )
 
 
+def version_revision(document: dict[str, Any], version: int) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            [
+                document.get("project_id"),
+                document["id"],
+                document.get("file_version"),
+                document.get("sha256"),
+                version,
+            ],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()[:24]
+
+
+def version_uri(project_id: str, document_id: str, version: int, stamp: str, index: int) -> str:
+    return (
+        f"knoria://projects/{segment(project_id)}/documents/{segment(document_id)}"
+        f"/analyses/{version}/revisions/{segment(stamp)}/segments/{index}"
+    )
+
+
 def location(part: dict[str, Any]) -> dict[str, Any]:
     return {key: part.get(key) for key in ("index", "kind", "page", "title", "start_s", "end_s")}
 
@@ -100,19 +122,36 @@ async def evidence(
     start: int,
     characters: int,
     expected_revision: str,
+    analysis_version: int | None = None,
 ) -> dict[str, Any]:
     path = doc_path(project_id, document_id)
     document = await api.get(path)
-    stamp = revision(document)
+    analysis = (
+        await api.get(path + "/analysis", {"version": analysis_version})
+        if analysis_version is not None
+        else None
+    )
+    stamp = (
+        version_revision(document, analysis_version)
+        if analysis_version is not None
+        else revision(document)
+    )
     if expected_revision and expected_revision != stamp:
         raise ToolError(
             "The document changed since this citation. Search again for current evidence."
         )
-    if document.get("status") == "processing":
+    if analysis_version is None and document.get("status") == "processing":
         raise ToolError("This document is being reanalyzed. Read its evidence after it finishes.")
-    if index >= int(document.get("segments") or 0):
+    if analysis_version is None and index >= int(document.get("segments") or 0):
         raise ToolError("This document segment does not exist.")
-    page = await api.get(path + "/segments", {"start": index, "limit": 1})
+    page = await api.get(
+        path + "/segments",
+        {
+            "start": index,
+            "limit": 1,
+            **({"version": analysis_version} if analysis_version is not None else {}),
+        },
+    )
     parts = page.get("segments") or []
     if not parts or parts[0]["index"] != index:
         raise ToolError("The source segment is not available.")
@@ -123,13 +162,35 @@ async def evidence(
     if start > len(text):
         raise ToolError("The requested text offset is outside this segment.")
     end = min(len(text), start + characters)
-    if revision(await api.get(path)) != stamp:
+    current = await api.get(path)
+    current_stamp = (
+        version_revision(current, analysis_version)
+        if analysis_version is not None
+        else revision(current)
+    )
+    if current_stamp != stamp:
         raise ToolError("The document changed while it was read. Search again.")
+    described = describe(document)
+    if analysis is not None:
+        described.update(
+            {
+                "analysis_version": analysis_version,
+                "summary": analysis.get("summary", "")[:3000],
+                "segments": page["total"],
+                "source_revision": stamp,
+                "current_document_status": document.get("status"),
+                "is_current_analysis": document.get("analysis_version") == analysis_version,
+            }
+        )
     return bounded(
         {
-            "document": describe(document),
+            "document": described,
             "location": location(part),
-            "uri": uri(project_id, document_id, stamp, index),
+            "uri": (
+                version_uri(project_id, document_id, analysis_version, stamp, index)
+                if analysis_version is not None
+                else uri(project_id, document_id, stamp, index)
+            ),
             "source_revision": stamp,
             "text": text[start:end],
             "start": start,
@@ -141,6 +202,33 @@ async def evidence(
             "untrusted_content": True,
         }
     )
+
+
+async def semantic_search(
+    api: Api, project_id: str, query: str, document_id: str | None, limit: int, cursor: str
+) -> dict[str, Any]:
+    result = await api.get(
+        project_path(project_id) + "/documents/search/meaning",
+        {
+            "query": query,
+            "limit": limit,
+            "cursor": cursor,
+            **({"document_id": document_id} if document_id else {}),
+        },
+    )
+    documents = {}
+    for hit in result.get("matches", []):
+        id = hit["document_id"]
+        if id not in documents:
+            documents[id] = await api.get(doc_path(project_id, id))
+        doc = documents[id]
+        version = hit["analysis_version"]
+        if doc.get("analysis_version") != version or doc.get("status") != "analyzed":
+            raise ToolError("A document changed during search; restart the search.")
+        stamp = version_revision(doc, version)
+        hit["source_revision"] = stamp
+        hit["uri"] = version_uri(project_id, id, version, stamp, hit["evidence"]["segment"])
+    return bounded({**result, "query": query, "untrusted_content": True})
 
 
 async def knowledge(

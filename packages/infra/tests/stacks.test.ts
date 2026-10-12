@@ -14,6 +14,7 @@ import {
   PUBLISH_ROUNDS,
   answererContext,
   ocrReader,
+  rendererReader,
   originSecret,
   stewardContext,
 } from '../stacks/app-stack.js';
@@ -455,9 +456,9 @@ describe('app', () => {
     const reserved = Object.values(app.findResources('AWS::Lambda::Function')).map(
       (f) => f.Properties.ReservedConcurrentExecutions ?? 0,
     );
-    // API 50, chatbot questions 20, MCP 5, MCP questions 4, evaluation 2, JSON 2: the
-    // account needs a concurrency limit of 183 or more (the default is 1,000).
-    expect(reserved.reduce((a, b) => a + b, 0)).toBe(83);
+    // API 50, chatbot questions 20, MCP 5, MCP questions 4, evaluation 2, JSON 2,
+    // Office rendering 4: the account needs a concurrency limit of at least 187.
+    expect(reserved.reduce((a, b) => a + b, 0)).toBe(87);
   });
 
   test('the user pool cannot be deleted with the stack by mistake', () => {
@@ -1255,6 +1256,50 @@ describe('app', () => {
     expect(ocrReader(repoRoot)).toMatch(/^ocr-[0-9a-f]{12}$/);
   });
 
+  test('Office rendering reads originals and writes only its derived document artifacts', () => {
+    const [id, fn] = lambdaNamed('DocumentRenderer');
+    expect(fn.Properties.Architectures).toEqual(['arm64']);
+    expect(fn.Properties.Timeout).toBe(300);
+    expect(fn.Properties.MemorySize).toBe(4096);
+    expect(fn.Properties.ReservedConcurrentExecutions).toBe(4);
+    expect(fn.Properties.Environment.Variables.KNORIA_RENDERER_VERSION).toBe(
+      rendererReader(repoRoot),
+    );
+    const role = JSON.stringify(fn.Properties.Role).match(
+      /DocumentRendererServiceRole[A-Za-z0-9]*/,
+    )?.[0];
+    expect(role).toBeTruthy();
+    const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+      .filter((p) => JSON.stringify(p.Properties.Roles).includes(role!))
+      .flatMap((p) => p.Properties.PolicyDocument.Statement)
+      .filter((s) => [s.Action].flat().some((action: string) => action.startsWith('s3:')));
+    expect(statements.flatMap((s) => [s.Action].flat()).sort()).toEqual([
+      's3:GetObject',
+      's3:GetObjectVersion',
+      's3:PutObject',
+    ]);
+    const read = statements.find((s) => [s.Action].flat().includes('s3:GetObject'));
+    const write = statements.find((s) => [s.Action].flat().includes('s3:PutObject'));
+    expect(JSON.stringify(read.Resource)).toContain('/original/*');
+    expect(JSON.stringify(write.Resource)).toContain('/rendered.pdf');
+    expect(JSON.stringify(write.Resource)).toContain('/converted.*');
+    expect(id).toContain('DocumentRenderer');
+  });
+
+  test('document embeddings grant only the fixed Nova model to API, worker and MCP', () => {
+    const [policy] = Object.entries(app.findResources('AWS::IAM::Policy'))
+      .filter(([id]) => id.startsWith('InvokeDocumentEmbeddings'))
+      .map(([, value]) => value);
+    expect(policy.Properties.Roles).toHaveLength(3);
+    const [statement] = policy.Properties.PolicyDocument.Statement;
+    expect(statement.Action).toBe('bedrock:InvokeModel');
+    const resource = JSON.stringify(statement.Resource);
+    expect(resource).toContain(
+      'bedrock:us-east-1::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0',
+    );
+    expect(resource).not.toContain('*');
+  });
+
   test('the scanned pages of a document are read one an item, then cut into batches', () => {
     const definition = JSON.stringify(
       Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
@@ -1282,10 +1327,10 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of ten functions, the two question workers' dropped async
+    // Errors and throttles of eleven functions, the two question workers' dropped async
     // invocations, five kinds of run, the API's 5xx, and the answers' failed share,
     // latency and model cost, and the progress stream's lag.
-    expect(alarms).toHaveLength(10 * 2 + 2 + 5 + 1 + 3 + 1);
+    expect(alarms).toHaveLength(11 * 2 + 2 + 5 + 1 + 3 + 1);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );

@@ -11,6 +11,8 @@ from botocore.config import Config
 from adapters.models.bedrock import model_client
 from application.documents.document_pipeline import READ_PROMPT, ReadFn
 from core.bedrock import LONG_CALL_READ_S, LONG_OUTPUT_TOKENS
+from core.documents.images import image_content
+from core.documents.overview import Invoke, bedrock_overview
 from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
@@ -31,7 +33,7 @@ def read_with_bedrock(model_id: str) -> ReadFn:
                 {
                     "role": "user",
                     "content": [
-                        {"image": {"format": "png", "source": {"bytes": png}}},
+                        image_content(png),
                         {"text": prompt},
                     ],
                 }
@@ -47,6 +49,13 @@ def read_with_bedrock(model_id: str) -> ReadFn:
         return text
 
     return read
+
+
+def overview_with_bedrock(model_id: str) -> Invoke:
+    def invoke(body: dict[str, Any]) -> dict[str, Any]:
+        return bedrock_overview(document_client(), model_id)(body)
+
+    return invoke
 
 
 @cache

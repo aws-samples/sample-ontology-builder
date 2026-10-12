@@ -6,6 +6,8 @@ export default {
     prepare: '原文の分割',
     extract: '内容の読み取り',
     resolve: 'データとの連携',
+    summarize: '文書全体の整理',
+    index: '意味検索の準備',
     publish: 'ナレッジへの反映',
     done: '完了',
   },
@@ -20,6 +22,7 @@ export default {
     hidePrevious: '前の分析をたたむ',
   },
   progress: {
+    partial: '分析完了 · 要確認',
     working: '分析中',
     failed: '分析失敗',
     analyzed: '分析完了',
@@ -107,6 +110,21 @@ export default {
     analysisResult: '分析結果',
   },
   analysis: {
+    documentType: '文書の種類',
+    topics: '主なテーマ',
+    schemaStructure: '文書に定義された構造',
+    schemaCounts: 'テーブル・コレクション {{tables}}件 · フィールド {{fields}}件',
+    schemaNames: 'テーブル・コレクション一覧',
+    schemaLegacySummary:
+      'DB接続を説明するスキーマ文書です。テーブル・カラムの構造と説明を読み取り、接続資料として保存した分析です。実際のDBとの対応は接続の説明資料で確認できます。',
+    groundedFindings: '主な内容 · 選択して原文の根拠へ移動',
+    quality: {
+      complete: '文書の読み取り完了',
+      partial: '確認が必要な部分があります',
+      failed: '文書を読み取れませんでした',
+    },
+    readingCounts: '{{segments}}断片 · 画像{{images}}件 · セル{{cells}}件',
+    readingIssues: '確認する項目 {{count}}件',
     tabs: {
       page: '分析',
       summary: '概要',
@@ -160,6 +178,9 @@ export default {
     readText: '認識した文字',
   },
   reading: {
+    checks: '追加の読み取り {{count}}回',
+    checkIncomplete: 'この部分の確認を完了できませんでした。',
+    transcriptions: '画像から読み取った原文',
     noAnalysis: 'このページの AI 分析はありません。',
     blank: '空白のページです · 読み取る内容はありません',
     decorative: '装飾ページです · 読み取る内容はありません',

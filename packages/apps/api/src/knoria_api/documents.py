@@ -4,13 +4,14 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 from application.analysis.deadlines import START_FAILED
+from application.documents.content_snapshot import legacy_content_version
 from application.documents.document_store import (
     DocumentBusy,
     DocumentFiles,
@@ -42,8 +43,11 @@ MEDIA_TYPES = {
     ".tiff": "image/tiff",
     ".webp": "image/webp",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".ppt": "application/vnd.ms-powerpoint",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
     ".txt": "text/plain",
     ".md": "text/markdown",
     ".html": "text/html",
@@ -209,13 +213,18 @@ def reanalyze(
 def _start(
     documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document
 ) -> Document:
+    started_at = datetime.now(UTC)
     started = document.model_copy(
         update={
             "status": "processing",
             "stage": "prepare",
             "extracted": 0,
             "error": "",
-            "started_at": datetime.now(UTC),
+            "started_at": started_at,
+            "processing_started_at": started_at,
+            "processing_version": max(document.processing_version, document.analysis_version or 0)
+            + 1,
+            "previous_publication": document.publication(),
         }
     )
     try:
@@ -229,7 +238,9 @@ def _start(
     except Exception:
         # Not left processing: it could be neither analyzed again nor deleted.
         log.exception("document analysis failed to start")
-        documents.put(started.model_copy(update={"status": "failed", "error": START_FAILED}))
+        documents.put_if_current(
+            started.model_copy(update={"status": "failed", "error": START_FAILED})
+        )
         raise
     return documents.get(document.project_id, document.id) or started
 
@@ -240,6 +251,33 @@ def list_documents(
 ) -> DocumentList:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     return DocumentList(documents=documents.list(project_id))
+
+
+@router.get("/search/meaning")
+def search_document_meanings(
+    request: Request,
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    query: Annotated[str, Query(min_length=1, max_length=2000)],
+    document_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=20)] = 10,
+    cursor: Annotated[str, Query(max_length=2000)] = "",
+) -> dict[str, Any]:
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    try:
+        result: dict[str, Any] = request.app.state.document_search.search(
+            project_id, query, document_id, limit, cursor
+        )
+    except LookupError as error:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.") from error
+    except ValueError as error:
+        raise HTTPException(
+            409, "문서 검색 기준이 바뀌었거나 검색 조건이 유효하지 않습니다."
+        ) from error
+    # A model call may outlast a scope change.
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    return result
 
 
 @router.get("/{document_id}")
@@ -281,14 +319,56 @@ def list_segments(
     files: Files,
     start: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_SEGMENTS_PER_PAGE)] = 20,
+    version: Annotated[int | None, Query(ge=1)] = None,
 ) -> SegmentPage:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
-    end = min(start + limit, document.segments)
+    content_version = _content_version(document, files, version)
+    total = document.segments
+    if version is not None and content_version is not None:
+        total = len(
+            Outline.model_validate_json(
+                files.get_json(outline_key(project_id, document_id, content_version))
+            ).items
+        )
+    end = min(start + limit, total)
+    found: list[Segment] = []
+    size = 0
+    for index in range(start, end):
+        segment = load_segment(files, project_id, document_id, index, content_version)
+        encoded = len(segment.model_dump_json().encode())
+        if encoded > 4_000_000:
+            raise HTTPException(413, "이 원문 조각은 조회 크기 상한을 넘었습니다.")
+        if found and size + encoded > 2_000_000:
+            break
+        found.append(segment)
+        size += encoded
     return SegmentPage(
-        segments=[load_segment(files, project_id, document_id, i) for i in range(start, end)],
-        total=document.segments,
+        segments=found,
+        total=total,
     )
+
+
+def _content_version(document: Document, files: Files, version: int | None) -> int | None:
+    if version is None:
+        return document.content_version
+    if document.analysis_version is None or version > document.analysis_version:
+        raise HTTPException(404, "아직 공개된 분석 버전이 아닙니다.")
+    try:
+        analysis = load_analysis(files, document.project_id, document.id, version)
+    except (KeyError, ClientError) as error:
+        raise HTTPException(404, "분석 버전을 찾을 수 없습니다.") from error
+    if analysis.content_version is None and (
+        version != document.analysis_version or document.content_version is not None
+    ):
+        try:
+            preserved = legacy_content_version(files, document.project_id, document.id, version)
+        except ValueError as error:
+            raise HTTPException(409, "보관된 원문이 이 분석 버전과 맞지 않습니다.") from error
+        if preserved is not None:
+            return preserved
+        raise HTTPException(409, "이전 분석의 원문 위치가 별도로 보관되지 않았습니다.")
+    return analysis.content_version
 
 
 @router.get("/{document_id}/outline")
@@ -299,12 +379,17 @@ def get_outline(
     projects: ProjectRepo,
     documents: Documents,
     files: Files,
+    version: Annotated[int | None, Query(ge=1)] = None,
 ) -> Outline:
     """Every segment in a line: to page through a long document and find its evidence."""
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document_or_404(documents, project_id, document_id)
+    document = document_or_404(documents, project_id, document_id)
     try:
-        return Outline.model_validate_json(files.get_json(outline_key(project_id, document_id)))
+        return Outline.model_validate_json(
+            files.get_json(
+                outline_key(project_id, document_id, _content_version(document, files, version))
+            )
+        )
     except (KeyError, ClientError) as error:
         raise HTTPException(404, "아직 분석 결과가 없습니다.") from error
 
@@ -318,10 +403,11 @@ def get_page_image(
     projects: ProjectRepo,
     documents: Documents,
     files: Files,
+    version: Annotated[int | None, Query(ge=1)] = None,
 ) -> FileLink:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document_or_404(documents, project_id, document_id)
-    key = page_key(project_id, document_id, index)
+    document = document_or_404(documents, project_id, document_id)
+    key = page_key(project_id, document_id, index, _content_version(document, files, version))
     if files.stat(key) is None:
         raise HTTPException(404, "이 조각에는 페이지 이미지가 없습니다.")
     return FileLink(url=files.view_url(key, URL_TTL_S), media_type="image/png")
@@ -340,6 +426,10 @@ def get_analysis(
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
     wanted = version or document.analysis_version
+    if version is not None and (
+        document.analysis_version is None or version > document.analysis_version
+    ):
+        raise HTTPException(404, "아직 공개된 분석 버전이 아닙니다.")
     if wanted is None:
         raise HTTPException(404, "아직 분석 결과가 없습니다.")
     try:

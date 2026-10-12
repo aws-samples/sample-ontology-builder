@@ -10,8 +10,32 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
-DocumentStage = Literal["prepare", "extract", "resolve", "publish", "done"]
+DocumentStage = Literal["prepare", "extract", "resolve", "summarize", "index", "publish", "done"]
 SegmentKind = Literal["page", "slide", "sheet", "section", "audio", "video"]
+EvidenceOrigin = Literal["native", "ocr", "vision", "rendered"]
+
+
+class DocumentQuality(BaseModel):
+    """What was actually read; a completed job can still contain unread content."""
+
+    # Keep "status" unique to Document: legacy conditional writes inspect that key.
+    state: Literal["complete", "partial", "failed"] = "complete"
+    segments: int = 0
+    described: int = 0
+    images: int = 0
+    tables: int = 0
+    cells: int = 0
+    issues: list[str] = []
+
+
+class DocumentPublication(BaseModel):
+    """Published metadata retained while a new attempt is in progress."""
+
+    analysis_version: int
+    content_version: int | None = None
+    segments: int = 0
+    summary: str = ""
+    quality: DocumentQuality | None = None
 
 
 class Document(BaseModel):
@@ -42,6 +66,24 @@ class Document(BaseModel):
     # Batches of the current analysis whose extraction failed (the state machine's Map
     # caught it: a worker timed out), each with why: the analysis is of the others.
     failed_batches: dict[int, str] = {}
+    quality: DocumentQuality | None = None
+    # New analyses pin their pages and segments; old records use their original keys.
+    content_version: int | None = None
+    processing_version: int = 0
+    processing_started_at: datetime | None = None
+    previous_publication: DocumentPublication | None = None
+    search_indexed: bool = False
+
+    def publication(self) -> DocumentPublication | None:
+        if self.analysis_version is None:
+            return None
+        return DocumentPublication(
+            analysis_version=self.analysis_version,
+            content_version=self.content_version,
+            segments=self.segments,
+            summary=self.summary,
+            quality=self.quality.model_copy(deep=True) if self.quality else None,
+        )
 
 
 class Box(BaseModel):
@@ -69,9 +111,26 @@ class Figure(BaseModel):
     description: str
     # What can be read off it: "7월 매출은 12억", "로그인 → 결제 → 완료".
     facts: list[str] = []
+    box: Box | None = None
 
 
 PageKind = Literal["content", "blank", "decorative"]
+
+
+class PageCheck(BaseModel):
+    """A bounded additional reading, including why and which image area it examined."""
+
+    question: str
+    answer: str = ""
+    box: Box | None = None
+    rotation: int = 0
+    status: Literal["read", "failed", "refused"] = "read"
+
+
+class RegionTranscription(BaseModel):
+    text: str
+    box: Box | None = None
+    uncertain: bool = False
 
 
 class PageAnalysis(BaseModel):
@@ -87,6 +146,31 @@ class PageAnalysis(BaseModel):
     key_information: list[str] = []
     uncertainties: list[str] = []
     model: str = ""
+    status: Literal["complete", "partial", "failed"] = "complete"
+    checks: list[PageCheck] = []
+    transcriptions: list[RegionTranscription] = []
+
+
+class DocumentCell(BaseModel):
+    """Spreadsheet values remain separate from formulas and their last cached result."""
+
+    address: str
+    value: str = ""
+    formula: str = ""
+    cached_value: str | None = None
+    number_format: str = ""
+    comment: str = ""
+    start: int = 0
+    end: int = 0
+
+
+class GeneratedSpan(BaseModel):
+    """The searchable text includes visual readings, explicitly marked as such."""
+
+    start: int
+    end: int
+    origin: EvidenceOrigin = "vision"
+    box: Box | None = None
 
 
 class Segment(BaseModel):
@@ -106,6 +190,13 @@ class Segment(BaseModel):
     # read it: the vision model, its prompt, the OCR image) is still the one reading.
     unread: bool = False
     read_by: str = ""
+    # `text` is a backwards-compatible searchable view; this is the unaugmented reading.
+    source_text: str | None = None
+    origin: EvidenceOrigin = "native"
+    generated: list[GeneratedSpan] = []
+    cells: list[DocumentCell] = []
+    merged_ranges: list[str] = []
+    issues: list[str] = []
 
 
 class Evidence(BaseModel):
@@ -115,6 +206,7 @@ class Evidence(BaseModel):
     start: int
     end: int
     box: Box | None = None
+    origin: EvidenceOrigin = "native"
 
 
 class Attribute(BaseModel):
@@ -194,6 +286,26 @@ class RelationProposal(BaseModel):
     evidence: list[Evidence] = Field(min_length=1)
 
 
+class DocumentFinding(BaseModel):
+    text: str
+    evidence: list[Evidence] = Field(min_length=1)
+
+
+class DocumentOverview(BaseModel):
+    document_type: str = ""
+    purpose: str = ""
+    topics: list[str] = []
+    findings: list[DocumentFinding] = []
+    # Declarations are not document instances; show what a schema actually contains.
+    schema_tables: int = 0
+    schema_fields: int = 0
+    schema_names: list[str] = []
+    method: Literal["grounded", "structural", "fallback"] = "fallback"
+    issues: list[str] = []
+    model: str = ""
+    prompt_version: str = ""
+
+
 class DocumentAnalysis(BaseModel):
     project_id: str
     document_id: str
@@ -211,6 +323,10 @@ class DocumentAnalysis(BaseModel):
     relation_proposals: list[RelationProposal] = []
     # Assertions dropped because their quote is not in the document, with why.
     rejected: list[str] = []
+    overview: DocumentOverview | None = None
+    quality: DocumentQuality | None = None
+    content_version: int | None = None
+    search_indexed: bool = False
 
 
 class OutlineItem(BaseModel):

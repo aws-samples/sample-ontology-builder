@@ -210,6 +210,70 @@ test('a document stays one list row while its earlier records are selected in th
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+test('a legacy schema summary is explained once without implying empty instance extraction failed', async () => {
+  renderDocuments((url) =>
+    url.endsWith('/documents/d-new/analysis')
+      ? Response.json({
+          ...analysis,
+          model: 'source-context-1',
+          summary: Array(8).fill('스키마 설명 자료').join('\n\n'),
+          entities: [],
+          relations: [],
+          statements: [],
+          class_proposals: [],
+          relation_proposals: [],
+        })
+      : null,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  expect(await screen.findByText(/DB 연결을 설명하는 스키마 문서입니다/)).toBeInTheDocument();
+  expect(screen.queryByText(/스키마 설명 자료 스키마 설명 자료/)).not.toBeInTheDocument();
+  expect(screen.queryByText('데이터와 이어진 개체')).not.toBeInTheDocument();
+});
+
+test('document overview shows schema coverage, reading issues and clickable grounded findings', async () => {
+  renderDocuments((url) =>
+    url.endsWith('/documents/d-new/analysis')
+      ? Response.json({
+          ...analysis,
+          entities: [],
+          relations: [],
+          class_proposals: [],
+          relation_proposals: [],
+          overview: {
+            document_type: '데이터 명세',
+            purpose: '운영 데이터의 구조를 설명합니다.',
+            topics: ['운영'],
+            schema_tables: 2,
+            schema_fields: 4,
+            schema_names: ['게임', '운영팀'],
+            findings: [
+              { text: '운영 담당은 라이브운영팀이다.', evidence: [evidence('라이브운영팀이')] },
+            ],
+            method: 'grounded',
+            issues: [],
+          },
+          quality: {
+            state: 'partial',
+            segments: 2,
+            described: 2,
+            images: 0,
+            tables: 2,
+            cells: 4,
+            issues: ['일부 주석은 확인이 필요합니다.'],
+          },
+        })
+      : null,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  expect(await screen.findByText('테이블·컬렉션 2개 · 필드 4개')).toBeInTheDocument();
+  expect(screen.getByText('읽은 내용 중 확인이 필요한 부분이 있습니다')).toBeInTheDocument();
+  await userEvent.click(screen.getByText('확인이 필요한 항목 1개'));
+  expect(screen.getByText('일부 주석은 확인이 필요합니다.')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '운영 담당은 라이브운영팀이다.' }));
+  expect(await screen.findByText('라이브운영팀이', { selector: 'mark' })).toBeInTheDocument();
+});
+
 test('switching documents keeps the open panel and loads only its contents', async () => {
   const user = userEvent.setup();
   const next = {

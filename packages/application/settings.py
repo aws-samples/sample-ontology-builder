@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     document_bucket: str = ""
     # Finds the lines on scanned pages; empty means a scan's evidence has no page boxes.
     ocr_function_name: str = ""
+    document_renderer_function_name: str = ""
+    document_renderer_image: str = "knoria-document-renderer:local"
+    document_embedding_model: str = "amazon.nova-2-multimodal-embeddings-v1:0"
+    document_embedding_region: str = "us-east-1"
     # Empty means documents are analyzed inline in the API process (local development).
     document_state_machine_arn: str = ""
     # The worker that reaches customer sources through their roles; the API holds no such

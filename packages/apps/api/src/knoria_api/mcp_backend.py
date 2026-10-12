@@ -1,4 +1,4 @@
-"""Only the stores and question intake used by MCP, with no local model/query fallback."""
+"""MCP stores, grounded document retrieval and delegated question intake."""
 
 from typing import Any, NoReturn
 
@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
 
 from adapters.execution.question_starters import LambdaQuestionStarter
+from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -15,6 +16,7 @@ from adapters.persistence.question_store import (
 )
 from adapters.persistence.repository import DynamoProjectRepository
 from application.analysis import deadlines
+from application.documents.document_search import DocumentSearch
 from application.projects.source_store import InMemorySourceRepository
 from application.questions.question_runner import QuestionRunner
 from application.refusals import Refused
@@ -59,6 +61,12 @@ def backend(settings: Settings | None = None) -> FastAPI:
         DynamoDocumentRepository(settings.table_name), deadlines.document
     )
     app.state.document_files = S3DocumentFiles(settings.document_bucket)
+    app.state.document_search = DocumentSearch(
+        app.state.documents,
+        app.state.document_files,
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+    )
     app.state.stop_questions = settings.stop_questions
     attach_realtime(app, settings)
     app.state.question_starter = LambdaQuestionStarter(settings.question_function_name)

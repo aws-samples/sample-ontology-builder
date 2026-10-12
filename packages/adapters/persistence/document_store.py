@@ -46,6 +46,25 @@ class DynamoDocumentRepository:
             },
         )
 
+    def put_if_current(self, document: Document) -> bool:
+        try:
+            self._table.update_item(
+                Key=self._key(document.project_id, document.id),
+                UpdateExpression="SET document = :document, #status = :status",
+                ConditionExpression="attribute_exists(SK) AND contains(document, :started)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":document": document.model_dump_json(exclude={"extracted"}),
+                    ":status": document.status,
+                    **as_json(document, started_at=":started"),
+                },
+            )
+            return True
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+
     def settle_overdue(self, read: Document, settled: Document) -> bool:
         """`settled` (a document read past its deadline, failed) kept, only while the stored
         one still is as `read` was: its status, and when its analysis began (a reanalysis
@@ -126,15 +145,28 @@ class DynamoDocumentRepository:
     def delete(self, project_id: str, document_id: str) -> None:
         self._table.delete_item(Key=self._key(project_id, document_id))
 
-    def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
+    def add_extracted(
+        self,
+        project_id: str,
+        document_id: str,
+        count: int,
+        batch: int,
+        expected: Document | None = None,
+    ) -> None:
         # The count and the batches counted move together, only for a batch not counted
         # yet: `extracted_batches` is beside the count, which every release reads as before.
         try:
             self._table.update_item(
                 Key=self._key(project_id, document_id),
                 UpdateExpression="ADD extracted :n, extracted_batches :batch",
-                ConditionExpression="NOT contains(extracted_batches, :number)",
-                ExpressionAttributeValues={":n": count, ":batch": {batch}, ":number": batch},
+                ConditionExpression="NOT contains(extracted_batches, :number)"
+                + (" AND contains(document, :started)" if expected is not None else ""),
+                ExpressionAttributeValues={
+                    ":n": count,
+                    ":batch": {batch},
+                    ":number": batch,
+                    **(as_json(expected, started_at=":started") if expected is not None else {}),
+                },
             )
         except ClientError as error:
             if error.response["Error"]["Code"] != "ConditionalCheckFailedException":

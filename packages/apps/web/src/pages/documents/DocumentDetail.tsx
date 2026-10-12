@@ -43,7 +43,10 @@ import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Tab = 'summary' | 'page' | 'entities' | 'relations' | 'statements' | 'proposals';
 /** What is chosen on the right; its words light up on the left. */
-type Chosen = { kind: 'entity' | 'relation' | 'statement' | 'proposal'; id: string } | null;
+type Chosen = {
+  kind: 'entity' | 'relation' | 'statement' | 'proposal' | 'finding';
+  id: string;
+} | null;
 
 const STATEMENT = {
   definition: 'statement.definition',
@@ -55,25 +58,32 @@ const STATEMENT = {
 const statementKey = (kind: string) =>
   kind in STATEMENT ? STATEMENT[kind as keyof typeof STATEMENT] : undefined;
 
-const segmentQuery = (projectId: string, documentId: string, index: number) => ({
-  queryKey: keys.documentPart(projectId, documentId, 'segment', index),
-  queryFn: async () => (await documentsApi.segments(projectId, documentId, index, 1)).segments[0],
+const segmentQuery = (projectId: string, documentId: string, index: number, version?: number) => ({
+  queryKey: [...keys.documentPart(projectId, documentId, 'segment', index), version ?? 'legacy'],
+  queryFn: async () =>
+    (await documentsApi.segments(projectId, documentId, index, 1, version)).segments[0],
   staleTime: Infinity, // a segment of an analysed document does not change
 });
 
 /** The segment shown, with the ones either side fetched ahead, never the whole document. */
-function useSegment(projectId: string, documentId: string, index: number | null, count: number) {
+function useSegment(
+  projectId: string,
+  documentId: string,
+  index: number | null,
+  count: number,
+  version?: number,
+) {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (index === null) return;
     for (const near of [index - 1, index + 1]) {
       if (near >= 0 && near < count) {
-        void queryClient.prefetchQuery(segmentQuery(projectId, documentId, near));
+        void queryClient.prefetchQuery(segmentQuery(projectId, documentId, near, version));
       }
     }
-  }, [queryClient, projectId, documentId, index, count]);
+  }, [queryClient, projectId, documentId, index, count, version]);
   return useQuery({
-    ...segmentQuery(projectId, documentId, index ?? 0),
+    ...segmentQuery(projectId, documentId, index ?? 0, version),
     enabled: index !== null,
   });
 }
@@ -81,6 +91,8 @@ function useSegment(projectId: string, documentId: string, index: number | null,
 /** The words a choice rests on, so the viewer can go to the page they are on. */
 function evidenceOf(analysis: DocumentAnalysis, chosen: Chosen): Evidence[] {
   if (!chosen) return [];
+  if (chosen.kind === 'finding')
+    return analysis.overview?.findings[Number(chosen.id)]?.evidence ?? [];
   if (chosen.kind === 'entity') {
     const e = analysis.entities.find((x) => x.id === chosen.id);
     return e ? [...e.mentions, ...e.attributes.map((a) => a.evidence)] : [];
@@ -109,6 +121,9 @@ function marksFor(analysis: DocumentAnalysis, chosen: Chosen): Mark[] {
     })),
   );
   const lit = (evidence: Evidence, id: string) => marks.push({ evidence, id, active: true });
+  if (chosen?.kind === 'finding') {
+    for (const evidence of evidenceOf(analysis, chosen)) lit(evidence, `finding:${chosen.id}`);
+  }
   if (chosen?.kind === 'entity') {
     const entity = analysis.entities.find((e) => e.id === chosen.id);
     entity?.attributes.forEach((a) => lit(a.evidence, `entity:${entity.id}`));
@@ -172,9 +187,11 @@ export function DocumentDetail({
     },
   });
   const analysed = doc.data?.analysis_version !== null && doc.data?.analysis_version !== undefined;
+  const contentVersion =
+    doc.data?.content_version != null ? (doc.data.analysis_version ?? undefined) : undefined;
   const outline = useQuery({
     queryKey: keys.documentPart(projectId, documentId, 'outline', doc.data?.analysis_version),
-    queryFn: () => documentsApi.outline(projectId, documentId),
+    queryFn: () => documentsApi.outline(projectId, documentId, contentVersion),
     enabled: analysed,
     retry: false,
   });
@@ -182,10 +199,10 @@ export function DocumentDetail({
   const items = outline.data?.items ?? [];
   // Open where the analysis found something, or at the start.
   const at = page ?? items.find((i) => i.evidence > 0)?.index ?? items[0]?.index ?? null;
-  const segment = useSegment(projectId, documentId, at, doc.data?.segments ?? 0);
+  const segment = useSegment(projectId, documentId, at, items.length, contentVersion);
   const analysis = useQuery({
     queryKey: keys.documentPart(projectId, documentId, 'analysis', doc.data?.analysis_version),
-    queryFn: () => documentsApi.analysis(projectId, documentId),
+    queryFn: () => documentsApi.analysis(projectId, documentId, contentVersion),
     enabled: analysed,
   });
   const refresh = () => {
@@ -377,6 +394,7 @@ export function DocumentDetail({
           <DocumentViewer
             projectId={projectId}
             documentId={documentId}
+            version={contentVersion}
             outline={items}
             at={at}
             segment={segment.data}
@@ -451,6 +469,10 @@ function Analysis({
     name;
   const entity = (id: string) => analysis.entities.find((e) => e.id === id);
   const proposals = analysis.class_proposals.length + analysis.relation_proposals.length;
+  const legacySchema =
+    analysis.model.startsWith('source-context-') &&
+    /^(?:스키마 설명 자료\s*)+$/.test(analysis.summary.trim());
+  const schemaDocument = legacySchema || (analysis.overview?.schema_tables ?? 0) > 0;
   const tabs: { tab: Tab; title: string; count?: number }[] = [
     { tab: 'summary', title: t('analysis.tabs.summary') },
     { tab: 'page', title: t('analysis.tabs.page') },
@@ -503,29 +525,108 @@ function Analysis({
           ))}
         {tab === 'summary' && (
           <>
-            <p className="inspector-lead">{analysis.summary}</p>
+            <p className="inspector-lead">
+              {legacySchema
+                ? t('analysis.schemaLegacySummary')
+                : analysis.overview?.findings.length
+                  ? analysis.overview.purpose
+                  : analysis.summary}
+            </p>
+            {analysis.overview && (
+              <dl className="inspector-facts">
+                <div>
+                  <dt>{t('analysis.documentType')}</dt>
+                  <dd>{analysis.overview.document_type || t('analysis.none')}</dd>
+                </div>
+                {analysis.overview.schema_tables > 0 && (
+                  <div>
+                    <dt>{t('analysis.schemaStructure')}</dt>
+                    <dd>
+                      {t('analysis.schemaCounts', {
+                        tables: analysis.overview.schema_tables,
+                        fields: analysis.overview.schema_fields,
+                      })}
+                    </dd>
+                    <details>
+                      <summary>{t('analysis.schemaNames')}</summary>
+                      <ul>
+                        {analysis.overview.schema_names.map((name, i) => (
+                          <li key={`${i}:${name}`}>{name}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  </div>
+                )}
+                {!!analysis.overview.topics.length && (
+                  <div>
+                    <dt>{t('analysis.topics')}</dt>
+                    <dd>{analysis.overview.topics.join(' · ')}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+            {analysis.quality && (
+              <section className="document-reading-quality" data-state={analysis.quality.state}>
+                <strong>{t(`analysis.quality.${analysis.quality.state}`)}</strong>
+                <p>{t('analysis.readingCounts', analysis.quality)}</p>
+                {!!analysis.quality.issues.length && (
+                  <details>
+                    <summary>
+                      {t('analysis.readingIssues', { count: analysis.quality.issues.length })}
+                    </summary>
+                    <ul>
+                      {analysis.quality.issues.map((issue, i) => (
+                        <li key={i}>{issue}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </section>
+            )}
+            {!!analysis.overview?.findings.length && (
+              <section>
+                <h5>{t('analysis.groundedFindings')}</h5>
+                <ul className="item-list">
+                  {analysis.overview.findings.map((finding, index) => (
+                    <li key={index} className="item" data-open={isChosen('finding', String(index))}>
+                      <button
+                        className="item-head"
+                        type="button"
+                        onClick={() => onChoose({ kind: 'finding', id: String(index) })}
+                      >
+                        <span>{finding.text}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <dl className="inspector-facts">
-              <div>
-                <dt>{t('analysis.linkedEntities')}</dt>
-                <dd>
-                  {t('analysis.linkedCount', {
-                    linked: analysis.entities.filter((e) =>
-                      ['data', 'model', 'term'].includes(linkKind(e.link)),
-                    ).length,
-                    total: analysis.entities.length,
-                  })}
-                </dd>
-              </div>
-              <div>
-                <dt>{t('analysis.proposedTitle')}</dt>
-                <dd>
-                  {t('analysis.proposedCount', {
-                    concepts: analysis.class_proposals.length,
-                    relations: analysis.relation_proposals.length,
-                  })}
-                  <span className="inspector-note">{t('analysis.proposedNote')}</span>
-                </dd>
-              </div>
+              {(!schemaDocument || analysis.entities.length > 0) && (
+                <div>
+                  <dt>{t('analysis.linkedEntities')}</dt>
+                  <dd>
+                    {t('analysis.linkedCount', {
+                      linked: analysis.entities.filter((e) =>
+                        ['data', 'model', 'term'].includes(linkKind(e.link)),
+                      ).length,
+                      total: analysis.entities.length,
+                    })}
+                  </dd>
+                </div>
+              )}
+              {(!schemaDocument || proposals > 0) && (
+                <div>
+                  <dt>{t('analysis.proposedTitle')}</dt>
+                  <dd>
+                    {t('analysis.proposedCount', {
+                      concepts: analysis.class_proposals.length,
+                      relations: analysis.relation_proposals.length,
+                    })}
+                    <span className="inspector-note">{t('analysis.proposedNote')}</span>
+                  </dd>
+                </div>
+              )}
               {analysis.rejected.length > 0 && (
                 <div>
                   <dt>{t('analysis.rejected')}</dt>

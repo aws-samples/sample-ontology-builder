@@ -36,6 +36,7 @@ ENDPOINTS = (
     knowledge.list_versions,
     source_context.effective,
     documents.list_documents,
+    documents.search_document_meanings,
     documents.get_document,
     documents.list_segments,
     documents.get_analysis,

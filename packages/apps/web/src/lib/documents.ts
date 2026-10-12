@@ -5,7 +5,18 @@ import { putFile, request } from './api';
 // resting on an exact quote of a segment. Mirrors core/documents/model.py.
 
 export type DocumentStatus = 'uploaded' | 'processing' | 'analyzed' | 'failed';
-export type DocumentStage = 'prepare' | 'extract' | 'resolve' | 'publish' | 'done';
+export type DocumentStage =
+  'prepare' | 'extract' | 'resolve' | 'summarize' | 'index' | 'publish' | 'done';
+
+export type DocumentQuality = {
+  state: 'complete' | 'partial' | 'failed';
+  segments: number;
+  described: number;
+  images: number;
+  tables: number;
+  cells: number;
+  issues: string[];
+};
 
 export type DocumentRecord = {
   id: string;
@@ -29,6 +40,8 @@ export type DocumentRecord = {
   /** Filled when an analysis is published: what it says, and how many of each concept. */
   summary?: string;
   concepts?: Record<string, number>;
+  quality?: DocumentQuality | null;
+  content_version?: number | null;
 };
 
 /** A region of a page, as fractions of its width and height. */
@@ -54,6 +67,15 @@ export type PageAnalysis = {
   /** What the page leaves unclear: "연도가 없어 7월 29일이 어느 해인지 불확실". */
   uncertainties?: string[];
   model: string;
+  status?: 'complete' | 'partial' | 'failed';
+  checks?: {
+    question: string;
+    answer: string;
+    box: Box | null;
+    rotation: number;
+    status: 'read' | 'failed' | 'refused';
+  }[];
+  transcriptions?: { text: string; box: Box | null; uncertain: boolean }[];
 };
 
 /** One segment, light: enough to list pages, pick one, and see where evidence is. */
@@ -87,6 +109,20 @@ export type Segment = {
   blocks: { text: string; box: Box | null }[];
   image_key: string | null;
   analysis?: PageAnalysis | null;
+  source_text?: string | null;
+  origin?: 'native' | 'ocr' | 'vision' | 'rendered';
+  issues?: string[];
+  cells?: {
+    address: string;
+    value: string;
+    formula: string;
+    cached_value: string | null;
+    number_format: string;
+    comment: string;
+    start: number;
+    end: number;
+  }[];
+  merged_ranges?: string[];
 };
 
 /** `segments[segment].text.slice(start, end) === quote`. */
@@ -96,6 +132,7 @@ export type Evidence = {
   start: number;
   end: number;
   box: Box | null;
+  origin?: 'native' | 'ocr' | 'vision' | 'rendered';
 };
 
 export type EntityLink = {
@@ -157,6 +194,19 @@ export type DocumentAnalysis = {
     evidence: Evidence[];
   }[];
   rejected: string[];
+  quality?: DocumentQuality | null;
+  content_version?: number | null;
+  overview?: {
+    document_type: string;
+    purpose: string;
+    topics: string[];
+    findings: { text: string; evidence: Evidence[] }[];
+    schema_tables: number;
+    schema_fields: number;
+    schema_names: string[];
+    method: 'grounded' | 'structural' | 'fallback';
+    issues: string[];
+  } | null;
 };
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/documents`;
@@ -205,15 +255,20 @@ export const documentsApi = {
   },
   file: (projectId: string, id: string) =>
     request<{ url: string; media_type: string }>(`${one(projectId, id)}/file`),
-  page: (projectId: string, id: string, index: number) =>
-    request<{ url: string }>(`${one(projectId, id)}/pages/${index}`),
-  outline: (projectId: string, id: string) => request<Outline>(`${one(projectId, id)}/outline`),
-  segments: (projectId: string, id: string, start: number, limit = 50) =>
-    request<{ segments: Segment[]; total: number }>(
-      `${one(projectId, id)}/segments?start=${start}&limit=${limit}`,
+  page: (projectId: string, id: string, index: number, version?: number) =>
+    request<{ url: string }>(
+      `${one(projectId, id)}/pages/${index}${version ? `?version=${version}` : ''}`,
     ),
-  analysis: (projectId: string, id: string) =>
-    request<DocumentAnalysis>(`${one(projectId, id)}/analysis`),
+  outline: (projectId: string, id: string, version?: number) =>
+    request<Outline>(`${one(projectId, id)}/outline${version ? `?version=${version}` : ''}`),
+  segments: (projectId: string, id: string, start: number, limit = 50, version?: number) =>
+    request<{ segments: Segment[]; total: number }>(
+      `${one(projectId, id)}/segments?start=${start}&limit=${limit}${version ? `&version=${version}` : ''}`,
+    ),
+  analysis: (projectId: string, id: string, version?: number) =>
+    request<DocumentAnalysis>(
+      `${one(projectId, id)}/analysis${version ? `?version=${version}` : ''}`,
+    ),
   reanalyze: (projectId: string, id: string) =>
     request<DocumentRecord>(`${one(projectId, id)}/reanalyze`, { method: 'POST' }),
   remove: (projectId: string, id: string) =>
@@ -265,7 +320,12 @@ export function asRead(doc: DocumentRecord): DocumentRecord {
 /** "Reading 2/4" while analysing; the stage alone otherwise. */
 export function documentProgress(doc: DocumentRecord): string {
   if (doc.status === 'failed') return i18n.t('documents:progress.failed');
-  if (doc.status === 'analyzed') return i18n.t('documents:progress.analyzed');
+  if (doc.status === 'analyzed')
+    return i18n.t(
+      doc.quality?.state === 'partial'
+        ? 'documents:progress.partial'
+        : 'documents:progress.analyzed',
+    );
   if (doc.status === 'uploaded') return i18n.t('documents:progress.uploading');
   const stage = doc.stage ? stageLabel(doc.stage) : i18n.t('documents:progress.preparing');
   return doc.stage === 'extract' && doc.segments
@@ -280,7 +340,8 @@ export function documentKind(doc: DocumentRecord): string {
   if (type.startsWith('image/')) return i18n.t('documents:kind.image');
   if (type.startsWith('audio/')) return i18n.t('documents:kind.audio');
   if (type.startsWith('video/')) return i18n.t('documents:kind.video');
-  if (type.includes('presentation')) return i18n.t('documents:kind.slides');
+  if (type.includes('presentation') || type === 'application/vnd.ms-powerpoint')
+    return i18n.t('documents:kind.slides');
   if (type.includes('spreadsheet') || type.includes('excel'))
     return i18n.t('documents:kind.spreadsheet');
   if (type.includes('word')) return i18n.t('documents:kind.word');

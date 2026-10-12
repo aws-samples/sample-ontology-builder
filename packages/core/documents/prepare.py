@@ -9,7 +9,9 @@ fills them in.
 
 import html
 import io
+import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import ClassVar
@@ -22,7 +24,10 @@ MAX_SECTION_CHARS = 6000
 # A PDF page with less text than this is read from its image.
 MIN_PAGE_TEXT = 40
 MAX_SHEET_ROWS = 200
-PAGE_SCALE = 1.5  # 108 dpi: legible for a person and for a vision model
+PAGE_SCALE = 2.5  # 180 dpi, retaining small text for region reading.
+MAX_PAGES = 300
+MAX_IMAGE_PIXELS = 30_000_000
+ImageSink = Callable[[int, bytes], str]
 
 
 class UnsupportedDocument(ValueError):
@@ -38,21 +43,55 @@ class Prepared:
     unread: list[int] = field(default_factory=list)
 
 
-def prepare(name: str, media_type: str, data: bytes) -> Prepared:
+def prepare(
+    name: str, media_type: str, data: bytes, *, image_sink: ImageSink | None = None
+) -> Prepared:
     if media_type == "application/pdf":
-        return _pdf(data)
+        return _pdf(data, image_sink)
     if media_type.startswith("image/"):
-        return Prepared(
-            segments=[Segment(index=0, kind="page", page=1, text="")],
-            images={0: _png(data)},
-            unread=[0],
-        )
+        from PIL import Image
+
+        prepared = Prepared(segments=[])
+        with Image.open(io.BytesIO(data)) as image:
+            count = getattr(image, "n_frames", 1)
+            if count > MAX_PAGES:
+                raise UnsupportedDocument("이미지 문서의 페이지 수가 상한을 넘었습니다.")
+            for index in range(count):
+                image.seek(index)
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise UnsupportedDocument("이미지의 픽셀 수가 상한을 넘었습니다.")
+                frame = io.BytesIO()
+                image.save(frame, format="PNG")
+                encoded = _png(frame.getvalue())
+                key = image_sink(index, encoded) if image_sink else None
+                if not image_sink:
+                    prepared.images[index] = encoded
+                prepared.segments.append(
+                    Segment(
+                        index=index,
+                        kind="page",
+                        page=index + 1,
+                        text="",
+                        source_text="",
+                        image_key=key,
+                    )
+                )
+                prepared.unread.append(index)
+        return prepared
     if media_type.endswith("wordprocessingml.document"):
-        return _sections(_docx(data))
+        from core.documents.office import read_word
+
+        return read_word(data)
     if media_type.endswith("presentationml.presentation"):
-        return _pptx(data)
+        from core.documents.archive import office_archive
+        from core.documents.office import enrich_slides
+
+        with office_archive(data):
+            return enrich_slides(data, _pptx(data))
     if media_type.endswith("spreadsheetml.sheet"):
-        return _xlsx(data)
+        from core.documents.spreadsheet import read_spreadsheet
+
+        return read_spreadsheet(data)
     if media_type == "text/html":
         return _sections(_html(data.decode("utf-8", errors="replace")))
     if media_type in {"text/plain", "text/markdown"}:
@@ -61,15 +100,17 @@ def prepare(name: str, media_type: str, data: bytes) -> Prepared:
 
 
 def _png(data: bytes) -> bytes:
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(data)) as image:
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise UnsupportedDocument("이미지의 픽셀 수가 상한을 넘었습니다.")
         out = io.BytesIO()
-        image.convert("RGB").save(out, format="PNG")
+        ImageOps.exif_transpose(image).convert("RGB").save(out, format="PNG")
         return out.getvalue()
 
 
-def _pdf(data: bytes) -> Prepared:
+def _pdf(data: bytes, image_sink: ImageSink | None = None) -> Prepared:
     import pypdfium2
 
     try:
@@ -77,22 +118,54 @@ def _pdf(data: bytes) -> Prepared:
     except pypdfium2.PdfiumError as error:
         raise UnsupportedDocument(f"PDF를 열 수 없습니다: {error}") from error
     prepared = Prepared(segments=[])
-    for index in range(len(pdf)):
-        page = pdf[index]
-        width, height = page.get_size()
-        # The text is the text layer's lines, so every quote's place maps to its box.
-        blocks = pdf_blocks(page.get_textpage(), width, height)
-        text = "\n".join(b.text for b in blocks)
-        image = page.render(scale=PAGE_SCALE).to_pil()
-        out = io.BytesIO()
-        image.save(out, format="PNG")
-        prepared.images[index] = out.getvalue()
-        if len(text) < MIN_PAGE_TEXT:
-            prepared.unread.append(index)
-            text, blocks = "", []
-        prepared.segments.append(
-            Segment(index=index, kind="page", page=index + 1, text=text, blocks=blocks)
-        )
+    try:
+        if len(pdf) > MAX_PAGES:
+            raise UnsupportedDocument("PDF의 페이지 수가 상한을 넘었습니다.")
+        for index in range(len(pdf)):
+            page = pdf[index]
+            try:
+                width, height = page.get_size()
+                if not all(math.isfinite(v) and v > 0 for v in (width, height)):
+                    raise UnsupportedDocument("PDF 페이지 크기가 유효하지 않습니다.")
+                text_page = page.get_textpage()
+                try:
+                    blocks = pdf_blocks(text_page, width, height)
+                finally:
+                    text_page.close()
+                text = "\n".join(b.text for b in blocks)
+                scale = min(PAGE_SCALE, math.sqrt(MAX_IMAGE_PIXELS / (width * height)))
+                bitmap = page.render(scale=scale)
+                try:
+                    image = bitmap.to_pil()
+                    try:
+                        out = io.BytesIO()
+                        image.save(out, format="PNG")
+                        encoded = out.getvalue()
+                    finally:
+                        image.close()
+                finally:
+                    bitmap.close()
+                key = image_sink(index, encoded) if image_sink else None
+                if not image_sink:
+                    prepared.images[index] = encoded
+                if len(text) < MIN_PAGE_TEXT:
+                    prepared.unread.append(index)
+                    text, blocks = "", []
+                prepared.segments.append(
+                    Segment(
+                        index=index,
+                        kind="page",
+                        page=index + 1,
+                        text=text,
+                        source_text=text,
+                        blocks=blocks,
+                        image_key=key,
+                    )
+                )
+            finally:
+                page.close()
+    finally:
+        pdf.close()
     return prepared
 
 

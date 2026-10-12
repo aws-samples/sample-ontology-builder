@@ -25,7 +25,7 @@ type Props = {
   /** Folded to one line inside a connect dialog; open where the materials are all there is. */
   folded?: boolean;
 };
-const ACCEPT = '.xlsx,.docx,.pdf,.md,.txt';
+const ACCEPT = '.xlsx,.xls,.docx,.doc,.pptx,.ppt,.pdf,.md,.txt';
 
 /** Reserve the attachment before completing its upload, so analysis knows its scope. */
 export function SourceContextFields(props: Props) {

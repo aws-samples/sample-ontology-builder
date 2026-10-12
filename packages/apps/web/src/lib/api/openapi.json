@@ -6555,6 +6555,100 @@
     }
    }
   },
+  "/projects/{project_id}/documents/search/meaning": {
+   "get": {
+    "tags": [
+     "documents"
+    ],
+    "summary": "Search Document Meanings",
+    "operationId": "search_document_meanings_projects__project_id__documents_search_meaning_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "query",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 2000,
+       "title": "Query"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Document Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 20,
+       "minimum": 1,
+       "default": 10,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 2000,
+       "default": "",
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Search Document Meanings Projects  Project Id  Documents Search Meaning Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/documents/{document_id}": {
    "get": {
     "tags": [
@@ -6748,6 +6842,23 @@
        "default": 20,
        "title": "Limit"
       }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
+      }
      }
     ],
     "responses": {
@@ -6799,6 +6910,23 @@
       "schema": {
        "type": "string",
        "title": "Document Id"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
       }
      }
     ],
@@ -6859,6 +6987,23 @@
       "schema": {
        "type": "integer",
        "title": "Index"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
       }
      }
     ],
@@ -12076,6 +12221,8 @@
          "prepare",
          "extract",
          "resolve",
+         "summarize",
+         "index",
          "publish",
          "done"
         ]
@@ -12144,6 +12291,59 @@
       "type": "object",
       "title": "Failed Batches",
       "default": {}
+     },
+     "quality": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentQuality"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "content_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content Version"
+     },
+     "processing_version": {
+      "type": "integer",
+      "title": "Processing Version",
+      "default": 0
+     },
+     "processing_started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Started At"
+     },
+     "previous_publication": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentPublication"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "search_indexed": {
+      "type": "boolean",
+      "title": "Search Indexed",
+      "default": false
      }
     },
     "type": "object",
@@ -12247,6 +12447,42 @@
       "type": "array",
       "title": "Rejected",
       "default": []
+     },
+     "overview": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentOverview"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "quality": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentQuality"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "content_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content Version"
+     },
+     "search_indexed": {
+      "type": "boolean",
+      "title": "Search Indexed",
+      "default": false
      }
     },
     "type": "object",
@@ -12259,6 +12495,61 @@
      "prompt_version"
     ],
     "title": "DocumentAnalysis"
+   },
+   "DocumentCell": {
+    "properties": {
+     "address": {
+      "type": "string",
+      "title": "Address"
+     },
+     "value": {
+      "type": "string",
+      "title": "Value",
+      "default": ""
+     },
+     "formula": {
+      "type": "string",
+      "title": "Formula",
+      "default": ""
+     },
+     "cached_value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cached Value"
+     },
+     "number_format": {
+      "type": "string",
+      "title": "Number Format",
+      "default": ""
+     },
+     "comment": {
+      "type": "string",
+      "title": "Comment",
+      "default": ""
+     },
+     "start": {
+      "type": "integer",
+      "title": "Start",
+      "default": 0
+     },
+     "end": {
+      "type": "integer",
+      "title": "End",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "address"
+    ],
+    "title": "DocumentCell",
+    "description": "Spreadsheet values remain separate from formulas and their last cached result."
    },
    "DocumentEntity": {
     "properties": {
@@ -12365,6 +12656,28 @@
     ],
     "title": "DocumentEvidence"
    },
+   "DocumentFinding": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "evidence": {
+      "items": {
+       "$ref": "#/components/schemas/Evidence"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Evidence"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text",
+     "evidence"
+    ],
+    "title": "DocumentFinding"
+   },
    "DocumentList": {
     "properties": {
      "documents": {
@@ -12380,6 +12693,179 @@
      "documents"
     ],
     "title": "DocumentList"
+   },
+   "DocumentOverview": {
+    "properties": {
+     "document_type": {
+      "type": "string",
+      "title": "Document Type",
+      "default": ""
+     },
+     "purpose": {
+      "type": "string",
+      "title": "Purpose",
+      "default": ""
+     },
+     "topics": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Topics",
+      "default": []
+     },
+     "findings": {
+      "items": {
+       "$ref": "#/components/schemas/DocumentFinding"
+      },
+      "type": "array",
+      "title": "Findings",
+      "default": []
+     },
+     "schema_tables": {
+      "type": "integer",
+      "title": "Schema Tables",
+      "default": 0
+     },
+     "schema_fields": {
+      "type": "integer",
+      "title": "Schema Fields",
+      "default": 0
+     },
+     "schema_names": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Schema Names",
+      "default": []
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "grounded",
+       "structural",
+       "fallback"
+      ],
+      "title": "Method",
+      "default": "fallback"
+     },
+     "issues": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Issues",
+      "default": []
+     },
+     "model": {
+      "type": "string",
+      "title": "Model",
+      "default": ""
+     },
+     "prompt_version": {
+      "type": "string",
+      "title": "Prompt Version",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "DocumentOverview"
+   },
+   "DocumentPublication": {
+    "properties": {
+     "analysis_version": {
+      "type": "integer",
+      "title": "Analysis Version"
+     },
+     "content_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content Version"
+     },
+     "segments": {
+      "type": "integer",
+      "title": "Segments",
+      "default": 0
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary",
+      "default": ""
+     },
+     "quality": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentQuality"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "analysis_version"
+    ],
+    "title": "DocumentPublication",
+    "description": "Published metadata retained while a new attempt is in progress."
+   },
+   "DocumentQuality": {
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "complete",
+       "partial",
+       "failed"
+      ],
+      "title": "State",
+      "default": "complete"
+     },
+     "segments": {
+      "type": "integer",
+      "title": "Segments",
+      "default": 0
+     },
+     "described": {
+      "type": "integer",
+      "title": "Described",
+      "default": 0
+     },
+     "images": {
+      "type": "integer",
+      "title": "Images",
+      "default": 0
+     },
+     "tables": {
+      "type": "integer",
+      "title": "Tables",
+      "default": 0
+     },
+     "cells": {
+      "type": "integer",
+      "title": "Cells",
+      "default": 0
+     },
+     "issues": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Issues",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "DocumentQuality",
+    "description": "What was actually read; a completed job can still contain unread content."
    },
    "DocumentRelation": {
     "properties": {
@@ -13463,6 +13949,17 @@
         "type": "null"
        }
       ]
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "native",
+       "ocr",
+       "vision",
+       "rendered"
+      ],
+      "title": "Origin",
+      "default": "native"
      }
     },
     "type": "object",
@@ -13693,6 +14190,16 @@
       "type": "array",
       "title": "Facts",
       "default": []
+     },
+     "box": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Box"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -14346,6 +14853,46 @@
     ],
     "title": "Gap",
     "description": "The time from each row to the one before it of the same subject (days between a\nplayer's purchases), on the measure's own table."
+   },
+   "GeneratedSpan": {
+    "properties": {
+     "start": {
+      "type": "integer",
+      "title": "Start"
+     },
+     "end": {
+      "type": "integer",
+      "title": "End"
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "native",
+       "ocr",
+       "vision",
+       "rendered"
+      ],
+      "title": "Origin",
+      "default": "vision"
+     },
+     "box": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Box"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "start",
+     "end"
+    ],
+    "title": "GeneratedSpan",
+    "description": "The searchable text includes visual readings, explicitly marked as such."
    },
    "Group": {
     "properties": {
@@ -16956,6 +17503,32 @@
       "type": "string",
       "title": "Model",
       "default": ""
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "complete",
+       "partial",
+       "failed"
+      ],
+      "title": "Status",
+      "default": "complete"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/PageCheck"
+      },
+      "type": "array",
+      "title": "Checks",
+      "default": []
+     },
+     "transcriptions": {
+      "items": {
+       "$ref": "#/components/schemas/RegionTranscription"
+      },
+      "type": "array",
+      "title": "Transcriptions",
+      "default": []
      }
     },
     "type": "object",
@@ -16964,6 +17537,50 @@
     ],
     "title": "PageAnalysis",
     "description": "What the page is about, read from its image and text together."
+   },
+   "PageCheck": {
+    "properties": {
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "answer": {
+      "type": "string",
+      "title": "Answer",
+      "default": ""
+     },
+     "box": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Box"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "rotation": {
+      "type": "integer",
+      "title": "Rotation",
+      "default": 0
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "read",
+       "failed",
+       "refused"
+      ],
+      "title": "Status",
+      "default": "read"
+     }
+    },
+    "type": "object",
+    "required": [
+     "question"
+    ],
+    "title": "PageCheck",
+    "description": "A bounded additional reading, including why and which image area it examined."
    },
    "PairRead": {
     "properties": {
@@ -18773,6 +19390,34 @@
     "title": "Refusal",
     "description": "Why a spec was not answered: a code of query/refusals.py and its values, for the\nscreen to say in the person's language (the answer's `message` is its Korean words,\nwhat a release that does not know the code shows)."
    },
+   "RegionTranscription": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "box": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Box"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "uncertain": {
+      "type": "boolean",
+      "title": "Uncertain",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "RegionTranscription"
+   },
    "Register": {
     "properties": {
      "revision": {
@@ -19932,6 +20577,60 @@
       "type": "string",
       "title": "Read By",
       "default": ""
+     },
+     "source_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Text"
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "native",
+       "ocr",
+       "vision",
+       "rendered"
+      ],
+      "title": "Origin",
+      "default": "native"
+     },
+     "generated": {
+      "items": {
+       "$ref": "#/components/schemas/GeneratedSpan"
+      },
+      "type": "array",
+      "title": "Generated",
+      "default": []
+     },
+     "cells": {
+      "items": {
+       "$ref": "#/components/schemas/DocumentCell"
+      },
+      "type": "array",
+      "title": "Cells",
+      "default": []
+     },
+     "merged_ranges": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Merged Ranges",
+      "default": []
+     },
+     "issues": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Issues",
+      "default": []
      }
     },
     "type": "object",

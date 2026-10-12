@@ -6,6 +6,8 @@ export default {
     prepare: 'Splitting the source',
     extract: 'Reading the content',
     resolve: 'Linking to the data',
+    summarize: 'Synthesizing the document',
+    index: 'Preparing semantic search',
     publish: 'Adding to the knowledge',
     done: 'Done',
   },
@@ -22,6 +24,7 @@ export default {
     hidePrevious: 'Put the analysis before away',
   },
   progress: {
+    partial: 'Analyzed · Verification needed',
     working: 'Analyzing',
     failed: 'Analysis failed',
     analyzed: 'Analyzed',
@@ -113,6 +116,21 @@ export default {
     analysisResult: 'Analysis results',
   },
   analysis: {
+    documentType: 'Document type',
+    topics: 'Main topics',
+    schemaStructure: 'Declared structure',
+    schemaCounts: '{{tables}} tables/collections · {{fields}} fields',
+    schemaNames: 'Tables and collections',
+    schemaLegacySummary:
+      'This schema document describes a database connection. Its table and column declarations were read and kept as source documentation. Review their mapping to the actual database in the connection documentation.',
+    groundedFindings: 'Key findings · Select to view source evidence',
+    quality: {
+      complete: 'Document reading complete',
+      partial: 'Some parts need verification',
+      failed: 'Document reading failed',
+    },
+    readingCounts: '{{segments}} segments · {{images}} images · {{cells}} cells',
+    readingIssues: '{{count}} items to verify',
     tabs: {
       page: 'Analysis',
       summary: 'Summary',
@@ -168,6 +186,9 @@ export default {
     readText: 'Recognized text',
   },
   reading: {
+    checks: '{{count}} additional readings',
+    checkIncomplete: 'This reading could not be completed.',
+    transcriptions: 'Text read from the image',
     noAnalysis: 'No AI analysis is available for this page.',
     blank: 'Blank page · nothing to read',
     decorative: 'Decorative page · nothing to read',

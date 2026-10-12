@@ -282,6 +282,11 @@ def app(settings, connector, profiler, warehouse, source_queries, model):
     )
     # The fake model answers every call with one spec; the review is tested in core.
     built.state.question_runner.review = False
+    # Document overview behavior is exercised with grounded model answers in its own tests.
+    if hasattr(built.state.document_starter, "_pipeline"):
+        built.state.document_starter._pipeline.summary_invoke = None
+        built.state.document_starter._pipeline.render_office = None
+        built.state.document_starter._pipeline.index_document = None
     return built
 
 
