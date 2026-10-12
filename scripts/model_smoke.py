@@ -379,18 +379,19 @@ def translation_round(client: Any, model_id: str) -> Any:
 def agent_tools() -> list[dict[str, Any]]:
     """The first-party agent's tools as the model is sent them: the shared MCP server's own
     schemas (mcp_contract.server), its hidden arguments taken out (agent.model_schema)."""
-    from mcp_contract.agent import ALLOWED, clarification_schema, model_schema
+    from mcp_contract.agent import model_schemas
     from mcp_contract.server import build_server
 
     # Schemas only: no tool is called, so no API is behind it.
     listed = asyncio.run(build_server(None).list_tools())  # type: ignore[arg-type]
-    return [
-        model_schema(
-            {"name": t.name, "description": t.description or "", "inputSchema": t.input_schema}
-        )
-        for t in listed
-        if t.name in ALLOWED
-    ] + [clarification_schema()]
+    return list(
+        model_schemas(
+            [
+                {"name": t.name, "description": t.description or "", "inputSchema": t.input_schema}
+                for t in listed
+            ]
+        ).values()
+    )
 
 
 def agent_turn(client: Any, model_id: str) -> Any:
@@ -422,6 +423,76 @@ def agent_streamed(client: Any, model_id: str) -> Any:
             text_seen,
         )
     )
+
+
+# A definition question whose word two metrics come close to, after the agent read them:
+# the turn its own clarification is asked in (agent_choices).
+AU_METRICS = {
+    "metrics": [
+        {
+            "id": f"shop.user_events.{name}",
+            "label": label,
+            "description": description,
+            "synonyms": [synonym],
+            "table": "shop.user_events",
+            "table_label": "사용자 접속 기록",
+            "computes": "count_distinct(user_id)",
+            "definition_tool": "get_metric",
+        }
+        for name, label, description, synonym in (
+            ("daily_active_users", "일간 활성 사용자 수", "하루 동안 접속한 사용자 수", "DAU"),
+            ("monthly_active_users", "월간 활성 사용자 수", "한 달 동안 접속한 사용자 수", "MAU"),
+        )
+    ],
+    "terms": [],
+}
+
+
+def au_read() -> list[dict[str, Any]]:
+    from application.questions.agent_loop import untrusted
+
+    read = {"toolUseId": "read-1", "name": "list_metrics", "input": {}}
+    result = {
+        "toolUseId": "read-1",
+        "status": "success",
+        "content": [{"text": untrusted(AU_METRICS)}],
+    }
+    return [
+        {"role": "user", "content": [{"text": "AU 정의가 뭐야?"}]},
+        {"role": "assistant", "content": [{"toolUse": read}]},
+        {"role": "user", "content": [{"toolResult": result}]},
+    ]
+
+
+def agent_clarified(client: Any, model_id: str) -> Any:
+    """The first-screen model asked what a word means that two metrics it read come close
+    to: its own clarification, with the real tool schemas."""
+    from adapters.models.agent_streaming import StreamingClaudeAgentModel
+
+    async def text_seen(_: str) -> None:
+        pass
+
+    return asyncio.run(
+        StreamingClaudeAgentModel((model_id,), client=client).stream(
+            model_id, au_read(), agent_tools(), 1024, text_seen
+        )
+    )
+
+
+def agent_clarify_input(response: dict[str, Any]) -> str:
+    """A clarify call the host accepts: its schema held, each option grounded in what the
+    turn read ('' when so)."""
+    from application.questions.agent_choices import asked_back
+
+    problem = agent_tool_input(response)
+    if problem:
+        return problem
+    blocks = response["output"]["message"]["content"]
+    tool = next(b["toolUse"] for b in blocks if "toolUse" in b)
+    if tool["name"] != "clarify":
+        return f"asked back with {tool['name']}, not clarify"
+    asked = asked_back(tool["input"], au_read())
+    return asked if isinstance(asked, str) else ""
 
 
 def agent_tool_input(response: dict[str, Any]) -> str:
@@ -545,6 +616,13 @@ def paths(model: str) -> list[Path]:
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
         Path("agent_chat.stream", agent_streamed, agent_tool_input, retry=False, streaming=True),
+        Path(
+            "agent_chat.clarify",
+            agent_clarified,
+            agent_clarify_input,
+            retry=False,
+            streaming=True,
+        ),
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),

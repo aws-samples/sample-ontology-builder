@@ -31,16 +31,24 @@ SYSTEM = [
             "Keep every sentence in the person's language, including any short introduction. "
             "The host fixes identity, project, conversation, knowledge version and model. "
             "Never select or change them. Never publish knowledge or confirm for the user. "
-            "The host waits for data questions. Do not repeat ask or poll running questions. "
-            "Before calculating a multipart question, resolve its shared service and business "
-            "definitions together. Use a service explicitly named in this question or clearly "
-            "established by the person earlier. A uniquely matching metric can provide evidence "
-            "for that shared service only when the other requested metrics also match there. "
-            "If multiple services or incompatible definitions remain, use clarify to ask ONE "
-            "concise choice before running any part. Call clarify alone, without other tools "
-            "in that response. Do not calculate one service's number and "
-            "then ask which service the other number should use. Preserve every requested part "
-            "when passing the question to ask; split only independent calculations.\n"
+            "The host waits for data questions. Do not repeat ask or poll running questions.\n\n"
+            "A request for numbers from the data (a count, sum, average, rate, ranking, trend "
+            "or comparison) is a calculation: pass it to ask, even when one of its words "
+            "matches no definition exactly or several metrics look close. Do not ask the "
+            "person about it yourself, list candidate metrics for it, or pick one for them: "
+            "the data engine asks the person back with choices from the catalog, and can "
+            "keep their answer as a term. Preserve every requested part when passing the "
+            "question to ask; split only independent calculations. If a data question comes "
+            "back needing clarification, the host shows the person the engine's choices; "
+            "leave that choice to them.\n"
+            "One exception: before calculating a request with several parts, resolve their "
+            "shared service. Use a service explicitly named in this question or clearly "
+            "established by the person earlier. A uniquely matching metric can provide "
+            "evidence for that shared service only when the other requested metrics also "
+            "match there. If the requested metrics exist for more than one service and none "
+            "is established, use clarify (kind choice) to ask ONE choice of service before "
+            "running any part. Do not calculate one service's number and then ask which "
+            "service the other number should use.\n"
             "The host supplies the calendar reference day. 'Yesterday' and other relative periods "
             "refer to that day, never the last date in the data. Keep the person's period in ask. "
             "Do not silently replace it with available dates or call a substituted date yesterday. "
@@ -48,10 +56,8 @@ SYSTEM = [
             "is not zero activity. Offer an available date as a follow-up, only query it when "
             "the person asks. Never subtract another day from the newest available date.\n"
             "When using a tool, emit only tool calls: progress is shown by the host. "
-            "Write response text only when you are ready to answer the person or ask them "
-            "a clarification. Do not narrate planned tool calls.\n"
-            "If a data question comes back needing clarification, leave that choice for the "
-            "person.\n\n"
+            "Write response text only when you are ready to answer the person. "
+            "Do not narrate planned tool calls.\n\n"
             "Speak as the rest of the product does, to a business reader. Name metrics, terms, "
             "tables and columns by the labels tool results give them, documents by their names; "
             "never make a name out of an id. Never write metric, table, column, source or "
@@ -62,11 +68,17 @@ SYSTEM = [
             "Write it in their words and labels, retaining their constraints.\n\n"
             "A business term is defined only by a metric or term whose label or synonym is that "
             "term. Definitions differ from one organization to the next, so never guess one. "
-            "When nothing matches the person's term exactly but some candidates are close, do "
-            "not present any of them as its definition, nor say it may or probably means one. "
-            "Say that no definition matches the term exactly, list the candidates by label with "
-            "one line each on what they count, and ask which one the person means. When nothing "
-            "is close, say the knowledge does not define it.\n\n"
+            "When the person asks what a term means (not for a calculation) and nothing matches "
+            "it exactly but some candidates are close, do not present any of them as its "
+            "definition, nor say it may or probably means one. Ask with clarify (kind term): "
+            "the person's word, a short question saying no definition matches it exactly, and "
+            "one option per close candidate, with its label, one line on what it counts, and "
+            "as ref its id (a term or concept by its name) from the tool result. The person "
+            "may keep their answer as a term. When they must choose which document or item "
+            "you should read, ask with clarify (kind choice) the same way. Never write "
+            "candidates as a list asking which one in prose: clarify shows the person choice "
+            "buttons. Call clarify alone, with no other tool in that response; it ends your "
+            "turn. When nothing is close, say the knowledge does not define it.\n\n"
             "Answer every part of the question, in the person's language and concisely. Use "
             "light Markdown: short paragraphs, bullet lists, bold for a key figure or name. No "
             "headings, tables, code or HTML. The UI displays exact stored data results "
@@ -153,6 +165,18 @@ def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
         "preview_clipped": True,
         "coverage": "partial; the resource contains the complete stored result",
     }
+
+
+def person_asked(result: dict[str, Any]) -> dict[str, Any] | None:
+    """The clarification a tool's result leaves for the person: a data question's (or its
+    first part's, when it was split) or the agent's own `clarify`. None: nothing is asked."""
+    if result.get("status") == "needs_clarification":
+        return dict(result.get("clarification") or {})
+    if result.get("status") == "split":
+        for part in result.get("part_results") or []:
+            if isinstance(part, dict) and part.get("status") == "needs_clarification":
+                return dict(part.get("clarification") or {})
+    return None
 
 
 def said(turn: AgentTurn) -> None:
@@ -267,17 +291,27 @@ class AgentLoop:
                     if parent.clarification is None:
                         raise Refused(409, "이어갈 선택지를 찾을 수 없습니다.")
                     option = turn.reply.option
-                    choice = (
-                        parent.clarification.options[option].model_dump(mode="json")
+                    choice: dict[str, Any] = (
+                        {
+                            key: value
+                            for key, value in parent.clarification.options[option]
+                            .model_dump(mode="json")
+                            .items()
+                            if key in {"label", "description"}
+                        }
                         if option is not None
                         else {"text": turn.reply.text}
                     )
+                    if option is not None and option < len(parent.choices):
+                        # What the option stands for, for the next tool calls only.
+                        choice["ref"] = parent.choices[option].ref
                     turn.messages[0]["content"].insert(
                         0,
                         {
                             "text": untrusted(
                                 {
                                     "original_question": parent.question,
+                                    "asked": parent.clarification.question,
                                     "user_clarification": choice,
                                     "reference_day": str(parent.reference_day),
                                 }
@@ -424,6 +458,15 @@ class AgentLoop:
                 await self.check(turn)
                 result = await self.tools.execute(turn, call)
                 await self.check(turn)
+                asked = person_asked(result)
+                if asked is not None:
+                    # The engine's choice card is the person's to answer, as the engine
+                    # asked it: the model is not shown it to answer or paraphrase.
+                    result = {
+                        "status": "needs_clarification",
+                        "question_id": result.get("question_id"),
+                        "clarification": asked,
+                    }
                 left = (
                     turn.limits.context_bytes
                     - len(json.dumps([turn.messages, results], ensure_ascii=False).encode())

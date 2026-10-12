@@ -8,7 +8,7 @@ It flags, it never rewrites: a false alarm costs a log line, not an answer.
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 # snake_case tokens are identifiers in any prose a person would write; a file's name, which
@@ -45,11 +45,8 @@ def _names(value: Any, out: set[str]) -> None:
             _names(item, out)
 
 
-def names_read(messages: Iterable[dict[str, Any]]) -> set[str]:
-    """The internal names the turn's tool results carried. Only ones shaped like
-    identifiers (a dot or an underscore in them) count: a plain word such as a column
-    named 'day' is also a word a person may say."""
-    found: set[str] = set()
+def tool_results(messages: Iterable[dict[str, Any]]) -> Iterator[Any]:
+    """Each tool result the turn's transcript holds, decoded from its untrusted block."""
     for message in messages:
         if message.get("role") != "user":
             continue
@@ -59,9 +56,18 @@ def names_read(messages: Iterable[dict[str, Any]]) -> set[str]:
                 if not matched:
                     continue
                 try:
-                    _names(json.loads(matched.group(1)), found)
+                    yield json.loads(matched.group(1))
                 except ValueError:
                     continue
+
+
+def names_read(messages: Iterable[dict[str, Any]]) -> set[str]:
+    """The internal names the turn's tool results carried. Only ones shaped like
+    identifiers (a dot or an underscore in them) count: a plain word such as a column
+    named 'day' is also a word a person may say."""
+    found: set[str] = set()
+    for result in tool_results(messages):
+        _names(result, found)
     return {n for n in found if IDENTIFIER.fullmatch(n) and ("." in n or "_" in n)}
 
 

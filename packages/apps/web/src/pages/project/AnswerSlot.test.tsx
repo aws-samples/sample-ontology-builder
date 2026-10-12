@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { Question } from '../../lib/questions';
 import '../../i18n';
@@ -145,4 +146,71 @@ test('the same tool called again right after itself is one step, with how many t
     '데이터 설명 자료 확인',
   ]);
   expect(steps.map((li) => li.dataset.state)).toEqual(['done', 'done', 'passed', 'done']);
+});
+
+const asked = (kind: 'term' | 'choice'): Question => {
+  const question = said('');
+  return {
+    ...question,
+    question: '모델별 평균 사용 기간',
+    status: 'needs_clarification',
+    answer: {
+      ...question.answer!,
+      status: 'needs_clarification',
+      clarification: {
+        kind,
+        term: '평균 사용 기간',
+        question: "'평균 사용 기간'과 정확히 같은 정의가 없습니다. 어느 것을 말씀하시나요?",
+        options: [
+          {
+            label: '평균 충전 사이클',
+            description: '기기별 충전 사이클 수의 평균',
+            meaning: '',
+            refers: [],
+          },
+          {
+            label: '평균 배터리 건강도',
+            description: '기기별 배터리 건강도의 평균',
+            meaning: '',
+            refers: [],
+          },
+        ],
+      },
+    },
+  };
+};
+
+test("an agent turn's own clarification is choice buttons, and a term's answer may be kept", async () => {
+  const reply = vi.fn();
+  render(
+    <AnswerSlot
+      question={asked('term')}
+      turn={turn([call('c1', 'list_metrics'), call('c2', 'clarify')])}
+      picked={false}
+      replying={false}
+      replyFailed={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={{ ...act, reply }}
+    />,
+  );
+  const options = screen.getAllByRole('radio');
+  // Each candidate, then the person's own words.
+  expect(options.map((o) => o.textContent)).toEqual([
+    '1평균 충전 사이클기기별 충전 사이클 수의 평균',
+    '2평균 배터리 건강도기기별 배터리 건강도의 평균',
+    expect.stringContaining('직접 입력'),
+  ]);
+  await userEvent.click(screen.getByRole('radio', { name: /평균 배터리 건강도/ }));
+  await userEvent.click(screen.getByRole('checkbox', { name: /평균 사용 기간.*기억하기/ }));
+  await userEvent.click(screen.getByRole('button', { name: '답하기' }));
+  expect(reply).toHaveBeenCalledWith('turn-1', { option: 1, remember: true });
+});
+
+test('a choice of document or item is for this question alone: nothing offered to keep', () => {
+  render(slot(asked('choice'), turn([call('c2', 'clarify')])));
+  expect(screen.getAllByRole('radio')).toHaveLength(3);
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByText('고른 답은 이 질문에만 씁니다.')).toBeInTheDocument();
 });

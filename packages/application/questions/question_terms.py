@@ -112,13 +112,31 @@ class TermLearning:
 
     def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
         """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
+        return proposed(self.changes, snapshot.project_id, snapshot.version, term)
+
+
+def proposed(
+    changes: ChangeRepository,
+    project_id: str,
+    base_version: int,
+    term: TermKnowledge,
+    *,
+    change_id: str = "",
+) -> KnowledgeAdded:
+    """`term` taught in a conversation, as a pending change set for review. `change_id`:
+    the one id its teaching keeps (the agent's, from its turn), so a teaching repeated
+    after a crash proposes it once; the change as it is then is left as it is."""
+    change = changes.get(project_id, change_id) if change_id else None
+    if change is None:
         change = new_change_set(
-            snapshot.project_id,
+            project_id,
             [TermAdd(term=term)],
             title=f"대화에서 배운 용어: {term.term}",
             author=term.added_by,
-            base_version=snapshot.version,
+            base_version=base_version,
             origin=term.source,
         )
-        self.changes.put(change)
-        return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id)
+        if change_id:
+            change = change.model_copy(update={"id": change_id})
+        changes.put(change)
+    return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id)

@@ -8,11 +8,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import ClarificationReply, QuestionInput
-from application.questions.question_store import AnsweredScope, Question, QuestionStatus, TermAnswer
+from application.questions.question_store import (
+    AnsweredScope,
+    KnowledgeAdded,
+    Question,
+    QuestionStatus,
+    TermAnswer,
+)
 from core.query.answer import Answer
 from core.query.spec import Clarification, Option
 
-PROMPT_VERSION = "agent-chat-3"
+PROMPT_VERSION = "agent-chat-4"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})
@@ -31,26 +37,59 @@ class TurnProgress(BaseModel):
 
 class ChoiceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    label: str = Field(min_length=1, max_length=120)
-    meaning: str = Field(min_length=1, max_length=500)
+    label: str = Field(
+        min_length=1, max_length=120, description="The candidate's label, as tool results give it"
+    )
+    description: str = Field(
+        min_length=1,
+        max_length=500,
+        description="One line, in the person's language, on what it counts or says",
+    )
+    ref: str = Field(
+        min_length=1,
+        max_length=300,
+        description=(
+            "The metric id, term, concept name or document id this option stands for, "
+            "exactly as a tool result in this turn gave it. Never shown to the person"
+        ),
+    )
 
 
 class ClarifyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    term: str = Field(min_length=1, max_length=100)
-    question: str = Field(min_length=1, max_length=500)
-    options: list[ChoiceInput] = Field(min_length=2, max_length=4)
+    kind: Literal["term", "choice"] = Field(
+        description=(
+            "term: which meaning a business word of the person's has (they may keep their "
+            "answer as a term of the knowledge, for review); choice: which document, service "
+            "or item this question is about (for this question only)"
+        )
+    )
+    term: str = Field(min_length=1, max_length=100, description="The person's word, as written")
+    question: str = Field(
+        min_length=1, max_length=500, description="The question to the person, in their language"
+    )
+    options: list[ChoiceInput] = Field(min_length=2, max_length=6)
 
     def clarification(self) -> Clarification:
         return Clarification(
-            kind="choice",
+            kind=self.kind,
             term=self.term,
             question=self.question,
             options=[
-                Option(label=o.label, description=o.meaning, meaning=o.meaning)
+                Option(label=o.label, description=o.description, meaning=o.description)
                 for o in self.options
             ],
         )
+
+
+class ChoiceGround(BaseModel):
+    """What one option of the agent's own clarification stands for: an id one of the turn's
+    tool results gave (agent_choices.grounds), never shown to the person."""
+
+    ref: str
+    kind: Literal["metric", "term", "concept", "document"]
+    table: str = ""
+    column: str = ""
 
 
 class TurnInput(QuestionInput):
@@ -122,9 +161,15 @@ class AgentTurn(BaseModel):
     reply: ClarificationReply | None = None
     reply_applied: bool = False
     clarification: Clarification | None = None
+    # What each option of `clarification` stands for, in its order (agent_choices).
+    choices: list[ChoiceGround] = []
     # A choice about an agent's original request, rather than the data engine's term reply.
     continuation_of: str = ""
     calendar_day: date | None = None
+    # The word the person's answer to the agent's own term clarification taught: kept for
+    # review when they said remember (a pending change), else applied to this turn alone.
+    knowledge_added: KnowledgeAdded | None = None
+    applied_answer: KnowledgeAdded | None = None
 
     @property
     def reference_day(self) -> date:
@@ -195,6 +240,8 @@ class AgentTurn(BaseModel):
             if self.reply_to and self.reply
             else None,
             finished_at=self.finished_at,
+            knowledge_added=self.knowledge_added,
+            applied_answer=self.applied_answer,
             cancel_requested=self.cancel_requested,
             answered_within=self.scope,
             parts=self.result_ids(),

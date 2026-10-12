@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { AgentTurn } from '../../lib/agentChat';
-import { sending } from '../../lib/questions';
+import { sending, type Question } from '../../lib/questions';
 import { exchangesOf } from './agent-thread';
 
 const parent = { ...sending('어제 표준 AU / 사업 AU 알려줘', 'c1'), id: 'turn-1' };
@@ -32,4 +32,31 @@ test('split descendants remain in the same turn while unrelated questions keep t
 
 test('a missing parent never hides a readable result', () => {
   expect(exchangesOf([{ ...child, agent_turn_id: parent.id }], [])).toHaveLength(1);
+});
+
+test("the engine's clarification under an agent turn is shown once, on its own card", () => {
+  const card = {
+    kind: 'term' as const,
+    term: '하늘별',
+    question: "'하늘별'는 어떤 게임인가요?",
+    options: [],
+  };
+  const asked = {
+    ...child,
+    agent_turn_id: parent.id,
+    status: 'needs_clarification' as const,
+    answer: { ...(child.answer ?? {}), message: '', clarification: card } as Question['answer'],
+  };
+  const root = {
+    ...parent,
+    status: 'chat' as const,
+    answer: {
+      ...(asked.answer as NonNullable<Question['answer']>),
+      clarification: null,
+      message: card.question,
+    },
+  };
+  const [exchange] = exchangesOf([root, asked], []);
+  expect(exchange.question.answer?.message).toBe('');
+  expect(exchange.results).toEqual([asked]);
 });

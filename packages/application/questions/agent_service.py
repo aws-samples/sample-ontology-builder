@@ -1,11 +1,14 @@
 """Turn intake, leases, cancellation and the existing readers' Question projection."""
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from application.knowledge.change_store import ChangeRepository
 from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
+from application.questions.agent_choices import taught_term
 from application.questions.agent_models import ENDED, AgentLimits, AgentTurn, TurnInput
 from application.questions.agent_store import TurnChanged, TurnRepository
 from application.questions.answer_scope import within_scope
@@ -15,11 +18,14 @@ from application.questions.question_store import (
     AnsweredScope,
     Conversation,
     ConversationRepository,
+    KnowledgeAdded,
     QuestionRepository,
     new_id,
     update,
 )
+from application.questions.question_terms import proposed
 from application.refusals import Refused
+from core.knowledge.model import TermKnowledge
 from core.query.answer import Answer
 from core.query.firewall import DataScope
 
@@ -36,10 +42,14 @@ class AgentService:
         questions: QuestionRepository,
         models: tuple[str, ...],
         limits: AgentLimits | None = None,
+        changes: ChangeRepository | None = None,
     ) -> None:
         self.turns, self.projects, self.knowledge = turns, projects, knowledge
         self.conversations, self.questions = conversations, questions
         self.models, self.limits = claude_only(models), limits or AgentLimits()
+        # Where a word taught by an answer to the agent's own clarification waits for
+        # review (question_terms.proposed): the same pending changes the engine's go to.
+        self.changes = changes
 
     def get(self, project: str, turn_id: str, user: str) -> AgentTurn:
         require(self.projects, project, user, Role.VIEWER)
@@ -95,6 +105,7 @@ class AgentService:
                 )
             ):
                 raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
+            self.keep(old)
             self.project(old)
             return old
         now = datetime.now(UTC)
@@ -113,6 +124,7 @@ class AgentService:
             )
         selected_model = body.model_id
         continuation_of = ""
+        parent: AgentTurn | None = None
         calendar_day = None
         if body.reply_to:
             original = self.questions.get(project, body.reply_to)
@@ -160,6 +172,8 @@ class AgentService:
             continuation_of=continuation_of,
             calendar_day=calendar_day,
         )
+        if parent is not None and continuation_of:
+            self.taught(turn, parent)
         turn = self.turns.create(turn)
         if (
             turn.question != body.question
@@ -181,6 +195,7 @@ class AgentService:
         # Agent orchestration has its own per-user slot. Only its data questions reserve
         # the existing two data-query slots; two parent turns cannot deadlock that book.
         self.conversations.put(conversation.model_copy(update={"updated_at": now}))
+        self.keep(turn)
         self.project(turn)
         if continuation_of:
             update(
@@ -190,6 +205,58 @@ class AgentService:
                 lambda q: q.model_copy(update={"status": "clarified"}),
             )
         return turn
+
+    def taught(self, turn: AgentTurn, parent: AgentTurn) -> None:
+        """What the person's answer to `parent`'s term clarification teaches, said on
+        `turn`: a word to keep for review when they said remember (its change id fixed
+        by the turn: `keep` proposes it), else one applied to this turn alone. Only the
+        person's reply teaches; the agent never proposes or publishes a word itself. A
+        choice of document, item or service teaches none."""
+        term = self._term(turn, parent)
+        if term is None:
+            return
+        if not turn.reply or not turn.reply.remember or self.changes is None:
+            turn.applied_answer = KnowledgeAdded(term=term.term, meaning=term.meaning)
+            return
+        suffix = hashlib.sha256(f"{turn.project_id}:{turn.id}".encode()).hexdigest()[:6]
+        turn.knowledge_added = KnowledgeAdded(
+            term=term.term,
+            meaning=term.meaning,
+            change_id=f"change-{turn.created_at:%Y%m%d%H%M%S%f}-{suffix}",
+        )
+
+    def keep(self, turn: AgentTurn) -> None:
+        """The word `turn` says it keeps, proposed for review if it is not yet: once, for
+        a request repeated after a crash between the turn's write and this one."""
+        added = turn.knowledge_added
+        if self.changes is None or added is None or not added.change_id:
+            return
+        if self.changes.get(turn.project_id, added.change_id) is not None:
+            return
+        parent = self.turns.get(turn.project_id, turn.continuation_of)
+        term = self._term(turn, parent) if parent is not None else None
+        if term is None:
+            return
+        active = self.knowledge.active(turn.project_id)
+        proposed(
+            self.changes,
+            turn.project_id,
+            active.version if active else 0,
+            term,
+            change_id=added.change_id,
+        )
+
+    @staticmethod
+    def _term(turn: AgentTurn, parent: AgentTurn) -> TermKnowledge | None:
+        if turn.reply is None or parent.clarification is None:
+            return None
+        return taught_term(
+            parent.clarification,
+            parent.choices,
+            turn.reply,
+            source=f"conversation:{turn.conversation_id}",
+            added_by=turn.user,
+        )
 
     def project(self, turn: AgentTurn) -> None:
         if self.projects.get(turn.project_id) is None:
