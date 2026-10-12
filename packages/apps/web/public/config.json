@@ -1,1 +1,1 @@
-{ "auth": "dev" }
+{ "auth": "dev", "realtime": true }

@@ -20,7 +20,9 @@ run = "pnpm --filter @knoria/web dev"
 
 [tasks.backend]
 description = "Run the API locally (http://localhost:8400)"
-env = { KNORIA_AUTH_MODE = "dev" }
+# Realtime runs in process here (realtime_local.py); backend-live reads deployed tables,
+# whose changes reach the deployed sockets only, so there the screens poll as before.
+env = { KNORIA_AUTH_MODE = "dev", KNORIA_REALTIME = "1" }
 run = "env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400"
 
 [tasks.dev]
