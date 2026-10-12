@@ -147,15 +147,16 @@ export function ClarifyCard({
             <span className="clarify-body">
               <strong>{option.label}</strong>
               {option.description && <small>{option.description}</small>}
-              {option.refers.length > 0 && (
+              {/* The values an option means are the data's own; its tables and columns
+                  are ids, said by their labels in the option's words (the server's
+                  shown_clarification), never here. */}
+              {option.refers.some((ref) => ref.values?.length) && (
                 <span className="clarify-refers">
-                  {option.refers.map((ref, i) => (
-                    <code key={i}>
-                      {[ref.table?.split('.')[1], ref.column, ref.values?.join(', ')]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </code>
-                  ))}
+                  {option.refers
+                    .filter((ref) => ref.values?.length)
+                    .map((ref, i) => (
+                      <code key={i}>{ref.values?.join(', ')}</code>
+                    ))}
                 </span>
               )}
             </span>

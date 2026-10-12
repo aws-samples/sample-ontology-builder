@@ -75,3 +75,35 @@ test('a number key checks its option without sending it', async () => {
   expect(screen.getAllByRole('radio')[1]).toHaveAttribute('aria-checked', 'true');
   expect(onReply).not.toHaveBeenCalled();
 });
+
+test('an option shows the values it means, never the table or column it refers to', () => {
+  const referring = {
+    ...asked,
+    answer: {
+      ...asked.answer,
+      clarification: {
+        ...asked.answer?.clarification,
+        options: [
+          {
+            label: '단말 상태 (Removed)',
+            description: '',
+            meaning: '',
+            refers: [{ table: 'mdm.devices', column: 'device_state', values: ['Removed'] }],
+          },
+          {
+            label: '기록 일수',
+            description: '',
+            meaning: '',
+            refers: [{ table: 'mdm.devices', column: 'day', values: [] }],
+          },
+        ],
+      },
+    },
+  } as unknown as Question;
+  const { container } = render(
+    <ClarifyCard question={referring} canReply busy={false} onReply={vi.fn()} />,
+  );
+  const chips = [...container.querySelectorAll('.clarify-refers code')].map((c) => c.textContent);
+  expect(chips).toEqual(['Removed']);
+  expect(container.textContent).not.toMatch(/devices|device_state|\bday\b/);
+});
