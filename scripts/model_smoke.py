@@ -43,6 +43,7 @@ import knoria_evaluator.agent as evaluator
 import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
 from adapters.models import evaluation as grading
+from adapters.models.document_embeddings import DocumentEmbeddings
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
 from application.knowledge.evaluation_control import EvaluationControl
@@ -56,7 +57,7 @@ from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from core.documents import extract, pages
+from core.documents import extract, overview, page_tools, pages
 from core.documents.model import Segment
 from core.knowledge import translate
 from core.knowledge.model import (
@@ -229,6 +230,22 @@ def png(width: int = 200, height: int = 100) -> bytes:
     )
 
 
+def page_image() -> bytes:
+    """A page with a line of text in its upper half, for a region read."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGB", (800, 400), "white")
+    ImageDraw.Draw(image).text(
+        (30, 60),
+        "Refunds: within 7 days of payment.",
+        font=ImageFont.load_default(size=28),
+        fill="black",
+    )
+    out = BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
 def site(frame: Any) -> str:
     where = pathlib.Path(frame.f_code.co_filename).resolve().relative_to(ROOT)
     return f"{where}:{frame.f_lineno}"
@@ -281,6 +298,16 @@ def tool_input(validate: Callable[[Any], Any], *, name: str = "") -> Check:
         return ""
 
     return check
+
+
+def page_answer(response: dict[str, Any]) -> str:
+    """A page's first answer is its record or a region it reads again first (toolChoice
+    auto while it may): each validated as the path validates it."""
+    blocks = response["output"]["message"]["content"]
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if tool is not None and tool.get("name") == "read_region":
+        return tool_input(page_tools.RegionRequest.model_validate, name="read_region")(response)
+    return tool_input(pages._Page.model_validate, name="record_page")(response)
 
 
 def interpretation(model: str) -> Check:
@@ -626,7 +653,7 @@ def paths(model: str) -> list[Path]:
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),
-            tool_input(pages._Page.model_validate),
+            page_answer,
         ),
         Path(
             "extract.extract",
@@ -634,6 +661,40 @@ def paths(model: str) -> list[Path]:
                 [segment], extract.ontology_context(SNAPSHOT), extract.bedrock_invoke(c, m)
             ),
             tool_input(extract.Extraction.model_validate),
+        ),
+        Path(
+            "overview.summarize",
+            lambda c, m: overview.summarize_document(
+                [segment],
+                extract.Validated(
+                    summary="",
+                    entities=[],
+                    relations=[],
+                    statements=[],
+                    class_proposals=[],
+                    relation_proposals=[],
+                    rejected=[],
+                ),
+                invoke=overview.bedrock_overview(c, m),
+            ),
+            tool_input(overview.OverviewDraft.model_validate, name="record_overview"),
+        ),
+        Path(
+            "page_tools.read_region",
+            lambda c, m: page_tools.read_region(
+                page_image(),
+                page_tools.RegionRequest(
+                    question="What does the text in this region say?",
+                    left=0,
+                    top=0,
+                    width=1,
+                    height=0.5,
+                ),
+                c.converse,
+                m,
+            ),
+            text,
+            tool=False,
         ),
         Path("document_pipeline.read", read_page, text, tool=False),
         Path(
@@ -769,6 +830,33 @@ def steward_turn(model: str, region: str) -> Row:
         row.notes.append(str(error)[:600])
     if called:
         row.notes.append(f"the model called {called}")
+    return row
+
+
+def embedding_turn(_model: str, _region: str) -> Row:
+    """The document embeddings as served (their model, region and dimension), one index
+    and one retrieval text; the model is Nova whatever --model says."""
+    sites: list[str] = []
+    embeddings = DocumentEmbeddings()
+    client = embeddings.client
+
+    class Recorded:
+        def invoke_model(self, **kwargs: Any) -> Any:
+            sites.append(site(sys._getframe(1)))
+            return client.invoke_model(**kwargs)
+
+    embeddings.client = Recorded()
+    row = Row("document_embeddings", sites)
+    try:
+        for purpose in ("GENERIC_INDEX", "TEXT_RETRIEVAL"):
+            vector = embeddings("Refunds are accepted within 7 days of payment.", purpose)
+            row.calls += 1
+            if len(vector) != 1024:
+                raise ValueError(f"{purpose}: {len(vector)} dimensions")
+        row.request = row.answer = "ok"
+    except Exception as error:
+        row.request = "REFUSED"
+        row.notes.append(str(error)[:600])
     return row
 
 
@@ -925,7 +1013,11 @@ def main() -> int:
     )
     args = parser.parse_args()
     candidates = paths(args.model)
-    agents = {"steward.agent": steward_turn, "evaluator.agent": evaluator_turn}
+    agents = {
+        "steward.agent": steward_turn,
+        "evaluator.agent": evaluator_turn,
+        "document_embeddings": embedding_turn,
+    }
     available = {p.name for p in candidates} | set(agents)
     selected = set(args.path) or available
     if unknown := selected - available:
