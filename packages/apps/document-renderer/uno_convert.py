@@ -54,6 +54,12 @@ def restrict() -> None:
                 != 0
             ):
                 raise RuntimeError("Cannot restrict document converter sockets")
+        # io_uring opens sockets without the socket syscall the rule above sees.
+        number = lib.seccomp_syscall_resolve_name(b"io_uring_setup")
+        if number < 0 or lib.seccomp_rule_add_array(
+            context, 0x00050000 | errno.EPERM, number, 0, None
+        ):
+            raise RuntimeError("Cannot restrict document converter io_uring")
         if lib.seccomp_load(context) != 0:
             raise RuntimeError("Cannot install document converter isolation")
     finally:

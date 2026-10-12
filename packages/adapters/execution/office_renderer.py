@@ -1,5 +1,6 @@
 """A pinned Office document rendered by our converter, locally or in its own Lambda."""
 
+import os
 import re
 import subprocess
 import tempfile
@@ -81,6 +82,9 @@ def docker_renderer(image: str, files: DocumentFiles) -> OfficeRenderer | None:
                 "--pull=never",
                 "--name",
                 name,
+                # Not root inside the container either (Lambda runs it as its own user).
+                "--user",
+                f"{os.getuid()}:{os.getgid()}",
                 "--network",
                 "none",
                 "--read-only",
