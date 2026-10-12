@@ -406,6 +406,7 @@
 
 .analysis-hero-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -3481,6 +3482,7 @@
 /* Beside the button that starts an analysis: what it may scan, and roughly what it costs. */
 .analysis-start {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }

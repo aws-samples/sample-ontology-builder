@@ -682,13 +682,22 @@
 .sources-modal-back {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
   gap: 6px;
   justify-self: start;
+  padding: 4px 6px;
+  border-radius: 5px;
   color: var(--muted);
   font-size: 12px;
 }
 
 .sources-modal-back:hover {
+  color: var(--ink);
+}
+
+.sources-modal-back:focus-visible {
+  outline: none;
+  background: var(--brand-soft);
   color: var(--ink);
 }
 

@@ -5,6 +5,7 @@ import { afterEach, vi } from 'vitest';
 import type { AnalysisRun } from '../../lib/analyses';
 import type { Source } from '../../lib/sources';
 import { AnalysisProgress } from './AnalysisProgress';
+import type { SourceContextStep } from './SourceContextPanel';
 
 const run = (extra: Partial<AnalysisRun>): AnalysisRun => ({
   id: 'r1',
@@ -61,7 +62,12 @@ const csv = (status: Source['status'], files: ('importing' | 'ready' | 'failed')
   },
 });
 
-function show(latest: AnalysisRun | null, source?: Source, progress?: unknown) {
+function show(
+  latest: AnalysisRun | null,
+  source?: Source,
+  progress?: unknown,
+  preparation?: SourceContextStep,
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
@@ -74,12 +80,97 @@ function show(latest: AnalysisRun | null, source?: Source, progress?: unknown) {
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <AnalysisProgress projectId="p1" sourceId="s1" canEdit source={source} />
+      <AnalysisProgress
+        projectId="p1"
+        sourceId="s1"
+        canEdit
+        source={source}
+        preparation={preparation}
+      />
     </QueryClientProvider>,
   );
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+const preparation = (extra: Partial<SourceContextStep> = {}): SourceContextStep => ({
+  required: true,
+  state: 'active',
+  blocksAnalysis: true,
+  title: '설명 자료 검토',
+  description: '자료를 검토하고 적용하면 분석을 시작합니다.',
+  status: '설명 자료 검토 대기',
+  actions: <button>검토하기</button>,
+  ...extra,
+});
+
+test('initial documentation review leads the waiting steps and prevents a separate analysis start', async () => {
+  const review = vi.fn();
+  show(
+    null,
+    undefined,
+    undefined,
+    preparation({ actions: <button onClick={review}>검토하기</button> }),
+  );
+  const steps = within(await screen.findByRole('list', { name: '분석' })).getAllByRole('listitem');
+  expect(steps).toHaveLength(6);
+  expect(within(steps[0]).getByText('설명 자료 검토')).toBeInTheDocument();
+  expect(steps.map((step) => step.dataset.state)).toEqual([
+    'active',
+    'waiting',
+    'waiting',
+    'waiting',
+    'waiting',
+    'waiting',
+  ]);
+  expect(screen.getByRole('button', { name: '분석 시작' })).toBeDisabled();
+  await userEvent.click(within(steps[0]).getByRole('button', { name: '검토하기' }));
+  expect(review).toHaveBeenCalledOnce();
+});
+
+test('a confirmed review stays complete and subsequent step numbers include it', async () => {
+  show(
+    run({}),
+    undefined,
+    undefined,
+    preparation({
+      state: 'done',
+      blocksAnalysis: false,
+      status: '자료 3개 · 검토 완료',
+    }),
+  );
+  expect(await screen.findByText('의미 해석 중 · 4/6단계')).toBeInTheDocument();
+  const steps = within(screen.getByRole('list', { name: '분석' })).getAllByRole('listitem');
+  expect(steps[0]).toHaveAttribute('data-state', 'done');
+  expect(within(steps[0]).getByText('자료 3개 · 검토 완료')).toBeInTheDocument();
+  expect(steps[3]).toHaveAttribute('data-state', 'active');
+});
+
+test('documentation stays first for file sources, with the recorded import state after it', async () => {
+  show(null, csv('ready', ['ready']), undefined, preparation());
+  const steps = within(await screen.findByRole('list', { name: '분석' })).getAllByRole('listitem');
+  expect(steps).toHaveLength(7);
+  expect(within(steps[0]).getByText('설명 자료 검토')).toBeInTheDocument();
+  expect(within(steps[0]).getByText('1')).toBeInTheDocument();
+  expect(steps[1]).toHaveAttribute('data-state', 'done');
+  expect(steps[2]).toHaveAttribute('data-state', 'waiting');
+});
+
+test('without attachments the stages stay unchanged and documentation can still be added', async () => {
+  show(
+    run({}),
+    undefined,
+    undefined,
+    preparation({
+      required: false,
+      blocksAnalysis: false,
+      actions: <button>설명 자료 추가</button>,
+    }),
+  );
+  expect(await screen.findByText('의미 해석 중 · 3/5단계')).toBeInTheDocument();
+  expect(screen.queryByText('설명 자료 검토')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '설명 자료 추가' })).toBeEnabled();
+});
 
 test('a running analysis says which step it is on, how far, and for how long', async () => {
   show(run({}));

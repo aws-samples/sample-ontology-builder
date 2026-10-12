@@ -3,7 +3,7 @@ import { ReviewKnowledgeDialog } from './ReviewKnowledgeDialog';
 import type { Focus } from './knowledge-focus';
 import { Select } from '../../components/Select';
 import { ArrowUpRight, Clock3, Info, Search, Undo2, MessageSquareText } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   proposalAnswer,
@@ -80,6 +80,7 @@ export function ProposalWorkspace({
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
+  const listId = useId();
   const detailRef = useRef<HTMLElement>(null);
   const [deferred, setDeferred] = useState(() => deferredOn(projectId));
   useEffect(() => {
@@ -118,6 +119,10 @@ export function ProposalWorkspace({
   );
   const start = Math.min(offset, Math.max(0, Math.ceil(visible.length / PAGE) - 1) * PAGE);
   const page = visible.slice(start, start + PAGE);
+  const groups = DECISIONS.flatMap((kind) => {
+    const items = page.filter((decision) => decision.kinds[0] === kind);
+    return items.length ? [{ kind, items }] : [];
+  });
   // A choice remains in the detail even when it leaves the waiting list.
   const selected = decisions.find((d) => d.id === chosen) ?? page[0];
   useLayoutEffect(() => {
@@ -217,28 +222,48 @@ export function ProposalWorkspace({
           <>
             <p className="decision-count">{t('decisions', { count: visible.length })}</p>
             {page.length === 0 && <p className="field-hint">{t('empty')}</p>}
-            <ul ref={listRef} className="decision-compact-list">
-              {page.map((d, index) => (
-                <li key={d.id}>
-                  {(index === 0 || page[index - 1].group !== d.group) && (
-                    <p className="decision-group">
-                      {t(`kinds.${d.kinds[0]}`)} · {d.tableLabel}
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={t('select', { title: d.title })}
-                    aria-current={selected?.id === d.id ? 'true' : undefined}
-                    onClick={() => {
-                      setChosen(d.id);
-                      setReading(true);
-                    }}
-                  >
-                    <strong title={d.title}>{d.title}</strong>
-                    <small data-state={answered(d) || stateOf(d)}>
-                      {answered(d) ? t(`choice.${answered(d)!}`) : t(`status.${stateOf(d)}`)}
-                    </small>
-                  </button>
+            <ul ref={listRef} className="decision-grouped-list">
+              {groups.map(({ kind, items }) => (
+                <li key={kind} className="decision-kind-group">
+                  <h3 id={`${listId}-${kind}`} className="decision-kind-heading">
+                    {t(`kinds.${kind}`)}
+                    <span title={t('groupOnPage', { count: items.length })}>{items.length}</span>
+                  </h3>
+                  <ul className="decision-kind-items" aria-labelledby={`${listId}-${kind}`}>
+                    {items.map((d, index) => {
+                      const answer = answered(d);
+                      const tableId = `${listId}-${kind}-${index}-table`;
+                      return (
+                        <li key={d.id}>
+                          <button
+                            type="button"
+                            aria-label={t('select', { title: d.title })}
+                            aria-describedby={tableId}
+                            aria-current={selected?.id === d.id ? 'true' : undefined}
+                            onClick={() => {
+                              setChosen(d.id);
+                              setReading(true);
+                            }}
+                          >
+                            <span className="decision-item-copy">
+                              <small id={tableId} title={d.table}>
+                                {d.tableLabel}
+                              </small>
+                              <strong>{d.title}</strong>
+                            </span>
+                            {(filter === 'all' || answer) && (
+                              <small
+                                className="decision-item-state"
+                                data-state={answer || stateOf(d)}
+                              >
+                                {answer ? t(`choice.${answer}`) : t(`status.${stateOf(d)}`)}
+                              </small>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </li>
               ))}
             </ul>

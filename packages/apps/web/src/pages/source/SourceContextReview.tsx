@@ -426,6 +426,12 @@ export function SourceContextReviewDialog({
     cache.setQueryData(keys.contextDraft(projectId, draftId), view);
     void cache.invalidateQueries({ queryKey: keys.sources(projectId) });
     void cache.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+    if (view.draft.source_id) {
+      void cache.invalidateQueries({
+        queryKey: keys.sourceContext(projectId, view.draft.source_id),
+      });
+      void cache.invalidateQueries({ queryKey: keys.analyses(projectId, view.draft.source_id) });
+    }
   }
   return (
     <Dialog open title={t('review')} onClose={onClose} wide className="source-context-dialog">

@@ -1,11 +1,50 @@
-import { Check, FileText, LoaderCircle, Table2, X } from 'lucide-react';
+import { Check, FileText, Info, LoaderCircle, Table2, X } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
 import type { AnalysisRun } from '../../lib/analyses';
 import type { CsvTable } from '../../lib/sources';
 import { FLOW_COLUMNS, flowOf } from '../../lib/analysis-flow';
 import './analysis-flow.css';
+
+function FlowHelp() {
+  const { t } = useTranslation('sources');
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <span
+      className="analysis-flow-help"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={(event) => {
+        if (!event.currentTarget.contains(document.activeElement)) setOpen(false);
+      }}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        aria-label={t('analysis.flow.help')}
+        aria-describedby={open ? id : undefined}
+        onClick={() => setOpen(true)}
+      >
+        <Info size={15} aria-hidden="true" />
+      </button>
+      {open && (
+        <span id={id} role="tooltip">
+          {t('analysis.flow.key')}
+        </span>
+      )}
+    </span>
+  );
+}
 
 /**
  * Each column keeps the tables that have reached it, including those now further along.
@@ -15,19 +54,25 @@ export function AnalysisFlow({
   tables,
   run,
   files,
+  documents,
 }: {
   /** The source's tables, as database.table. */
   tables: string[];
   run: AnalysisRun | undefined;
   files?: Pick<CsvTable, 'upload_id' | 'file_name' | 'status'>[];
+  documents?: ReactNode;
 }) {
   const { t } = useTranslation('sources');
   const flow = flowOf(tables, run);
   return (
     <section className="analysis-flow" aria-label={t('analysis.flow.label')}>
-      <p className="analysis-flow-key">{t('analysis.flow.key')}</p>
       <LayoutGroup>
-        <div className="analysis-flow-columns" data-files={files !== undefined || undefined}>
+        <div
+          className="analysis-flow-columns"
+          data-files={files !== undefined || undefined}
+          style={{ ['--flow-columns' as string]: 4 + (files ? 1 : 0) + (documents ? 1 : 0) }}
+        >
+          {documents}
           {files && (
             <section
               className="analysis-flow-column"
@@ -35,7 +80,7 @@ export function AnalysisFlow({
               aria-label={t('analysis.files')}
             >
               <h4 id="flow-files">
-                {t('stage.import')} <span>{files.length}</span>
+                {t('stage.import')} <span className="analysis-flow-count">{files.length}</span>
               </h4>
               <ul aria-labelledby="flow-files">
                 {files.map((file) => (
@@ -79,8 +124,15 @@ export function AnalysisFlow({
             );
             return (
               <div key={column} className="analysis-flow-column" data-column={column}>
-                <h4 id={`flow-${column}`}>
-                  {t(`analysis.flow.${column}`)} <span>{here.length}</span>
+                <h4
+                  id={`flow-${column}`}
+                  aria-label={`${t(`analysis.flow.${column}`)} ${here.length}`}
+                >
+                  <span className="analysis-flow-label">
+                    {t(`analysis.flow.${column}`)}
+                    {column === 'catalog' && <FlowHelp />}
+                  </span>
+                  <span className="analysis-flow-count">{here.length}</span>
                 </h4>
                 <ul aria-labelledby={`flow-${column}`}>
                   {here.map((f) => {

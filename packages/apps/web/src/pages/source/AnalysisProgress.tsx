@@ -22,6 +22,7 @@ import { keys } from '../../lib/query-keys';
 import { combineLive, liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { AnalysisFlow } from './AnalysisFlow';
+import type { SourceContextStep } from './SourceContextPanel';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -245,14 +246,16 @@ export function AnalysisProgress({
   canEdit,
   source,
   budget,
+  preparation,
 }: {
   projectId: string;
   sourceId: string;
   canEdit: boolean;
-  /** A CSV source's files are imported first: that is the pipeline's first stage. */
+  /** File sources also show the import stage before profiling. */
   source?: Source;
   /** What the next run may scan: said beside the button that starts it. */
   budget?: AnalysisBudget;
+  preparation?: SourceContextStep;
 }) {
   const { t } = useTranslation(['sources', 'common']);
   const queryClient = useQueryClient();
@@ -299,6 +302,26 @@ export function AnalysisProgress({
   const status = importing ? 'running' : run?.status;
   const startedAt = run?.started_at ?? source?.updated_at;
   const problems = run?.tables.filter((table) => table.status !== 'profiled') ?? [];
+  const preparationCount = preparation?.required ? 1 : 0;
+  const waitingForPreparation = !run && !importing && preparation?.blocksAnalysis;
+  const stepNumber = (index: number) => index + 1 + preparationCount;
+  const preparationStep = preparation?.required && (
+    <li className="pipeline-context" data-state={preparation.state}>
+      <span className="pipeline-mark" aria-hidden="true">
+        {preparation.state === 'done' ? (
+          <Check size={15} />
+        ) : preparation.state === 'failed' ? (
+          <X size={15} />
+        ) : (
+          1
+        )}
+      </span>
+      <strong>{preparation.title}</strong>
+      <span className="pipeline-what">{preparation.description}</span>
+      <span className="pipeline-result">{preparation.status}</span>
+      {preparation.actions}
+    </li>
+  );
 
   return (
     <section className="analysis-progress" aria-label={t('analysis.label')}>
@@ -307,21 +330,23 @@ export function AnalysisProgress({
           <p className="analysis-status" data-status={status}>
             <span className="analysis-dot" aria-hidden="true" />
             <strong>
-              {!status
-                ? latest.isPending
-                  ? t('common:loading')
-                  : t('analysis.none')
-                : status === 'running'
-                  ? activeIndex >= 0
-                    ? t('analysis.runningStage', {
-                        stage: t(`stage.${stages[activeIndex]}`),
-                        step: activeIndex + 1,
-                        steps: stages.length + 1,
-                      })
-                    : t('analysis.running')
-                  : status === 'succeeded'
-                    ? t('analysis.succeeded')
-                    : t('analysis.failed')}
+              {waitingForPreparation
+                ? preparation.status
+                : !status
+                  ? latest.isPending
+                    ? t('common:loading')
+                    : t('analysis.none')
+                  : status === 'running'
+                    ? activeIndex >= 0
+                      ? t('analysis.runningStage', {
+                          stage: t(`stage.${stages[activeIndex]}`),
+                          step: stepNumber(activeIndex),
+                          steps: stages.length + 1 + preparationCount,
+                        })
+                      : t('analysis.running')
+                    : status === 'succeeded'
+                      ? t('analysis.succeeded')
+                      : t('analysis.failed')}
             </strong>
             {startedAt && (
               <span className="analysis-when">
@@ -332,7 +357,8 @@ export function AnalysisProgress({
             )}
           </p>
           {canEdit && (
-            <span className="analysis-start">
+            <div className="analysis-start">
+              {preparation && !preparation.required && preparation.actions}
               {budget && (
                 <span className="analysis-budget">
                   {t('analysis.budgetLine', {
@@ -344,12 +370,12 @@ export function AnalysisProgress({
               <Button
                 variant="secondary"
                 onClick={() => start.mutate()}
-                disabled={start.isPending || running}
+                disabled={start.isPending || running || !!waitingForPreparation}
               >
                 <RefreshCw size={15} aria-hidden="true" />
                 {latest.data ? t('analysis.rerun') : t('analysis.start')}
               </Button>
-            </span>
+            </div>
           )}
         </div>
         {status && (
@@ -414,11 +440,13 @@ export function AnalysisProgress({
           {start.error.message}
         </p>
       )}
-      {status && (
+      {(status || preparationCount > 0) && (
         <ol
           className="analysis-pipeline"
-          style={{ ['--pipeline-stages' as string]: stages.length }}
+          aria-label={t('analysis.label')}
+          style={{ ['--pipeline-stages' as string]: stages.length + preparationCount }}
         >
+          {preparationStep}
           {stages.map((stage, index) => {
             const state = states[index];
             const part = stageFraction(stage, state, run, files, progress);
@@ -430,7 +458,7 @@ export function AnalysisProgress({
                   ) : state === 'failed' ? (
                     <X size={15} />
                   ) : (
-                    index + 1
+                    stepNumber(index)
                   )}
                 </span>
                 <strong>{t(`stage.${stage}`)}</strong>
@@ -457,7 +485,7 @@ export function AnalysisProgress({
             data-state={status === 'succeeded' ? 'done' : 'waiting'}
           >
             <span className="pipeline-mark" aria-hidden="true">
-              {status === 'succeeded' ? <Check size={15} /> : stages.length + 1}
+              {status === 'succeeded' ? <Check size={15} /> : stages.length + 1 + preparationCount}
             </span>
             <strong>{t('stage.done')}</strong>
           </li>
@@ -468,7 +496,9 @@ export function AnalysisProgress({
           {jobError(run.error)}
         </p>
       )}
-      {(files || (!importing && (catalog.data?.tables.length ?? 0) > 0)) && (
+      {(preparation?.documents ||
+        files ||
+        (!importing && (catalog.data?.tables.length ?? 0) > 0)) && (
         <AnalysisFlow
           tables={
             importing
@@ -477,6 +507,7 @@ export function AnalysisProgress({
           }
           run={run}
           files={files}
+          documents={preparation?.documents}
         />
       )}
       {problems.length > 0 && (
