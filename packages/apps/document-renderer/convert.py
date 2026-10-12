@@ -1,5 +1,6 @@
 """Convert one Office document in a bounded process, with no inherited AWS credentials."""
 
+import ctypes
 import os
 import signal
 import subprocess
@@ -7,6 +8,15 @@ import sys
 from pathlib import Path
 
 MAX_BYTES = 128 * 1024**2
+PR_SET_DUMPABLE = 4
+
+
+def hide_credentials() -> None:
+    """A clean env is not enough: a same-user child reads /proc/<parent>/environ, where the
+    Lambda's AWS keys are, unless this process is not dumpable (2026-10-13, measured in the
+    image: readable before, PermissionError after)."""
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise RuntimeError("Cannot hide the converter's credentials")
 
 
 def convert(source: Path, destination: Path, timeout: int = 240) -> None:
@@ -14,6 +24,7 @@ def convert(source: Path, destination: Path, timeout: int = 240) -> None:
         raise ValueError("Unsupported Office format")
     if not source.is_file() or not 0 < source.stat().st_size <= MAX_BYTES:
         raise ValueError("Office document size is outside the allowed range")
+    hide_credentials()
     # Debian's UNO module is built for its system Python, not the Lambda runtime Python.
     command = [
         "/usr/bin/python3",
