@@ -1,6 +1,6 @@
-"""The spec's reason as a person reads it on the answer (d5, 2026-10-05): the model writes
-it in the spec's own words (`period_relative(yesterday)`, `rows_in`, raw table names), and
-the person never sees those.
+"""The spec's reason, and its question back, as a person reads them (d5, 2026-10-05): the
+model writes them in the spec's own words (`period_relative(yesterday)`, `rows_in`, raw
+table names), and the person never sees those.
 
 What is a spec's word is a closed set, each part derived, never listed: the QuerySpec
 schema's field names and its values written as code (last_n_days), walked from the pydantic
@@ -15,6 +15,10 @@ is rewritten from what the spec resolved:
 - a sentence that still names a field of the spec is dropped whole, so what is left is
   sentences as the model wrote them.
 Code values (GOOGLE_PLAY) are the data's own and stay.
+
+A question back (shown_clarification) is said by the same labels, its sentences all kept:
+each table or column the model named in it is its label, said once (`기록된 일수
+(devices.day)`: 기록된 일수 (기록 일수)).
 """
 
 import contextlib
@@ -25,11 +29,12 @@ from functools import cache
 
 from pydantic import BaseModel
 
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.labels import labelled, table_label
+from core.knowledge.model import KnowledgeSnapshot, TermRef
 from core.query.intent import PAYLOAD_KEYS, fitted_catalog
 from core.query.notes import plain
 from core.query.over_columns import INNER_NAME
-from core.query.spec import QuerySpec, RelativePeriod
+from core.query.spec import Clarification, Option, QuerySpec, RelativePeriod
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
 # A word of code: a name, dotted or not, not inside another word.
@@ -244,3 +249,114 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
     said = re.sub(r"\s{2,}", " ", said)
     said = re.sub(r"\s+([,.)])", r"\1", said)
     return said.strip()
+
+
+# What a gloss keeps once its names are out: no joint left at either end.
+_JOINTS = " ,·:=/"
+_GLOSS_OR_NAME = re.compile(rf"\((?P<gloss>[^()]*)\)|{_TOKEN.pattern}")
+
+
+def _by_labels(text: str, labels: dict[str, str]) -> str:
+    """`text` with each catalog name in it said by its label, once: in a gloss a name is its
+    label unless the words beside it say that label already (`충전 사이클 (devices.
+    charge_cycles)`: 충전 사이클 (충전 횟수); `단말 상태 (device_state: Enrolled)`: 단말 상태
+    (Enrolled)), and in the words it is its label. In English words a plain word is the
+    sentence's own, so only a name written as code (a dot or an underscore in it) is a
+    name there; a gloss is names wherever it is."""
+    text = plain(text)
+    english = _language(text) == "en"
+    beside = re.sub(r"\s", "", _PAREN.sub("", text))
+
+    def gloss(match: re.Match[str]) -> str:
+        if not any(t in labels for t in _TOKEN.findall(match.group("gloss"))):
+            return match.group(0)
+
+        def said(name: re.Match[str]) -> str:
+            token = name.group(0)
+            if token not in labels:
+                return token
+            # Said already: the label, or its words before a gloss of its own (`(분)`).
+            label = labels[token]
+            forms = {re.sub(r"\s", "", t) for t in (label, _PAREN.sub("", label))} - {""}
+            return "" if any(f in beside for f in forms) else label
+
+        left = _TOKEN.sub(said, match.group("gloss"))
+        left = re.sub(r"\s*([:=])\s*(?=[,·/]|$)|^\s*[:=]\s*", "", left)
+        left = re.sub(r"\s*,\s*(?=,)", "", left).strip(_JOINTS)
+        return f"({left})" if left else ""
+
+    def name(match: re.Match[str]) -> str:
+        if match.group("gloss") is not None:
+            return gloss(match)
+        token = match.group(0)
+        if token not in labels or (english and not ({".", "_"} & set(token))):
+            return token
+        return labels[token]
+
+    if not beside:  # a gloss alone is what the label says: its names are said, not dropped
+        text = text.strip().removeprefix("(").removesuffix(")")
+    # One pass, left to right: a label put in is never read again as a name.
+    said = _GLOSS_OR_NAME.sub(name, text)
+    said = re.sub(r"([^\s(]+(?: [^\s(]+)*)\s?\(\1\)", r"\1", said)
+    said = re.sub(r"\(\s*\)", "", said)
+    said = re.sub(r"\s{2,}", " ", said)
+    return re.sub(r"\s+([,.)])", r"\1", said).strip()
+
+
+def _referred(snapshot: KnowledgeSnapshot, refs: list[TermRef]) -> str:
+    """What an option refers to, in labels: a column's label and its values, a table's."""
+    said = []
+    for ref in refs:
+        if ref.table and ref.column:
+            named = labelled(snapshot, ref.table, ref.column)
+        elif ref.table:
+            named = table_label(snapshot, ref.table)
+        else:
+            named = ""
+        values = ", ".join(ref.values)
+        said.append(f"{named} ({values})" if named and values else named or values)
+    return " · ".join(s for s in said if s)
+
+
+def shown_clarification(
+    clarification: Clarification, spec: QuerySpec, snapshot: KnowledgeSnapshot
+) -> Clarification:
+    """The spec's question back as a person reads it: its question and each option's label
+    and description with every table or column named by its label (_by_labels); a column
+    named alone by a name tables share is the label of the one the option refers to. An
+    option whose label says nothing then is named by what it refers to; two that read the
+    same are told apart by their tables. What an option refers to (`refers`, the ids) is
+    kept as given: the answer chosen is learned from it (terms.term_from_option)."""
+    known = {t.id for t in snapshot.tables}
+    labels = _labels(snapshot, spec)
+
+    def of(refs: list[TermRef]) -> dict[str, str]:
+        own = dict(labels)
+        for table in dict.fromkeys(r.table for r in refs if r.table in known):
+            own.update({c.name: c.label or c.name for c in snapshot.table(table).columns})
+        return own
+
+    shown: list[Option] = []
+    for option in clarification.options:
+        own = of(option.refers)
+        label = _by_labels(option.label, own) or _referred(snapshot, option.refers)
+        shown.append(
+            option.model_copy(
+                update={"label": label, "description": _by_labels(option.description, own)}
+            )
+        )
+    said = [o.label for o in shown]
+    for i, option in enumerate(shown):
+        tables = [r.table for r in option.refers if r.table in known]
+        if said.count(option.label) > 1 and tables:
+            told = f"{option.label} ({table_label(snapshot, tables[0])})"
+            shown[i] = option.model_copy(update={"label": told})
+    return clarification.model_copy(
+        update={
+            # The question names what its options refer to, all of them.
+            "question": _by_labels(
+                clarification.question, of([r for o in clarification.options for r in o.refers])
+            ),
+            "options": shown,
+        }
+    )

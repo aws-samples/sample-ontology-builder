@@ -52,7 +52,7 @@ from core.query.scan_estimate import (
     read_estimate,
 )
 from core.query.settle import SenseReading, by_sense, settle
-from core.query.shown_reason import shown_reason
+from core.query.shown_reason import shown_clarification, shown_reason
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from core.query.terms import grounded_options
@@ -635,11 +635,15 @@ def _what_it_asks(
     if not spec.answerable and len(spec.parts) >= 2:
         return spec, (_split(result, spec.parts, split, part), None)
     if not spec.answerable and spec.clarify:
+        # The model's question back, said in labels (shown_clarification).
+        clarification = shown_clarification(
+            grounded_options(spec.clarify, snapshot), spec, snapshot
+        )
         asked = result.model_copy(
             update={
                 "status": "needs_clarification",
-                "clarification": grounded_options(spec.clarify, snapshot),
-                "message": plain(spec.clarify.question),
+                "clarification": clarification,
+                "message": clarification.question,
             }
         )
         return spec, (asked, None)

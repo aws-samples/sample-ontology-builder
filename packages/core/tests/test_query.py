@@ -14,6 +14,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
+    TermRef,
 )
 from core.knowledge.sql import LiteralError, condition
 from core.query.answer import REFUSED_BY_SPEC, Answer, Refusal, answer
@@ -3389,6 +3390,46 @@ def test_a_later_path_s_sparql_that_relates_no_rows_is_not_taken_for_a_running_t
     refused = [f for f in result.fallthrough if f.engine == "ontop"]
     assert [f.kind for f in refused] == ["sparql.construct_missing"]
     assert "누적 합계" in refused[0].reason
+
+
+def test_the_engine_s_question_back_is_said_in_labels_never_ids():
+    """The model writes its options with the catalog's names (`(sales.country_cd)`); the
+    person reads labels, and the ids stay on what the options refer to."""
+    named = [
+        c.model_copy(update={"label": "국가"}) if c.name == "country_cd" else c
+        for c in SALES.columns
+    ]
+    labelled = SNAPSHOT.model_copy(
+        update={"tables": [SALES.model_copy(update={"columns": named}), *SNAPSHOT.tables[1:]]}
+    )
+    ref = {"table": "dw.sales", "column": "country_cd", "values": ["KR", "JP"]}
+    clarify = {
+        "answerable": False,
+        "clarify": {
+            "term": "주요 국가",
+            "question": "'주요 국가'는 sales.country_cd의 어떤 값인가요?",
+            "options": [
+                {"label": "한국·일본 (sales.country_cd: KR, JP)", "refers": [ref]},
+                {"label": "dw.sales.country_cd", "description": "country_cd 전체", "refers": [ref]},
+            ],
+        },
+    }
+    got = answer(
+        "주요 국가 매출",
+        labelled,
+        client=FakeModel(clarify),
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=PATH_DAY,
+        later=(),
+    )
+    assert got.status == "needs_clarification"
+    assert got.message == got.clarification.question == "'주요 국가'는 국가의 어떤 값인가요?"
+    assert [(o.label, o.description) for o in got.clarification.options] == [
+        ("한국·일본 (국가: KR, JP)", ""),
+        ("국가", "국가 전체"),
+    ]
+    assert got.clarification.options[0].refers == [TermRef(**ref)]
 
 
 def test_a_question_asking_independent_computations_is_split_and_goes_no_further():

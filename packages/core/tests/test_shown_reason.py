@@ -1,5 +1,6 @@
 """The spec's reason as a person reads it (shown_reason): the spec's words out, the
-catalog's names as their labels, the days a relative period resolved to said."""
+catalog's names as their labels, the days a relative period resolved to said. And its
+question back (shown_clarification): every table and column named by its label."""
 
 from datetime import UTC, date, datetime
 
@@ -10,10 +11,11 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
+    TermRef,
 )
 from core.query.intent import PAYLOAD_KEYS, question_payload
-from core.query.shown_reason import _TOKEN, shown_reason, spec_words
-from core.query.spec import QuerySpec
+from core.query.shown_reason import _TOKEN, shown_clarification, shown_reason, spec_words
+from core.query.spec import Clarification, Option, QuerySpec
 
 SALES = TableKnowledge(
     id="dw.shop_orders",
@@ -137,3 +139,114 @@ def test_the_question_is_sent_with_the_names_the_reason_may_say():
     payload = question_payload("q", SNAPSHOT, date(2026, 7, 30), [{"term": "a", "meaning": "b"}])
     assert set(payload) <= set(PAYLOAD_KEYS)
     assert {"today", "question", "data_until", "answered"} <= set(payload)
+
+
+DEVICES = TableKnowledge(
+    id="mdm.devices",
+    source_id="s1",
+    database="mdm",
+    name="devices",
+    label="단말",
+    role="dimension",
+    columns=[
+        ColumnKnowledge(name="day", type="int", label="기록 일수"),
+        ColumnKnowledge(name="charge_cycles", type="int", label="충전 횟수"),
+        ColumnKnowledge(name="device_state", type="string", label="단말 상태"),
+        ColumnKnowledge(name="screen_minutes", type="int"),
+    ],
+)
+# A column of the same name, labelled otherwise: the name alone says neither.
+BATTERY = TableKnowledge(
+    id="mdm.battery_log",
+    source_id="s1",
+    database="mdm",
+    name="battery_log",
+    label="배터리 기록",
+    role="event",
+    columns=[ColumnKnowledge(name="charge_cycles", type="int", label="충전 사이클")],
+)
+DEVICE_SNAPSHOT = SNAPSHOT.model_copy(update={"tables": [DEVICES, BATTERY]})
+
+
+def asked(question: str, *options: Option) -> Clarification:
+    said = Clarification(term="많이 쓴", question=question, options=list(options))
+    return shown_clarification(said, spec(), DEVICE_SNAPSHOT)
+
+
+def column(table: str, name: str, *values: str) -> list[TermRef]:
+    return [TermRef(table=table, column=name, values=list(values))]
+
+
+def test_a_question_back_names_tables_and_columns_by_their_labels_never_their_ids():
+    got = asked(
+        "'많이 쓴'은 devices.day 기준인가요, charge_cycles 기준인가요?",
+        Option(
+            label="기록된 일수 (devices.day)",
+            description="devices.day가 큰 단말",
+            refers=column("mdm.devices", "day"),
+        ),
+        Option(
+            label="충전 사이클 (devices.charge_cycles)",
+            refers=column("mdm.devices", "charge_cycles"),
+        ),
+        Option(label="상태 (device_state: Removed)", refers=column("mdm.devices", "device_state")),
+    )
+    # A name is its label, said once beside the words that already say it.
+    assert [o.label for o in got.options] == [
+        "기록된 일수 (기록 일수)",
+        "충전 사이클 (충전 횟수)",
+        "상태 (단말 상태: Removed)",
+    ]
+    assert got.options[0].description == "기록 일수가 큰 단말"
+    # The bare name two tables share is the one the options refer to.
+    assert got.question == "'많이 쓴'은 기록 일수 기준인가요, 충전 횟수 기준인가요?"
+    # What the options refer to stays as given: an answer is learned from it.
+    assert got.options[0].refers == column("mdm.devices", "day")
+
+
+def test_an_option_saying_only_ids_is_named_by_what_it_refers_to():
+    got = asked(
+        "어느 기준인가요?",
+        Option(
+            label="단말 상태 (device_state: Removed)", refers=column("mdm.devices", "device_state")
+        ),
+        Option(label="(mdm.devices.day)", refers=column("mdm.devices", "day")),
+        Option(label="{}", refers=column("mdm.devices", "device_state", "Pending", "Removed")),
+        Option(label="screen_minutes", refers=column("mdm.devices", "screen_minutes")),
+    )
+    assert [o.label for o in got.options] == [
+        "단말 상태 (Removed)",  # its value is the data's own and stays
+        "기록 일수",
+        "단말 상태 (Pending, Removed)",  # nothing left: said by its refers
+        "screen_minutes",  # no label in the catalog: its name is all there is
+    ]
+
+
+def test_options_that_read_the_same_are_told_apart_by_their_tables():
+    got = asked(
+        "어느 충전 기록인가요?",
+        Option(label="충전 (charge_cycles)", refers=column("mdm.devices", "charge_cycles")),
+        Option(label="충전 (charge_cycles)", refers=column("mdm.battery_log", "charge_cycles")),
+    )
+    assert [o.label for o in got.options] == ["충전 (충전 횟수)", "충전 (충전 사이클)"]
+    alike = asked(
+        "어느 쪽인가요?",
+        Option(label="충전량", refers=column("mdm.devices", "charge_cycles")),
+        Option(label="충전량", refers=column("mdm.battery_log", "charge_cycles")),
+    )
+    assert [o.label for o in alike.options] == ["충전량 (단말)", "충전량 (배터리 기록)"]
+
+
+def test_words_and_codes_that_name_nothing_in_the_catalog_stay():
+    got = asked(
+        "Which one?",
+        Option(label="Recorded days (devices.day)", refers=column("mdm.devices", "day")),
+        Option(label="day count", refers=column("mdm.devices", "day")),
+        Option(label="ERROR_PUSH (enroll_fail)", refers=[]),
+    )
+    # In English a plain word is the sentence's; a gloss of names is a gloss wherever.
+    assert [o.label for o in got.options] == [
+        "Recorded days (기록 일수)",
+        "day count",
+        "ERROR_PUSH (enroll_fail)",
+    ]
