@@ -108,6 +108,30 @@
   margin-top: 0.4rem;
 }
 
+.candidate-review-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warning-soft) 60%, transparent);
+  color: var(--warning-ink);
+  font-size: 12px;
+  text-decoration: none;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+/* Beside the panel's one-line status: apart from its words. */
+.context-inline-actions .candidate-review-link {
+  margin-left: 8px;
+}
+
+.candidate-review-link:hover,
+.candidate-review-link:focus-visible {
+  background: var(--warning-soft);
+}
+
 .context-materials {
   display: flex;
   flex-wrap: wrap;

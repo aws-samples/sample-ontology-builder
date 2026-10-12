@@ -272,8 +272,22 @@ export type KnowledgeVersion = {
   metrics: number;
   valid_metrics: number;
   graph_loaded: boolean;
-  /** A candidate waits for an operator to promote or discard it; it was never active. */
+  /** A candidate waits for an editor or an operator to apply (promote) or discard it; it
+   * was never active. */
   status?: 'published' | 'candidate' | 'discarded';
+  /** The version made from: a candidate's is the active version it would replace. */
+  base_version?: number | null;
+  /** Each time it was applied or discarded: by whom, when and why. */
+  decisions?: VersionDecision[];
+};
+
+export type VersionDecision = {
+  action: 'promote' | 'discard';
+  by: string;
+  at: string;
+  reason: string;
+  /** A promotion: the version that was active, the point to go back to. */
+  replaced?: number | null;
 };
 
 export type Change =
@@ -635,6 +649,18 @@ export const knowledgeApi = {
   restore: (projectId: string, version: number) =>
     request<KnowledgeVersion>(`${project(projectId)}/knowledge/versions/${version}/restore`, {
       method: 'POST',
+    }),
+  /** Apply a candidate: it becomes the active version, recorded with the reason. */
+  promote: (projectId: string, version: number, reason: string) =>
+    request<KnowledgeVersion>(`${project(projectId)}/knowledge/versions/${version}/promote`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  /** Discard a candidate, recorded with the reason: the active version stays. */
+  discard: (projectId: string, version: number, reason: string) =>
+    request<KnowledgeVersion>(`${project(projectId)}/knowledge/versions/${version}/discard`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     }),
   /** What the knowledge gained in the last `days`. */
   recent: (projectId: string, days = 7) =>

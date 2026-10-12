@@ -266,6 +266,7 @@ export default {
       analysis: 'データ分析で作られたバージョンです',
       changes: 'レビューした変更 {{count}} 件を反映したバージョンです',
       restore: 'v{{version}} に戻したバージョンです',
+      candidate: '現在の v{{current}} に適用すると変わる内容です',
     },
     moreDetail: 'すべて表示',
     lessDetail: '閉じる',
@@ -280,6 +281,19 @@ export default {
     restoreYes: '戻す',
     cancel: 'キャンセル',
     restored: 'v{{version}} に戻しました',
+    status: { candidate: '候補 · レビュー待ち', discarded: '破棄済み' },
+    promote: '適用',
+    discard: '破棄',
+    promoteConfirm:
+      '候補 v{{version}} を現在の知識 (v{{current}}) の代わりに適用します。次の質問からこのバージョンで答え、v{{current}} は履歴に残るので戻れます。',
+    discardConfirm:
+      '候補 v{{version}} を破棄します。現在の知識 (v{{current}}) はそのままで、候補は破棄済みとして履歴に残ります。',
+    promoteYes: 'v{{version}} を適用',
+    discardYes: '破棄する',
+    reason: '理由 (任意)',
+    promoteReason: 'レビュー後に適用',
+    discardReason: 'レビュー後に破棄',
+    decided: { promote: '{{at}} 適用 · {{reason}}', discard: '{{at}} 破棄 · {{reason}}' },
   },
   languages: { ko: '韓国語', en: '英語', ja: '日本語' },
   forms: {

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw } from 'lucide-react';
+import { Check, RotateCcw, X } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { knowledgeApi, type Reached } from '../../lib/knowledge';
+import { locale } from '../../i18n';
 import './impact.css';
 import { keys } from '../../lib/query-keys';
 
@@ -26,52 +27,86 @@ function tally(
     .sort((a, b) => ORDER.indexOf(a.how) - ORDER.indexOf(b.how) || b.count - a.count);
 }
 
+/** What a candidate's review decides: it becomes the knowledge, or it is set aside. */
+type Decision = 'promote' | 'discard';
+
+const when = (at: string) =>
+  new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(
+    new Date(at),
+  );
+
 /**
  * What one version changed from the one before it, and the change sets it applied (with
  * where they came from). An editor may go back to it: it is published again as the
- * newest version, so going back is in the history too.
+ * newest version, so going back is in the history too. A candidate waiting for review is
+ * read against the active version, what applying it would change, and an editor applies
+ * it (it becomes the active version) or discards it, each with a reason kept beside it.
  */
 export function VersionChanges({
   projectId,
   version,
   current,
   canEdit,
-  onRestored,
+  onSettled,
 }: {
   projectId: string;
   version: number;
   current: number;
   canEdit: boolean;
-  onRestored: (version: number) => void;
+  /** The active version moved (gone back, a candidate applied) or the candidate was set
+   * aside: what was looked at is done with. */
+  onSettled: (active: number) => void;
 }) {
   const { t } = useTranslation('knowledge');
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [deciding, setDeciding] = useState<Decision | null>(null);
+  const [reason, setReason] = useState('');
   const [detail, setDetail] = useState(false);
   const changes = useQuery({
     queryKey: keys.knowledge.versionChanges(projectId, version),
     queryFn: () => knowledgeApi.versionChanges(projectId, version),
     staleTime: Infinity,
   });
+  const settled = (active: number) => {
+    void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+    onSettled(active);
+  };
   const restore = useMutation({
     mutationFn: () => knowledgeApi.restore(projectId, version),
-    onSuccess: (restored) => {
-      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
-      onRestored(restored.version);
-    },
+    onSuccess: (restored) => settled(restored.version),
+  });
+  const decide = useMutation({
+    mutationFn: (action: Decision) =>
+      knowledgeApi[action](projectId, version, reason.trim() || t(`versions.${action}Reason`)),
+    onSuccess: (decidedOn, action) => settled(action === 'promote' ? decidedOn.version : current),
   });
   const data = changes.data;
-  // A candidate never was the knowledge: an operator promotes it, no one restores it.
-  const published = (data?.version.status ?? 'published') === 'published';
+  const status = data?.version.status ?? 'published';
+  // A candidate never was the knowledge: it is applied or discarded, not gone back to.
+  const published = status === 'published';
+  const candidate = status === 'candidate';
   const origin = !data
     ? ''
-    : data.version.origin.startsWith('restore:')
-      ? t('versions.origin.restore', { version: data.version.origin.slice(8) })
-      : data.sources.length > 0
-        ? t('versions.origin.changes', { count: data.sources.length })
-        : data.previous === null
-          ? t('versions.first')
-          : t('versions.origin.analysis');
+    : candidate && data.previous !== null
+      ? t('versions.origin.candidate', { current: data.previous })
+      : data.version.origin.startsWith('restore:')
+        ? t('versions.origin.restore', { version: data.version.origin.slice(8) })
+        : data.sources.length > 0
+          ? t('versions.origin.changes', { count: data.sources.length })
+          : data.previous === null
+            ? t('versions.first')
+            : t('versions.origin.analysis');
+  // The last time it was applied or discarded, in a line.
+  const last = data?.version.decisions?.at(-1);
+  const decision = last
+    ? t(`versions.decided.${last.action}`, { at: when(last.at), reason: last.reason })
+    : null;
+  const open = (action: Decision) => {
+    decide.reset();
+    setReason(t(`versions.${action}Reason`));
+    setDeciding(action);
+  };
   // Named things, a line per kind and way: "새 개념 14 · 광고 캠페인 · 이벤트 … 외 4".
   const groups = data
     ? tally(data.reached)
@@ -84,9 +119,14 @@ export function VersionChanges({
         }))
     : [];
   return (
-    <section className="version-changes" aria-label={t('versions.changes')}>
+    <section className="version-changes" data-status={status} aria-label={t('versions.changes')}>
       <header className="version-summary">
         <strong>v{version}</strong>
+        {status !== 'published' && (
+          <span className="version-state" data-status={status}>
+            {t(`versions.status.${status}`)}
+          </span>
+        )}
         {changes.isPending ? (
           <span className="activity-dot" aria-hidden="true" />
         ) : (
@@ -114,8 +154,21 @@ export function VersionChanges({
               {t('versions.restore', { version })}
             </button>
           )}
+          {canEdit && candidate && !deciding && (
+            <>
+              <button type="button" className="draft-button accept" onClick={() => open('promote')}>
+                <Check size={12} aria-hidden="true" />
+                {t('versions.promote')}
+              </button>
+              <button type="button" className="draft-button reject" onClick={() => open('discard')}>
+                <X size={12} aria-hidden="true" />
+                {t('versions.discard')}
+              </button>
+            </>
+          )}
         </span>
       </header>
+      {decision && <p className="version-decision">{decision}</p>}
       {confirming && (
         <div className="version-restore">
           <p>{t('versions.restoreConfirm', { version, current })}</p>
@@ -131,6 +184,36 @@ export function VersionChanges({
             {t('versions.cancel')}
           </button>
         </div>
+      )}
+      {deciding && (
+        <form
+          className="version-restore version-decide"
+          data-action={deciding}
+          onSubmit={(event) => {
+            event.preventDefault();
+            decide.mutate(deciding);
+          }}
+        >
+          <p>{t(`versions.${deciding}Confirm`, { version, current })}</p>
+          <label className="field version-reason">
+            {t('versions.reason')}
+            <input
+              value={reason}
+              maxLength={500}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <button
+            type="submit"
+            className={`draft-button ${deciding === 'promote' ? 'accept' : 'reject'}`}
+            disabled={decide.isPending}
+          >
+            {t(`versions.${deciding}Yes`, { version })}
+          </button>
+          <button type="button" className="draft-button" onClick={() => setDeciding(null)}>
+            {t('versions.cancel')}
+          </button>
+        </form>
       )}
       {data && data.sources.length > 0 && (
         <p className="version-sources">
@@ -182,6 +265,11 @@ export function VersionChanges({
       {restore.isError && (
         <p className="form-error" role="alert">
           {restore.error.message}
+        </p>
+      )}
+      {decide.isError && (
+        <p className="form-error" role="alert">
+          {decide.error.message}
         </p>
       )}
     </section>

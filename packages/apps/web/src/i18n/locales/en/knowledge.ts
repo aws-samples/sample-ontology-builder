@@ -270,6 +270,7 @@ export default {
       analysis: 'Made by analysing the data',
       changes: 'Applied {{count}} reviewed change sets',
       restore: 'Went back to v{{version}}',
+      candidate: 'What applying it over the current v{{current}} changes',
     },
     moreDetail: 'Show all',
     lessDetail: 'Hide',
@@ -284,6 +285,19 @@ export default {
     restoreYes: 'Go back',
     cancel: 'Cancel',
     restored: 'Went back to v{{version}}',
+    status: { candidate: 'Candidate · awaiting review', discarded: 'Discarded' },
+    promote: 'Apply',
+    discard: 'Discard',
+    promoteConfirm:
+      'Applies candidate v{{version}} in place of the current knowledge (v{{current}}). The next questions are answered with it; v{{current}} stays in the history, so you can go back to it.',
+    discardConfirm:
+      'Discards candidate v{{version}}. The current knowledge (v{{current}}) stays as it is; the candidate stays in the history as discarded.',
+    promoteYes: 'Apply v{{version}}',
+    discardYes: 'Discard',
+    reason: 'Reason (optional)',
+    promoteReason: 'Applied after review',
+    discardReason: 'Discarded after review',
+    decided: { promote: 'Applied {{at}} · {{reason}}', discard: 'Discarded {{at}} · {{reason}}' },
   },
   languages: { ko: 'Korean', en: 'English', ja: 'Japanese' },
   forms: {

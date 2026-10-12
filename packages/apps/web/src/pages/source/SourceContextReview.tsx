@@ -17,6 +17,7 @@ import {
   type ContextReviewInput,
   type ContextTerm,
 } from '../../lib/source-context';
+import { CandidateReviewLink, useCandidateStatus } from './CandidateReview';
 import { ContextDatasets } from './ContextDatasets';
 import { ContextFields } from './ContextFields';
 import { ContextPreparation } from './ContextPreparation';
@@ -120,6 +121,45 @@ function Summary({
   );
 }
 
+/**
+ * What the analysis made: the version it applied, or a candidate, with the way to its
+ * review. A candidate is said as it is now: applied or discarded since, it is no longer
+ * one to review.
+ */
+function AnalysisOutcome({
+  projectId,
+  version,
+  candidate,
+}: {
+  projectId: string;
+  version: number | null;
+  candidate: boolean;
+}) {
+  const { t } = useTranslation('sourceContext');
+  const status = useCandidateStatus(projectId, version, candidate);
+  if (!candidate || status === 'published') {
+    return (
+      <p className="context-job" role="status">
+        <strong>{t('appliedVersion', { version: version ?? '…' })}</strong>
+      </p>
+    );
+  }
+  if (status === 'discarded') {
+    return (
+      <p className="context-job" role="status">
+        <strong>{t('candidateDiscarded', { version: version ?? '…' })}</strong>
+      </p>
+    );
+  }
+  return (
+    <p className="context-job" role="status">
+      <strong>{t('candidate', { version: version ?? '…' })}</strong>
+      <span>{t('candidateHint')}</span>
+      {version !== null && <CandidateReviewLink version={version} />}
+    </p>
+  );
+}
+
 function ReviewContents({
   projectId,
   view,
@@ -207,19 +247,11 @@ function ReviewContents({
           </p>
         )}
         {succeeded && (
-          <p className="context-job" role="status">
-            <strong>
-              {t(
-                view.analysis?.candidate || view.analysis?.held_candidate
-                  ? 'candidate'
-                  : 'appliedVersion',
-                { version: view.analysis?.knowledge_version ?? '…' },
-              )}
-            </strong>
-            {(view.analysis?.candidate || view.analysis?.held_candidate) && (
-              <span>{t('candidateHint')}</span>
-            )}
-          </p>
+          <AnalysisOutcome
+            projectId={projectId}
+            version={view.analysis?.knowledge_version ?? null}
+            candidate={Boolean(view.analysis?.candidate || view.analysis?.held_candidate)}
+          />
         )}
         {(draft.error || view.analysis?.error) && (
           <p role="alert" className="form-error">
