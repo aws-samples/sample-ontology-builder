@@ -162,7 +162,10 @@ export default {
   analyze: '確定した説明で分析',
   analyzeAgain: '分析を再試行',
   candidate: '候補の知識 v{{version}} を作成',
-  candidateHint: '知識のバージョン一覧で結果を確認して適用できます。',
+  candidateHint:
+    '適用するまで、質問には現在の知識で答えます。変わる内容を確認して、適用するか破棄してください。',
+  reviewCandidate: '候補 v{{version}} をレビュー',
+  candidateDiscarded: '候補の知識 v{{version}} は破棄されました',
   appliedVersion: '知識 v{{version}} に反映',
   rebind: '現在のデータと再照合',
   retry: '資料の準備を再試行',

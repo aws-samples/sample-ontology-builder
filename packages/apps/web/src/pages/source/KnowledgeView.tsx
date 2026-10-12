@@ -349,6 +349,9 @@ export function KnowledgeView({
           onPick={(picked) => {
             setAt(picked === active.data?.version.version ? null : picked);
             setHistory([{ focus: null, drill: null }]);
+            // A candidate is looked at to be reviewed: what it changes opens with it.
+            if (versions.data?.find((v) => v.version === picked)?.status === 'candidate')
+              setTold(true);
           }}
         />
       </div>
@@ -390,7 +393,7 @@ export function KnowledgeView({
           version={version.version}
           current={active.data.version.version}
           canEdit={canEdit}
-          onRestored={() => {
+          onSettled={() => {
             setAt(null);
             setTold(false);
           }}
@@ -400,7 +403,7 @@ export function KnowledgeView({
         <div className="knowledge-past" role="status">
           <History size={15} aria-hidden="true" />
           <span>
-            {t('view.pastNote', {
+            {t(version.status === 'candidate' ? 'view.candidateNote' : 'view.pastNote', {
               version: version.version,
               current: active.data.version.version,
               tables: version.tables,

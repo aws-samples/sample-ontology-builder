@@ -262,6 +262,7 @@ export default {
       analysis: '데이터 분석이 만든 버전입니다',
       changes: '검토한 변경 {{count}}건을 적용한 버전입니다',
       restore: 'v{{version}}로 되돌린 버전입니다',
+      candidate: '지금 지식 v{{current}}에 적용하면 바뀌는 것입니다',
     },
     moreDetail: '전체 보기',
     lessDetail: '접기',
@@ -276,6 +277,19 @@ export default {
     restoreYes: '되돌리기',
     cancel: '취소',
     restored: 'v{{version}}로 되돌렸습니다',
+    status: { candidate: '후보 · 검토 대기', discarded: '폐기됨' },
+    promote: '적용',
+    discard: '버리기',
+    promoteConfirm:
+      '후보 v{{version}}을 지금 지식(v{{current}}) 대신 적용합니다. 다음 질문부터 이 버전으로 답하고, v{{current}}은 이력에 남아 다시 돌아갈 수 있습니다.',
+    discardConfirm:
+      '후보 v{{version}}을 버립니다. 지금 지식(v{{current}})은 그대로이고, 후보는 이력에 폐기됨으로 남습니다.',
+    promoteYes: 'v{{version}} 적용',
+    discardYes: '버리기',
+    reason: '이유 (선택)',
+    promoteReason: '검토 후 적용',
+    discardReason: '검토 후 버림',
+    decided: { promote: '{{at}} 적용 · {{reason}}', discard: '{{at}} 폐기 · {{reason}}' },
   },
   languages: { ko: '한국어', en: '영어', ja: '일본어' },
   forms: {

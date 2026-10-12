@@ -67,11 +67,13 @@ export default {
     versionCount_one: '{{count}} knowledge version',
     versionShort: 'Knowledge v{{version}}',
     current: 'current',
-    candidate: 'candidate',
+    candidate: 'candidate · awaiting review',
     discarded: 'discarded',
     pastNote:
       'You are looking at knowledge v{{version}} ({{tables}} tables, {{metrics}} checked metrics). The current one is v{{current}} ({{currentTables}} tables, {{currentMetrics}} checked metrics). Earlier versions are read only.',
     backToCurrent: 'Back to the current version',
+    candidateNote:
+      'You are looking at candidate knowledge v{{version}} ({{tables}} tables, {{metrics}} checked metrics). Until it is applied, questions are answered with the current v{{current}} ({{currentTables}} tables, {{currentMetrics}} checked metrics).',
     version: 'Knowledge v{{version}} · {{applied}} · {{date}}',
     automatic: 'applied automatically',
     approved: 'applied on approval',

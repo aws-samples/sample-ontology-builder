@@ -109,7 +109,7 @@ test('a version tells what it changed, and an editor goes back to it after confi
   const restored = vi.fn();
   render(
     <QueryClientProvider client={client()}>
-      <VersionChanges projectId="p1" version={5} current={8} canEdit onRestored={restored} />
+      <VersionChanges projectId="p1" version={5} current={8} canEdit onSettled={restored} />
     </QueryClientProvider>,
   );
   expect(await screen.findByText(/문서 'memo.md'에서 제안/)).toBeInTheDocument();
@@ -121,25 +121,136 @@ test('a version tells what it changed, and an editor goes back to it after confi
   expect(posted).toEqual(['/api/projects/p1/knowledge/versions/5/restore']);
 });
 
-test('a candidate version is not offered to go back to: an operator promotes it', async () => {
+function candidateChanges(posted: { url: string; body: unknown }[], refused?: string) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted.push({ url, body: JSON.parse(String(init.body)) });
+        if (refused) return Response.json({ detail: refused }, { status: 409 });
+        return Response.json({
+          version: 9,
+          status: url.endsWith('/promote') ? 'published' : 'discarded',
+        });
+      }
+      return Response.json({
+        version: { version: 9, origin: 'analysis-1', status: 'candidate', decisions: [] },
+        previous: 8,
+        sources: [],
+        reached: [{ kind: 'term', id: 'NPU', label: 'NPU', how: 'added', through: '' }],
+      });
+    }),
+  );
+}
+
+test('a candidate is read against the current version and applied with a reason', async () => {
+  const user = userEvent.setup();
+  const posted: { url: string; body: unknown }[] = [];
+  candidateChanges(posted);
+  const settled = vi.fn();
+  render(
+    <QueryClientProvider client={client()}>
+      <VersionChanges projectId="p1" version={9} current={8} canEdit onSettled={settled} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/NPU/)).toBeInTheDocument();
+  expect(screen.getByText('후보 · 검토 대기')).toBeInTheDocument();
+  expect(screen.getByText('지금 지식 v8에 적용하면 바뀌는 것입니다')).toBeInTheDocument();
+  // A candidate never was the knowledge: it is applied, not gone back to.
+  expect(screen.queryByRole('button', { name: /v9로 되돌리기/ })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: '적용' }));
+  expect(posted).toEqual([]);
+  expect(screen.getByText(/후보 v9을 지금 지식\(v8\) 대신 적용합니다/)).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '이유 (선택)' })).toHaveValue('검토 후 적용');
+  await user.click(screen.getByRole('button', { name: 'v9 적용' }));
+  await waitUntil(() => expect(settled).toHaveBeenCalledWith(9));
+  expect(posted).toEqual([
+    { url: '/api/projects/p1/knowledge/versions/9/promote', body: { reason: '검토 후 적용' } },
+  ]);
+});
+
+test('a candidate is discarded with the reason written, or the default when left empty', async () => {
+  const user = userEvent.setup();
+  const posted: { url: string; body: unknown }[] = [];
+  candidateChanges(posted);
+  const settled = vi.fn();
+  render(
+    <QueryClientProvider client={client()}>
+      <VersionChanges projectId="p1" version={9} current={8} canEdit onSettled={settled} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole('button', { name: '버리기' }));
+  expect(screen.getByText(/후보 v9을 버립니다/)).toBeInTheDocument();
+  const reason = screen.getByRole('textbox', { name: '이유 (선택)' });
+  await user.clear(reason);
+  // Cancelled, nothing is sent.
+  await user.click(screen.getByRole('button', { name: '취소' }));
+  expect(posted).toEqual([]);
+  await user.click(screen.getByRole('button', { name: '버리기' }));
+  await user.clear(screen.getByRole('textbox', { name: '이유 (선택)' }));
+  await user.click(screen.getByRole('button', { name: '버리기' }));
+  // The active version stays: what was looked at is done with.
+  await waitUntil(() => expect(settled).toHaveBeenCalledWith(8));
+  expect(posted).toEqual([
+    { url: '/api/projects/p1/knowledge/versions/9/discard', body: { reason: '검토 후 버림' } },
+  ]);
+});
+
+test('a candidate the API will not apply says why and stays', async () => {
+  const user = userEvent.setup();
+  const posted: { url: string; body: unknown }[] = [];
+  candidateChanges(posted, '후보 v9은(는) v7에서 만들어졌고, 그 뒤 지금 지식 v8이 적용되었습니다.');
+  const settled = vi.fn();
+  render(
+    <QueryClientProvider client={client()}>
+      <VersionChanges projectId="p1" version={9} current={8} canEdit onSettled={settled} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole('button', { name: '적용' }));
+  await user.click(screen.getByRole('button', { name: 'v9 적용' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('v7에서 만들어졌고');
+  expect(settled).not.toHaveBeenCalled();
+});
+
+test('a viewer reads a candidate but is offered nothing to decide', async () => {
+  candidateChanges([]);
+  render(
+    <QueryClientProvider client={client()}>
+      <VersionChanges projectId="p1" version={9} current={8} canEdit={false} onSettled={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/NPU/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '적용' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '버리기' })).toBeNull();
+});
+
+test('a version applied from review says when and why', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () =>
       Response.json({
-        version: { version: 9, origin: 'analysis-1', status: 'candidate' },
+        version: {
+          version: 9,
+          origin: 'analysis-1',
+          status: 'published',
+          decisions: [
+            { action: 'promote', by: 'alice', at: '2026-10-12T03:00:00Z', reason: '검토 후 적용' },
+          ],
+        },
         previous: 8,
         sources: [],
-        reached: [{ kind: 'term', id: 'NPU', label: 'NPU', how: 'added', through: '' }],
+        reached: [],
       }),
     ),
   );
   render(
     <QueryClientProvider client={client()}>
-      <VersionChanges projectId="p1" version={9} current={8} canEdit onRestored={vi.fn()} />
+      <VersionChanges projectId="p1" version={9} current={9} canEdit onSettled={vi.fn()} />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/NPU/)).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /v9로 되돌리기/ })).toBeNull();
+  expect(await screen.findByText(/적용 · 검토 후 적용/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '적용' })).toBeNull();
 });
 
 test('waiting change sets that say the same thing are found together', () => {

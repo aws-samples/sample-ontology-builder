@@ -176,6 +176,49 @@
   color: var(--warning-ink);
 }
 
+/* A candidate waiting for review: lit as one, applied or discarded with a reason */
+.version-changes[data-status='candidate'] {
+  border-color: var(--warning-border);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--warning-soft) 70%, transparent),
+    rgb(var(--shine-rgb) / 3%)
+  );
+}
+
+.version-state {
+  padding: 1px 8px;
+  border: 1px solid rgb(var(--shine-rgb) / 16%);
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+}
+
+.version-summary > .version-state[data-status='candidate'] {
+  border-color: var(--warning-border);
+  color: var(--warning-ink);
+}
+
+.version-decision {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.version-decide .version-reason {
+  flex: 1 1 220px;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.version-decide .version-reason input {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.version-decide[data-action='discard'] p {
+  color: var(--danger-ink);
+}
+
 .knowledge-version-changes {
   display: inline-flex;
   align-items: center;

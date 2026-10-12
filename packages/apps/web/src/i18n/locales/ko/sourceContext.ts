@@ -161,7 +161,10 @@ export default {
   analyze: '확정한 설명으로 분석',
   analyzeAgain: '분석 다시 시도',
   candidate: '후보 지식 v{{version}} 생성됨',
-  candidateHint: '지식의 버전 목록에서 결과를 검토하고 적용할 수 있습니다.',
+  candidateHint:
+    '적용하기 전까지 질문은 지금 지식으로 답합니다. 바뀐 것을 보고 적용하거나 버리세요.',
+  reviewCandidate: '후보 v{{version}} 검토하기',
+  candidateDiscarded: '후보 지식 v{{version}}은 버렸습니다',
   appliedVersion: '지식 v{{version}}에 반영됨',
   rebind: '현재 데이터와 다시 대조',
   retry: '자료 준비 다시 시도',

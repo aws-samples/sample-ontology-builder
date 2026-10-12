@@ -167,7 +167,10 @@ export default {
   analyze: 'Analyze with confirmed descriptions',
   analyzeAgain: 'Retry analysis',
   candidate: 'Candidate knowledge v{{version}} created',
-  candidateHint: 'Review and apply it from the knowledge version list.',
+  candidateHint:
+    'Questions are answered with the current knowledge until it is applied. See what it changes, then apply or discard it.',
+  reviewCandidate: 'Review candidate v{{version}}',
+  candidateDiscarded: 'Candidate knowledge v{{version}} was discarded',
   appliedVersion: 'Applied in knowledge v{{version}}',
   rebind: 'Compare with current data again',
   retry: 'Retry preparation',

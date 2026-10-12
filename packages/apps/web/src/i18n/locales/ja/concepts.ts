@@ -53,11 +53,13 @@ export default {
     versionCount: '知識バージョン {{count}}件',
     versionShort: '知識 v{{version}}',
     current: '現在',
-    candidate: '候補',
+    candidate: '候補 · レビュー待ち',
     discarded: '破棄済み',
     pastNote:
       'ナレッジ v{{version}} を表示しています(テーブル {{tables}}、検証済み指標 {{metrics}})。現在は v{{current}} です(テーブル {{currentTables}}、検証済み指標 {{currentMetrics}})。過去のバージョンは閲覧のみです。',
     backToCurrent: '現在のバージョンに戻る',
+    candidateNote:
+      '候補のナレッジ v{{version}} を表示しています(テーブル {{tables}}、検証済み指標 {{metrics}})。適用するまで、質問には現在の v{{current}}(テーブル {{currentTables}}、検証済み指標 {{currentMetrics}})で答えます。',
     version: 'ナレッジ v{{version}} · {{applied}} · {{date}}',
     automatic: '自動反映',
     approved: '承認して反映',

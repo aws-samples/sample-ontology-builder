@@ -37,6 +37,7 @@ import type {
   TableKnowledge,
   TermKnowledge,
   VersionChanges,
+  VersionDecision,
 } from '../knowledge';
 import type { ChatAbout, ChatMessage, ChatProposal, KnowledgeChat } from '../knowledgeChat';
 import type { Note } from '../notes';
@@ -101,6 +102,7 @@ export const checked = {
   JoinKnowledge: fieldsOf<JoinKnowledge, S['JoinKnowledge']>(true),
   KnowledgeSnapshot: fieldsOf<KnowledgeSnapshot, S['KnowledgeSnapshot']>(true),
   KnowledgeVersion: fieldsOf<KnowledgeVersion, S['KnowledgeVersion']>(true),
+  VersionDecision: fieldsOf<VersionDecision, S['VersionDecision']>(true),
   MetricKnowledge: fieldsOf<MetricKnowledge, S['MetricKnowledge']>(true),
   Reached: fieldsOf<Reached, S['Reached']>(true),
   RelationType: fieldsOf<RelationType, S['RelationType']>(true),

@@ -473,6 +473,60 @@ test('an earlier version is looked back at, read only, and the current one is a 
   expect(screen.getByRole('button', { name: '매출내역 편집' })).toBeInTheDocument();
 });
 
+test('a candidate picked opens with what applying it changes, and the note says questions keep the current one', async () => {
+  const user = userEvent.setup();
+  const v = (version: number, tables: number) => ({
+    version,
+    applied: 'automatic',
+    created_at: '2026-10-12T00:00:00Z',
+    tables,
+    joins: 1,
+    metrics: 1,
+    valid_metrics: 1,
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
+      if (url.endsWith('/documents')) return Response.json({ documents: [] });
+      if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
+      if (url.endsWith('/knowledge/versions'))
+        return Response.json({ versions: [{ ...v(5, 1), status: 'candidate' }, v(4, 2)] });
+      if (url.endsWith('/knowledge/versions/5/changes'))
+        return Response.json({
+          version: { ...v(5, 1), origin: 'analysis-1', status: 'candidate', decisions: [] },
+          previous: 4,
+          sources: [],
+          reached: [{ kind: 'term', id: 'NPU', label: 'NPU', how: 'added', through: '' }],
+        });
+      if (url.endsWith('/knowledge/pages?version=5')) {
+        return knowledgePage({
+          version: { ...v(5, 1), status: 'candidate' },
+          snapshot: { ...snapshot, version: 5, tables: [sales], joins: [], terms: [] },
+        });
+      }
+      return knowledgePage({ version: v(4, 2), snapshot });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <KnowledgeView projectId="p1" mode="tables" canEdit />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole('button', { name: /^버전 고르기/ }));
+  await user.click(await screen.findByRole('button', { name: /^지식 v5 · 후보 · 검토 대기/ }));
+  expect(await screen.findByText('후보 · 검토 대기')).toBeInTheDocument();
+  expect(screen.getByText('지금 지식 v4에 적용하면 바뀌는 것입니다')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '적용' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '버리기' })).toBeInTheDocument();
+  expect(
+    screen
+      .getAllByRole('status')
+      .some((s) => s.textContent?.includes('후보 지식 v5을 보고 있습니다')),
+  ).toBe(true);
+});
+
 test('a search finds terms, metrics, tables and columns, and each opens where it lives', async () => {
   const user = userEvent.setup();
   renderView('graph');

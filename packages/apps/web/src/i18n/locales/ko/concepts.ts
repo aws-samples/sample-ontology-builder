@@ -50,11 +50,13 @@ export default {
     versionCount: '지식 버전 {{count}}개',
     versionShort: '지식 v{{version}}',
     current: '지금',
-    candidate: '후보',
+    candidate: '후보 · 검토 대기',
     discarded: '폐기됨',
     pastNote:
       '지식 v{{version}}을 보고 있습니다(테이블 {{tables}}, 검증된 지표 {{metrics}}). 지금은 v{{current}}입니다(테이블 {{currentTables}}, 검증된 지표 {{currentMetrics}}). 지난 버전은 볼 수만 있습니다.',
     backToCurrent: '지금 버전으로',
+    candidateNote:
+      '후보 지식 v{{version}}을 보고 있습니다(테이블 {{tables}}, 검증된 지표 {{metrics}}). 적용하기 전까지 질문은 지금 지식 v{{current}}(테이블 {{currentTables}}, 검증된 지표 {{currentMetrics}})으로 답합니다.',
     version: '지식 v{{version}} · {{applied}} · {{date}}',
     automatic: '자동 적용',
     approved: '승인 후 적용',

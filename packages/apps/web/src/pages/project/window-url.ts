@@ -14,6 +14,16 @@ const KEYS = { selected: 'open', sourceId: 'source', knowledgeVersion: 'version'
 // An open window with no view chosen yet: its directory.
 const DIRECTORY = 'directory';
 
+/** The address that opens a window: a link to it, from anywhere on the project page. */
+export function windowSearch(at: InUrl): string {
+  const found = new URLSearchParams();
+  for (const [field, key] of Object.entries(KEYS)) {
+    const given = at[field as keyof InUrl];
+    if (given !== undefined) found.set(key, String(given));
+  }
+  return `?${found}`;
+}
+
 export function useWindowInUrl<T extends InUrl>(
   views: readonly string[],
   blank: () => Omit<T, keyof InUrl>,

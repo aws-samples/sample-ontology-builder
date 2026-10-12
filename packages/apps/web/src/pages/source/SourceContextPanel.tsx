@@ -9,6 +9,7 @@ import { contextApi, useContextCapabilities } from '../../lib/source-context';
 import { combineLive, liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { SourceContextFields, NO_ATTACHMENT } from './SourceContextFields';
+import { CandidateReviewLink, useCandidateStatus } from './CandidateReview';
 import { SourceContextReviewDialog } from './SourceContextReview';
 
 export function SourceContextPanel({
@@ -50,11 +51,13 @@ export function SourceContextPanel({
       return liveInterval(live, working, working ? 4000 : false);
     },
   });
-  if (!canEdit || !options.data?.can_review) return null;
-  if (!options.data.enabled && !context.data?.drafts?.length) return null;
   const latest = context.data?.drafts?.[0];
   const applied =
     !!latest?.confirmed_revision && context.data?.active_revision === latest.confirmed_revision;
+  const made = latest?.analysis_status === 'succeeded' && latest.candidate && !applied;
+  const candidate = useCandidateStatus(projectId, latest?.knowledge_version, Boolean(made));
+  if (!canEdit || !options.data?.can_review) return null;
+  if (!options.data.enabled && !context.data?.drafts?.length) return null;
   function closeAdd() {
     setAdding(false);
     setAttachment(NO_ATTACHMENT);
@@ -81,10 +84,15 @@ export function SourceContextPanel({
             <span className="field-hint">
               {applied
                 ? t('active')
-                : latest.analysis_status === 'succeeded' && latest.candidate
-                  ? t('candidate', { version: latest.knowledge_version ?? '…' })
-                  : t(`phase.${latest.phase}`)}
+                : candidate === 'discarded'
+                  ? t('candidateDiscarded', { version: latest.knowledge_version ?? '…' })
+                  : made
+                    ? t('candidate', { version: latest.knowledge_version ?? '…' })
+                    : t(`phase.${latest.phase}`)}
             </span>
+            {candidate === 'candidate' && latest.knowledge_version != null && (
+              <CandidateReviewLink version={latest.knowledge_version} />
+            )}
           </div>
           <Button
             variant={latest.phase === 'review' ? 'primary' : 'secondary'}

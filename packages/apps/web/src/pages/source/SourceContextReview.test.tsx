@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
+import { knowledgeApi, type KnowledgeVersion } from '../../lib/knowledge';
 import {
   contextApi,
   type CollectionEvidence,
@@ -206,4 +208,51 @@ test('applying confirms and analyses in one step', async () => {
   await userEvent.click(await screen.findByRole('button', { name: '적용' }));
   expect(confirm).toHaveBeenCalledWith('p', 'context', 7);
   expect(analyze).toHaveBeenCalledWith('p', 'context', 8);
+});
+
+function analysed(status: KnowledgeVersion['status']) {
+  const made = {
+    ...review(),
+    draft: { ...review().draft, phase: 'analyzing' as const, analysis_id: 'run-1' },
+    analysis: {
+      id: 'run-1',
+      status: 'succeeded',
+      candidate: true,
+      knowledge_version: 19,
+    } as unknown as ContextReview['analysis'],
+  };
+  vi.spyOn(contextApi, 'get').mockResolvedValue(made);
+  vi.spyOn(knowledgeApi, 'versions').mockResolvedValue({
+    versions: [{ version: 19, status } as KnowledgeVersion],
+  });
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/projects/:projectId',
+        element: <SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />,
+      },
+    ],
+    { initialEntries: ['/projects/p?open=databases&source=s1'] },
+  );
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={cache}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+test('a candidate the analysis made links straight to its review in the knowledge window', async () => {
+  const router = analysed('candidate');
+  expect(await screen.findByText('후보 지식 v19 생성됨')).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('link', { name: '후보 v19 검토하기' }));
+  expect(router.state.location.pathname).toBe('/projects/p');
+  expect(router.state.location.search).toBe('?open=knowledge&version=19');
+});
+
+test('a candidate applied or discarded since is said so, with no review to open', async () => {
+  analysed('published');
+  expect(await screen.findByText('지식 v19에 반영됨')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /검토하기/ })).toBeNull();
 });
