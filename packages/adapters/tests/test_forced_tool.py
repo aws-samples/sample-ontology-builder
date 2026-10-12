@@ -229,6 +229,23 @@ def test_a_structured_answer_cut_at_max_tokens_says_so_through_the_client():
     assert prose["stopReason"] == "end_turn"
 
 
+def test_a_cut_answer_is_said_by_its_tool_and_model(capsys, caplog):
+    """A path whose budget the model's reasoning ate reads no call and falls back quietly:
+    the cut is said, as a log line and as the ModelCuts metric, by tool and model."""
+    cut = answered({"text": '{"tables": ["a.b'}, stop="max_tokens") | {
+        "usage": {"outputTokens": 100}
+    }
+    ForcedToolAsOutput(Recorded(cut)).converse(**request(SQL))
+    line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert line["ModelCuts"] == 1 and line["Tool"] == SQL["name"]
+    assert line["Model"] == "global.anthropic.claude-sonnet-5-5"
+    assert line["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Tool", "Model"], []]
+    assert f"model.cut tool={SQL['name']}" in caplog.text and "max_tokens=100" in caplog.text
+    # Answered whole, nothing is said.
+    ForcedToolAsOutput(Recorded(answered({"text": '{"sql": "SELECT 1"}'}))).converse(**request(SQL))
+    assert "ModelCuts" not in capsys.readouterr().out
+
+
 def test_a_call_the_model_made_is_read_as_it_is():
     response = answered(
         {"text": "ok"},

@@ -24,12 +24,19 @@ told as the JSON it answered and the result's text, as Bedrock refuses toolUse a
 toolResult blocks without a toolConfig. The system prompt and its cache points are left
 as they are; the tools were before them in the cached prefix, the schema is not part of
 it. Asked as a chosen call, the request keeps its tools, its calls and its results.
+
+An answer cut at its maxTokens (stopReason max_tokens) is said, by the tool asked and the
+model (cut): the path reads no call and falls back or refuses, so without it a budget too
+small for the model's reasoning shows as a path that quietly stops helping (linking's
+record_tables at 400 on Sonnet 5.5, 2026-10-12).
 """
 
 import copy
 import json
 import logging
 from typing import Any
+
+from application.questions.emf import say
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -289,6 +296,16 @@ def as_tool_use(response: dict[str, Any], name: str) -> dict[str, Any]:
     }
 
 
+def cut(name: str, request: dict[str, Any], response: dict[str, Any]) -> None:
+    """A forced answer cut at its maxTokens, said as a log line and as the ModelCuts
+    metric (emf.py), by tool and model and in all."""
+    most = request.get("inferenceConfig", {}).get("maxTokens", 0)
+    written = response.get("usage", {}).get("outputTokens", 0)
+    model = request.get("modelId", "") or "unknown"
+    log.warning("model.cut tool=%s model=%s max_tokens=%s output=%s", name, model, most, written)
+    say({"ModelCuts": 1}, {}, (("Tool", "Model"), ()), {"Tool": name, "Model": model})
+
+
 class ForcedToolAsOutput:
     """A bedrock-runtime client whose Converse asks a forced tool call as structured
     output (asked_as) and answers as the call; any other request, and every other method,
@@ -305,4 +322,6 @@ class ForcedToolAsOutput:
         if spec is None:
             return self._client.converse(**request)
         response = self._client.converse(**asked_as(request, spec))
+        if response.get("stopReason") == "max_tokens":
+            cut(spec["name"], request, response)
         return as_tool_use(response, spec["name"])
