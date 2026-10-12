@@ -35,10 +35,9 @@ from application.projects.source_context_store import (
 from application.projects.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from core.documents.model import Document
 from core.source_context.bind import accept, bind_matched, carry_resolved, normalized, resolve
+from core.source_context.materials import with_statements
 from core.source_context.model import (
     BoundContext,
-    Citation,
-    Claim,
     CollectionChoice,
     ContextError,
     ContextMatches,
@@ -331,29 +330,7 @@ class ContextService:
             result, _ = read_schema(original, ref)
         else:
             analysis = load_analysis(self.files, doc.project_id, doc.id, ref.analysis_version)
-            claims = []
-            for statement in analysis.statements:
-                if statement.kind not in {"definition", "metric", "rule"}:
-                    continue
-                evidence = statement.evidence
-                claims.append(
-                    Claim(
-                        id=stable_id(doc.id, str(ref.analysis_version), statement.id),
-                        collection="",
-                        kind="rule" if statement.kind == "rule" else "term",
-                        term=statement.term,
-                        description=statement.text,
-                        citation=Citation(
-                            document_id=doc.id,
-                            analysis_version=ref.analysis_version,
-                            segment=evidence.segment,
-                            quote=evidence.quote,
-                            start=evidence.start,
-                            end=evidence.end,
-                        ),
-                    )
-                )
-            result = Material(ref=ref, claims=claims)
+            result = with_statements(Material(ref=ref), analysis.statements)
         if not self.project_open(doc.project_id):
             raise ContextChanged(doc.id)
         self.files.put_json(material_key(doc.project_id, result.ref), result.model_dump_json())

@@ -5,12 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { documentsApi, type DocumentTicket } from '../../lib/documents';
 import { keys } from '../../lib/query-keys';
-import {
-  contextApi,
-  useContextCapabilities,
-  useContextDraft,
-  type ContextMaterial,
-} from '../../lib/source-context';
+import { contextApi, useContextCapabilities, useContextDraft } from '../../lib/source-context';
 import { ContextPreparation } from './ContextPreparation';
 import './source-context.css';
 
@@ -19,7 +14,6 @@ export const NO_ATTACHMENT: AttachmentState = { hasFiles: false, ready: true };
 type Item = {
   id: string;
   file: File;
-  purpose: ContextMaterial['purpose'];
   progress: number;
   /** Given once its upload is ticketed. */
   documentId?: string;
@@ -33,7 +27,7 @@ type Props = {
 };
 const ACCEPT = '.xlsx,.docx,.pdf,.md,.txt';
 
-/** Reserve the document's purpose before completing its upload, so no analysis races it. */
+/** Reserve the attachment before completing its upload, so analysis knows its scope. */
 export function SourceContextFields(props: Props) {
   return <AttachmentFields key={`${props.projectId}:${props.sourceId ?? ''}`} {...props} />;
 }
@@ -71,9 +65,10 @@ function AttachmentFields({ projectId, sourceId, onChange, folded = true }: Prop
       const view = await contextApi.create(
         projectId,
         work.requestId,
-        work.tickets.map((ticket, index) => ({
+        work.tickets.map((ticket) => ({
           document_id: ticket.document.id,
-          purpose: items[index].purpose,
+          // The existing generic document kind also reads schema sections automatically.
+          purpose: 'guide',
         })),
         sourceId,
       );
@@ -131,7 +126,6 @@ function AttachmentFields({ projectId, sourceId, onChange, folded = true }: Prop
       id: crypto.randomUUID(),
       file,
       progress: 0,
-      purpose: file.name.toLowerCase().endsWith('.xlsx') ? 'schema' : 'guide',
     }));
     setItems((current) => [...current, ...added]);
     started.current = undefined;
@@ -202,26 +196,6 @@ function AttachmentFields({ projectId, sourceId, onChange, folded = true }: Prop
                   <span className="context-file-name" title={item.file.name}>
                     {item.file.name}
                   </span>
-                  <select
-                    aria-label={t('purposeOf', { name: item.file.name })}
-                    value={item.purpose}
-                    disabled={prepare.isPending}
-                    onChange={(event) =>
-                      setItems((current) =>
-                        current.map((value) =>
-                          value.id === item.id
-                            ? { ...value, purpose: event.target.value as Item['purpose'] }
-                            : value,
-                        ),
-                      )
-                    }
-                  >
-                    {item.file.name.toLowerCase().endsWith('.xlsx') && (
-                      <option value="schema">{t('purpose.schema')}</option>
-                    )}
-                    <option value="glossary">{t('purpose.glossary')}</option>
-                    <option value="guide">{t('purpose.guide')}</option>
-                  </select>
                   <button
                     type="button"
                     className="context-icon-button"

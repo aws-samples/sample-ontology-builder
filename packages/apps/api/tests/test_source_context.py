@@ -5,11 +5,14 @@ import io
 import pytest
 from openpyxl import Workbook
 
-from application.documents.document_store import original_key
+from application.documents.document_store import load_segment, original_key
 from application.projects.access import Role
+from application.projects.source_context_objects import material_key
 from application.projects.source_context_store import ContextChanged
+from core.documents.model import PageAnalysis
 from core.query import direct, intent
 from core.query.firewall import DataScope
+from core.source_context.model import MaterialRef
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -34,7 +37,17 @@ def call(client, as_user, method, path, **body):
     return response.json()
 
 
-def attach(app, client, as_user, project, *, source_id="", request_id="same-request"):
+def attach(
+    app,
+    client,
+    as_user,
+    project,
+    *,
+    source_id="",
+    request_id="same-request",
+    purpose="schema",
+    content=None,
+):
     root = f"/projects/{project}"
     ticket = call(client, as_user, "post", root + "/documents", files=["schema.xlsx"])["uploads"][0]
     doc = ticket["document"]
@@ -44,7 +57,7 @@ def attach(app, client, as_user, project, *, source_id="", request_id="same-requ
         "post",
         root + "/source-context",
         request_id=request_id,
-        materials=[{"document_id": doc["id"], "purpose": "schema"}],
+        materials=[{"document_id": doc["id"], "purpose": purpose}],
         source_id=source_id,
     )
     assert draft["draft"]["phase"] == "waiting_documents"
@@ -56,7 +69,7 @@ def attach(app, client, as_user, project, *, source_id="", request_id="same-requ
     book.save(data)
     app.state.document_files.write(
         original_key(app.state.documents.get(project, doc["id"])),
-        data.getvalue(),
+        content if content is not None else data.getvalue(),
         doc["media_type"],
     )
     completed = call(client, as_user, "post", root + f"/documents/{doc['id']}/complete")
@@ -84,11 +97,15 @@ def approved(client, as_user, project, view, *, term=True):
     return call(client, as_user, "post", path + "/confirm", version=selected["draft"]["version"])
 
 
+@pytest.mark.parametrize("purpose", ["schema", "guide"])
 def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
-    app, client, as_user, project, profiler
+    app, client, as_user, project, profiler, purpose
 ):
     root = f"/projects/{project}"
-    view = attach(app, client, as_user, project)
+    pipeline = app.state.document_starter._pipeline
+    pipeline.page_fn = lambda *_: pytest.fail("Typed schema rows need no model reading")
+    pipeline.invoke = lambda *_: pytest.fail("Typed schema rows need no model extraction")
+    view = attach(app, client, as_user, project, purpose=purpose)
     assert view["draft"]["phase"] == "ready"
     assert not profiler.calls
     source = call(
@@ -136,6 +153,92 @@ def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
     # Stored semantics stay readable when the write flag is disabled.
     app.state.source_context_enabled = False
     assert app.state.question_runner.snapshot(project, "alice")._source_context["terms"]
+    assert not app.state.knowledge_changes.pending(project)
+
+
+@pytest.mark.parametrize("has_schema", [False, True])
+def test_automatic_workbook_reads_definitions_and_rules_together_with_any_schema(
+    app, client, as_user, project, has_schema
+):
+    book = Workbook()
+    if has_schema:
+        book.active.title = "columns"
+        book.active.append(["테이블명", "컬럼명", "자료형", "설명"])
+        book.active.append(["sales_txn", "guid", "string", "고객 식별자"])
+        sheet = book.create_sheet("guide")
+    else:
+        sheet = book.active
+    sheet.append(["업무 용어", "정의", "샘플 SQL"])
+    sheet.append(["매출 내역", "판매 원장의 거래 목록", "SELECT guid FROM sales_txn"])
+    sheet.append(["매출 집계", "취소 거래는 제외한다.", ""])
+    output = io.BytesIO()
+    book.save(output)
+    book.close()
+    reference_index = int(has_schema)
+    read = []
+    pipeline = app.state.document_starter._pipeline
+
+    def page(segment, _image):
+        read.append(segment)
+        return PageAnalysis(summary="업무 용어와 집계 규칙")
+
+    def invoke(_body):
+        # The schema alone has not been published as an already-complete attachment.
+        [draft] = app.state.source_context_records.list(project)
+        [selected] = draft.materials
+        document = app.state.documents.get(project, selected.document_id)
+        assert document.status == "processing"
+        original = app.state.document_files.read(original_key(document), document.file_version)
+        import hashlib
+
+        ref = MaterialRef(
+            document_id=document.id,
+            purpose="guide",
+            analysis_version=1,
+            sha256=hashlib.sha256(original).hexdigest(),
+        )
+        assert app.state.document_files.stat(material_key(project, ref)) is None
+        result = {
+            "summary": "업무 용어와 집계 규칙",
+            "entities": [],
+            "relations": [],
+            "statements": [
+                {
+                    "kind": "definition",
+                    "term": "매출 내역",
+                    "text": "판매 원장의 거래 목록",
+                    "quote": {"segment": reference_index, "quote": "판매 원장의 거래 목록"},
+                },
+                {
+                    "kind": "rule",
+                    "term": "매출 집계",
+                    "text": "취소 거래는 제외한다.",
+                    "quote": {"segment": reference_index, "quote": "취소 거래는 제외한다."},
+                },
+            ],
+        }
+        return {"output": {"message": {"content": [{"toolUse": {"input": result}}]}}}
+
+    pipeline.page_fn = page
+    pipeline.invoke = invoke
+    view = attach(app, client, as_user, project, purpose="guide", content=output.getvalue())
+    assert view["draft"]["phase"] == "ready"
+    [ref] = [MaterialRef.model_validate(r) for r in view["draft"]["material_refs"]]
+    material = app.state.source_context.material(project, ref)
+    assert [c.kind for c in material.claims] == (["field"] if has_schema else []) + [
+        "term",
+        "rule",
+    ]
+    assert {c.name for c in material.collections} == ({"sales_txn"} if has_schema else set())
+    assert len(read) == 1 and read[0].index == reference_index
+    assert "SELECT guid FROM sales_txn" in read[0].text
+    document = app.state.documents.get(project, ref.document_id)
+    assert document.extracted == document.segments == 1 + int(has_schema)
+    for claim in material.claims:
+        c = claim.citation
+        segment = load_segment(app.state.document_files, project, ref.document_id, c.segment)
+        assert segment.text[c.start : c.end] == c.quote
+    # Connection material stays within its source review, without an unrelated change set.
     assert not app.state.knowledge_changes.pending(project)
 
 

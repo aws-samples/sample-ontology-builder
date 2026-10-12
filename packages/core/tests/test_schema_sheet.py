@@ -333,3 +333,84 @@ def test_a_workbook_without_table_or_collection_headers_is_still_refused():
             workbook([("queries", [["질문", "SQL"], ["회원 수", "SELECT count(*) FROM members"]])]),
             REF,
         )
+
+
+def test_automatic_reading_keeps_prose_between_declarations_and_other_sheets():
+    head = ["테이블명", "컬럼명", "데이터타입", "설명"]
+    material, prepared = read_schema(
+        workbook(
+            [
+                (
+                    "spec",
+                    [
+                        ["집계일은 서울 시간 기준이다."],
+                        head,
+                        ["members", "id", "string", "회원 ID"],
+                        ["탈퇴 회원은 활성 회원 집계에서 제외한다."],
+                        head,
+                        ["members", "state", "string", "회원 상태"],
+                    ],
+                ),
+                ("terms", [["용어", "정의"], ["활성 회원", "탈퇴하지 않은 회원"]]),
+            ]
+        ),
+        REF.model_copy(update={"purpose": "guide"}),
+        include_references=True,
+    )
+    assert [claim.path for claim in material.claims] == [["k:id"], ["k:state"]]
+    assert [claim.citation.row for claim in material.claims] == [3, 6]
+    assert len(material.collections) == 1 and not material.warnings
+    for claim in material.claims:
+        c = claim.citation
+        assert prepared.segments[c.segment].text[c.start : c.end] == c.quote
+        assert c.segment in prepared.schema_segments
+    reference_text = "\n".join(
+        s.text for s in prepared.segments if s.index not in prepared.schema_segments
+    )
+    assert "집계일은 서울 시간 기준이다." in reference_text
+    assert "탈퇴 회원은 활성 회원 집계에서 제외한다." in reference_text
+    assert "탈퇴하지 않은 회원" in reference_text
+    assert [s.index for s in prepared.segments] == list(range(len(prepared.segments)))
+
+
+def test_automatic_reading_accepts_reference_workbooks_and_reads_beyond_200_rows():
+    rows = [["질문", "SQL"]]
+    rows.extend([f"질문 {i}", f"SELECT {i} AS sample"] for i in range(251))
+    material, prepared = read_schema(workbook([("queries", rows)]), REF, include_references=True)
+    assert not material.claims and not material.warnings
+    assert not prepared.schema_segments
+    text = "\n".join(s.text for s in prepared.segments)
+    for i in range(251):
+        assert f"SELECT {i} AS sample" in text
+
+
+def test_schema_rows_with_additional_sql_or_notes_are_also_read_for_definitions():
+    material, prepared = read_schema(
+        workbook(
+            [
+                (
+                    "mixed",
+                    [
+                        ["No.", "테이블명", "컬럼명", "설명", "샘플 SQL"],
+                        [1, "members", "state", "회원 상태", "SELECT * FROM members"],
+                    ],
+                )
+            ]
+        ),
+        REF,
+        include_references=True,
+    )
+    assert len(material.claims) == 1
+    assert not prepared.schema_segments
+    assert len(prepared.segments) == 1
+    assert "SELECT * FROM members" in prepared.segments[0].text
+
+
+def test_automatic_reading_does_not_treat_workbook_limits_as_reference_fallbacks():
+    with pytest.raises(ContextError, match="행 수"):
+        read_schema(
+            workbook([("queries", [["질문"], ["회원 수"], ["매출"]])]),
+            REF,
+            replace(SheetLimits(), rows=2),
+            include_references=True,
+        )

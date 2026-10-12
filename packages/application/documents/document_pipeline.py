@@ -16,7 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from application.analysis.analysis import QueryFactory
 from application.artifacts import ArtifactStore
@@ -34,6 +34,7 @@ from application.documents.document_store import (
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.projects.repository import STORED_LANGUAGES
+from application.projects.source_context_objects import material_key, missing
 from application.projects.source_store import SourceRepository
 from core.analysis.athena import QueryResult
 from core.documents.extract import (
@@ -57,14 +58,15 @@ from core.documents.model import (
     Segment,
 )
 from core.documents.pages import analyze_page, with_analysis
-from core.documents.prepare import UnsupportedDocument, prepare
+from core.documents.prepare import Prepared, UnsupportedDocument, prepare
 from core.documents.rdf import document_graph
 from core.documents.resolve import resolve
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
 from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from core.outside_errors import answered
+from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
-from core.source_context.model import MaterialRef
+from core.source_context.model import Material, MaterialRef, Purpose
 from core.source_context.schema_sheet import read_schema
 from core.untrusted import BLOCK
 
@@ -144,6 +146,14 @@ def _part_key(document: Document, version: int, number: int) -> str:
     return f"{_work_prefix(document, version)}/{number:04d}.json"
 
 
+def _material_key(document: Document, version: int) -> str:
+    return f"{_work_prefix(document, version)}/source-context.json"
+
+
+def _schema_segments_key(document: Document, version: int) -> str:
+    return f"{_work_prefix(document, version)}/schema-segments.json"
+
+
 def _failed_key(part_key: str) -> str:
     """Beside a batch's part: why its extraction failed (extract_failed)."""
     return part_key.removesuffix(".json") + ".failed.json"
@@ -200,22 +210,34 @@ class DocumentPipeline:
         if document.media_type.startswith(("audio/", "video/")):
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
         original = self.files.read(original_key(document), document.file_version)
-        if self.material_purpose(document.project_id, document.id) == "schema":
-            from application.projects.source_context_objects import material_key
-
-            material, prepared = read_schema(
-                original,
-                MaterialRef(
-                    document_id=document.id,
-                    purpose="schema",
-                    analysis_version=(document.analysis_version or 0) + 1,
-                    file_version=document.file_version,
-                    sha256=hashlib.sha256(original).hexdigest(),
-                    name=document.name,
-                ),
+        purpose = self.material_purpose(document.project_id, document.id)
+        version = (document.analysis_version or 0) + 1
+        prepared: Prepared
+        if purpose:
+            schema_segments: list[int] = []
+            ref = MaterialRef(
+                document_id=document.id,
+                purpose=cast(Purpose, purpose),
+                analysis_version=version,
+                file_version=document.file_version,
+                sha256=hashlib.sha256(original).hexdigest(),
+                name=document.name,
             )
+            if purpose == "schema" or document.media_type.endswith("spreadsheetml.sheet"):
+                material, workbook = read_schema(
+                    original, ref, include_references=purpose != "schema"
+                )
+                prepared = workbook
+                schema_segments = workbook.schema_segments
+            else:
+                material = Material(ref=ref)
+                prepared = prepare(document.name, document.media_type, original)
+            # Keep typed declarations private to this run until the reference text has
+            # also been extracted. A context cannot mistake the partial material for done.
+            self.files.put_json(_material_key(document, version), material.model_dump_json())
             self.files.put_json(
-                material_key(document.project_id, material.ref), material.model_dump_json()
+                _schema_segments_key(document, version),
+                json.dumps(schema_segments),
             )
         else:
             prepared = prepare(document.name, document.media_type, original)
@@ -319,7 +341,23 @@ class DocumentPipeline:
 
     def extract(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
-        if self.material_purpose(document.project_id, document.id) == "schema":
+        purpose = self.material_purpose(document.project_id, document.id)
+        schema_segments: set[int] = set()
+        if purpose == "schema":
+            schema_segments.update(event["segments"])
+        elif purpose:
+            try:
+                schema_segments.update(
+                    json.loads(
+                        self.files.get_json(_schema_segments_key(document, event["version"]))
+                    )
+                )
+            except Exception as error:
+                # Documents already in flight before automatic reading have no manifest.
+                if not missing(error):
+                    raise
+        reference_segments = [i for i in event["segments"] if i not in schema_segments]
+        if not reference_segments:
             # Schema rows already carry exact, typed evidence. No page/model extraction.
             empty = Validated(
                 summary="스키마 설명 자료",
@@ -339,7 +377,8 @@ class DocumentPipeline:
             return {"number": event["number"], "entities": 0}
         snapshot = self._snapshot(document.project_id)
         segments = [
-            load_segment(self.files, document.project_id, document.id, i) for i in event["segments"]
+            load_segment(self.files, document.project_id, document.id, i)
+            for i in reference_segments
         ]
         segments = self._read_pages(document, segments)
         invoke = self.invoke or bedrock_invoke(
@@ -368,7 +407,7 @@ class DocumentPipeline:
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
         )
         self.documents.add_extracted(
-            document.project_id, document.id, len(segments), event["number"]
+            document.project_id, document.id, len(event["segments"]), event["number"]
         )
         return {"number": event["number"], "entities": len(part.entities)}
 
@@ -452,8 +491,15 @@ class DocumentPipeline:
             )
             self.documents.put(kept)
             return {"version": document.analysis_version, "kept": True, "failed": sorted(failed)}
-        # A run's per-batch results are read once, here.
-        self.files.delete_prefix(_work_prefix(document, version))
+        material = None
+        if self.material_purpose(document.project_id, document.id):
+            try:
+                material = Material.model_validate_json(
+                    self.files.get_json(_material_key(document, version))
+                )
+            except Exception as error:
+                if not missing(error):
+                    raise
         snapshot = self._snapshot(document.project_id)
         resolved = resolve(parts, snapshot, document.project_id, self._lookup(snapshot))
         analysis = DocumentAnalysis(
@@ -490,6 +536,13 @@ class DocumentPipeline:
             if self.material_purpose(document.project_id, document.id)
             else self._propose(document, analysis, snapshot)
         )
+        if material is not None:
+            material = with_statements(material, analysis.statements)
+            self.files.put_json(
+                material_key(document.project_id, material.ref), material.model_dump_json()
+            )
+        # All pieces and their combined material are published before this run is removed.
+        self.files.delete_prefix(_work_prefix(document, version))
         self.documents.put(
             self._document(event).model_copy(
                 update={

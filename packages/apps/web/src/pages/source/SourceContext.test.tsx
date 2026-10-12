@@ -198,7 +198,7 @@ test('a stale review keeps what was typed and does not confirm it', async () => 
   expect(confirm).not.toHaveBeenCalled();
 });
 
-test('document purposes are reserved before upload completion and same names retain their IDs', async () => {
+test('attachments read automatically, reserve before completion and keep IDs with the same name', async () => {
   vi.spyOn(contextApi, 'capabilities').mockResolvedValue({ enabled: true, can_review: true });
   vi.spyOn(contextApi, 'list').mockResolvedValue({ drafts: [] });
   const events: string[] = [];
@@ -246,12 +246,12 @@ test('document purposes are reserved before upload completion and same names ret
   fireEvent.change(picker, {
     target: { files: [new File(['x'], 'same.xlsx'), new File(['y'], 'same.xlsx')] },
   });
-  await userEvent.selectOptions(screen.getAllByLabelText('same.xlsx의 용도')[1], 'glossary');
-  await userEvent.click(screen.getByRole('button', { name: '자료 준비' }));
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '자료 올리기' }));
   await waitFor(() => expect(events).toContain('complete:second'));
   expect(create.mock.calls[0][2]).toEqual([
-    { document_id: 'first', purpose: 'schema' },
-    { document_id: 'second', purpose: 'glossary' },
+    { document_id: 'first', purpose: 'guide' },
+    { document_id: 'second', purpose: 'guide' },
   ]);
   expect(events.indexOf('reserve')).toBeLessThan(events.indexOf('put:first'));
   expect(events.indexOf('reserve')).toBeLessThan(events.indexOf('complete:second'));
