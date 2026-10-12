@@ -812,6 +812,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/versions/{number}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Candidate
+         * @description Apply a candidate: the active version becomes it, recorded with who and why, as an
+         *     operator's promotion is (knoria_ops.py promote); the version it replaces stays, to go
+         *     back to. Only a candidate made from the active version: one made from an earlier
+         *     version lacks what was published since (people's edits among them), and is refused,
+         *     never forced from here; its analysis run again makes one over the active version.
+         */
+        post: operations["promote_candidate_projects__project_id__knowledge_versions__number__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/versions/{number}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Candidate
+         * @description Discard a candidate, recorded with who and why: the active version stays; the
+         *     candidate's files stay, to be looked at, and it is never made active.
+         */
+        post: operations["discard_candidate_projects__project_id__knowledge_versions__number__discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/recent": {
         parameters: {
             query?: never;
@@ -3996,6 +4041,14 @@ export interface components {
              * @description 고를 때 누구의 행인지: 대상 테이블. 비우면 세는 행의 대상
              */
             per?: string | null;
+        };
+        /**
+         * Decision
+         * @description Why a candidate is applied or discarded: kept with the version (its decisions).
+         */
+        Decision: {
+            /** Reason */
+            reason: string;
         };
         /**
          * DefinitionDay
@@ -11060,6 +11113,78 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_candidate_projects__project_id__knowledge_versions__number__promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_candidate_projects__project_id__knowledge_versions__number__discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decision"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -100,6 +100,16 @@ class DecisionRefused(ValueError):
     """A promotion or discarding that would lose knowledge, or has nothing to act on."""
 
 
+class StaleCandidate(DecisionRefused):
+    """A promotion past versions published since the candidate was made: their changes
+    (people's edits among them) are not in it. `base`: the version it was made from;
+    `active`: the version active now."""
+
+    def __init__(self, message: str, base: int | None, active: int) -> None:
+        super().__init__(message)
+        self.base, self.active = base, active
+
+
 class KnowledgeRepository(Protocol):
     def active(self, project_id: str) -> KnowledgeVersion | None: ...
     def claim(self, version: KnowledgeVersion) -> None:
@@ -389,11 +399,13 @@ def promote_version(
     if not neighbours and not force:
         assert active is not None
         made = f"v{target.base_version}에서" if target.base_version else "기준을 알 수 없이"
-        raise DecisionRefused(
+        raise StaleCandidate(
             f"v{number}은(는) {made} 만들어졌고 지금은 v{active.version}이 적용되어 있습니다. "
             f"그 사이에 적용된 변경(사람의 수정 포함)이 v{number}에 없습니다. 후보의 분석을 "
             "지금 버전 위에 다시 게시한 뒤(knoria_ops.py republish) 승격하거나, 그 변경을 "
-            "버리려면 force로 승격하세요."
+            "버리려면 force로 승격하세요.",
+            target.base_version,
+            active.version,
         )
     knowledge.activate(target, active.version if active else None)
     decision = VersionDecision(

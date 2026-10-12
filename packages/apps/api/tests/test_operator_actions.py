@@ -1,5 +1,11 @@
 """The operator-only worker actions are reached from the ops script alone: no route of the
-API calls them, directly, through a function it calls, or by invoking the worker."""
+API calls them, directly, through a function it calls, or by invoking the worker.
+
+Since 2026-10-12 an editor of all of the data applies or discards a candidate from the
+screen (knoria_api.knowledge promote_candidate, discard_candidate): those two routes alone
+reach promote_version and discard_version, and never with what stays the operator's: the
+force that drops versions published since, evaluation keys, a comparison, a measurement
+defect."""
 
 import inspect
 import types
@@ -74,6 +80,26 @@ def _api_routes(routes):
             yield from _api_routes(included.routes)
 
 
+# The routes a candidate is decided by, and what each may reach of the operator's.
+DECIDED = {
+    "/projects/{project_id}/knowledge/versions/{number}/promote": knowledge_store.promote_version,
+    "/projects/{project_id}/knowledge/versions/{number}/discard": knowledge_store.discard_version,
+}
+OPERATORS_OWN = {"force", "evaluations", "comparison", "measurement_defect"}
+
+
+def _keywords(function) -> set[str]:
+    """The keyword names `function`'s own calls pass."""
+    return {
+        name
+        for code in _codes(inspect.unwrap(function).__code__)
+        for const in code.co_consts
+        if isinstance(const, tuple)
+        for name in const
+        if isinstance(name, str)
+    }
+
+
 def test_no_route_of_the_api_reaches_an_operator_only_action(app):
     routes = list(_api_routes(app.routes))
     # The whole table: every operation the API serves is among them.
@@ -81,14 +107,26 @@ def test_no_route_of_the_api_reaches_an_operator_only_action(app):
         (path, method.upper()) for path, ops in app.openapi()["paths"].items() for method in ops
     }
     assert served <= {(r.path, m) for r in routes for m in r.methods}
+    assert set(DECIDED) <= {r.path for r in routes}
     for route in routes:
         reached, strings = _reached(route.endpoint)
-        called = [f.__name__ for f in reached & FORBIDDEN]
+        allowed = {DECIDED[route.path]} if route.path in DECIDED else set()
+        called = [f.__name__ for f in (reached & FORBIDDEN) - allowed]
         assert not called, f"{route.path} reaches {called}"
         # A route that invoked the worker would name the action.
         assert not (strings & OPERATOR_ACTIONS), f"{route.path} names {strings & OPERATOR_ACTIONS}"
         # (A change set's own /discard is a person's decision on a proposal, not this.)
-        assert not set(route.path.split("/")) & {"promote", "replay", "evaluate", "probe"}
+        if route.path not in DECIDED:
+            assert not set(route.path.split("/")) & {"promote", "replay", "evaluate", "probe"}
+        else:
+            assert not _keywords(route.endpoint) & OPERATORS_OWN, route.path
+
+
+def test_the_keyword_check_finds_a_force_passed():
+    def route_that_forces():
+        return knowledge_store.promote_version(None, None, "p", 2, by="x", reason="y", force=True)
+
+    assert "force" in _keywords(route_that_forces)
 
 
 def _helper():
