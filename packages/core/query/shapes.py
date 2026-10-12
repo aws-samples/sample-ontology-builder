@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.bedrock import READING_ANSWER_TOKENS
 from core.query.tooluse import decoded
 from core.untrusted import BLOCK
 
@@ -58,7 +59,7 @@ def merge_shapes(shapes: list[str], client: Any, model_id: str) -> dict[str, str
             ],
             "toolChoice": {"tool": {"name": "record_groups"}},
         },
-        inferenceConfig={"maxTokens": 2000},
+        inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
     )
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
@@ -152,7 +153,7 @@ def write_probes(catalog: dict[str, Any], client: Any, model_id: str) -> dict[st
                 ],
                 "toolChoice": {"tool": {"name": "record_probes"}},
             },
-            inferenceConfig={"maxTokens": 4000},
+            inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
         )
         blocks = response["output"]["message"]["content"]
         tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)

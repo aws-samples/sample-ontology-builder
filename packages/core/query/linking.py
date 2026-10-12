@@ -23,7 +23,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from core.bedrock import tokens_of
+from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
 
@@ -281,7 +281,7 @@ def pick_tables(
             ],
             "toolChoice": {"tool": {"name": "record_tables"}},
         },
-        inferenceConfig={"maxTokens": 400},
+        inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
     )
     usage = response.get("usage", {})
     tokens = tokens_of(usage)

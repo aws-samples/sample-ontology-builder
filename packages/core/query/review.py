@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from core.bedrock import tokens_of
+from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.query.ranks import groups_said, rank_window, ranks_said
 from core.query.read import Read
@@ -222,7 +222,7 @@ def review(
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],
             toolConfig={"tools": [_tool()], "toolChoice": {"tool": {"name": "record_review"}}},
-            inferenceConfig={"maxTokens": 600},
+            inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
         )
     except Exception:  # a reader that fails lets the answer be
         log.exception("review failed")

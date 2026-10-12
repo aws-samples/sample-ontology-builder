@@ -7,6 +7,7 @@ import pytest
 
 from adapters.models.evaluation_sources import read_source
 from core.analysis.interpret import ColumnMeaning, TableInterpretation
+from core.bedrock import SHORT_ANSWER_TOKENS
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 try:
@@ -56,7 +57,7 @@ def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
     assert "evaluation_control.py:" in recorder.calls[0][0]
     request = recorder.calls[0][1]
     assert request["toolConfig"]["toolChoice"] == {"tool": {"name": "grade_response"}}
-    assert request["inferenceConfig"]["maxTokens"] == 768
+    assert request["inferenceConfig"]["maxTokens"] == SHORT_ANSWER_TOKENS
 
     def reply(score):
         return {
