@@ -169,6 +169,10 @@ def resolve(
         raise ResolveError("measure.duplicate")
     if (spec.top or spec.offset) and not spec.measures:
         raise ResolveError("top.no_measure")
+    if spec.time_sense != "unstated" and not spec.measures:
+        # Its breakdowns listed, no figure: the sense of time is a figure's (settle.by_sense),
+        # and which of a listing's rows one picks is not planned yet.
+        raise Unsupported("plan.unplanned", field="time_sense")
     check_asked(spec)
     if spec.over is not None:
         # 정의 표 over.inner: the inner rows are never shown, only counted again (a list of

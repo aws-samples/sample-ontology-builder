@@ -3555,6 +3555,35 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
     assert "database.table.column" in SYSTEM
 
 
+def test_a_listing_asked_with_a_sense_of_time_is_read_again_never_a_crash():
+    """A spec of no figure, its breakdowns listed ("the devices that ..."), with a stated
+    sense of time: settle.by_sense named its first figure and raised IndexError, before
+    any spec existed, on every such question (2026-10-12, live, twice per question). Now
+    the plan says it does not plan a sense on a listing (plan.unplanned time_sense); the
+    model is told so once, and its listing of no sense is answered."""
+    listing = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.sales", column="guid", label="유저")],
+        time_sense="period",
+    )
+    answers = [
+        listing.model_dump(mode="json"),
+        listing.model_copy(update={"time_sense": "unstated"}).model_dump(mode="json"),
+    ]
+
+    class Twice(FakeModel):
+        def converse(self, **request):
+            self.spec = answers.pop(0)
+            return super().converse(**request)
+
+    model = Twice(answers[0])
+    rows = QueryResult(columns=["d0"], rows=[["u1"]], scanned_bytes=0)
+    result = ask(model, lambda *_: rows, question="결제한 유저를 찾아줘")
+    assert result.status == "answered", result.message
+    assert "answer.retried_compile" in [n.code for n in result.notes]
+    assert "time_sense" in str(model.calls[1]["messages"])
+
+
 def test_a_crash_in_core_is_logged_by_its_files_never_its_message(caplog):
     """The spec path's crash says where in knoria's own code it was raised (file:function:
     line from the folder holding core): since the packages left knoria_* (/var/task/core,
