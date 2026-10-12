@@ -6,6 +6,7 @@ from typing import Any, Literal
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
+from core.bedrock import SHORT_ANSWER_TOKENS
 from core.documents.images import image_content
 from core.documents.model import Box, PageCheck
 from core.untrusted import BLOCK
@@ -91,7 +92,7 @@ def read_region(image: bytes, request: RegionRequest, converse, model: str) -> P
                 ],
             }
         ],
-        inferenceConfig={"maxTokens": 4000},
+        inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
     )
     text = "\n".join(
         part["text"]
