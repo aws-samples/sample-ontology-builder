@@ -23,7 +23,6 @@ from core.documents.model import Segment
 MAX_SECTION_CHARS = 6000
 # A PDF page with less text than this is read from its image.
 MIN_PAGE_TEXT = 40
-MAX_SHEET_ROWS = 200
 PAGE_SCALE = 2.5  # 180 dpi, retaining small text for region reading.
 MAX_PAGES = 300
 MAX_IMAGE_PIXELS = 30_000_000
@@ -288,34 +287,6 @@ def _pptx(data: bytes) -> Prepared:
         )
     if not segments:
         raise UnsupportedDocument("슬라이드가 없습니다.")
-    return Prepared(segments=segments)
-
-
-def _xlsx(data: bytes) -> Prepared:
-    from openpyxl import load_workbook
-
-    try:
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as error:
-        raise UnsupportedDocument(f"Excel 문서를 열 수 없습니다: {error}") from error
-    segments = []
-    for sheet in book.worksheets:
-        rows = [
-            ["" if v is None else str(v) for v in row] for row in sheet.iter_rows(values_only=True)
-        ]
-        rows = [r for r in rows if any(c.strip() for c in r)]
-        for start in range(0, max(len(rows), 1), MAX_SHEET_ROWS):
-            chunk = rows[start : start + MAX_SHEET_ROWS]
-            # Every piece repeats the header row so it reads on its own.
-            if start and rows:
-                chunk = [rows[0], *chunk]
-            text = _table(chunk)
-            if text:
-                segments.append(
-                    Segment(index=len(segments), kind="sheet", title=sheet.title, text=text)
-                )
-    if not segments:
-        raise UnsupportedDocument("시트에 값이 없습니다.")
     return Prepared(segments=segments)
 
 
