@@ -2,6 +2,7 @@
 
 import io
 import re
+import unicodedata
 from dataclasses import dataclass
 from zipfile import BadZipFile, ZipFile
 
@@ -17,15 +18,60 @@ from core.source_context.model import (
     stable_id,
 )
 
+_COLUMN_NAMES = {"컬럼명", "칼럼명", "필드명", "columnname", "fieldname"}
+
 _HEADERS = {
-    "group": {"그룹", "도메인", "group", "domain"},
+    "group": {"그룹", "도메인", "구분", "group", "domain"},
     "service": {"서비스", "service"},
-    "collection": {"컬렉션", "테이블", "collection", "table", "tablename", "collectionname"},
-    "path": {"필드경로", "컬럼경로", "fieldpath", "columnpath", "path", "column", "필드"},
+    "database": {"db", "db명", "dbname", "database", "databasename", "데이터베이스명", "스키마명"},
+    "collection": {
+        "컬렉션",
+        "컬렉션명",
+        "테이블",
+        "테이블명",
+        "물리테이블명",
+        "collection",
+        "table",
+        "tablename",
+        "collectionname",
+        "physicaltablename",
+    },
+    "collection_label": {
+        "테이블한글명",
+        "테이블논리명",
+        "논리테이블명",
+        "테이블명한글",
+        "tablelabel",
+        "logicaltablename",
+    },
+    "path": {
+        "필드경로",
+        "컬럼경로",
+        "fieldpath",
+        "columnpath",
+        "path",
+        "column",
+        "필드",
+        *_COLUMN_NAMES,
+    },
     "physical": {"물리필드명", "물리컬럼명", "physicalfield", "physicalname", "physicalcolumn"},
+    "label": {
+        "컬럼한글명",
+        "칼럼한글명",
+        "필드한글명",
+        "컬럼논리명",
+        "논리컬럼명",
+        "컬럼명한글",
+        "columnlabel",
+        "fieldlabel",
+        "logicalcolumnname",
+    },
     "type": {"타입", "자료형", "데이터타입", "type", "datatype"},
     "description": {"설명", "정의", "description", "meaning", "definition"},
     "key": {"조인키", "키", "joinkey", "key", "relationship"},
+    "primary_key": {"pk", "primarykey", "기본키", "주키"},
+    "partition": {"파티션", "파티션키", "partition", "partitionkey"},
+    "example": {"데이터예시", "데이터예제", "예시", "예제", "example", "sampledata"},
     "term": {"용어", "term", "업무용어"},
     "synonyms": {"동의어", "별칭", "synonyms", "aliases"},
 }
@@ -45,7 +91,7 @@ SHEET_LIMITS = SheetLimits()
 
 
 def normalized(text: str) -> str:
-    return re.sub(r"[\s_\-()]+", "", text).casefold()
+    return re.sub(r"[\s_\-().]+", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
 def parse_path(text: str) -> list[str]:
@@ -86,13 +132,40 @@ def _header(values: list[str]) -> dict[str, int]:
         for name, aliases in _HEADERS.items():
             if normalized(value) in aliases:
                 found[name] = index
-    if "collection" in found and ("path" in found or "term" in found):
+    if "collection" in found and any(
+        key in found for key in ("path", "physical", "term", "collection_label", "description")
+    ):
         return found
     return {}
 
 
 def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def _marked(text: str) -> bool:
+    return normalized(text) not in {"", "n", "no", "false", "0", "없음", "아니오"}
+
+
+def _field(
+    fields: dict[str, str], header: dict[str, int], names: list[str]
+) -> tuple[list[str], str]:
+    """Column-name headers name literal SQL columns; path headers retain JSON semantics."""
+    value = fields["path"].strip()
+    physical = fields["physical"].strip()
+    column_name = not value or normalized(names[header["path"]]) in _COLUMN_NAMES
+    if not column_name:
+        return parse_path(value), physical
+    value = value or physical
+    if not value:
+        return [], ""
+    # Athena normalizes ordinary SQL identifiers to lower case. Keep the declaration
+    # itself, with the normalized spelling as its physical alias. JSON paths are never
+    # case-folded, and quoted/special column names are never guessed.
+    alias = physical or value
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", alias):
+        alias = alias.casefold()
+    return ["k:" + value], alias
 
 
 def read_schema(
@@ -152,44 +225,90 @@ def read_schema(
                     if not collection_name:
                         continue
                     group, service = get("group").strip(), get("service").strip()
-                    collection_id = stable_id(group.casefold(), service.casefold(), collection_name)
+                    database = get("database").strip()
+                    identity = (group.casefold(), service.casefold(), collection_name)
+                    collection_id = (
+                        stable_id(*identity, database.casefold())
+                        if database
+                        else stable_id(*identity)
+                    )
                     collection = collections.setdefault(
                         collection_id,
                         Collection(
-                            id=collection_id, group=group, service=service, name=collection_name
+                            id=collection_id,
+                            group=group,
+                            service=service,
+                            name=collection_name,
+                            label=get("collection_label").strip(),
+                            description=f"DB: {database}" if database else "",
                         ),
                     )
-                    description = get("description").strip()
-                    path = parse_path(get("path"))
+                    if not collection.label:
+                        collection.label = get("collection_label").strip()
+                    original_description = get("description").strip()
+                    path, physical = _field(fields, header, names)
                     term = get("term").strip()
+                    label = get("label").strip() if path else get("collection_label").strip()
+                    description = "\n".join(
+                        dict.fromkeys(text for text in (label, original_description) if text)
+                    )
+                    if get("example").strip() and path:
+                        description += (
+                            f"\n문서 예시(실제 데이터 표본 아님): {get('example').strip()}"
+                        )
+                    if _marked(get("partition")) and path:
+                        description += f"\n문서의 파티션 표시: {get('partition').strip()}"
+                    description = description.strip()
                     if not path and not description and not term:
                         continue
                     row_start, row_end = offsets[i + 2], offsets[i + 3]
-                    quote = _cell(description)[:200] or text[row_start:row_end].strip()[:200]
-                    start = text.find(quote, row_start, row_end)
-                    if start < 0:
+                    key = next(
+                        key
+                        for key in (
+                            "description",
+                            "label",
+                            "collection_label",
+                            "path",
+                            "physical",
+                            "term",
+                            "collection",
+                        )
+                        if key in header and get(key).strip()
+                    )
+                    column = header[key]
+                    quote = _cell(values[column])[:200]
+                    start = row_start + 2 + sum(len(_cell(v)) + 3 for v in values[:column])
+                    if text[start : start + len(quote)] != quote or start >= row_end:
                         raise ContextError("스키마 항목의 원문 위치를 확인하지 못했습니다.")
-                    key = "description" if description else "path" if path else "collection"
-                    coordinate = f"{get_column_letter(header.get(key, 0) + 1)}{number}"
+                    coordinate = f"{get_column_letter(column + 1)}{number}"
                     kind = "term" if term else "field" if path else "table"
-                    if kind == "table" and description and not collection.description:
-                        collection.description = description
+                    if kind == "table" and description:
+                        collection.description = "\n".join(
+                            dict.fromkeys(
+                                part for part in (collection.description, description) if part
+                            )
+                        )
+                    key_notes = [get("key").strip()]
+                    if _marked(get("primary_key")):
+                        key_notes.append(f"PK: {get('primary_key').strip()}")
                     claims.append(
                         Claim(
                             id=stable_id(ref.document_id, title, str(number)),
                             collection=collection_id,
                             kind=kind,
                             path=path,
-                            physical_name=get("physical").strip(),
+                            physical_name=physical,
                             declared_type=get("type").strip(),
                             description=description,
-                            key_note=get("key").strip(),
+                            key_note=" · ".join(part for part in key_notes if part),
                             term=term,
-                            synonyms=[
-                                word.strip()
-                                for word in re.split(r"[,;]", get("synonyms"))
-                                if word.strip()
-                            ],
+                            synonyms=list(
+                                dict.fromkeys(
+                                    word.strip()
+                                    for word in [label, *re.split(r"[,;]", get("synonyms"))]
+                                    if word.strip()
+                                )
+                            ),
                             citation=Citation(
                                 document_id=ref.document_id,
                                 analysis_version=ref.analysis_version,
@@ -232,11 +351,16 @@ def read_schema(
                     flush(sheet.title, header, names, batch)
             flush(sheet.title, header, names, batch)
             if not header:
-                warnings.append(f"{sheet.title}: 컬렉션·필드 헤더가 없어 스키마로 읽지 않았습니다.")
+                warnings.append(
+                    f"{sheet.title}: 테이블·컬럼(또는 필드 경로) 헤더가 없어 "
+                    "스키마로 읽지 않았습니다."
+                )
     finally:
         book.close()
     if not claims:
-        raise ContextError("컬렉션과 필드 경로가 있는 스키마 항목을 찾지 못했습니다.")
+        raise ContextError(
+            "테이블명과 컬럼명(또는 컬렉션과 필드 경로)이 있는 스키마 항목을 찾지 못했습니다."
+        )
     return (
         Material(ref=ref, collections=list(collections.values()), claims=claims, warnings=warnings),
         Prepared(segments=segments),

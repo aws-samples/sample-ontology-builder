@@ -118,6 +118,6 @@ def physical_catalog(table: Table) -> TableOrigin:
                 type=c.type,
                 path=[f"k:{c.name}"],
             )
-            for c in table.columns
+            for c in [*table.columns, *table.partition_keys]
         ],
     )
