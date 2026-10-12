@@ -626,3 +626,29 @@ def test_a_sense_read_of_figures_of_two_tables_is_consumed_in_each_part():
     assert all("time_sense" in m.read_with for p in planned.bound.parts for m in p.measures)
     unstated = spec.model_copy(update={"time_sense": "unstated"})
     assert planned.sql == compile_plan(SHOP, unstated, today_is=TODAY).sql
+
+
+def test_a_listing_of_no_figure_with_a_stated_sense_is_not_planned_never_a_crash():
+    """Its breakdowns listed, no figure: settle has no figure to read the sense of
+    (2026-10-12: it named the first of none, IndexError); the plan says it does not plan
+    a sense on a listing yet, a refusal the model is told and a later path tries. Of no
+    sense, the same listing compiles."""
+    from test_plan_resolve import SHOP
+
+    from core.query.plan.errors import Unsupported
+    from core.query.spec import Dimension
+
+    listing = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.users", column="user_id", label="유저")],
+        period=FEB_TO_APR,
+        time_sense="period",
+    )
+    reading = by_sense(SHOP, listing)
+    assert reading.refused == "" and reading.read == ()
+    with pytest.raises(Unsupported) as refused:
+        compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "time_sense"}
+    unstated = listing.model_copy(update={"time_sense": "unstated"})
+    compile_plan(SHOP, unstated, today_is=TODAY)
