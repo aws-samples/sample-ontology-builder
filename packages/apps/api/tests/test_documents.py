@@ -103,14 +103,14 @@ def project_id(documents_app, client, as_user):
     return project
 
 
-def upload(app, client, project_id, as_user, name="memo.md"):
+def upload(app, client, project_id, as_user, name="memo.md", body=MEMO):
     [ticket] = client.post(
         f"/projects/{project_id}/documents", json={"files": [name]}, headers=as_user("alice")
     ).json()["uploads"]
     document = ticket["document"]
     app.state.document_files.write(
         original_key(app.state.documents.get(project_id, document["id"])),
-        MEMO.encode(),
+        body.encode(),
         "text/markdown",
     )
     return document["id"]
@@ -640,3 +640,146 @@ def test_a_document_analysed_again_is_searched_at_its_new_version_alone(
         headers=as_user("alice"),
     ).json()
     assert found["matches"] and {m["analysis_version"] for m in found["matches"]} == {2}
+
+
+# Docs-site Markdown as a site generator reads it: front matter, shortcodes, an admonition,
+# pictures not uploaded with it, and a code fence showing a shortcode as code.
+DOCS_SITE = """---
+title: Dashboard overview
+description: How the dashboard shows tiles.
+---
+
+The dashboard {{< icon type="ellipsis" >}} is the console's first screen.
+
+{{< note >}}
+The dashboard refreshes every minute.
+{{< /note >}}
+
+{{< image-block src="jai-dashboard-main.jpg" alt="Main dashboard" >}}
+
+## Tiles
+
+![Tiles explained](dashboard-tiles-explained.png)
+
+:::tip
+A tile opens its chart.
+:::
+
+```text
+{{< note >}}literal{{< /note >}}
+```
+"""
+
+DOCS_EXTRACTION = {
+    "summary": "대시보드",
+    "entities": [],
+    "relations": [],
+    "statements": [
+        {
+            "kind": "fact",
+            "text": "대시보드는 1분마다 새로 고친다.",
+            "quote": {"segment": 0, "quote": "The dashboard refreshes every minute."},
+        },
+        {
+            "kind": "fact",
+            "text": "타일은 차트를 연다.",
+            "quote": {"segment": 1, "quote": "**Tip:** A tile opens its chart."},
+        },
+        {
+            "kind": "fact",
+            "text": "코드 예시는 노트 숏코드를 쓴다.",
+            "quote": {"segment": 1, "quote": "{{< note >}}literal{{< /note >}}"},
+        },
+        {
+            "kind": "fact",
+            "text": "아이콘 숏코드",
+            "quote": {"segment": 0, "quote": '{{< icon type="ellipsis" >}}'},
+        },
+    ],
+}
+
+
+def docs_site(documents_app, monkeypatch, page_fn=None):
+    pipeline = documents_app.state.document_starter._pipeline
+    monkeypatch.setattr(
+        pipeline,
+        "invoke",
+        lambda body: {
+            "output": {"message": {"content": [{"toolUse": {"input": DOCS_EXTRACTION}}]}}
+        },
+    )
+    if page_fn:
+        monkeypatch.setattr(pipeline, "page_fn", page_fn)
+    return pipeline
+
+
+def test_docs_site_markdown_is_read_as_shown_and_its_missing_pictures_are_a_note_not_partial(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    docs_site(documents_app, monkeypatch)
+    document_id = upload(documents_app, client, project_id, as_user, "overview.md", DOCS_SITE)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    done = client.post(f"{base}/complete", headers=as_user("alice")).json()
+
+    assert done["status"] == "analyzed"
+    assert done["quality"]["state"] == "complete" and done["quality"]["issues"] == []
+    assert done["quality"]["notes"] == [
+        "이미지 2개는 함께 올라오지 않아 alt 텍스트만 반영했습니다."
+    ]
+    # The original is kept as it came.
+    stored = documents_app.state.document_files.read(
+        original_key(documents_app.state.documents.get(project_id, document_id))
+    )
+    assert stored == DOCS_SITE.encode()
+
+    first, second = client.get(f"{base}/segments", headers=as_user("vera")).json()["segments"]
+    assert first["title"] == "Dashboard overview" and "{{< icon" not in first["text"]
+    assert "**Note:** The dashboard refreshes every minute." in first["text"]
+    assert [(i["alt"], i["src"]) for i in first["referenced_images"]] == [
+        ("Main dashboard", "jai-dashboard-main.jpg")
+    ]
+    assert [(i["alt"], i["src"]) for i in second["referenced_images"]] == [
+        ("Tiles explained", "dashboard-tiles-explained.png")
+    ]
+    texts = {0: first["text"], 1: second["text"]}
+
+    # Every quote of the analysis is the stored segment's own words, where it says.
+    analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
+    quoted = {s["evidence"]["quote"]: s["evidence"] for s in analysis["statements"]}
+    for evidence in quoted.values():
+        assert texts[evidence["segment"]][evidence["start"] : evidence["end"]] == evidence["quote"]
+    assert "The dashboard refreshes every minute." in quoted
+    assert "**Tip:** A tile opens its chart." in quoted
+    # The code is the source's: a shortcode shown as code is quoted as written.
+    assert "{{< note >}}literal{{< /note >}}" in quoted
+    # A shortcode the site renders away is not the document's words.
+    assert any("{{< icon" in r for r in analysis["rejected"])
+    assert analysis["quality"]["notes"] == done["quality"]["notes"]
+
+
+def test_a_docs_site_page_with_a_real_failure_is_partial_its_note_kept(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    def unsure(segment, image):
+        return PageAnalysis(
+            summary="요약", uncertainties=["표의 마지막 행이 잘렸습니다."], status="partial"
+        )
+
+    docs_site(documents_app, monkeypatch, unsure)
+    document_id = upload(documents_app, client, project_id, as_user, "overview.md", DOCS_SITE)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+    assert done["quality"]["state"] == "partial"
+    assert any("마지막 행" in issue for issue in done["quality"]["issues"])
+    assert done["quality"]["notes"] == [
+        "이미지 2개는 함께 올라오지 않아 alt 텍스트만 반영했습니다."
+    ]
+
+
+def test_a_markdown_file_without_pictures_has_no_note(documents_app, client, project_id, as_user):
+    document_id = upload(documents_app, client, project_id, as_user)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+    assert (done["quality"]["state"], done["quality"]["notes"]) == ("complete", [])

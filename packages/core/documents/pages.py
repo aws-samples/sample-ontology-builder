@@ -94,6 +94,22 @@ key_information lines, the most important; each figure with at most 10 facts; at
 """
 COMPACT_TOKENS = 8_000
 
+# Said of a segment with no page image (a section of a text file, a document read from its
+# structure): told up front, its having none is not reported as a defect of each.
+TEXT_ONLY = """This segment has no page image: it is a section of a text file or of a document
+read from its structure. Read its text; that there is no image is expected, not an
+uncertainty, and is not to be reported.
+"""
+
+# Said of a section whose text refers to pictures the upload does not include (a Markdown
+# file is uploaded alone): told up front, they are not each reported as a defect.
+IMAGES_NOT_INCLUDED = """This section's text refers to pictures that were not uploaded
+with it; they are listed in `images_not_included`, each with its alt text and file name.
+That is expected of this kind of file, not a defect of the page: do not report them, or
+that they are missing, in uncertainties. Their alt text is all that is known of them: use
+it as what the picture shows where it matters, and do not describe one beyond it.
+"""
+
 log = logging.getLogger(__name__)
 
 
@@ -141,6 +157,11 @@ def analyze_page(
             update={
                 "title": f"{segment.title} · part {index + 1}",
                 "text": segment.text[start : start + 16000],
+                "referenced_images": [
+                    image
+                    for image in segment.referenced_images
+                    if start <= image.start < start + 16000
+                ],
             }
         )
         parts.append(_analyze_page(piece, image if index == 0 else None, converse, model, language))
@@ -171,14 +192,24 @@ def _analyze_page(
     content: list[dict[str, Any]] = []
     if image is not None:
         content.append(image_content(image))
-    body = {"title": segment.title, "text": segment.text, "origin": segment.origin}
+    body: dict[str, Any] = {"title": segment.title, "text": segment.text, "origin": segment.origin}
+    if segment.referenced_images:
+        body["images_not_included"] = [
+            {"alt": image.alt, "file": image.src} for image in segment.referenced_images
+        ]
     content.append({"text": json.dumps(body, ensure_ascii=False)})
     cut = False
     checks: list[PageCheck] = []
     messages = [{"role": "user", "content": content}]
     attempts = 0
     for _ in range(MAX_CHECKS + 2):
-        system = [{"text": prompt_for(language)}, *([{"text": COMPACT}] if cut else []), BLOCK]
+        system = [
+            {"text": prompt_for(language)},
+            *([{"text": COMPACT}] if cut else []),
+            *([{"text": TEXT_ONLY}] if image is None else []),
+            *([{"text": IMAGES_NOT_INCLUDED}] if segment.referenced_images else []),
+            BLOCK,
+        ]
         tools = [tool_spec()]
         can_inspect = image is not None and len(checks) < MAX_CHECKS and not cut
         if can_inspect:

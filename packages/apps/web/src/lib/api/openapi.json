@@ -12879,6 +12879,14 @@
       "type": "array",
       "title": "Issues",
       "default": []
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Notes",
+      "default": []
      }
     },
     "type": "object",
@@ -19376,6 +19384,35 @@
     ],
     "title": "ReferenceResult"
    },
+   "ReferencedImage": {
+    "properties": {
+     "src": {
+      "type": "string",
+      "title": "Src"
+     },
+     "alt": {
+      "type": "string",
+      "title": "Alt",
+      "default": ""
+     },
+     "start": {
+      "type": "integer",
+      "title": "Start",
+      "default": 0
+     },
+     "end": {
+      "type": "integer",
+      "title": "End",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "src"
+    ],
+    "title": "ReferencedImage",
+    "description": "A picture a text refers to that the upload does not include (a Markdown file's\n`![alt](src)`): only its alt text is there to read. start:end is the reference in the\nsegment's text."
+   },
    "Refusal": {
     "properties": {
      "code": {
@@ -20649,6 +20686,19 @@
       "type": "array",
       "title": "Issues",
       "default": []
+     },
+     "referenced_images": {
+      "items": {
+       "$ref": "#/components/schemas/ReferencedImage"
+      },
+      "type": "array",
+      "title": "Referenced Images",
+      "default": []
+     },
+     "prepared_by": {
+      "type": "string",
+      "title": "Prepared By",
+      "default": ""
      }
     },
     "type": "object",

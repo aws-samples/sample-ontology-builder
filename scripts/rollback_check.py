@@ -894,8 +894,15 @@ def _write() -> dict[str, Any]:
             summary="운영 정책",
             concepts={"game": 1},
             failed_batches={1: "Task timed out"},
-            # A pinned content version, its quality and its semantic index (2026-10-12).
-            quality=DocumentQuality(state="partial", segments=2, described=1, issues=["표"]),
+            # A pinned content version, its quality and its semantic index (2026-10-12); a
+            # note of its reading beside the issues (2026-10-13).
+            quality=DocumentQuality(
+                state="partial",
+                segments=2,
+                described=1,
+                issues=["표"],
+                notes=["이미지 1개는 함께 올라오지 않아 alt 텍스트만 반영했습니다."],
+            ),
             content_version=1,
             processing_version=1,
             processing_started_at=AT,
@@ -1286,6 +1293,7 @@ def _document_content(artifacts: Any) -> None:
         GeneratedSpan,
         PageAnalysis,
         PageCheck,
+        ReferencedImage,
         RegionTranscription,
         Segment,
     )
@@ -1320,6 +1328,10 @@ def _document_content(artifacts: Any) -> None:
             ],
             merged_ranges=["A1:A2"],
             issues=["차트의 시각적 배치는 렌더링이 필요합니다."],
+            # A Markdown file's picture not uploaded with it, and what prepared its text
+            # (2026-10-13): kept on the same segment so one read covers both.
+            referenced_images=[ReferencedImage(src="main.jpg", alt="매출 화면", start=0, end=5)],
+            prepared_by="markdown-1",
             analysis=PageAnalysis(
                 summary="7월 매출",
                 status="partial",
@@ -1353,7 +1365,7 @@ def _document_content(artifacts: Any) -> None:
                 model="rollback",
                 prompt_version="document-overview-2",
             ),
-            quality=DocumentQuality(state="partial", segments=1, cells=2),
+            quality=DocumentQuality(state="partial", segments=1, cells=2, notes=["이미지 1개는 …"]),
             content_version=1,
             search_indexed=True,
         ),

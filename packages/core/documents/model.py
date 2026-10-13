@@ -31,6 +31,9 @@ class DocumentQuality(BaseModel):
     tables: int = 0
     cells: int = 0
     issues: list[str] = []
+    # What the reader should know of the reading that is no failure of it, said once for
+    # the document ("이미지 3개는 함께 올라오지 않아 …"): shown quietly, never partial.
+    notes: list[str] = []
 
 
 class DocumentPublication(BaseModel):
@@ -182,6 +185,17 @@ class GeneratedSpan(BaseModel):
     box: Box | None = None
 
 
+class ReferencedImage(BaseModel):
+    """A picture a text refers to that the upload does not include (a Markdown file's
+    `![alt](src)`): only its alt text is there to read. start:end is the reference in the
+    segment's text."""
+
+    src: str
+    alt: str = ""
+    start: int = 0
+    end: int = 0
+
+
 class Segment(BaseModel):
     index: int
     kind: SegmentKind
@@ -206,6 +220,11 @@ class Segment(BaseModel):
     cells: list[DocumentCell] = []
     merged_ranges: list[str] = []
     issues: list[str] = []
+    # The pictures its text refers to that were not uploaded with it.
+    referenced_images: list[ReferencedImage] = []
+    # What made its text from the file, when that is more than reading it (a Markdown
+    # file's site syntax rendered away: core.documents.markdown.VERSION); "" before.
+    prepared_by: str = ""
 
 
 class Evidence(BaseModel):

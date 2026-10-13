@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import ClassVar
 
+from core.documents import markdown
 from core.documents.layout import pdf_blocks
 from core.documents.model import Segment
 
@@ -93,7 +94,9 @@ def prepare(
         return read_spreadsheet(data)
     if media_type == "text/html":
         return _sections(_html(data.decode("utf-8", errors="replace")))
-    if media_type in {"text/plain", "text/markdown"}:
+    if media_type == "text/markdown":
+        return _markdown(data.decode("utf-8-sig", errors="replace"))
+    if media_type == "text/plain":
         return _sections(data.decode("utf-8-sig", errors="replace"))
     raise UnsupportedDocument(f"{name}: 이 형식은 조각으로 나눌 수 없습니다 ({media_type}).")
 
@@ -174,12 +177,33 @@ def _tidy(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _sections(markdown: str) -> Prepared:
-    """Headings start sections; a long section is cut at paragraph boundaries."""
+def _markdown(text: str) -> Prepared:
+    """A Markdown file as its site shows it (core.documents.markdown), cut into sections,
+    each with the pictures it refers to that are not in the upload."""
+    normalized = markdown.normalize(text)
+    prepared = _sections(normalized.text)
+    labels = markdown.definitions(normalized.text)
+    prepared.segments = [
+        segment.model_copy(
+            update={
+                "referenced_images": markdown.referenced_images(segment.text, labels),
+                "prepared_by": markdown.VERSION,
+            }
+        )
+        for segment in prepared.segments
+    ]
+    return prepared
+
+
+def _sections(text: str) -> Prepared:
+    """Headings start sections (none inside a code fence); a long section is cut at
+    paragraph boundaries."""
     sections: list[tuple[str, str]] = []
     title, lines = "", []
-    for line in _tidy(markdown).split("\n"):
-        heading = re.match(r"^#{1,3}\s+(.*)", line)
+    every = _tidy(text).split("\n")
+    code = markdown.code_lines(every)
+    for number, line in enumerate(every):
+        heading = None if number in code else re.match(r"^#{1,3}\s+(.*)", line)
         if heading and lines and any(item.strip() for item in lines):
             sections.append((title, "\n".join(lines).strip()))
             lines = []

@@ -16,6 +16,9 @@ export type DocumentQuality = {
   tables: number;
   cells: number;
   issues: string[];
+  /** What to know of the reading that is no failure of it (a Markdown file's pictures not
+   * uploaded with it): a quiet line, never a reason to check. */
+  notes: string[];
 };
 
 export type DocumentRecord = {
