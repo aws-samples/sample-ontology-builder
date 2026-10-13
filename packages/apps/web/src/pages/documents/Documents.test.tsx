@@ -282,7 +282,7 @@ test('a note of the reading is a quiet line: the document reads as complete, not
         })
       : null,
   );
-  await userEvent.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  await userEvent.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
   const note = await screen.findByText(
     '이미지 2개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.',
   );
