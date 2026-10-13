@@ -13,6 +13,7 @@ from adapters.execution.paths import lambda_translator
 from adapters.models.bedrock import question_client
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
+from adapters.persistence.document_collections import DynamoCollectionReader
 from adapters.persistence.document_store import DynamoDocumentRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoQuestionRepository
@@ -21,6 +22,7 @@ from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.analysis.analysis import QueryFactory, ScopedQuery
 from application.analysis.deadlines import Overdue, question
+from application.documents.collection_store import VisibleDocuments
 from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import Question
@@ -67,7 +69,10 @@ def deployed_runner(
         evidence=with_evidence(
             graph_evidence(
                 settings.graph_reader_function_name,
-                DynamoDocumentRepository(settings.table_name),
+                VisibleDocuments(
+                    DynamoDocumentRepository(settings.table_name),
+                    DynamoCollectionReader(settings.table_name),
+                ),
             )
             if settings.graph_reader_function_name
             else None

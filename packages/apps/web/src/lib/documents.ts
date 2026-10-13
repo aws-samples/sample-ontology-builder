@@ -49,6 +49,17 @@ export type DocumentRecord = {
   content_version?: number | null;
   connection_material?: boolean;
   connections?: { source_id: string; source_name: string }[];
+  source?: {
+    collection_id: string;
+    import_id: string;
+    path: string;
+    title: string;
+    product: string;
+    audience: string;
+    document_type: string;
+    synthetic: boolean;
+    source_url: string;
+  } | null;
 };
 
 /** A region of a page, as fractions of its width and height. */
@@ -105,6 +116,7 @@ export type Outline = {
 };
 
 export type Segment = {
+  source_locations?: { path: string; row: number | null; column: string; source_sha256: string }[];
   index: number;
   kind: 'page' | 'slide' | 'sheet' | 'section' | 'audio' | 'video';
   page: number | null;
@@ -244,7 +256,8 @@ export const documentsApi = {
   tickets,
   send,
   complete,
-  list: (projectId: string) => request<{ documents: DocumentRecord[] }>(base(projectId)),
+  list: (projectId: string) =>
+    request<{ documents: DocumentRecord[] }>(`${base(projectId)}?standalone=true`),
   get: (projectId: string, id: string) => request<DocumentRecord>(one(projectId, id)),
   /** Uploads each file to its presigned URL, then starts its analysis. */
   async upload(

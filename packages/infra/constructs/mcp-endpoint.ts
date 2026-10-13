@@ -163,6 +163,14 @@ export class McpEndpoint extends Construct {
           props.artifacts.arnForObjects('projects/*/sources/*/context/*/revision.json'),
           props.artifacts.arnForObjects('projects/*/questions/*'),
           props.documents.arnForObjects('projects/*/documents/*'),
+          props.documents.arnForObjects(
+            'projects/*/document-collections/*/imports/*/manifest.json',
+          ),
+          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/summary.json'),
+          props.documents.arnForObjects(
+            'projects/*/document-collections/*/imports/*/proposals.json',
+          ),
+          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/raw/*'),
         ],
       }),
     );

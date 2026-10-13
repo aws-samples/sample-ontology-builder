@@ -25,6 +25,7 @@ from application.refusals import Refused
 from application.settings import Settings, get_settings
 from core.source_context.model import ContextError
 from knoria_api.auth import Principal, Unauthenticated
+from knoria_api.collection_setup import attach_readonly as attach_collections
 from knoria_api.realtime import attach as attach_realtime
 
 
@@ -76,6 +77,7 @@ def backend(settings: Settings | None = None) -> FastAPI:
     )
     app.state.stop_questions = settings.stop_questions
     attach_realtime(app, settings)
+    attach_collections(app, settings)
     app.state.question_starter = LambdaQuestionStarter(settings.question_function_name)
     # The shared intake routes use only the runner's model selection. Every answer is
     # a durable worker job; accidental local answering must fail before doing work.

@@ -290,7 +290,9 @@ describe('app', () => {
     expect(machines.length).toBeGreaterThanOrEqual(3);
     for (const machine of machines) {
       const definition = JSON.stringify(machine.Properties.DefinitionString);
-      expect(definition).toContain(`\\"TimeoutSeconds\\":${limit('PIPELINE_TIMEOUT_SECONDS')}`);
+      expect(definition).toContain(
+        `\\"TimeoutSeconds\\":${limit(definition.includes('CollectionWork') ? 'COLLECTION_TIMEOUT_SECONDS' : 'PIPELINE_TIMEOUT_SECONDS')}`,
+      );
     }
   });
 
@@ -902,7 +904,7 @@ describe('app', () => {
     // previous image (which answered in place) read.
     for (const resource of resourcesOf(statements, 's3:GetObject'))
       expect(resource).toMatch(
-        /\/projects\/\*\/(?:(knowledge|questions|documents)\/\*|sources\/\*\/context\/\*\/revision\.json)"/,
+        /\/projects\/\*\/(?:(knowledge|questions|documents)\/\*|sources\/\*\/context\/\*\/revision\.json|document-collections\/\*\/imports\/\*\/(?:manifest\.json|summary\.json|proposals\.json|raw\/\*))"/,
       );
   });
 
@@ -1419,12 +1421,39 @@ describe('app', () => {
     );
   });
 
+  test('collections isolate document histories and preserve the import token through distributed batches', () => {
+    const definitions = Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
+      (m) => {
+        const body = m.Properties.DefinitionString;
+        const parts = body['Fn::Join'] ? body['Fn::Join'][1] : [body];
+        return JSON.parse(
+          parts.map((part: unknown) => (typeof part === 'string' ? part : 'ARN')).join(''),
+        );
+      },
+    );
+    const workflow = definitions.find((d) => d.StartAt === 'CollectionWork');
+    expect(workflow.TimeoutSeconds).toBe(limit('COLLECTION_TIMEOUT_SECONDS'));
+    const states = workflow.States.CollectionWork.Branches[0].States;
+    const map = states.CollectionDocuments;
+    expect(map.MaxConcurrency).toBe(4);
+    expect(map.ItemProcessor.ProcessorConfig).toEqual({
+      Mode: 'DISTRIBUTED',
+      ExecutionType: 'STANDARD',
+    });
+    expect(map.ItemSelector['token.$']).toBe('$$.Execution.Input.token');
+    expect(map.ItemProcessor.States.CollectionStartDocument.Parameters['token.$']).toBe('$.token');
+    expect(map.ItemProcessor.States.CollectionRecordDocument.Parameters['token.$']).toBe('$.token');
+    expect(map.ItemProcessor.States.AnalyzeCollectionDocument.Resource).toContain(
+      'startExecution.sync:2',
+    );
+  });
+
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
     // Errors and throttles of eleven functions, the two question workers' dropped async
-    // invocations, five kinds of run, the API's 5xx, and the answers' failed share,
+    // invocations, six kinds of run, the API's 5xx, and the answers' failed share,
     // latency and model cost, and the progress stream's lag.
-    expect(alarms).toHaveLength(11 * 2 + 2 + 5 + 1 + 3 + 1);
+    expect(alarms).toHaveLength(11 * 2 + 2 + 6 + 1 + 3 + 1);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -1433,7 +1462,7 @@ describe('app', () => {
     );
     expect(functions.every((f) => f.Properties.TracingConfig?.Mode === 'Active')).toBe(true);
     const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
-    expect(machines).toHaveLength(5);
+    expect(machines).toHaveLength(6);
     for (const machine of machines) {
       expect(machine.Properties.TracingConfiguration).toEqual({ Enabled: true });
       expect(machine.Properties.LoggingConfiguration.Level).toBe('ERROR');

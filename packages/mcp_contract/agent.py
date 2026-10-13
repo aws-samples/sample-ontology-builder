@@ -19,6 +19,9 @@ ALLOWED = frozenset(
         "get_metric",
         "describe_knowledge",
         "get_source_context",
+        "list_document_collections",
+        "get_document_collection",
+        "read_collection_table",
         "list_documents",
         "search_documents",
         "get_document_knowledge",
@@ -33,8 +36,10 @@ HIDDEN = frozenset({"project_id", "conversation_id", "model_id", "version", "rem
 # What the first-screen model is told of a tool beyond its shared MCP description.
 FIRST_SCREEN = {
     "ask": (
-        " Pass every request for numbers here, even when a word in it matches no definition "
-        "exactly: the engine asks the person back with choices and learns their answer."
+        " Pass operational database calculations here, even when a word matches no definition "
+        "exactly: the engine asks the person back with choices. For a question explicitly about "
+        "an uploaded collection's CSV records, use read_collection_table for supported "
+        "calculations."
     ),
 }
 

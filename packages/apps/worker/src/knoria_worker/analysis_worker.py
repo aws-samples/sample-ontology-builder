@@ -36,6 +36,7 @@ from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.csv_import import DynamoUploadRepository
+from adapters.persistence.document_collections import DynamoCollectionRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
 from adapters.persistence.document_vectors import VectorDelete, VectorPut
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -57,6 +58,7 @@ from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
 from adapters.warehouse.project_deletion import athena_executions, glue_dropper, glue_existence
 from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis.analysis import Pipeline
+from application.documents.collections import Collections
 from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_search import DocumentSearch
 from application.documents.document_vectors import VectorIndex
@@ -219,6 +221,20 @@ def _document_search() -> DocumentSearch:
         DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
         settings.document_embedding_model,
         VectorIndex(put=VectorPut(index_arn), delete=VectorDelete(index_arn)),
+    )
+
+
+@cache
+def _collections() -> Collections:
+    settings = get_settings()
+    return Collections(
+        DynamoCollectionRepository(settings.table_name),
+        DynamoDocumentRepository(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+        DynamoKnowledgeRepository(settings.table_name),
+        S3ArtifactStore(settings.artifact_bucket),
+        DynamoChangeRepository(settings.table_name),
+        analysis_profile=settings.llm_model_id,
     )
 
 
@@ -1057,6 +1073,13 @@ ACTIONS = {
     "context_prepare": lambda: _context_prepare,
     "context_apply": lambda: _context_apply,
     "context_fail": lambda: _context_fail,
+    "collection_prepare": lambda: _collections().prepare,
+    "collection_batch": lambda: _collections().batch,
+    "collection_start_document": lambda: _collections().start_document,
+    "collection_record_document": lambda: _collections().record_document,
+    "collection_record_batch": lambda: _collections().record_batch,
+    "collection_finish": lambda: _collections().finish,
+    "collection_fail": lambda: _collections().fail,
     "document_prepare": lambda: _documents().prepare,
     "document_read_page": lambda: _documents().read_page,
     "document_batches": lambda: _documents().batches,

@@ -140,7 +140,7 @@ function renderView(mode: 'graph' | 'tables' = 'tables', shown: KnowledgeSnapsho
     vi.fn(
       async (url: string) =>
         sideKnowledge(url) ??
-        (url.endsWith('/documents')
+        (url.split('?')[0].endsWith('/documents')
           ? Response.json({ documents: [] })
           : (url.endsWith('/knowledge/pages') ? knowledgePage : Response.json)({
               version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
@@ -428,7 +428,7 @@ test('an earlier version is looked back at, read only, and the current one is a 
     vi.fn(async (url: string) => {
       const side = sideKnowledge(url);
       if (side) return side;
-      if (url.endsWith('/documents')) return Response.json({ documents: [] });
+      if (url.split('?')[0].endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
       if (url.endsWith('/knowledge/versions'))
         return Response.json({
@@ -615,7 +615,7 @@ test('knowledge not applied yet is empty; knowledge that failed to load says it 
     vi.fn(
       async (url: string) =>
         sideKnowledge(url) ??
-        (url.endsWith('/documents')
+        (url.split('?')[0].endsWith('/documents')
           ? Response.json({ documents: [] })
           : status === 200
             ? knowledgePage({

@@ -217,6 +217,8 @@ def reanalyze(
     """Analyze again with the knowledge as it is now; the earlier analysis stays viewable."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = document_or_404(documents, project_id, document_id)
+    if document.source and document.analysis_version is not None:
+        raise HTTPException(409, "묶음 문서는 자료 묶음에서 새 버전을 가져와 주세요.")
     if document.status == "processing":
         raise HTTPException(409, "분석 중인 문서입니다.")
     return _start(documents, starter, document)
@@ -265,13 +267,14 @@ def list_documents(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     documents: Documents,
+    standalone: bool = False,
 ) -> DocumentList:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    context: ContextService = request.app.state.source_context
+    context: ContextService | None = getattr(request.app.state, "source_context", None)
     # One pass per project, without exposing draft bodies, authors or review decisions.
-    names = {s.id: s.name for s in context.sources.list(project_id)}
+    names = {s.id: s.name for s in context.sources.list(project_id)} if context else {}
     uses: dict[str, dict[str, DocumentConnection]] = {}
-    for draft in context.records.list(project_id):
+    for draft in context.records.list(project_id) if context else []:
         if not draft.confirmed_revision and draft.phase in {"failed", "stale", "cancelled"}:
             continue
         for material in draft.materials:
@@ -280,6 +283,11 @@ def list_documents(
                 linked[draft.source_id] = DocumentConnection(
                     source_id=draft.source_id, source_name=names[draft.source_id]
                 )
+    shown = (
+        documents.list(project_id, standalone=True)
+        if standalone
+        else getattr(request.app.state, "document_reads", documents).list(project_id)
+    )
     return DocumentList(
         documents=[
             ListedDocument(
@@ -287,7 +295,7 @@ def list_documents(
                 connection_material=document.id in uses,
                 connections=list(uses.get(document.id, {}).values()),
             )
-            for document in documents.list(project_id)
+            for document in shown
         ]
     )
 
@@ -302,11 +310,12 @@ def search_document_meanings(
     document_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=20)] = 10,
     cursor: Annotated[str, Query(max_length=2000)] = "",
+    collection_id: str = "",
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     try:
         result: dict[str, Any] = request.app.state.document_search.search(
-            project_id, query, document_id, limit, cursor
+            project_id, query, document_id, limit, cursor, collection_id
         )
     except LookupError as error:
         raise HTTPException(404, "문서를 찾을 수 없습니다.") from error
@@ -490,6 +499,8 @@ def delete_document(
     """The original, its segments, analyses, pages, search vectors and its graph go."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = document_or_404(documents, project_id, document_id)
+    if document.source:
+        raise HTTPException(409, "묶음 문서는 자료 묶음의 가져오기 검토에서 제외해 주세요.")
     if document.status == "processing":
         raise HTTPException(409, "분석 중인 문서는 지울 수 없습니다.")
     if request.app.state.source_context.uses_document(project_id, document_id):

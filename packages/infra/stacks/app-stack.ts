@@ -56,9 +56,11 @@ import {
   DefinitionBody,
   Fail,
   JitterType,
+  IntegrationPattern,
   JsonPath,
   LogLevel,
   Map as MapState,
+  DistributedMap,
   Parallel,
   Pass,
   Result,
@@ -1292,6 +1294,95 @@ export class AppStack extends Stack {
       ],
     });
 
+    // An import runs documents in bounded batches, reusing the document workflow.
+    const collectionIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'import_id.$': '$$.Execution.Input.import_id',
+      'token.$': '$$.Execution.Input.token',
+    };
+    const collectionBatch = stage('CollectionBatch', 'collection_batch', collectionIds);
+    const collectionRecordDocument = stage(
+      'CollectionRecordDocument',
+      'collection_record_document',
+      {
+        'project_id.$': '$.project_id',
+        'import_id.$': '$.import_id',
+        'document_id.$': '$.document_id',
+        'attempt.$': '$.attempt',
+        'token.$': '$.token',
+      },
+    );
+    const childDocument = new StepFunctionsStartExecution(this, 'AnalyzeCollectionDocument', {
+      stateMachine: documentAnalysis,
+      integrationPattern: IntegrationPattern.RUN_JOB,
+      name: JsonPath.stringAt('$.execution_name'),
+      input: TaskInput.fromObject({
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'started_at.$': '$.started_at',
+      }),
+      resultPath: JsonPath.DISCARD,
+    }).addCatch(new Pass(this, 'CollectionDocumentFailed').next(collectionRecordDocument), {
+      resultPath: JsonPath.DISCARD,
+    });
+    childDocument.next(collectionRecordDocument);
+    const collectionDocuments = new DistributedMap(this, 'CollectionDocuments', {
+      itemsPath: '$.documents',
+      maxConcurrency: 4,
+      resultPath: JsonPath.DISCARD,
+      itemSelector: { ...collectionIds, 'document_id.$': '$$.Map.Item.Value' },
+    }).itemProcessor(
+      stage('CollectionStartDocument', 'collection_start_document', {
+        'project_id.$': '$.project_id',
+        'import_id.$': '$.import_id',
+        'document_id.$': '$.document_id',
+        'token.$': '$.token',
+      }).next(
+        new Choice(this, 'CollectionDocumentNeeded')
+          .when(Condition.booleanEquals('$.skip', true), collectionRecordDocument)
+          .otherwise(childDocument),
+      ),
+    );
+    const collectionRecorded = stage('CollectionRecordBatch', 'collection_record_batch', {
+      ...collectionIds,
+      'cursor.$': '$.cursor',
+    });
+    collectionDocuments.next(collectionRecorded).next(collectionBatch);
+    collectionBatch.next(
+      new Choice(this, 'CollectionBatchesFinished')
+        .when(
+          Condition.booleanEquals('$.done', true),
+          stage('CollectionFinish', 'collection_finish', collectionIds),
+        )
+        .otherwise(collectionDocuments),
+    );
+    const collectionWork = new Parallel(this, 'CollectionWork', { outputPath: '$[0]' })
+      .branch(
+        new Choice(this, 'CollectionMode')
+          .when(
+            Condition.stringEquals('$.mode', 'prepare'),
+            stage('CollectionPrepare', 'collection_prepare', collectionIds),
+          )
+          .otherwise(collectionBatch),
+      )
+      .addCatch(
+        stage('CollectionRecordFailure', 'collection_fail', {
+          ...collectionIds,
+          'error.$': '$',
+        }).next(new Fail(this, 'CollectionFailed')),
+      );
+    const documentCollection = new StateMachine(this, 'DocumentCollection', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('DocumentCollection'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(collectionWork),
+      timeout: Duration.hours(48),
+    });
+    documentCollection.grantStartExecution(apiRole);
+
     // Only CloudFront reaches the API: its origin requests carry this secret, which the
     // API's entry point checks, so the execute-api address alone (past the web ACL) is
     // refused. Both take it at deploy time as a dynamic reference: no template holds it.
@@ -1477,6 +1568,10 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment(
       'KNORIA_DOCUMENT_STATE_MACHINE_ARN',
       documentAnalysis.stateMachineArn,
+    );
+    apiFunction.addEnvironment(
+      'KNORIA_DOCUMENT_COLLECTION_STATE_MACHINE_ARN',
+      documentCollection.stateMachineArn,
     );
     // A term learned in a conversation is loaded into the graph as soon as it is published.
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
@@ -1746,6 +1841,14 @@ export class AppStack extends Stack {
           props.artifacts.arnForObjects('projects/*/sources/*/context/*/revision.json'),
           props.artifacts.arnForObjects('projects/*/questions/*'),
           props.documents.arnForObjects('projects/*/documents/*'),
+          props.documents.arnForObjects(
+            'projects/*/document-collections/*/imports/*/manifest.json',
+          ),
+          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/summary.json'),
+          props.documents.arnForObjects(
+            'projects/*/document-collections/*/imports/*/proposals.json',
+          ),
+          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/raw/*'),
         ],
       }),
     );
@@ -1906,6 +2009,7 @@ export class AppStack extends Stack {
     monitoring.watchMachine('FileImport', fileImport);
     monitoring.watchMachine('SourceContext', sourceContext);
     monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
+    monitoring.watchMachine('DocumentCollection', documentCollection);
     monitoring.watchApi(httpApi);
     monitoring.watchAnswers();
 

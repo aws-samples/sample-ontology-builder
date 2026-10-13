@@ -36,6 +36,9 @@ export default {
   models: '모델 {{count}}회',
   cost: '추정 모델 비용',
   tools: {
+    list_document_collections: '자료 묶음 찾기',
+    get_document_collection: '자료 묶음 확인',
+    read_collection_table: '첨부 표 조회·계산',
     clarify: '조회 기준 확인',
     list_metrics: '관련 지표 찾기',
     get_metric: '지표 정의 확인',

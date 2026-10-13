@@ -48,7 +48,10 @@ def changed(id: str, item: dict[str, Any]) -> Change | None:
         related = _json(item, "body").get("source_id", "")
     elif prefix == "SOURCE":
         kind = "source"
-    elif prefix == "DOCUMENT":
+    elif prefix in {"DOC_COLLECTION", "DOC_IMPORT"}:
+        kind = "document_collection"
+        related = _json(item, "body").get("collection_id", "")
+    elif prefix in {"DOCUMENT", "COLLECTION_DOCUMENT"}:
         kind = "document"
     elif prefix == "UPLOAD":
         kind = "upload"

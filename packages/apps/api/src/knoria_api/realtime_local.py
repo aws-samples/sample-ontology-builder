@@ -157,6 +157,7 @@ WRITES = frozenset(
         "put_head",
         "put_run",
         "put_revision",
+        "put_import",
     }
 )
 

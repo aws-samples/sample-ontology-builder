@@ -50,6 +50,9 @@ export default {
   models: '{{count}} model calls',
   cost: 'Estimated model cost',
   tools: {
+    list_document_collections: 'Finding document collections',
+    get_document_collection: 'Reading the collection',
+    read_collection_table: 'Reading and calculating source rows',
     clarify: 'Confirm the query criteria',
     list_metrics: 'Find related metrics',
     get_metric: 'Read the metric definition',

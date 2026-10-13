@@ -46,6 +46,32 @@ class DocumentPublication(BaseModel):
     quality: DocumentQuality | None = None
 
 
+class DocumentSource(BaseModel):
+    collection_id: str
+    fingerprint: str = ""
+    import_id: str
+    path: str
+    title: str = ""
+    product: str = ""
+    audience: str = ""
+    document_type: str = ""
+    source_url: str = ""
+    modified: str = ""
+    date: str = ""
+    api_version: str = ""
+    aliases: list[str] = []
+    synthetic: bool = False
+    referenced_media: bool = False
+    inputs: list[str] = []
+
+
+class SourceLocation(BaseModel):
+    path: str
+    row: int | None = None
+    column: str = ""
+    source_sha256: str = ""
+
+
 class Document(BaseModel):
     id: str
     project_id: str
@@ -85,6 +111,7 @@ class Document(BaseModel):
     # The index the current version's vectors are in (document_search.VECTORS); "" for one
     # indexed only in the shard files an earlier release searched, until they are loaded.
     search_index: str = ""
+    source: DocumentSource | None = None
 
     def publication(self) -> DocumentPublication | None:
         if self.analysis_version is None:
@@ -197,6 +224,8 @@ class ReferencedImage(BaseModel):
 
 
 class Segment(BaseModel):
+    document_context: dict[str, str | bool] = {}
+    source_locations: list[SourceLocation] = []
     index: int
     kind: SegmentKind
     # A page or slide number, or a time span in seconds for audio and video.

@@ -15,6 +15,7 @@ MAX_TOOL_BYTES = 96_000
 _GET = re.compile(
     r"^/projects(?:/[^/]+/(?:knowledge/(?:versions|pages|source-context)"
     r"|documents(?:/search/meaning|/[^/]+(?:/(?:segments|analysis))?)?"
+    r"|document-collections(?:/imports/[^/]+(?:/records)?)?"
     r"|conversations(?:/[^/]+/questions)?|question-options"
     r"|questions/[^/]+(?:/progress)?))?$"
 )

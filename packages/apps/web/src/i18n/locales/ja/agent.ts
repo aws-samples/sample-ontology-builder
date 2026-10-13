@@ -38,6 +38,9 @@ export default {
   models: 'モデル {{count}} 回',
   cost: '推定モデル費用',
   tools: {
+    list_document_collections: '資料コレクションを検索',
+    get_document_collection: '資料コレクションを確認',
+    read_collection_table: '添付データを読み取り・計算',
     clarify: '照会の基準を確認',
     list_metrics: '関連する指標を探す',
     get_metric: '指標の定義を確認',

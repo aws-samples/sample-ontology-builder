@@ -95,7 +95,7 @@ test('no knowledge applied yet is empty, not a failure', async () => {
     if (url.endsWith('/projects/p1')) return Response.json(project);
     if (url.endsWith('/knowledge/pages')) return fail(404, 'no knowledge yet');
     if (url.endsWith('/sources')) return Response.json({ sources: [source] });
-    if (url.endsWith('/documents')) return Response.json({ documents: [] });
+    if (url.split('?')[0].endsWith('/documents')) return Response.json({ documents: [] });
     if (url.endsWith('/conversations')) return Response.json({ conversations: [] });
     if (url.includes('/knowledge/changes')) return Response.json({ changes: [] });
     if (url.includes('/knowledge/versions')) return Response.json({ versions: [] });

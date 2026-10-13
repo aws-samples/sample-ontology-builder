@@ -18,7 +18,7 @@ from application.questions.question_store import (
 from core.query.answer import Answer
 from core.query.spec import Clarification, Option
 
-PROMPT_VERSION = "agent-chat-4"
+PROMPT_VERSION = "agent-chat-5"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})

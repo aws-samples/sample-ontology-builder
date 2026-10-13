@@ -47,6 +47,7 @@ def describe(document: dict[str, Any]) -> dict[str, Any]:
             "analysis_version",
             "uploaded_at",
             "concepts",
+            "source",
         )
     } | {
         "summary": str(document.get("summary", ""))[:3000],
@@ -85,7 +86,10 @@ def version_uri(project_id: str, document_id: str, version: int, stamp: str, ind
 
 
 def location(part: dict[str, Any]) -> dict[str, Any]:
-    return {key: part.get(key) for key in ("index", "kind", "page", "title", "start_s", "end_s")}
+    return {
+        key: part.get(key)
+        for key in ("index", "kind", "page", "title", "start_s", "end_s", "source_locations")
+    }
 
 
 async def listed(api: Api, project_id: str, query: str, offset: int, limit: int) -> dict[str, Any]:
@@ -205,7 +209,13 @@ async def evidence(
 
 
 async def semantic_search(
-    api: Api, project_id: str, query: str, document_id: str | None, limit: int, cursor: str
+    api: Api,
+    project_id: str,
+    query: str,
+    document_id: str | None,
+    limit: int,
+    cursor: str,
+    collection_id: str | None = None,
 ) -> dict[str, Any]:
     result = await api.get(
         project_path(project_id) + "/documents/search/meaning",
@@ -214,6 +224,7 @@ async def semantic_search(
             "limit": limit,
             "cursor": cursor,
             **({"document_id": document_id} if document_id else {}),
+            **({"collection_id": collection_id} if collection_id else {}),
         },
     )
     documents = {}

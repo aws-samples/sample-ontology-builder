@@ -1155,3 +1155,60 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
     assert embedded[-1] == "TEXT_RETRIEVAL"
     [query] = memory.queries
     assert query["$and"][0] == {"project_id": connected}
+
+
+def test_collection_tables_are_available_to_chat_and_calculate_from_original_rows(
+    app, client, as_user, connected, enabled, source_queries
+):
+    import io
+    import zipfile
+
+    from application.documents.collections import prefix
+
+    connected = client.post(
+        "/projects", json={"name": "Documents only"}, headers=as_user("alice")
+    ).json()["id"]
+    collections = app.state.document_collections
+    head, imported, _ = collections.create(connected, "Support export", "alice")
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("support.csv", "Product,Hours\nA,2\nA,4\n")
+    app.state.document_files.write(
+        prefix(connected, head.id, imported.id) + "/archive.zip",
+        archive.getvalue(),
+        "application/zip",
+    )
+    collections.uploaded(connected, imported.id, imported.version)
+    collections.prepare({"project_id": connected, "import_id": imported.id})
+    routing = Model(
+        tool("list_document_collections", {}),
+        tool("get_document_collection", {"import_id": imported.id, "part": "tables"}, "call-2"),
+        tool(
+            "read_collection_table",
+            {
+                "import_id": imported.id,
+                "path": "support.csv",
+                "group_by": "Product",
+                "aggregate": "average",
+                "value_column": "Hours",
+            },
+            "call-3",
+        ),
+        ModelReply([{"text": "첨부한 지원 표에서 A 제품의 평균은 3시간입니다."}]),
+    )
+    source_queries.sql.clear()
+    turn = create(client, as_user, connected, question="첨부한 지원 표의 제품별 평균 시간을 알려줘")
+    events = run(app, routing, connected, turn["turn"]["id"])
+    stored = app.state.agent_service.get(connected, turn["turn"]["id"], "alice")
+    assert stored.status == "completed"
+    assert [call.name for call in stored.calls] == [
+        "list_document_collections",
+        "get_document_collection",
+        "read_collection_table",
+    ]
+    assert all(call.status == "completed" for call in stored.calls), json.dumps(
+        routing.requests[-1]["messages"], ensure_ascii=False
+    )
+    assert "average(Hours)" in json.dumps(routing.requests[-1]["messages"])
+    assert source_queries.sql == []
+    assert events[-1]["type"] == "done"

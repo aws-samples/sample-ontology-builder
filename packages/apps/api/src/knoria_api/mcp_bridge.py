@@ -20,6 +20,7 @@ from mcp_contract.server import build_server
 from application.observing import polling_watch
 from knoria_api import (
     agent_intake,
+    document_collections,
     documents,
     knowledge,
     projects,
@@ -36,6 +37,9 @@ ENDPOINTS = (
     knowledge.list_versions,
     source_context.effective,
     documents.list_documents,
+    document_collections.list_collections,
+    document_collections.read,
+    document_collections.records,
     documents.search_document_meanings,
     documents.get_document,
     documents.list_segments,
@@ -76,6 +80,7 @@ def private_api(
         knowledge.router,
         source_context.router,
         documents.router,
+        document_collections.router,
         questions.router,
         question_progress.router,
         *([agent_intake.router] if agent is not None else []),

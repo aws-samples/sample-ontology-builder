@@ -254,6 +254,67 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
 
     @server.tool(annotations=READ)
     @limited
+    async def list_document_collections(project_id: Id) -> dict[str, Any]:
+        """List imported folders/archives and analysis coverage.
+        Collections retain original paths and versions."""
+        return bounded(await api.get(project_path(project_id) + "/document-collections"))
+
+    @server.tool(annotations=READ)
+    @limited
+    async def get_document_collection(
+        project_id: Id,
+        import_id: Id,
+        part: Literal["documents", "proposals", "summary", "tables"] = "documents",
+        offset: Offset = 0,
+        limit: Limit = 20,
+        query: Words = "",
+    ) -> dict[str, Any]:
+        """Read a collection import: individual documents, product-scoped proposals,
+        grounded summaries or CSV tables.
+        Synthetic support cases are not production observations.
+        Pending proposals are not approved ontology."""
+        return bounded(
+            await api.get(
+                project_path(project_id) + f"/document-collections/imports/{segment(import_id)}",
+                {"part": part, "offset": offset, "limit": limit, "query": query},
+            )
+        )
+
+    @server.tool(annotations=READ)
+    @limited
+    async def read_collection_table(
+        project_id: Id,
+        import_id: Id,
+        path: Words,
+        offset: Offset = 0,
+        limit: Limit = 20,
+        group_by: Words = "",
+        aggregate: Literal["rows", "count", "average", "sum", "min", "max"] = "rows",
+        value_column: Words = "",
+    ) -> dict[str, Any]:
+        """Read original CSV rows or compute counts/averages/sums/min/max from exact column values
+        from the collection table list.
+        Blank numeric values are excluded, not treated as zero.
+        Units remain those of the source column.
+        Case and comment tables have different grains:
+        case counts use the cases table, never joined comment counts."""
+        return bounded(
+            await api.get(
+                project_path(project_id)
+                + f"/document-collections/imports/{segment(import_id)}/records",
+                {
+                    "path": path,
+                    "offset": offset,
+                    "limit": limit,
+                    "group_by": group_by,
+                    "aggregate": aggregate,
+                    "value_column": value_column,
+                },
+            )
+        )
+
+    @server.tool(annotations=READ)
+    @limited
     async def list_documents(
         project_id: Id, query: Words = "", offset: Offset = 0, limit: Limit = 20
     ) -> dict[str, Any]:
@@ -270,14 +331,20 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         limit: Annotated[int, Field(ge=1, le=20)] = 10,
         cursor: Annotated[str, Field(max_length=2000)] = "",
         mode: Literal["literal", "semantic"] = "literal",
+        collection_id: Id | None = None,
     ) -> dict[str, Any]:
         """Search documents with exact source evidence. Use semantic for meanings, paraphrases
         or cross-language questions; literal for an exact keyword or identifier. Follow
         next_cursor when incomplete. Unindexed documents can still be searched literally.
-        Semantic hits include analysis_version; pass it when reading their evidence."""
+        Semantic hits include analysis_version; pass it when reading their evidence.
+        Synthetic sources are examples, not observations of an actual fleet."""
+        if collection_id and mode != "semantic":
+            raise ToolError(
+                "Collection search uses mode=semantic; use a document_id for literal search."
+            )
         if mode == "semantic":
             return await documents.semantic_search(
-                api, project_id, query, document_id, limit, cursor
+                api, project_id, query, document_id, limit, cursor, collection_id
             )
         return await documents.search(api, project_id, query, document_id, limit, cursor)
 

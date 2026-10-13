@@ -6426,6 +6426,16 @@
        "type": "string",
        "title": "Project Id"
       }
+     },
+     {
+      "name": "standalone",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Standalone"
+      }
      }
     ],
     "responses": {
@@ -6620,6 +6630,16 @@
        "maxLength": 2000,
        "default": "",
        "title": "Cursor"
+      }
+     },
+     {
+      "name": "collection_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Collection Id"
       }
      }
     ],
@@ -7081,6 +7101,670 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/DocumentAnalysis"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections": {
+   "get": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "List Collections",
+    "operationId": "list_collections_projects__project_id__document_collections_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Collections Projects  Project Id  Document Collections Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Create",
+    "operationId": "create_projects__project_id__document_collections_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Create"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Projects  Project Id  Document Collections Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}": {
+   "get": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Read",
+    "operationId": "read_projects__project_id__document_collections_imports__import_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     },
+     {
+      "name": "part",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "documents",
+        "proposals",
+        "summary",
+        "tables"
+       ],
+       "type": "string",
+       "default": "documents",
+       "title": "Part"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "query",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "default": "",
+       "title": "Query"
+      }
+     },
+     {
+      "name": "product",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "default": "",
+       "title": "Product"
+      }
+     },
+     {
+      "name": "failures",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Failures"
+      }
+     },
+     {
+      "name": "directory",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 1000,
+       "default": "",
+       "title": "Directory"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Read Projects  Project Id  Document Collections Imports  Import Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/prepare": {
+   "post": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Prepare",
+    "operationId": "prepare_projects__project_id__document_collections_imports__import_id__prepare_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Version"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "title": "Response Prepare Projects  Project Id  Document Collections Imports  Import Id  Prepare Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/analyze": {
+   "post": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Analyze",
+    "operationId": "analyze_projects__project_id__document_collections_imports__import_id__analyze_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Analyze"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "title": "Response Analyze Projects  Project Id  Document Collections Imports  Import Id  Analyze Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/cancel": {
+   "post": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Cancel",
+    "operationId": "cancel_projects__project_id__document_collections_imports__import_id__cancel_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Version"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "title": "Response Cancel Projects  Project Id  Document Collections Imports  Import Id  Cancel Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/proposals": {
+   "post": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Propose",
+    "operationId": "propose_projects__project_id__document_collections_imports__import_id__proposals_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Propose"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Propose Projects  Project Id  Document Collections Imports  Import Id  Proposals Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/records": {
+   "get": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Records",
+    "operationId": "records_projects__project_id__document_collections_imports__import_id__records_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Path"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "group_by",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Group By"
+      }
+     },
+     {
+      "name": "aggregate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "rows",
+        "count",
+        "average",
+        "sum",
+        "min",
+        "max"
+       ],
+       "type": "string",
+       "default": "rows",
+       "title": "Aggregate"
+      }
+     },
+     {
+      "name": "value_column",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Value Column"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Records Projects  Project Id  Document Collections Imports  Import Id  Records Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/file": {
+   "get": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "File",
+    "operationId": "file_projects__project_id__document_collections_imports__import_id__file_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Path"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         },
+         "title": "Response File Projects  Project Id  Document Collections Imports  Import Id  File Get"
         }
        }
       }
@@ -7659,6 +8343,28 @@
      "updated_at"
     ],
     "title": "AnalysisStepProgress"
+   },
+   "Analyze": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     },
+     "removals": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 5000,
+      "title": "Removals"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version"
+    ],
+    "title": "Analyze"
    },
    "Answer": {
     "properties": {
@@ -11342,6 +12048,28 @@
     ],
     "title": "ConversationList"
    },
+   "Create": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "collection_id": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[a-zA-Z0-9_-]*$",
+      "title": "Collection Id",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "Create"
+   },
    "CreateContext": {
     "properties": {
      "request_id": {
@@ -12362,6 +13090,16 @@
       "type": "string",
       "title": "Search Index",
       "default": ""
+     },
+     "source": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentSource"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -12952,6 +13690,100 @@
      "evidence"
     ],
     "title": "DocumentRelation"
+   },
+   "DocumentSource": {
+    "properties": {
+     "collection_id": {
+      "type": "string",
+      "title": "Collection Id"
+     },
+     "fingerprint": {
+      "type": "string",
+      "title": "Fingerprint",
+      "default": ""
+     },
+     "import_id": {
+      "type": "string",
+      "title": "Import Id"
+     },
+     "path": {
+      "type": "string",
+      "title": "Path"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "product": {
+      "type": "string",
+      "title": "Product",
+      "default": ""
+     },
+     "audience": {
+      "type": "string",
+      "title": "Audience",
+      "default": ""
+     },
+     "document_type": {
+      "type": "string",
+      "title": "Document Type",
+      "default": ""
+     },
+     "source_url": {
+      "type": "string",
+      "title": "Source Url",
+      "default": ""
+     },
+     "modified": {
+      "type": "string",
+      "title": "Modified",
+      "default": ""
+     },
+     "date": {
+      "type": "string",
+      "title": "Date",
+      "default": ""
+     },
+     "api_version": {
+      "type": "string",
+      "title": "Api Version",
+      "default": ""
+     },
+     "aliases": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Aliases",
+      "default": []
+     },
+     "synthetic": {
+      "type": "boolean",
+      "title": "Synthetic",
+      "default": false
+     },
+     "referenced_media": {
+      "type": "boolean",
+      "title": "Referenced Media",
+      "default": false
+     },
+     "inputs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Inputs",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "collection_id",
+     "import_id",
+     "path"
+    ],
+    "title": "DocumentSource"
    },
    "DocumentStatement": {
     "properties": {
@@ -16370,6 +17202,16 @@
       "title": "Search Index",
       "default": ""
      },
+     "source": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentSource"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "connection_material": {
       "type": "boolean",
       "title": "Connection Material",
@@ -18343,6 +19185,29 @@
      "metric"
     ],
     "title": "ProposalReject"
+   },
+   "Propose": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     },
+     "selections": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "maxProperties": 5000,
+      "title": "Selections"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "selections"
+    ],
+    "title": "Propose"
    },
    "QuerySpec": {
     "properties": {
@@ -20787,6 +21652,29 @@
    },
    "Segment": {
     "properties": {
+     "document_context": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "boolean"
+        }
+       ]
+      },
+      "type": "object",
+      "title": "Document Context",
+      "default": {}
+     },
+     "source_locations": {
+      "items": {
+       "$ref": "#/components/schemas/SourceLocation"
+      },
+      "type": "array",
+      "title": "Source Locations",
+      "default": []
+     },
      "index": {
       "type": "integer",
       "title": "Index"
@@ -21325,6 +22213,40 @@
      "sources"
     ],
     "title": "SourceList"
+   },
+   "SourceLocation": {
+    "properties": {
+     "path": {
+      "type": "string",
+      "title": "Path"
+     },
+     "row": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Row"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "default": ""
+     },
+     "source_sha256": {
+      "type": "string",
+      "title": "Source Sha256",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "path"
+    ],
+    "title": "SourceLocation"
    },
    "SourceOut": {
     "properties": {
@@ -23742,6 +24664,20 @@
      "knowledge_version"
     ],
     "title": "VerifiedQuery"
+   },
+   "Version": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version"
+    ],
+    "title": "Version"
    },
    "VersionChanges": {
     "properties": {

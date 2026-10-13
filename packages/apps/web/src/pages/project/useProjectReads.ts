@@ -1,3 +1,6 @@
+import { collectionApi, collectionKeys } from '../../lib/document-collections';
+import { useRealtimeQuery } from '../../lib/useRealtime';
+import { liveInterval } from '../../lib/realtime';
 import { useQuery } from '@tanstack/react-query';
 import { isAbsent } from '../../components/LoadError';
 import { fallthroughsApi } from '../../lib/fallthroughs';
@@ -25,6 +28,26 @@ export function useProjectReads(projectId: string) {
   });
   const knowledge = useKnowledge(projectId);
   const documents = useDocuments(projectId);
+  const liveCollections = useRealtimeQuery(
+    projectId,
+    'document_collection',
+    collectionKeys.all(projectId),
+    '',
+    project.isSuccess,
+    false,
+  );
+  const collections = useQuery({
+    queryKey: collectionKeys.all(projectId),
+    queryFn: () => collectionApi.list(projectId),
+    enabled: project.isSuccess,
+    refetchInterval: (query) => {
+      const running =
+        query.state.data?.collections?.some((c) =>
+          ['preparing', 'analyzing'].includes(c.import.phase),
+        ) ?? false;
+      return liveInterval(liveCollections, running, running ? 3000 : false);
+    },
+  });
   const canImprove = project.data !== undefined && project.data.role !== 'viewer';
   // Questions the QuerySpec passed on: editors see what it should learn next.
   const passedOn = useQuery({
@@ -64,6 +87,7 @@ export function useProjectReads(projectId: string) {
     sources,
     knowledge,
     documents,
+    collections,
     passedOn,
     changes,
     recent,

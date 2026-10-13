@@ -345,6 +345,22 @@ export function DocumentViewer({
           </button>
         )}
       </div>
+      {!!segment?.source_locations?.length && (
+        <details className="document-source-locations">
+          <summary>{t('collection.sourceRows')}</summary>
+          <ul>
+            {[
+              ...new Set(
+                segment.source_locations.map(
+                  (location) => `${location.path} · ${location.row ?? ''}`,
+                ),
+              ),
+            ].map((location) => (
+              <li key={location}>{location}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {outline.length > 1 && (
         <div className="viewer-strip" role="group" aria-label={t('viewer.strip')}>
           {outline.map((item) => (

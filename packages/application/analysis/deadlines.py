@@ -35,7 +35,8 @@ from core.query.answer import MOST_PARTS
 # The platform's limits, as the infra sets them (infra test: stacks.test.ts).
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
 API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's decision
-PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
+PIPELINE_TIMEOUT_SECONDS = 7200  # one analysis, CSV import or document
+COLLECTION_TIMEOUT_SECONDS = 172800  # a collection of individually bounded document jobs
 # An analysis's link and its publish, each run again while it says "continue"
 # (round_reads.py), one worker invocation a round: this many rounds at most of each. Both
 # fit the pipeline's timeout with a quarter hour left for the stages around them (prepare,

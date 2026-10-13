@@ -115,7 +115,7 @@ function renderDocuments(
       if (answered) return answered;
       const side = sideKnowledge(url);
       if (side) return side;
-      if (url.endsWith('/documents'))
+      if (url.split('?')[0].endsWith('/documents'))
         return Response.json({
           documents: [
             record('d-new', 'analyzed', '2026-09-24T09:00:00Z'),
@@ -302,7 +302,7 @@ test('switching documents keeps the open panel and loads only its contents', asy
     finish = resolve;
   });
   renderDocuments((url) => {
-    if (url.endsWith('/documents')) {
+    if (url.split('?')[0].endsWith('/documents')) {
       return Response.json({
         documents: [record('d-new', 'analyzed', '2026-09-24T09:00:00Z'), next],
       });
@@ -491,7 +491,7 @@ test('documents are added from a dialog, and a long list pages and filters by na
     vi.fn(async (url: string) => {
       const side = sideKnowledge(url);
       if (side) return side;
-      if (url.endsWith('/documents')) return Response.json({ documents: many });
+      if (url.split('?')[0].endsWith('/documents')) return Response.json({ documents: many });
       if (url.endsWith('/knowledge/changes?status=pending')) return Response.json({ changes: [] });
       return Response.json({});
     }),
@@ -561,7 +561,7 @@ test('a document analysed again shows as running at once, and reads stay so unti
 
 test('connection materials show their source and can be filtered without hiding same-name documents', async () => {
   renderDocuments((url) =>
-    url.endsWith('/documents')
+    url.split('?')[0].endsWith('/documents')
       ? Response.json({
           documents: [
             {
@@ -586,7 +586,7 @@ test('connection materials show their source and can be filtered without hiding 
 
 test('an older API without use metadata does not mislabel a document as general', async () => {
   renderDocuments((url) =>
-    url.endsWith('/documents')
+    url.split('?')[0].endsWith('/documents')
       ? Response.json({
           documents: [
             {

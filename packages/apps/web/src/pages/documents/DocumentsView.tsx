@@ -24,6 +24,7 @@ import {
 } from '../../lib/documents';
 import { usePendingChanges } from '../source/usePendingReview';
 import { DocumentDetail } from './DocumentDetail';
+import { DocumentCollections } from './DocumentCollections';
 import { DocumentUploadDialog } from './DocumentUploadDialog';
 import './documents.css';
 import { jobError } from '../../lib/jobs';
@@ -201,6 +202,7 @@ export function DocumentsView({
   return (
     <div className={`documents-stage${opened ? ' open' : ''}`}>
       <div className="documents-view">
+        <DocumentCollections key={projectId} projectId={projectId} canEdit={canEdit} />
         <div className="documents-toolbar">
           <label className="map-search">
             <Search size={15} aria-hidden="true" />
