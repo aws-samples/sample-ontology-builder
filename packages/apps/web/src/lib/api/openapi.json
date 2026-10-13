@@ -6704,7 +6704,7 @@
      "documents"
     ],
     "summary": "Delete Document",
-    "description": "The original, its segments, analyses, pages and its graph go.",
+    "description": "The original, its segments, analyses, pages, search vectors and its graph go.",
     "operationId": "delete_document_projects__project_id__documents__document_id__delete",
     "parameters": [
      {
@@ -12357,6 +12357,11 @@
       "type": "boolean",
       "title": "Search Indexed",
       "default": false
+     },
+     "search_index": {
+      "type": "string",
+      "title": "Search Index",
+      "default": ""
      }
     },
     "type": "object",

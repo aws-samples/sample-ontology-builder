@@ -2,10 +2,10 @@
 
 The owner deletes; the project leaves every member's list at once (its memberships go
 first, and its record is marked as being deleted), then what it made is erased in the
-worker, most derived first so a run that stops can simply run again: the graphs, the
-results of the queries that read its CSV sources, their Glue databases, its files
-(artifacts, documents, uploaded and imported CSV, query results), and last its
-records, the project's own record at the very end.
+worker, most derived first so a run that stops can simply run again: the graphs, its
+documents' search vectors, the results of the queries that read its CSV sources, their
+Glue databases, its files (artifacts, documents, uploaded and imported CSV, query
+results), and last its records, the project's own record at the very end.
 
 A file is erased with every version of it: the artifact and data lake buckets keep old
 versions, and a delete that only hides the current one leaves the data where it was.
@@ -31,6 +31,7 @@ from application.documents.document_store import DocumentRepository
 from application.projects.csv_import import glue_database_for
 from application.projects.repository import ProjectRepository
 from application.projects.source_store import SourceRepository
+from core.documents.model import Document
 from core.outside_errors import answered, error_code
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -241,6 +242,9 @@ class ProjectEraser:
     shared_results: SharedResults | None = None
     # Drops the project's named graphs, given its documents; none without a graph.
     drop_graphs: Callable[[str, list[str]], None] | None = None
+    # Deletes its documents' search vectors (DocumentSearch.forget), how many: before its
+    # files, which hold each version's ledger of them.
+    drop_vectors: Callable[[list[Document]], int] | None = None
     # How many named graphs the project has (the graph loader counts them).
     count_graphs: Callable[[str], int] | None = None
     # Whether a Glue database of this name is there (glue:GetDatabase, which the worker
@@ -261,7 +265,8 @@ class ProjectEraser:
             log.info("project erase %s: %s", project_id, line)
             lines.append(line)
 
-        documents = [d.id for d in self.documents.list(project_id)]
+        listed = self.documents.list(project_id)
+        documents = [d.id for d in listed]
         csv = {
             s.id for s in self.sources.list(project_id) if s.kind in {"csv_upload", "file_upload"}
         }
@@ -280,6 +285,8 @@ class ProjectEraser:
         if self.drop_graphs:
             self.drop_graphs(project_id, documents)
             note(f"graphs: ontology, mapping, {len(documents)} documents")
+        if self.drop_vectors:
+            note(f"document vectors: {self.drop_vectors(listed)}")
         if self.shared_results:
             removed = self.shared_results.erase(project_id, set(databases))
             note(f"query results before project folders: {removed}")

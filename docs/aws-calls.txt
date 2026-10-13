@@ -22,6 +22,8 @@
 # caller (GetWorkGroup, the Glue reads, GetBucketLocation); upload_fileobj (boto3's transfer,
 # no operation of its own) makes a large upload in parts (AbortMultipartUpload). GetObject
 # of one version (VersionId) is its own line: it needs s3:GetObjectVersion, not s3:GetObject.
+# s3vectors QueryVectors with a metadata filter (or returning metadata) needs
+# s3vectors:GetVectors beside it: the service refuses it otherwise (403).
 # s3 GetObject as customer: the profile's ranged reads of a Parquet table's file footers
 # (analysis/size.column_bytes), in the customer's session, on the objects Athena already reads
 # as that role. A role that refuses it leaves the table's column bytes unmeasured, coded
@@ -74,6 +76,9 @@ s3 ListObjectVersions | s3:ListBucketVersions | worker api steward evaluator mcp
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
 s3 PutObject | s3:PutObject | worker api steward answerer evaluator mcp
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
+s3vectors DeleteVectors | s3vectors:DeleteVectors | worker api operator
+s3vectors PutVectors | s3vectors:PutVectors | worker operator
+s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp operator
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator worker

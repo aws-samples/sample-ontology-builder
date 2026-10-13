@@ -19,7 +19,7 @@ from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
-from adapters.models.document_embeddings import DocumentEmbeddings
+from adapters.models.document_embeddings import DIMENSIONS, DocumentEmbeddings
 from adapters.models.document_pipeline import (
     document_client,
     overview_with_bedrock,
@@ -34,6 +34,7 @@ from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
 from adapters.persistence.csv_import import DynamoUploadRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.document_vectors import VectorDelete, VectorQuery
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -65,6 +66,7 @@ from application.artifacts import InMemoryArtifactStore
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from application.documents.document_search import DocumentSearch
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
+from application.documents.document_vectors import InMemoryDocumentVectors, VectorIndex
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.evaluation_import_service import Registration
@@ -396,11 +398,23 @@ def create_app(
         app.state.projects,
     )
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
+    # Deployed, the API queries the index and deletes a deleted document's vectors; the
+    # worker writes them. Locally (no index) all three are in memory, inline analysis too.
+    index_arn = settings.document_vector_index_arn
     app.state.document_search = DocumentSearch(
         app.state.documents,
         app.state.document_files,
-        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        DocumentEmbeddings(
+            settings.document_embedding_model, settings.document_embedding_region, interactive=True
+        ),
         settings.document_embedding_model,
+        (
+            VectorIndex(
+                query=VectorQuery(index_arn), delete=VectorDelete(index_arn, interactive=True)
+            )
+            if index_arn
+            else InMemoryDocumentVectors(DIMENSIONS).index()
+        ),
     )
     if settings.document_state_machine_arn:
         app.state.document_starter = StepFunctionsDocumentStarter(
@@ -423,6 +437,7 @@ def create_app(
                     else None
                 ),
                 index_document=app.state.document_search.index,
+                retire_index=app.state.document_search.retire,
                 graph_loader=app.state.document_graph_loader,
                 sources=app.state.sources,
                 query_factory=source_query,

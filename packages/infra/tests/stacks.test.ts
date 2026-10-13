@@ -60,6 +60,7 @@ beforeAll(() => {
     datalake: dataStack.datalake,
     documents: dataStack.documents,
     copies: dataStack.copies,
+    documentVectorIndexArn: dataStack.documentVectors.attrIndexArn,
     dbAccessRoleName: 'text2sql-api-role',
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5-5',
@@ -97,6 +98,32 @@ beforeAll(() => {
 }, 60_000);
 
 describe('data', () => {
+  test('document vectors are kept in one retained, S3-encrypted index of 1024 cosine dimensions', () => {
+    data.hasResource('AWS::S3Vectors::VectorBucket', {
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
+      Properties: { EncryptionConfiguration: { SseType: 'AES256' } },
+    });
+    data.resourceCountIs('AWS::S3Vectors::Index', 1);
+    data.hasResource('AWS::S3Vectors::Index', {
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
+      Properties: {
+        IndexName: 'documents-nova2-1024',
+        DataType: 'float32',
+        Dimension: 1024,
+        DistanceMetric: 'cosine',
+        // The ids filter; the place in the source is only returned (document_vectors.py).
+        MetadataConfiguration: {
+          NonFilterableMetadataKeys: ['segment', 'start', 'end', 'source_sha256'],
+        },
+        VectorBucketArn: {
+          'Fn::GetAtt': [Match.stringLikeRegexp('^DocumentVectorBucket'), 'VectorBucketArn'],
+        },
+      },
+    });
+  });
+
   test('captured catalogs go to a versioned, retained bucket', () => {
     data.hasResource('AWS::S3::Bucket', {
       DeletionPolicy: 'Retain',
@@ -1298,6 +1325,45 @@ describe('app', () => {
       'bedrock:us-east-1::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0',
     );
     expect(resource).not.toContain('*');
+  });
+
+  test('document vectors are written by the worker, deleted by it and the API, queried by the API and MCP, on their one index', () => {
+    const policy = (name: string) => {
+      const [found] = Object.entries(app.findResources('AWS::IAM::Policy'))
+        .filter(([id]) => id.startsWith(name))
+        .map(([, value]) => value);
+      const [statement] = found.Properties.PolicyDocument.Statement;
+      expect(found.Properties.PolicyDocument.Statement).toHaveLength(1);
+      expect(statement.Resource).toEqual({
+        'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex'),
+      });
+      return { roles: JSON.stringify(found.Properties.Roles), actions: [statement.Action].flat() };
+    };
+    const write = policy('WriteDocumentVectors');
+    expect(write.roles).toBe('["text2sql-api-role"]');
+    expect(write.actions).toEqual(['s3vectors:PutVectors', 's3vectors:DeleteVectors']);
+    const erase = policy('DeleteDocumentVectors');
+    expect(erase.roles).toContain('ApiFunctionServiceRole');
+    expect(erase.roles).not.toContain('Mcp');
+    expect(erase.actions).toEqual(['s3vectors:DeleteVectors']);
+    const query = policy('QueryDocumentVectors');
+    expect(query.roles).toContain('ApiFunctionServiceRole');
+    expect(query.roles).toContain('McpExecutionRole');
+    expect(query.roles).not.toContain('text2sql-api-role');
+    // A metadata filter is refused without GetVectors.
+    expect(query.actions).toEqual(['s3vectors:QueryVectors', 's3vectors:GetVectors']);
+    // No other policy names the vectors: nothing else may touch them.
+    const others = Object.entries(app.findResources('AWS::IAM::Policy')).filter(
+      ([id, p]) =>
+        !/^(Write|Delete|Query)DocumentVectors/.test(id) && JSON.stringify(p).includes('s3vectors'),
+    );
+    expect(others).toEqual([]);
+    for (const name of ['Api', 'AnalysisWorker']) {
+      const [, fn] = lambdaNamed(name);
+      expect(fn.Properties.Environment.Variables.KNORIA_DOCUMENT_VECTOR_INDEX_ARN).toEqual({
+        'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex'),
+      });
+    }
   });
 
   test('the scanned pages of a document are read one an item, then cut into batches', () => {

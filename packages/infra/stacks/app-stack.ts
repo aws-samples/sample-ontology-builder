@@ -96,6 +96,8 @@ export interface AppStackProps extends StackProps {
   documents: IBucket;
   /** Warehouses copied into our account (DataStack.copies). */
   copies: IBucket;
+  /** The documents' search vector index (DataStack.documentVectors). */
+  documentVectorIndexArn: string;
   /**
    * Existing IAM role the worker runs as: the one function that reaches customer accounts.
    * Customer roles trust it by name, so it lives outside every stack; CDK only attaches
@@ -1438,6 +1440,7 @@ export class AppStack extends Stack {
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_DOCUMENT_EMBEDDING_MODEL: 'amazon.nova-2-multimodal-embeddings-v1:0',
       KNORIA_DOCUMENT_EMBEDDING_REGION: 'us-east-1',
+      KNORIA_DOCUMENT_VECTOR_INDEX_ARN: props.documentVectorIndexArn,
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
@@ -1794,6 +1797,7 @@ export class AppStack extends Stack {
         KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
         KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
         KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
+        KNORIA_DOCUMENT_VECTOR_INDEX_ARN: environment.KNORIA_DOCUMENT_VECTOR_INDEX_ARN,
         KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
         KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
         KNORIA_COMMIT: environment.KNORIA_COMMIT,
@@ -1808,6 +1812,38 @@ export class AppStack extends Stack {
           resources: [
             `arn:${this.partition}:bedrock:us-east-1::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0`,
           ],
+        }),
+      ],
+    });
+
+    // The documents' search vectors, on their one index: the worker writes them (an
+    // analysis) and deletes them (the versions a newer one replaced, a project erased);
+    // the API deletes those of a document a person deletes; the API and MCP query. A
+    // query's metadata filter is refused without GetVectors, so readers have both.
+    new Policy(this, 'WriteDocumentVectors', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['s3vectors:PutVectors', 's3vectors:DeleteVectors'],
+          resources: [props.documentVectorIndexArn],
+        }),
+      ],
+    });
+    new Policy(this, 'DeleteDocumentVectors', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['s3vectors:DeleteVectors'],
+          resources: [props.documentVectorIndexArn],
+        }),
+      ],
+    });
+    new Policy(this, 'QueryDocumentVectors', {
+      roles: [apiRole, mcp.role],
+      statements: [
+        new PolicyStatement({
+          actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
+          resources: [props.documentVectorIndexArn],
         }),
       ],
     });

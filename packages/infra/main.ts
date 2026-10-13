@@ -49,6 +49,7 @@ new AppStack(app, 'Knoria-App', {
   datalake: data.datalake,
   documents: data.documents,
   copies: data.copies,
+  documentVectorIndexArn: data.documentVectors.attrIndexArn,
   dbAccessRoleName: 'text2sql-api-role',
   // Customer roles connected before the External ID check, each for its one project
   // (local.env: role-arn=project-id, comma-separated).

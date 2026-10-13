@@ -318,6 +318,9 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
         "KNORIA_TABLE_NAME": "knoria",
         "KNORIA_ARTIFACT_BUCKET": "artifacts",
         "KNORIA_DOCUMENT_BUCKET": "documents",
+        "KNORIA_DOCUMENT_VECTOR_INDEX_ARN": (
+            "arn:aws:s3vectors:ap-northeast-2:123456789012:bucket/documents/index/documents"
+        ),
         "KNORIA_QUESTION_FUNCTION_NAME": "knoria-chat-question-worker",
         "AWS_DEFAULT_REGION": "ap-northeast-2",
     }.items():
