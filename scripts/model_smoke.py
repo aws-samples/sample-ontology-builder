@@ -59,6 +59,7 @@ from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, overview, page_tools, pages
 from core.documents.model import Segment
+from core.documents.prepare import prepare
 from core.knowledge import translate
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -154,6 +155,16 @@ SQL = (
     "JOIN meta.country c ON s.country_cd = c.country_cd GROUP BY 1"
 )
 PAGE_TEXT = "환불 정책\n결제 후 7일 이내에 환불을 요청할 수 있다. 담당: 운영팀."
+# A docs-site Markdown file, its shortcodes rendered away and its pictures not uploaded.
+MARKDOWN_TEXT = """# 대시보드 개요
+
+**Note:** 대시보드는 1분마다 새로 고친다.
+
+{{< image-block src="dashboard-main.jpg" alt="대시보드 메인 화면" >}}
+
+```text
+{{< note >}}코드 안의 숏코드는 그대로 둔다{{< /note >}}
+```"""
 
 TABLE = Table(
     database="dw",
@@ -544,6 +555,7 @@ def paths(model: str) -> list[Path]:
         dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
     )
     segment = Segment(index=0, kind="page", page=1, title="환불 정책", text=PAGE_TEXT)
+    [section] = prepare("overview.md", "text/markdown", MARKDOWN_TEXT.encode()).segments
     asked = Clarification(term="큰손", question="큰손은 누구를 말하나요?")
 
     def read_page(client: Recorder, model_id: str) -> Any:
@@ -653,6 +665,11 @@ def paths(model: str) -> list[Path]:
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),
+            page_answer,
+        ),
+        Path(
+            "pages.analyze_page (markdown)",
+            lambda c, m: pages.analyze_page(section, None, c.converse, m),
             page_answer,
         ),
         Path(

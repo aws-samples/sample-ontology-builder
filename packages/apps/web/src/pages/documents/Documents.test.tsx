@@ -261,6 +261,7 @@ test('document overview shows schema coverage, reading issues and clickable grou
             tables: 2,
             cells: 4,
             issues: ['일부 주석은 확인이 필요합니다.'],
+            notes: [],
           },
         })
       : null,
@@ -272,6 +273,33 @@ test('document overview shows schema coverage, reading issues and clickable grou
   expect(screen.getByText('일부 주석은 확인이 필요합니다.')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '운영 담당은 라이브운영팀이다.' }));
   expect(await screen.findByText('라이브운영팀이', { selector: 'mark' })).toBeInTheDocument();
+});
+
+test('a note of the reading is a quiet line: the document reads as complete, nothing to check', async () => {
+  renderDocuments((url) =>
+    url.endsWith('/documents/d-new/analysis')
+      ? Response.json({
+          ...analysis,
+          quality: {
+            state: 'complete',
+            segments: 2,
+            described: 2,
+            images: 0,
+            tables: 0,
+            cells: 0,
+            issues: [],
+            notes: ['이미지 2개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.'],
+          },
+        })
+      : null,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  const note = await screen.findByText(
+    '이미지 2개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.',
+  );
+  expect(note.tagName).toBe('P');
+  expect(note.closest('section')).toHaveAttribute('data-state', 'complete');
+  expect(screen.queryByText(/확인이 필요한 항목/)).not.toBeInTheDocument();
 });
 
 test('switching documents keeps the open panel and loads only its contents', async () => {

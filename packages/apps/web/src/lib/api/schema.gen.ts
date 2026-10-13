@@ -4617,6 +4617,11 @@ export interface components {
              * @default []
              */
             issues: string[];
+            /**
+             * Notes
+             * @default []
+             */
+            notes: string[];
         };
         /** DocumentRelation */
         DocumentRelation: {
@@ -7628,6 +7633,31 @@ export interface components {
             reviewed_at?: string | null;
         };
         /**
+         * ReferencedImage
+         * @description A picture a text refers to that the upload does not include (a Markdown file's
+         *     `![alt](src)`): only its alt text is there to read. start:end is the reference in the
+         *     segment's text.
+         */
+        ReferencedImage: {
+            /** Src */
+            src: string;
+            /**
+             * Alt
+             * @default
+             */
+            alt: string;
+            /**
+             * Start
+             * @default 0
+             */
+            start: number;
+            /**
+             * End
+             * @default 0
+             */
+            end: number;
+        };
+        /**
          * Refusal
          * @description Why a spec was not answered: a code of query/refusals.py and its values, for the
          *     screen to say in the person's language (the answer's `message` is its Korean words,
@@ -8214,6 +8244,16 @@ export interface components {
              * @default []
              */
             issues: string[];
+            /**
+             * Referenced Images
+             * @default []
+             */
+            referenced_images: components["schemas"]["ReferencedImage"][];
+            /**
+             * Prepared By
+             * @default
+             */
+            prepared_by: string;
         };
         /** SegmentPage */
         SegmentPage: {

@@ -569,6 +569,9 @@ function Analysis({
               <section className="document-reading-quality" data-state={analysis.quality.state}>
                 <strong>{t(`analysis.quality.${analysis.quality.state}`)}</strong>
                 <p>{t('analysis.readingCounts', analysis.quality)}</p>
+                {analysis.quality.notes.map((note, i) => (
+                  <p key={i}>{note}</p>
+                ))}
                 {!!analysis.quality.issues.length && (
                   <details>
                     <summary>

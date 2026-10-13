@@ -145,6 +145,16 @@ def batches(segments: list[Segment]) -> list[list[int]]:
     return found
 
 
+def reading_notes(segments: list[Segment]) -> list[str]:
+    """What the document's quality says once, as information: what was read as it is
+    meant to be, and so is no reason for it to be partial. A Markdown file's pictures not
+    uploaded with it were read by their alt text, as the page reading was told."""
+    missing = {image.src for segment in segments for image in segment.referenced_images}
+    if not missing:
+        return []
+    return [f"이미지 {len(missing)}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다."]
+
+
 def _work_prefix(document: Document, version: int) -> str:
     return f"{document_prefix(document.project_id, document.id)}/work/v{version:04d}"
 
@@ -764,6 +774,7 @@ class DocumentPipeline:
             tables=overview.overview.schema_tables,
             cells=sum(len(s.cells) for s in segments),
             issues=list(dict.fromkeys(issues)),
+            notes=reading_notes(segments),
         )
         resolved = resolved.model_copy(
             update={"summary": overview.summary, "statements": statements}
