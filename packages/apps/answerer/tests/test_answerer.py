@@ -345,6 +345,25 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
             state.question_runner.model_client()
         state.question_starter.start(SimpleNamespace(id="stored-question"))
         assert started == ["knoria-chat-question-worker", "stored-question"]
+        # Agent chat's semantic document search: the vectors queried (never written or
+        # deleted) on the deployed index, the query embedded within a request's time.
+        from adapters.models.document_embeddings import QUERY_CONFIG, DocumentEmbeddings
+        from adapters.persistence import document_vectors
+
+        search = state.document_search
+        assert isinstance(search.vectors.query, document_vectors.VectorQuery)
+        assert search.vectors.query.index_arn.endswith("/index/documents")
+        assert search.vectors.query._s3vectors.meta.config.read_timeout == 4
+        for refused in (search.vectors.put, search.vectors.delete):
+            with pytest.raises(PermissionError):
+                refused([])
+        assert isinstance(search.embed, DocumentEmbeddings) and search.embed.interactive
+        config = search.embed.client.meta.config
+        assert (config.read_timeout, config.connect_timeout) == (
+            QUERY_CONFIG.read_timeout,
+            QUERY_CONFIG.connect_timeout,
+        )
+        assert search.embed.client.meta.region_name == "us-east-1"
     finally:
         settings.get_settings.cache_clear()
         main.services.cache_clear()

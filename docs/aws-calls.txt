@@ -43,7 +43,7 @@ athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
 bedrock-runtime ConverseStream | bedrock:InvokeModelWithResponseStream | answerer
-bedrock-runtime InvokeModel | bedrock:InvokeModel | api worker mcp
+bedrock-runtime InvokeModel | bedrock:InvokeModel | api worker mcp answerer
 dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
 dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime
@@ -78,7 +78,7 @@ s3 PutObject | s3:PutObject | worker api steward answerer evaluator mcp
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 s3vectors DeleteVectors | s3vectors:DeleteVectors | worker api operator
 s3vectors PutVectors | s3vectors:PutVectors | worker operator
-s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp operator
+s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp answerer operator
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator worker

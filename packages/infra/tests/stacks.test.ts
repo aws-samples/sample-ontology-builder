@@ -675,14 +675,33 @@ describe('app', () => {
       profile('global.anthropic.claude-opus-5-5'),
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5-5',
     ]);
-    // The opt-in orchestrator can call only the same Claude question models.
-    const answerer = policies
+    // The opt-in orchestrator can call only the same Claude question models, and the Nova
+    // embeddings of agent chat's semantic document search (that one model's ARN, no other).
+    const invoking = policies
       .filter(([, p]) => JSON.stringify(p.Properties.Roles).includes('AnswererExecutionRole'))
       .flatMap(([, p]) => p.Properties.PolicyDocument.Statement)
       .filter((s: { Action: string | string[] }) =>
         [s.Action].flat().includes('bedrock:InvokeModel'),
       );
-    expect(answerer).toHaveLength(1);
+    expect(invoking).toHaveLength(2);
+    const embeddings = invoking.filter((s: { Resource: unknown }) =>
+      JSON.stringify(s.Resource).includes('nova'),
+    );
+    expect(embeddings).toHaveLength(1);
+    expect(embeddings[0].Action).toBe('bedrock:InvokeModel');
+    expect(JSON.stringify(embeddings[0].Resource)).toBe(
+      JSON.stringify({
+        'Fn::Join': [
+          '',
+          [
+            'arn:',
+            { Ref: 'AWS::Partition' },
+            ':bedrock:us-east-1::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0',
+          ],
+        ],
+      }),
+    );
+    const answerer = invoking.filter((s: unknown) => !embeddings.includes(s));
     expect(answerer[0].Resource).toEqual([
       profile('global.anthropic.claude-sonnet-5-5'),
       'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5',
@@ -866,9 +885,16 @@ describe('app', () => {
     ];
     expect(new Set(writes).size).toBe(1);
     for (const resource of writes) expect(resource).toMatch(/\/projects\/\*\/questions\/\*"/);
-    expect(actions.filter((a) => a.startsWith('bedrock:'))).toEqual([
+    // The question models, and the Nova embeddings' InvokeModel (the test above).
+    expect(actions.filter((a) => a.startsWith('bedrock:')).sort()).toEqual([
+      'bedrock:InvokeModel',
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
+    ]);
+    // Agent chat's semantic search queries the document vectors; it writes and deletes none.
+    expect(actions.filter((a) => a.startsWith('s3vectors:')).sort()).toEqual([
+      's3vectors:GetVectors',
+      's3vectors:QueryVectors',
     ]);
     expect(actions).not.toContain('dynamodb:DeleteItem');
     expect(actions).not.toContain('dynamodb:ConditionCheckItem');
@@ -1313,11 +1339,12 @@ describe('app', () => {
     expect(id).toContain('DocumentRenderer');
   });
 
-  test('document embeddings grant only the fixed Nova model to API, worker and MCP', () => {
+  test('document embeddings grant only the fixed Nova model to API, worker, MCP and the answerer', () => {
     const [policy] = Object.entries(app.findResources('AWS::IAM::Policy'))
       .filter(([id]) => id.startsWith('InvokeDocumentEmbeddings'))
       .map(([, value]) => value);
-    expect(policy.Properties.Roles).toHaveLength(3);
+    expect(policy.Properties.Roles).toHaveLength(4);
+    expect(JSON.stringify(policy.Properties.Roles)).toContain('AnswererExecutionRole');
     const [statement] = policy.Properties.PolicyDocument.Statement;
     expect(statement.Action).toBe('bedrock:InvokeModel');
     const resource = JSON.stringify(statement.Resource);
@@ -1327,7 +1354,7 @@ describe('app', () => {
     expect(resource).not.toContain('*');
   });
 
-  test('document vectors are written by the worker, deleted by it and the API, queried by the API and MCP, on their one index', () => {
+  test('document vectors are written by the worker, deleted by it and the API, queried by the API, MCP and the answerer, on their one index', () => {
     const policy = (name: string) => {
       const [found] = Object.entries(app.findResources('AWS::IAM::Policy'))
         .filter(([id]) => id.startsWith(name))
@@ -1349,6 +1376,7 @@ describe('app', () => {
     const query = policy('QueryDocumentVectors');
     expect(query.roles).toContain('ApiFunctionServiceRole');
     expect(query.roles).toContain('McpExecutionRole');
+    expect(query.roles).toContain('AnswererExecutionRole');
     expect(query.roles).not.toContain('text2sql-api-role');
     // A metadata filter is refused without GetVectors.
     expect(query.actions).toEqual(['s3vectors:QueryVectors', 's3vectors:GetVectors']);

@@ -13,7 +13,8 @@ from application.documents.document_vectors import StoredVector, VectorHit
 RUNS_AS = {
     "VectorPut": ("worker",),
     "VectorDelete": ("worker", "api"),
-    "VectorQuery": ("api", "mcp"),
+    # The answerer: agent chat's search_documents, through its in-process MCP backend.
+    "VectorQuery": ("api", "mcp", "answerer"),
 }
 # Vectors per PutVectors and keys per DeleteVectors (the service's limit, 500 each).
 BATCH = 500

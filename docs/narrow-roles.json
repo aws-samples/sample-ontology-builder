@@ -205,7 +205,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here. Its in-process MCP backend reaches the document vector query, but semantic document search is not granted here (neither the Nova embeddings nor s3vectors): it is refused at the query's embedding, before any vector query.",
+    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here. Agent chat's search_documents (mode semantic) runs in its in-process MCP backend: bedrock:InvokeModel on the Nova embeddings model's ARN alone (beside the question models) and s3vectors QueryVectors/GetVectors on the document vector index alone.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -220,12 +220,11 @@
       "s3:DeleteObject",
       "lambda:InvokeFunction",
       "bedrock:InvokeModel",
-      "bedrock:InvokeModelWithResponseStream"
+      "bedrock:InvokeModelWithResponseStream",
+      "s3vectors:QueryVectors",
+      "s3vectors:GetVectors"
     ],
     "not_made": {
-      "adapters.persistence.document_vectors:VectorQuery": [
-        "s3vectors QueryVectors"
-      ],
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",

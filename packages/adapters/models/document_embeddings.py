@@ -12,7 +12,8 @@ from adapters.models.bedrock import model_client
 
 MODEL = "amazon.nova-2-multimodal-embeddings-v1:0"
 DIMENSIONS = 1024
-RUNS_AS = {"DocumentEmbeddings": ("api", "worker", "mcp")}
+# The answerer embeds a query of agent chat's search_documents (its in-process MCP backend).
+RUNS_AS = {"DocumentEmbeddings": ("api", "worker", "mcp", "answerer")}
 
 
 # Indexing runs in the worker, in its own time.

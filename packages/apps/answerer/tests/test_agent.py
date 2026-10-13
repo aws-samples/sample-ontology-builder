@@ -1092,3 +1092,66 @@ def test_a_data_question_reaches_the_model_within_the_scope_its_turn_records(
     (result,) = tool_results(routing.requests)
     assert polls and result.get("withheld") == held.withheld
     assert "sales_txn" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
+    app, client, as_user, connected, enabled
+):
+    """search_documents(mode="semantic") from the agent goes through the MCP backend's
+    route to the document vectors and back with the cited source."""
+    from datetime import UTC, datetime
+
+    from application.documents.document_store import save_segment
+    from application.documents.document_vectors import InMemoryDocumentVectors
+    from core.documents.model import Document, DocumentAnalysis, Segment
+
+    source = "A license can precede enrollment."
+    document = Document(
+        id="document-policy",
+        project_id=connected,
+        name="policy.txt",
+        media_type="text/plain",
+        uploaded_by="alice",
+        uploaded_at=datetime.now(UTC),
+        status="analyzed",
+        analysis_version=1,
+        content_version=1,
+        processing_version=1,
+        segments=1,
+    )
+    segment = Segment(index=0, kind="section", text=source)
+    save_segment(app.state.document_files, connected, document.id, segment, 1)
+    analysis = DocumentAnalysis(
+        project_id=connected,
+        document_id=document.id,
+        version=1,
+        created_at=datetime.now(UTC),
+        model="test",
+        prompt_version="test",
+        content_version=1,
+    )
+    memory = InMemoryDocumentVectors(2)
+    search = app.state.document_search
+    search.dimensions, search.vectors = 2, memory.index()
+    embedded = []
+    search.embed = lambda text, purpose: embedded.append(purpose) or [1.0, 0.0]
+    marker = search.index(document, analysis, [segment])
+    app.state.documents.put(
+        document.model_copy(update={"search_indexed": True, "search_index": marker})
+    )
+    routing = Model(
+        tool("search_documents", {"query": "registration before a device", "mode": "semantic"}),
+        ModelReply([{"text": "A license may come first."}]),
+    )
+    receipt = create(client, as_user, connected, question="Can a license come first?")
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    assert events[-1]["type"] == "done"
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert turn.status == "completed"
+    assert [c.name for c in turn.calls] == ["search_documents"]
+    # The model saw the semantic hit with its quote, and the query was embedded for it.
+    seen = json.dumps(routing.requests[1]["messages"])
+    assert source in seen and "document-policy" in seen
+    assert embedded[-1] == "TEXT_RETRIEVAL"
+    [query] = memory.queries
+    assert query["$and"][0] == {"project_id": connected}

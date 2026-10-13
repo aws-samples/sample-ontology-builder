@@ -61,7 +61,7 @@ Excel 수식은 값으로 대체하지 않는다. 렌더링 중 계산된 결과
 
 ## 의미 검색
 
-기존 MCP `search_documents`의 기본 문자 검색은 유지한다. `mode="semantic"`은 문서의
+기존 MCP `search_documents`의 기본 문자 검색은 유지한다. 원격 MCP와 첫 화면 에이전트 챗봇(answerer의 in-process MCP)이 같은 도구를 쓴다. `mode="semantic"`은 문서의
 원문 조각·제목·요약을 사용한 Nova 임베딩과 문자 점수를 결합한다.
 
 - 모델: `amazon.nova-2-multimodal-embeddings-v1:0`, 1024차원

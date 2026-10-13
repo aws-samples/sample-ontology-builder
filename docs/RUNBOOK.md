@@ -162,8 +162,8 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
    분석된 문서는 새 worker가 스스로 색인한다. 4 전까지 옮기지 않은 문서는 검색 결과에서
    `unavailable_documents`로 알려진다(빈 결과로 보이지 않는다).
 5. 배포 뒤 "IAM을 바꾸는 릴리스" 흐름을 돈다. 임시 프로젝트에 문서를 올려 분석하고 API의
-   `/documents/search/meaning`과 MCP `search_documents(mode="semantic")`로 찾는다. 문서를
-   지우고, 마지막으로 프로젝트를 지운다. API·worker·MCP 로그의 AccessDenied 0을 본다.
+   `/documents/search/meaning`, MCP `search_documents(mode="semantic")`, 첫 화면 에이전트 챗봇(answerer)의 문서 의미 질문으로 찾는다. 문서를
+   지우고, 마지막으로 프로젝트를 지운다. API·worker·MCP·answerer 로그의 AccessDenied 0을 본다.
 
 되돌림: d11d3901로 돌아가면 이 릴리스가 색인한 문서는 조각 파일로 검색된다. 되돌린 동안
 분석된 문서는 벡터가 없고, 이전 릴리스가 기록을 다시 쓰며 `search_index`를 버린다. 다시
