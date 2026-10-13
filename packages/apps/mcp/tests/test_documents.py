@@ -182,3 +182,49 @@ def test_versioned_evidence_survives_reanalysis_and_never_reads_unpublished_arti
     with pytest.raises(ApiError) as refused:
         run(api_app, lambda api: evidence(api, "alpha", "versioned", 0, 0, 200, "", 3))
     assert refused.value.status == 404
+
+
+def semantic_index(api_app):
+    """Both projects' policy, indexed as the worker indexes it, the vectors in memory."""
+    from application.documents.document_store import load_analysis, load_segment
+    from application.documents.document_vectors import InMemoryDocumentVectors
+
+    memory = InMemoryDocumentVectors(2)
+    search = api_app.state.document_search
+    search.dimensions, search.vectors, search.embed = 2, memory.index(), lambda *_: [1.0, 0.0]
+    for project in ("alpha", "beta"):
+        document = api_app.state.documents.get(project, "policy")
+        segments = [
+            load_segment(api_app.state.document_files, project, "policy", i) for i in range(3)
+        ]
+        analysis = load_analysis(api_app.state.document_files, project, "policy", 1)
+        marker = search.index(document, analysis, segments)
+        api_app.state.documents.put(
+            document.model_copy(update={"search_indexed": True, "search_index": marker})
+        )
+    return memory
+
+
+def test_semantic_search_is_a_path_mcp_may_call_and_keeps_to_the_project(api_app):
+    from mcp_contract.documents import semantic_search
+
+    memory = semantic_index(api_app)
+    found = run(api_app, lambda api: semantic_search(api, "alpha", "refund window", None, 5, ""))
+    assert found["matches"] and {m["document_id"] for m in found["matches"]} == {"policy"}
+    assert all(
+        m["evidence"]["quote"] != "beta source. Refunds are allowed within seven days."
+        for m in found["matches"]
+    )
+    assert all(m["source_revision"] and m["uri"] for m in found["matches"])
+    assert all(q["$and"][0] == {"project_id": "alpha"} for q in memory.queries)
+
+
+@pytest.mark.parametrize("user", ["bob", "limited"])
+def test_semantic_search_stays_with_the_api_project_and_whole_data_permissions(api_app, user):
+    from mcp_contract.documents import semantic_search
+
+    memory = semantic_index(api_app)
+    with pytest.raises(ApiError) as refused:
+        run(api_app, lambda api: semantic_search(api, "alpha", "refund", None, 5, ""), user)
+    assert refused.value.status == (404 if user == "bob" else 403)
+    assert memory.queries == []

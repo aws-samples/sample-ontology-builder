@@ -1804,8 +1804,10 @@ export class AppStack extends Stack {
       },
     });
 
+    // The answerer's agent chat searches documents by meaning as the API and MCP do (its
+    // in-process MCP backend): the same model, and the vectors' query below.
     new Policy(this, 'InvokeDocumentEmbeddings', {
-      roles: [apiRole, workerRole, mcp.role],
+      roles: [apiRole, workerRole, mcp.role, answerer.role],
       statements: [
         new PolicyStatement({
           actions: ['bedrock:InvokeModel'],
@@ -1818,7 +1820,8 @@ export class AppStack extends Stack {
 
     // The documents' search vectors, on their one index: the worker writes them (an
     // analysis) and deletes them (the versions a newer one replaced, a project erased);
-    // the API deletes those of a document a person deletes; the API and MCP query. A
+    // the API deletes those of a document a person deletes; the API, MCP and the answerer
+    // (agent chat's search_documents) query. A
     // query's metadata filter is refused without GetVectors, so readers have both.
     new Policy(this, 'WriteDocumentVectors', {
       roles: [workerRole],
@@ -1839,7 +1842,7 @@ export class AppStack extends Stack {
       ],
     });
     new Policy(this, 'QueryDocumentVectors', {
-      roles: [apiRole, mcp.role],
+      roles: [apiRole, mcp.role, answerer.role],
       statements: [
         new PolicyStatement({
           actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
