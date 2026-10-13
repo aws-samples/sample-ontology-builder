@@ -200,7 +200,10 @@ class DocumentPipeline:
     on_ready: Callable[[str, str], None] | None = None
     summary_invoke: OverviewInvoke | None = None
     render_office: Callable[[Document, int], OfficeRender] | None = None
-    index_document: Callable[[Document, DocumentAnalysis, list[Segment]], None] | None = None
+    # Puts the version's search vectors; what the record is to say of their index.
+    index_document: Callable[[Document, DocumentAnalysis, list[Segment]], str] | None = None
+    # Deletes the vectors of the versions before the one published (DocumentSearch.retire).
+    retire_index: Callable[[Document, int], int] | None = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -788,10 +791,11 @@ class DocumentPipeline:
             quality=quality,
             **resolved.model_dump(),
         )
+        search_index = ""
         if self.index_document:
             self._save(self._document(event).model_copy(update={"step": "index"}))
             try:
-                self.index_document(document, analysis, segments)
+                search_index = self.index_document(document, analysis, segments)
                 analysis = analysis.model_copy(update={"search_indexed": True})
             except Exception as error:
                 quality = quality.model_copy(
@@ -858,9 +862,17 @@ class DocumentPipeline:
                     "quality": quality,
                     "previous_publication": None,
                     "search_indexed": analysis.search_indexed,
+                    "search_index": search_index,
                 }
             )
         )
+        if self.retire_index:
+            try:
+                self.retire_index(self._document(event), version)
+            except Exception:
+                # Searches filter by the published version, so the earlier ones' vectors
+                # are never read; the next publish or the document's deletion removes them.
+                log.exception("document search vectors of earlier versions were not deleted")
         if self.on_ready:
             try:
                 self.on_ready(document.project_id, document.id)

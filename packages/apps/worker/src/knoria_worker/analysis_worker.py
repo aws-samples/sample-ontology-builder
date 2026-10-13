@@ -37,6 +37,7 @@ from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.csv_import import DynamoUploadRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.document_vectors import VectorDelete, VectorPut
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
 from adapters.persistence.question_store import DynamoQuestionRepository
@@ -58,6 +59,7 @@ from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application.analysis.analysis import Pipeline
 from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_search import DocumentSearch
+from application.documents.document_vectors import VectorIndex
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
@@ -207,6 +209,20 @@ def _json_preparation() -> JsonPreparation:
 
 
 @cache
+def _document_search() -> DocumentSearch:
+    """The worker writes the documents' search vectors and deletes them; it never queries."""
+    settings = get_settings()
+    index_arn = settings.document_vector_index_arn
+    return DocumentSearch(
+        DynamoDocumentRepository(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+        VectorIndex(put=VectorPut(index_arn), delete=VectorDelete(index_arn)),
+    )
+
+
+@cache
 def _documents() -> DocumentPipeline:
     settings = get_settings()
     return DocumentPipeline(
@@ -221,14 +237,8 @@ def _documents() -> DocumentPipeline:
         render_office=lambda_renderer(
             settings.document_renderer_function_name, S3DocumentFiles(settings.document_bucket)
         ),
-        index_document=DocumentSearch(
-            DynamoDocumentRepository(settings.table_name),
-            S3DocumentFiles(settings.document_bucket),
-            DocumentEmbeddings(
-                settings.document_embedding_model, settings.document_embedding_region
-            ),
-            settings.document_embedding_model,
-        ).index,
+        index_document=_document_search().index,
+        retire_index=_document_search().retire,
         graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
         sources=DynamoSourceRepository(settings.table_name),
         ocr_fn=lambda_ocr(settings.ocr_function_name),
@@ -466,6 +476,7 @@ def _eraser() -> ProjectEraser:
         )
         if settings.csv_query_output
         else None,
+        drop_vectors=lambda documents: sum(_document_search().forget(d) for d in documents),
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
             if settings.graph_loader_function_name

@@ -15,20 +15,34 @@ DIMENSIONS = 1024
 RUNS_AS = {"DocumentEmbeddings": ("api", "worker", "mcp")}
 
 
+# Indexing runs in the worker, in its own time.
+INDEX_CONFIG = Config(
+    read_timeout=60, retries={"mode": "adaptive", "max_attempts": 3}, max_pool_connections=16
+)
+# A search's query is embedded in the API's request (29 s, API Gateway), before the index
+# is asked (adapters.persistence.document_vectors.QUERY_CONFIG): an embedding that does not
+# answer within seconds is asked once more, then the search fails. The two at their worst
+# (2 x (2 + 5) s here, 2 x (2 + 4) s there) leave the segment reads their time.
+QUERY_CONFIG = Config(
+    connect_timeout=2,
+    read_timeout=5,
+    retries={"mode": "standard", "total_max_attempts": 2},
+    max_pool_connections=16,
+)
+
+
 class DocumentEmbeddings:
-    def __init__(self, model: str = MODEL, region: str = "us-east-1") -> None:
-        self.model, self.region = model, region
+    def __init__(
+        self, model: str = MODEL, region: str = "us-east-1", *, interactive: bool = False
+    ) -> None:
+        self.model, self.region, self.interactive = model, region, interactive
         self._queries = lru_cache(maxsize=128)(self._embed)
 
     @cached_property
     def client(self) -> Any:
         # The one factory (it drops a foreign Bedrock key); the embeddings' region is theirs.
         return model_client(
-            Config(
-                read_timeout=60,
-                retries={"mode": "adaptive", "max_attempts": 3},
-                max_pool_connections=16,
-            ),
+            QUERY_CONFIG if self.interactive else INDEX_CONFIG,
             session=boto3.Session(region_name=self.region),
         )
 

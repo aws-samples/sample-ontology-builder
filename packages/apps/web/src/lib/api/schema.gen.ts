@@ -1938,7 +1938,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Document
-         * @description The original, its segments, analyses, pages and its graph go.
+         * @description The original, its segments, analyses, pages, search vectors and its graph go.
          */
         delete: operations["delete_document_projects__project_id__documents__document_id__delete"];
         options?: never;
@@ -4319,6 +4319,11 @@ export interface components {
              * @default false
              */
             search_indexed: boolean;
+            /**
+             * Search Index
+             * @default
+             */
+            search_index: string;
         };
         /** DocumentAnalysis */
         DocumentAnalysis: {

@@ -9,7 +9,8 @@ script, knoria_ops is that module, and a test's stand-in for one of them is the 
     versions    versions, diff-versions, compare-versions, carried, promote, discard
     knowledge   accept-proposal, apply-edits
     copying     inventory, warehouse-copy
-    stack       live-env, cost, csp-reports, index-pending, hold-conversations
+    stack       live-env, cost, csp-reports, index-pending, hold-conversations,
+                vectors-backfill, vectors-smoke
     leftovers   leftovers, delete-leftovers
 """
 

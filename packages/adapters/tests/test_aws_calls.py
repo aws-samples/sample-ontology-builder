@@ -18,6 +18,7 @@ SERVICES = [
     "glue",
     "lambda",
     "s3",
+    "s3vectors",
     "stepfunctions",
     "sts",
     "apigatewaymanagementapi",

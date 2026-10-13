@@ -79,6 +79,9 @@ class Document(BaseModel):
     processing_started_at: datetime | None = None
     previous_publication: DocumentPublication | None = None
     search_indexed: bool = False
+    # The index the current version's vectors are in (document_search.VECTORS); "" for one
+    # indexed only in the shard files an earlier release searched, until they are loaded.
+    search_index: str = ""
 
     def publication(self) -> DocumentPublication | None:
         if self.analysis_version is None:

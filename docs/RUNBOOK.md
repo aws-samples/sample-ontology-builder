@@ -144,6 +144,35 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 `--apply`는 운영 데이터를 쓴다(기다리는 묶음마다 GSI1PK, GSI1SK). 배포 요청에는 이것을 데이터 옮겨 담기로 적고, 1의 건수를 함께 적는다.
 
+## 문서 의미 검색 S3 Vectors (확장 릴리스, 다음 릴리스에서 축소)
+
+문서 의미 검색의 벡터는 Knoria-Data의 S3 Vectors 인덱스에 둔다(`docs/DOCUMENT-ANALYSIS.md`).
+이 릴리스는 확장(expand)이다: worker가 벡터와 함께 이전 릴리스(d11d3901)가 읽는 조각
+파일·manifest도 쓴다. 검색은 벡터만 읽는다.
+
+1. **Data를 먼저** 배포한다: `mise run deploy-data`. 추가뿐이라(벡터 버킷·인덱스와 그 ARN
+   export) data guard를 통과한다. `KNORIA_ALLOW_DATA_CHANGE`는 필요 없다.
+2. `mise run deploy-app`. API·worker·MCP가 인덱스 ARN을 받고 새 정책 세 개가 붙는다.
+3. `uv run python scripts/knoria_ops.py vectors-smoke`: 합성 프로젝트의 벡터 두 개를 넣고,
+   검색과 같은 모양의 필터로 묻고(다른 버전은 빠져야 한다), 지운 뒤 다시 묻는다.
+   고객 데이터는 쓰지 않으며 쓴 것을 지운다.
+4. `uv run python scripts/knoria_ops.py vectors-backfill`(건수만), 이어서 `--apply`. 이전
+   릴리스가 색인한 문서의 현재 버전 조각에서 벡터를 그대로 옮기고(임베딩 없음), 그 버전이
+   여전히 현재일 때만 기록에 `search_index`를 단다. 다시 돌려도 옮길 것이 없다. 1과 4 사이에
+   분석된 문서는 새 worker가 스스로 색인한다. 4 전까지 옮기지 않은 문서는 검색 결과에서
+   `unavailable_documents`로 알려진다(빈 결과로 보이지 않는다).
+5. 배포 뒤 "IAM을 바꾸는 릴리스" 흐름을 돈다. 임시 프로젝트에 문서를 올려 분석하고 API의
+   `/documents/search/meaning`과 MCP `search_documents(mode="semantic")`로 찾는다. 문서를
+   지우고, 마지막으로 프로젝트를 지운다. API·worker·MCP 로그의 AccessDenied 0을 본다.
+
+되돌림: d11d3901로 돌아가면 이 릴리스가 색인한 문서는 조각 파일로 검색된다. 되돌린 동안
+분석된 문서는 벡터가 없고, 이전 릴리스가 기록을 다시 쓰며 `search_index`를 버린다. 다시
+이 릴리스(또는 이후)로 올라오면 4를 한 번 더 돌린다. 인덱스와 벡터는 RETAIN이라 그대로 남는다.
+
+축소(contract, 다음 릴리스): 되돌림 기준이 이 릴리스 이후가 되면 `DocumentSearch.index`의
+조각·manifest 쓰기를 지운다. 모든 문서에 `search_index`가 달린 것을 확인한 뒤
+`vectors-backfill`과 `DocumentSearch.backfill`도 지운다. 남은 조각 파일은 문서와 함께 지워진다.
+
 ## 빌드 고정값 갱신 (supply-pins)
 
 빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `scripts/tests/test_supply_chain.py`가 이것을 지킨다.

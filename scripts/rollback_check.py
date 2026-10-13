@@ -900,6 +900,9 @@ def _write() -> dict[str, Any]:
             processing_version=1,
             processing_started_at=AT,
             search_indexed=True,
+            # Its vectors in the S3 Vectors index (2026-10-13): a release before drops it on
+            # write-back, which is what makes this one load the document again.
+            search_index="s3vectors-1",
         )
     )
     # One failed while summarizing (a step inside resolve), its published analysis kept to
@@ -928,6 +931,7 @@ def _write() -> dict[str, Any]:
         )
     )
     _document_content(artifacts)
+    _document_index(artifacts)
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
             id=VERIFIED,
@@ -1356,6 +1360,41 @@ def _document_content(artifacts: Any) -> None:
     )
 
 
+def _embedding(text: str, _purpose: str) -> list[float]:
+    """Both releases' stand-in for the model: what the index and its query are made of."""
+    return [1.0, 0.0] if "매출" in text else [0.0, 1.0]
+
+
+def _document_index(artifacts: Any) -> None:
+    """The document's semantic index as this release writes it: its vectors in the vector
+    index (here in memory) and, for the release before, its shard files and manifest."""
+    from application.documents.document_search import DocumentSearch
+    from application.documents.document_store import load_analysis, load_segment, save_segment
+    from application.documents.document_vectors import InMemoryDocumentVectors
+    from core.documents.model import Document
+
+    segment = load_segment(artifacts, PROJECT, DOCUMENT, 0)
+    save_segment(artifacts, PROJECT, DOCUMENT, segment, 1)
+    document = Document(
+        id=DOCUMENT,
+        project_id=PROJECT,
+        name="운영 정책.pdf",
+        media_type="application/pdf",
+        uploaded_by=USER,
+        uploaded_at=AT,
+    )
+    analysis = load_analysis(artifacts, PROJECT, DOCUMENT, 1)
+    search = DocumentSearch(
+        None,  # type: ignore[arg-type]  # indexing reads no record
+        artifacts,
+        _embedding,
+        "rollback",
+        InMemoryDocumentVectors(2).index(),
+        2,
+    )
+    search.index(document, analysis, [segment])
+
+
 CONTEXT_DRAFT = "context-rollback"
 
 
@@ -1728,6 +1767,30 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         lost += _lost(artifacts.get_json(analysis_key(PROJECT, DOCUMENT, 1)), analysis)
         return f"{len(segment.text)} chars, {len(analysis.statements)} statements{lost}"
 
+    def document_index() -> str:
+        try:
+            from application.documents.document_search import DocumentSearch
+        except ModuleNotFoundError:
+            return "not read (no semantic search in this release)"
+        takes = inspect.signature(DocumentSearch).parameters
+        # A release since the vector index reads its vectors, not these shards.
+        if "vectors" in takes:
+            return "not read (this release searches the vector index)"
+        older: Any = DocumentSearch  # the release before's signature, not this one's
+        search = older(
+            documents=DynamoDocumentRepository(TABLE),
+            files=artifacts,
+            embed=_embedding,
+            model="rollback",
+            dimensions=2,
+        )
+        found = search.search(PROJECT, "매출")
+        [hit] = found["matches"]
+        assert hit["document_id"] == DOCUMENT and hit["analysis_version"] == 1
+        # The one that failed mid-summary has nothing to search: said unavailable.
+        assert hit["evidence"]["quote"] and DOCUMENT not in found["unavailable_documents"]
+        return f"searched its shards: {hit['evidence']['quote'][:12]!r}"
+
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
         assert repo.get(PROJECT, VERIFIED) is not None
@@ -1887,6 +1950,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("document", document),
         ("document failed mid-summary", failed_document),
         ("document segment + analysis", document_content),
+        ("document semantic index (shards)", document_index),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),

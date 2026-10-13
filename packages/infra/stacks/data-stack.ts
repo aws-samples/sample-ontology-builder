@@ -7,6 +7,7 @@ import {
   HttpMethods,
   ObjectOwnership,
 } from 'aws-cdk-lib/aws-s3';
+import { CfnIndex, CfnVectorBucket } from 'aws-cdk-lib/aws-s3vectors';
 import type { Construct } from 'constructs';
 
 /** Stateful resources. Retained on stack deletion so the app stack can be rebuilt freely. */
@@ -25,6 +26,14 @@ export class DataStack extends Stack {
    * would have every role that runs an Athena query granted its decrypt.
    */
   readonly copies: Bucket;
+  /**
+   * The documents' search vectors (application/documents/document_search.py): one index,
+   * of Nova embeddings at 1024 dimensions, by cosine distance. Each vector is a chunk of a
+   * document's analysis version; its project, document and version are filterable, its
+   * place in the source is not (NON_FILTERABLE in application/documents/document_vectors.py).
+   * The text stays in the documents bucket. Another model or dimension is another index.
+   */
+  readonly documentVectors: CfnIndex;
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -101,6 +110,24 @@ export class DataStack extends Stack {
       versioned: false,
       removalPolicy: RemovalPolicy.RETAIN,
     });
+    // Encrypted as every bucket here is (S3-managed), retained as they are. Its vectors are
+    // deleted with their document (the API) and project (the worker's eraser).
+    const vectors = new CfnVectorBucket(this, 'DocumentVectorBucket', {
+      encryptionConfiguration: { sseType: 'AES256' },
+    });
+    vectors.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    this.documentVectors = new CfnIndex(this, 'DocumentVectorIndex', {
+      vectorBucketArn: vectors.attrVectorBucketArn,
+      // Named, so a change that replaces it fails rather than drop the vectors it holds.
+      indexName: 'documents-nova2-1024',
+      dataType: 'float32',
+      dimension: 1024,
+      distanceMetric: 'cosine',
+      metadataConfiguration: {
+        nonFilterableMetadataKeys: ['segment', 'start', 'end', 'source_sha256'],
+      },
+    });
+    this.documentVectors.applyRemovalPolicy(RemovalPolicy.RETAIN);
     this.documents = new Bucket(this, 'Documents', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
