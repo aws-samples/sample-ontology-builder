@@ -71,8 +71,9 @@ test('opening a project waits in one place, never showing the way to begin befor
   ).toBeAttached();
   await page.waitForTimeout(400);
   await expect(page.getByRole('region', { name: '먼저 데이터를 이어 주세요' })).toHaveCount(0);
-  // Laid out in its places, out of reach until it comes in.
-  await expect(page.locator('form.question-composer')).toHaveAttribute('inert', '');
+  // Laid out in its places, not to be sent until its sources are read (0fc38277: the
+  // panel is not held inert for them).
+  await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
   release();
   await expect(page.getByRole('region', { name: '먼저 데이터를 이어 주세요' })).toBeVisible();
   await expect(page.getByText('프로젝트를 불러오는 중')).toHaveCount(0);
