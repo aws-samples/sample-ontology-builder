@@ -47,6 +47,10 @@ CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
 DOCUMENT = "document-rollback"
 FAILED_DOCUMENT = "document-rollback-failed"
+# A document collection (2026-10-14): its records and a document of its own record kind.
+COLLECTION = "collection-rollback"
+COLLECTION_IMPORT = "import-rollback"
+BUNDLE_DOCUMENT = "bundle-document-rollback"
 USER = "alice"
 TABLE = "knoria-rollback-check"
 BUCKET = "knoria-rollback-check"
@@ -939,6 +943,7 @@ def _write() -> dict[str, Any]:
     )
     _document_content(artifacts)
     _document_index(artifacts)
+    _collection(artifacts)
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
             id=VERIFIED,
@@ -1407,6 +1412,100 @@ def _document_index(artifacts: Any) -> None:
     search.index(document, analysis, [segment])
 
 
+def _collection(artifacts: Any) -> None:
+    """A collection as an import publishes it: its head, its import in review, its plan,
+    and one of its documents, which is kept under a record kind of its own
+    (COLLECTION_DOCUMENT#) so that a release before lists none of them."""
+    from adapters.persistence.document_collections import DynamoCollectionRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository
+    from application.documents.collection_store import Collection, CollectionImport
+    from application.documents.collections import prefix
+    from core.documents.model import Document, DocumentSource
+
+    records = DynamoCollectionRepository(TABLE)
+    head = records.put(
+        Collection(
+            id=COLLECTION, project_id=PROJECT, name="지원 문서", created_at=AT, created_by=USER
+        ),
+        None,
+    )
+    imported = records.put_import(
+        CollectionImport(
+            id=COLLECTION_IMPORT,
+            collection_id=COLLECTION,
+            project_id=PROJECT,
+            created_at=AT,
+            created_by=USER,
+            phase="review",
+            started_at=AT,
+            archive_version="3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+            archive_sha256="0" * 64,
+            total=1,
+            completed=1,
+            cursor=1,
+            attempt=1,
+            run_token="token-rollback",
+            finished_ids=[BUNDLE_DOCUMENT],
+            warnings=["Referenced images are not fetched automatically."],
+        ),
+        None,
+    )
+    records.put(
+        head.model_copy(
+            update={
+                "active_import": imported.id,
+                "published_token": imported.run_token,
+                "document_ids": [BUNDLE_DOCUMENT],
+            }
+        ),
+        head.version,
+    )
+    source = DocumentSource(
+        fingerprint="1" * 64,
+        collection_id=COLLECTION,
+        import_id=COLLECTION_IMPORT,
+        path="guides/enrollment.md",
+        inputs=["guides/enrollment.md"],
+        title="등록 안내",
+        product="기기 관리",
+        document_type="article",
+    )
+    DynamoDocumentRepository(TABLE).put_new(
+        Document(
+            id=BUNDLE_DOCUMENT,
+            project_id=PROJECT,
+            name="enrollment.md",
+            media_type="text/markdown",
+            size=64,
+            uploaded_by=USER,
+            uploaded_at=AT,
+            status="analyzed",
+            segments=1,
+            analysis_version=1,
+            content_version=1,
+            processing_version=1,
+            search_indexed=True,
+            search_index="s3vectors-1",
+            source=source,
+        )
+    )
+    root = prefix(PROJECT, COLLECTION, COLLECTION_IMPORT)
+    artifacts.put_json(
+        root + "/manifest.json",
+        json.dumps(
+            {
+                "units": [{"path": source.path, "document_id": BUNDLE_DOCUMENT, "change": "new"}],
+                "missing": [],
+                "skipped": [],
+                "warnings": [],
+                "tables": [],
+                "files": [{"path": source.path, "sha256": "1" * 64, "bytes": 64}],
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+
 CONTEXT_DRAFT = "context-rollback"
 
 
@@ -1803,6 +1902,28 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert hit["evidence"]["quote"] and DOCUMENT not in found["unavailable_documents"]
         return f"searched its shards: {hit['evidence']['quote'][:12]!r}"
 
+    def collection() -> str:
+        # The release before knows no collection: its documents' list and lookups (the
+        # screens, search, answers' evidence, the steward) never meet one of its documents,
+        # and its change feed passes the new record kinds by, or maps them as this one does.
+        repo = DynamoDocumentRepository(TABLE)
+        assert BUNDLE_DOCUMENT not in [d.id for d in repo.list(PROJECT)]
+        assert repo.get(PROJECT, BUNDLE_DOCUMENT) is None
+        try:
+            from adapters.persistence.realtime_events import changed
+        except ModuleNotFoundError:
+            return "hidden (no change feed in this release)"
+        kinds = []
+        for sk in (
+            f"DOC_COLLECTION#{COLLECTION}",
+            f"DOC_IMPORT#{COLLECTION_IMPORT}",
+            f"COLLECTION_DOCUMENT#{BUNDLE_DOCUMENT}",
+        ):
+            item = {k: v["S"] for k, v in _item(PROJECT, sk).items() if "S" in v}
+            change = changed("event", item)
+            kinds.append(change.kind if change else "-")
+        return f"hidden from its documents; change feed: {', '.join(kinds)}"
+
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
         assert repo.get(PROJECT, VERIFIED) is not None
@@ -1963,6 +2084,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("document failed mid-summary", failed_document),
         ("document segment + analysis", document_content),
         ("document semantic index (shards)", document_index),
+        ("document collection + its document", collection),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),
