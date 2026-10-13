@@ -56,18 +56,24 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
   const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator('.decision-list li > button')).toHaveCount(25);
+  // One group of all 187, read 25 more at a time (0fc38277: no pages).
+  const items = dialog.getByRole('button', { name: /^방문 사용자 \d+ 검토$/ });
+  await expect(items).toHaveCount(25);
   await expect(dialog.locator('.decision-detail li.proposal')).toHaveCount(1);
   await expect(
     dialog.getByText('무엇을 하나로 세는지가 달라집니다.', { exact: false }),
   ).toBeVisible();
-  await expect(dialog.getByText('1–25 / 187건')).toBeVisible();
+  await expect(dialog.getByText('검토할 항목 187건')).toBeVisible();
   await dialog.getByRole('searchbox').fill('사용자 187');
-  await expect(dialog.locator('.decision-list li > button')).toHaveCount(1);
+  await expect(items).toHaveCount(1);
   await dialog.getByRole('searchbox').clear();
-  await dialog.getByRole('button', { name: '다음', exact: true }).click();
-  await expect(dialog.getByText('26–50 / 187건')).toBeVisible();
-  await expect(dialog.locator('.decision-list li > button').first()).toBeInViewport();
+  await dialog.getByRole('button', { name: '남은 162건 더 보기', exact: true }).click();
+  await expect(items).toHaveCount(50);
+  await expect(
+    dialog.getByRole('button', { name: '남은 137건 더 보기', exact: true }),
+  ).toBeVisible();
+  // Read on where it was, the 26th next: no page to return to the top of.
+  await expect(items.nth(25)).toBeVisible();
   await expect(dialog.locator('.decision-detail h3')).toBeInViewport();
   await page.screenshot({ path: info.outputPath('review-desktop.png'), fullPage: true });
 

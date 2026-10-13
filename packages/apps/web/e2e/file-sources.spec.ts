@@ -173,7 +173,10 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   expect(submitted!.tables[0].spec.columns[0].type).toBe('bigint');
   await expect(page.getByText(/파일 2개.*테이블 3개/)).toBeVisible();
   await page.getByRole('tab', { name: '분석', exact: true }).click();
-  await expect(page.locator('.analysis-flow-column')).toHaveCount(5);
+  // The files beside one list of the tables, filtered by stage (0fc38277).
+  const stages = page.locator('.analysis-flow-filters > button');
+  await expect(page.locator('.analysis-flow-column')).toHaveCount(1);
+  await expect(stages).toHaveCount(4);
   await expect(page.locator('[data-column="files"] li')).toHaveCount(2);
   await expect(page.locator('.source-tab-panel > .csv-imports')).toHaveCount(0);
   await page.getByRole('button', { name: '파일 관리', exact: true }).click();
@@ -182,5 +185,5 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   await expect(management.getByText('accounts.csv', { exact: true })).toBeVisible();
   await management.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(management).not.toBeVisible();
-  await expect(page.locator('.analysis-flow-column')).toHaveCount(5);
+  await expect(stages).toHaveCount(4);
 });
