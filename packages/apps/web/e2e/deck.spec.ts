@@ -311,7 +311,8 @@ test('a document open beside the list has one close, its own, and the window get
   };
   const section = { index: 0, kind: 'section', page: null, start_s: null, end_s: null };
   const at = (path: string) => `**/api/projects/${id}/documents${path}`;
-  await page.route(at(''), (r) => r.fulfill({ json: { documents: [doc] } }));
+  // The window lists the project's own documents; a collection's are listed by it.
+  await page.route(at('?standalone=true'), (r) => r.fulfill({ json: { documents: [doc] } }));
   await page.route(at('/d1'), (r) => r.fulfill({ json: doc }));
   await page.route(at('/d1/segments**'), (r) =>
     r.fulfill({

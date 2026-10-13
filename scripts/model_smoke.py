@@ -592,7 +592,9 @@ def paths(model: str) -> list[Path]:
     segment = Segment(index=0, kind="page", page=1, title="환불 정책", text=PAGE_TEXT)
     [section] = prepare("overview.md", "text/markdown", MARKDOWN_TEXT.encode()).segments
     # A collection's case, read with its context as the pipeline gives it (document_pipeline).
-    case = read_bundle_document(CASE_MEDIA, json.dumps(SUPPORT_CASE).encode()).segments[0]
+    read_case = read_bundle_document(CASE_MEDIA, json.dumps(SUPPORT_CASE).encode())
+    assert read_case is not None  # a case is always the collection's own reading
+    case = read_case.segments[0]
     case = case.model_copy(
         update={
             "document_context": {
