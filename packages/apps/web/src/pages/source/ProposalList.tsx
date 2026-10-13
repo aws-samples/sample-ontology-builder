@@ -60,6 +60,7 @@ function ProposalCard({
   rejectTone = 'reject',
   children,
   beforeActions,
+  onDecided,
 }: {
   proposal: Proposal;
   kind: string;
@@ -71,6 +72,7 @@ function ProposalCard({
   rejectTone?: 'accept' | 'reject';
   children?: ReactNode;
   beforeActions?: ReactNode;
+  onDecided?: () => void;
 }) {
   const draft = useDraft();
   const choices = proposalChoices(proposal);
@@ -97,6 +99,7 @@ function ProposalCard({
           change={choices.accept}
           tone="accept"
           fingerprint={proposalFingerprint(proposal)}
+          onDecided={onDecided}
         >
           {accept}
         </DraftButton>
@@ -104,6 +107,7 @@ function ProposalCard({
           change={choices.reject}
           tone={rejectTone}
           fingerprint={proposalFingerprint(proposal)}
+          onDecided={onDecided}
         >
           {reject}
         </DraftButton>
@@ -118,12 +122,14 @@ function Card({
   onFocus,
   compact,
   beforeActions,
+  onDecided,
 }: {
   proposal: Proposal;
   metrics: MetricKnowledge[];
   onFocus: Go;
   compact: boolean;
   beforeActions?: ReactNode;
+  onDecided?: () => void;
 }) {
   const { t } = useTranslation('knowledge');
   switch (proposal.kind) {
@@ -132,6 +138,7 @@ function Card({
       return (
         <ProposalCard
           beforeActions={beforeActions}
+          onDecided={onDecided}
           proposal={proposal}
           kind={t('lists.metricDefinition', { table: table ? tableTitle(table) : metric.table })}
           title={<strong>{metric.label}</strong>}
@@ -154,6 +161,7 @@ function Card({
       return (
         <ProposalCard
           beforeActions={beforeActions}
+          onDecided={onDecided}
           proposal={proposal}
           kind={t('lists.exclusion', { table: tableTitle(table) })}
           title={
@@ -192,6 +200,7 @@ function Card({
       return (
         <ProposalCard
           beforeActions={beforeActions}
+          onDecided={onDecided}
           proposal={proposal}
           kind={t('lists.noValue', { table: tableTitle(table) })}
           title={
@@ -225,6 +234,7 @@ function Card({
       return (
         <ProposalCard
           beforeActions={beforeActions}
+          onDecided={onDecided}
           proposal={proposal}
           kind={t('lists.exclusionScope', { table: tableTitle(table) })}
           title={
@@ -246,7 +256,12 @@ function Card({
     }
     case 'definition_pair':
       return (
-        <DefinitionPairCard proposal={proposal} onFocus={onFocus} beforeActions={beforeActions} />
+        <DefinitionPairCard
+          proposal={proposal}
+          onFocus={onFocus}
+          beforeActions={beforeActions}
+          onDecided={onDecided}
+        />
       );
   }
 }
@@ -263,10 +278,12 @@ function DefinitionPairCard({
   proposal,
   onFocus,
   beforeActions,
+  onDecided,
 }: {
   proposal: Extract<Proposal, { kind: 'definition_pair' }>;
   onFocus: Go;
   beforeActions?: ReactNode;
+  onDecided?: () => void;
 }) {
   const { t } = useTranslation('knowledge');
   const { pair, metrics, tables } = proposal;
@@ -281,6 +298,7 @@ function DefinitionPairCard({
   return (
     <ProposalCard
       beforeActions={beforeActions}
+      onDecided={onDecided}
       proposal={proposal}
       kind={t('lists.definitionPair')}
       title={<strong>{first.label}</strong>}
@@ -341,6 +359,7 @@ export function Proposals({
   compact = false,
   showIntro = true,
   beforeActions,
+  onDecided,
 }: {
   projectId: string;
   proposals: Proposal[];
@@ -351,6 +370,7 @@ export function Proposals({
   compact?: boolean;
   showIntro?: boolean;
   beforeActions?: ReactNode;
+  onDecided?: () => void;
 }) {
   const { t } = useTranslation('knowledge');
   if (!proposals.length) {
@@ -378,6 +398,7 @@ export function Proposals({
             onFocus={onFocus}
             compact={compact}
             beforeActions={beforeActions}
+            onDecided={onDecided}
           />
         ))}
       </ul>

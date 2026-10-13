@@ -411,11 +411,13 @@ export function DraftButton({
   children,
   tone,
   fingerprint,
+  onDecided,
 }: {
   change: Change;
   children: ReactNode;
   tone?: 'accept' | 'reject';
   fingerprint?: string;
+  onDecided?: () => void;
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
@@ -428,7 +430,10 @@ export function DraftButton({
       type="button"
       className={`draft-button${tone ? ` ${tone}` : ''}`}
       disabled={queued}
-      onClick={() => draft.add(change, fingerprint)}
+      onClick={() => {
+        draft.add(change, fingerprint);
+        onDecided?.();
+      }}
     >
       {queued ? <Check size={13} aria-hidden="true" /> : null}
       {queued ? t('editor.queued') : children}

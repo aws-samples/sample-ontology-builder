@@ -1,11 +1,19 @@
-import { Check, FileText, Info, LoaderCircle, Table2, X } from 'lucide-react';
-import { LayoutGroup, motion } from 'motion/react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Info,
+  LoaderCircle,
+  Search,
+  Table2,
+  X,
+} from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { spring } from '../../components/motion';
 import type { AnalysisRun } from '../../lib/analyses';
 import type { CsvTable } from '../../lib/sources';
-import { FLOW_COLUMNS, flowOf } from '../../lib/analysis-flow';
+import { FLOW_COLUMNS, flowOf, type FlowColumn } from '../../lib/analysis-flow';
 import './analysis-flow.css';
 
 function FlowHelp() {
@@ -46,32 +54,43 @@ function FlowHelp() {
   );
 }
 
-/**
- * Each column keeps the tables that have reached it, including those now further along.
- * The catalog remains the full inventory; failures are marked only at the stage reached.
- */
+/** Step counts stay cumulative, while one searchable list shows each table once. */
 export function AnalysisFlow({
   tables,
   run,
   files,
   documents,
 }: {
-  /** The source's tables, as database.table. */
   tables: string[];
   run: AnalysisRun | undefined;
   files?: Pick<CsvTable, 'upload_id' | 'file_name' | 'status'>[];
   documents?: ReactNode;
 }) {
   const { t } = useTranslation('sources');
+  const id = useId();
+  const [column, setColumn] = useState<FlowColumn>('catalog');
+  const [search, setSearch] = useState('');
+  const [failedOnly, setFailedOnly] = useState(false);
+  const [page, setPage] = useState(0);
   const flow = flowOf(tables, run);
+  const counts = Object.fromEntries(
+    FLOW_COLUMNS.map((step) => [
+      step,
+      flow.filter((f) => FLOW_COLUMNS.indexOf(f.column) >= FLOW_COLUMNS.indexOf(step)).length,
+    ]),
+  );
+  const shown = flow.filter(
+    (f) =>
+      FLOW_COLUMNS.indexOf(f.column) >= FLOW_COLUMNS.indexOf(column) &&
+      (!failedOnly || f.failed) &&
+      f.id.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+  );
+  const pages = Math.max(1, Math.ceil(shown.length / 50));
+  const at = Math.min(page, pages - 1);
   return (
-    <section className="analysis-flow" aria-label={t('analysis.flow.label')}>
-      <LayoutGroup>
-        <div
-          className="analysis-flow-columns"
-          data-files={files !== undefined || undefined}
-          style={{ ['--flow-columns' as string]: 4 + (files ? 1 : 0) + (documents ? 1 : 0) }}
-        >
+    <section className="analysis-flow analysis-flow-browser" aria-label={t('analysis.flow.label')}>
+      {(documents || files) && (
+        <div className="analysis-flow-attachments">
           {documents}
           {files && (
             <section
@@ -79,10 +98,10 @@ export function AnalysisFlow({
               data-column="files"
               aria-label={t('analysis.files')}
             >
-              <h4 id="flow-files">
+              <h4 id={`${id}-files`}>
                 {t('stage.import')} <span className="analysis-flow-count">{files.length}</span>
               </h4>
-              <ul aria-labelledby="flow-files">
+              <ul aria-labelledby={`${id}-files`}>
                 {files.map((file) => (
                   <li
                     key={file.upload_id}
@@ -94,9 +113,8 @@ export function AnalysisFlow({
                           : 'failed'
                     }
                     data-failed={file.status === 'failed' || undefined}
-                    title={file.file_name}
                   >
-                    <FileText className="analysis-flow-table-icon" size={14} aria-hidden="true" />
+                    <FileText size={14} aria-hidden="true" />
                     <code>{file.file_name}</code>
                     {file.status === 'importing' ? (
                       <LoaderCircle
@@ -105,76 +123,123 @@ export function AnalysisFlow({
                         aria-label={t('detail.importing')}
                       />
                     ) : file.status === 'ready' ? (
-                      <Check
-                        className="analysis-flow-check"
-                        size={13}
-                        aria-label={t('detail.imported')}
-                      />
+                      <Check size={14} aria-label={t('detail.imported')} />
                     ) : (
-                      <X size={13} aria-label={t('detail.importFailed')} />
+                      <X size={14} aria-label={t('detail.importFailed')} />
                     )}
                   </li>
                 ))}
               </ul>
             </section>
           )}
-          {FLOW_COLUMNS.map((column) => {
-            const here = flow.filter(
-              (f) => FLOW_COLUMNS.indexOf(f.column) >= FLOW_COLUMNS.indexOf(column),
-            );
-            return (
-              <div key={column} className="analysis-flow-column" data-column={column}>
-                <h4
-                  id={`flow-${column}`}
-                  aria-label={`${t(`analysis.flow.${column}`)} ${here.length}`}
-                >
-                  <span className="analysis-flow-label">
-                    {t(`analysis.flow.${column}`)}
-                    {column === 'catalog' && <FlowHelp />}
-                  </span>
-                  <span className="analysis-flow-count">{here.length}</span>
-                </h4>
-                <ul aria-labelledby={`flow-${column}`}>
-                  {here.map((f) => {
-                    const name = f.id.split('.').slice(1).join('.') || f.id;
-                    const failed = f.failed && f.column === column;
-                    const why = failed ? t(`analysis.tableStatus.${f.status ?? 'failed'}`) : '';
-                    return (
-                      <motion.li
-                        key={f.id}
-                        layout
-                        layoutId={`flow-${column}-${f.id}`}
-                        transition={spring.gentle}
-                        data-failed={failed || undefined}
-                        title={failed ? `${f.id} · ${why}` : f.id}
-                        // Failed is said in words and a mark, never by its color alone; the
-                        // reason is its name, and it can be reached to read it.
-                        aria-label={failed ? `${name} · ${why}` : undefined}
-                        tabIndex={failed ? 0 : undefined}
-                      >
-                        <Table2 className="analysis-flow-table-icon" size={14} aria-hidden="true" />
-                        <code>{name}</code>
-                        {failed ? (
-                          <>
-                            <X size={12} aria-hidden="true" />
-                            <span className="analysis-flow-failed" aria-hidden="true">
-                              {t('analysis.flow.failed')}
-                            </span>
-                          </>
-                        ) : (
-                          column !== 'catalog' && (
-                            <Check className="analysis-flow-check" size={13} aria-hidden="true" />
-                          )
-                        )}
-                      </motion.li>
-                    );
-                  })}
-                </ul>
-              </div>
-            );
-          })}
         </div>
-      </LayoutGroup>
+      )}
+      <div className="analysis-table-browser">
+        <div className="analysis-flow-filters" role="group" aria-label={t('analysis.flow.label')}>
+          {FLOW_COLUMNS.map((step) => (
+            <button
+              type="button"
+              key={step}
+              aria-pressed={step === column}
+              onClick={() => {
+                setColumn(step);
+                setPage(0);
+              }}
+            >
+              {t(`analysis.flow.${step}`)}{' '}
+              <span className="analysis-flow-count">{counts[step]}</span>
+            </button>
+          ))}
+          <FlowHelp />
+        </div>
+        <div className="analysis-table-tools">
+          <label className="analysis-table-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              value={search}
+              placeholder={t('analysis.flow.search')}
+              aria-label={t('analysis.flow.search')}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(0);
+              }}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={failedOnly}
+              onChange={(event) => {
+                setFailedOnly(event.target.checked);
+                if (event.target.checked) setColumn('catalog');
+                setPage(0);
+              }}
+            />
+            {t('analysis.flow.needsAttention', { count: flow.filter((f) => f.failed).length })}
+          </label>
+        </div>
+        <ul className="analysis-table-list" aria-label={t(`analysis.flow.${column}`)}>
+          {shown.slice(at * 50, (at + 1) * 50).map((f) => (
+            <li
+              key={f.id}
+              data-failed={f.failed || undefined}
+              tabIndex={f.failed ? 0 : undefined}
+              aria-label={
+                f.failed
+                  ? `${f.id} · ${t(`analysis.tableStatus.${f.status ?? 'failed'}`)}`
+                  : undefined
+              }
+            >
+              <Table2 size={15} aria-hidden="true" />
+              <code>{f.id}</code>
+              <span className="analysis-table-state">
+                {f.failed ? (
+                  <>
+                    <X size={13} aria-hidden="true" />
+                    {t(`analysis.tableStatus.${f.status ?? 'failed'}`)}
+                  </>
+                ) : (
+                  <>
+                    {f.column !== 'catalog' && <Check size={13} aria-hidden="true" />}
+                    {t(`analysis.flow.${f.column}`)}
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {!shown.length && <p className="field-hint">{t('analysis.flow.noMatches')}</p>}
+        <nav className="analysis-table-pages" aria-label={t('analysis.flow.pages')}>
+          <span>
+            {t('analysis.flow.range', {
+              from: shown.length ? at * 50 + 1 : 0,
+              to: Math.min((at + 1) * 50, shown.length),
+              count: shown.length,
+            })}
+          </span>
+          {pages > 1 && (
+            <>
+              <button
+                type="button"
+                disabled={at === 0}
+                aria-label={t('analysis.flow.previous')}
+                onClick={() => setPage(at - 1)}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                disabled={at + 1 === pages}
+                aria-label={t('analysis.flow.next')}
+                onClick={() => setPage(at + 1)}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </>
+          )}
+        </nav>
+      </div>
     </section>
   );
 }

@@ -216,6 +216,7 @@ export default {
     apisCaption: '登録された呼び出し契約',
   },
   panel: {
+    loading: 'ナレッジの概要を読み込み中',
     deck: {
       concepts: '概念',
       metrics: '検証済みの指標',

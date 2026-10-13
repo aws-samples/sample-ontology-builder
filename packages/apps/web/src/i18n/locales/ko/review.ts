@@ -1,4 +1,7 @@
 export default {
+  moreInGroup: '남은 {{count}}건 더 보기',
+  autoNext: '선택 후 다음 항목',
+  nextWaiting: '다음 미검토 항목',
   knowledgeDetail: '지식 상세',
   knowledgeBack: '이전 항목으로',
   returnToReview: '검토로 돌아가기',

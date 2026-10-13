@@ -77,7 +77,9 @@ export function ProposalWorkspace({
   const [filter, setFilter] = useState<Filter>('waiting');
   const [chosen, setChosen] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState<Focus | null>(null);
-  const [offset, setOffset] = useState(0);
+  const [limits, setLimits] = useState<Partial<Record<DecisionKind, number>>>({});
+  const [collapsed, setCollapsed] = useState<Partial<Record<DecisionKind, boolean>>>({});
+  const [autoNext, setAutoNext] = useState(true);
   const [reading, setReading] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
@@ -117,17 +119,15 @@ export function ProposalWorkspace({
       (filter === 'all' || stateOf(d) === filter) &&
       d.searchable.includes(words.trim().toLowerCase()),
   );
-  const start = Math.min(offset, Math.max(0, Math.ceil(visible.length / PAGE) - 1) * PAGE);
-  const page = visible.slice(start, start + PAGE);
   const groups = DECISIONS.flatMap((kind) => {
-    const items = page.filter((decision) => decision.kinds[0] === kind);
+    const items = visible.filter((decision) => decision.kinds[0] === kind);
     return items.length ? [{ kind, items }] : [];
   });
   // A choice remains in the detail even when it leaves the waiting list.
-  const selected = decisions.find((d) => d.id === chosen) ?? page[0];
+  const selected = decisions.find((d) => d.id === chosen) ?? visible[0];
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [start, words, kind, table, filter]);
+  }, [words, kind, table, filter]);
   useLayoutEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0;
     if (reading && window.matchMedia?.('(max-width: 800px)').matches)
@@ -135,12 +135,32 @@ export function ProposalWorkspace({
   }, [selected?.id, reading]);
   const reset = () => {
     setChosen(null);
-    setOffset(0);
+    setLimits({});
+    setCollapsed({});
     setReading(false);
   };
   const undo = (decision: ReviewDecision) => {
     const key = decisionKey(proposalChoices(decision.proposal).accept);
     if (key) draft?.removeDecision(key);
+  };
+  const nextUnreviewed = () => {
+    const pending = visible.filter((d) => d.id !== selected?.id && stateOf(d) === 'waiting');
+    const after = pending.find((d) => decisions.indexOf(d) > decisions.indexOf(selected));
+    const next = after ?? pending[0];
+    if (next) {
+      setChosen(next.id);
+      setReading(true);
+      const group = next.kinds[0];
+      setCollapsed((before) => ({ ...before, [group]: false }));
+      const groupRows = visible.filter((d) => d.kinds[0] === group);
+      setLimits((before) => ({
+        ...before,
+        [group]: Math.max(before[group] ?? PAGE, groupRows.indexOf(next) + 1),
+      }));
+    } else {
+      setChosen(selected?.id ?? null);
+    }
+    requestAnimationFrame(() => detailRef.current?.querySelector<HTMLElement>('h3')?.focus());
   };
   const defer = (decision: ReviewDecision) => {
     undo(decision);
@@ -221,16 +241,31 @@ export function ProposalWorkspace({
         list={
           <>
             <p className="decision-count">{t('decisions', { count: visible.length })}</p>
-            {page.length === 0 && <p className="field-hint">{t('empty')}</p>}
+            {visible.length === 0 && <p className="field-hint">{t('empty')}</p>}
             <ul ref={listRef} className="decision-grouped-list">
               {groups.map(({ kind, items }) => (
                 <li key={kind} className="decision-kind-group">
                   <h3 id={`${listId}-${kind}`} className="decision-kind-heading">
-                    {t(`kinds.${kind}`)}
-                    <span title={t('groupOnPage', { count: items.length })}>{items.length}</span>
+                    <button
+                      type="button"
+                      aria-label={`${t(`kinds.${kind}`)} ${items.length}`}
+                      aria-expanded={!collapsed[kind]}
+                      aria-controls={`${listId}-${kind}-items`}
+                      onClick={() =>
+                        setCollapsed((before) => ({ ...before, [kind]: !before[kind] }))
+                      }
+                    >
+                      <span>{t(`kinds.${kind}`)}</span>
+                      <span>{items.length}</span>
+                    </button>
                   </h3>
-                  <ul className="decision-kind-items" aria-labelledby={`${listId}-${kind}`}>
-                    {items.map((d, index) => {
+                  <ul
+                    id={`${listId}-${kind}-items`}
+                    hidden={collapsed[kind]}
+                    className="decision-kind-items"
+                    aria-labelledby={`${listId}-${kind}`}
+                  >
+                    {items.slice(0, limits[kind] ?? PAGE).map((d, index) => {
                       const answer = answered(d);
                       const tableId = `${listId}-${kind}-${index}-table`;
                       return (
@@ -264,36 +299,23 @@ export function ProposalWorkspace({
                       );
                     })}
                   </ul>
+                  {!collapsed[kind] && items.length > (limits[kind] ?? PAGE) && (
+                    <button
+                      type="button"
+                      className="decision-load-more"
+                      onClick={() =>
+                        setLimits((before) => ({
+                          ...before,
+                          [kind]: (before[kind] ?? PAGE) + PAGE,
+                        }))
+                      }
+                    >
+                      {t('moreInGroup', { count: items.length - (limits[kind] ?? PAGE) })}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
-            {visible.length > PAGE && (
-              <nav className="decision-pages" aria-label={t('pagination')}>
-                <button
-                  type="button"
-                  disabled={start === 0}
-                  onClick={() => {
-                    setOffset(start - PAGE);
-                    setChosen(null);
-                  }}
-                >
-                  {t('previous')}
-                </button>
-                <span>
-                  {t('page', { from: start + 1, to: start + page.length, count: visible.length })}
-                </span>
-                <button
-                  type="button"
-                  disabled={start + PAGE >= visible.length}
-                  onClick={() => {
-                    setOffset(start + PAGE);
-                    setChosen(null);
-                  }}
-                >
-                  {t('next')}
-                </button>
-              </nav>
-            )}
           </>
         }
         detail={
@@ -306,6 +328,14 @@ export function ProposalWorkspace({
                     <h3 tabIndex={-1}>{selected.title}</h3>
                   </div>
                   <div className="decision-tools">
+                    <label className="decision-auto-next">
+                      <input
+                        type="checkbox"
+                        checked={autoNext}
+                        onChange={(e) => setAutoNext(e.target.checked)}
+                      />
+                      {t('autoNext')}
+                    </label>
                     {answered(selected) && (
                       <button type="button" onClick={() => undo(selected)}>
                         <Undo2 size={14} />
@@ -354,6 +384,7 @@ export function ProposalWorkspace({
                   metrics={snapshot.metrics}
                   onFocus={setInspecting}
                   showIntro={false}
+                  onDecided={autoNext ? nextUnreviewed : undefined}
                   beforeActions={
                     <DecisionImpact
                       key={decisionFingerprint(selected)}
@@ -363,6 +394,11 @@ export function ProposalWorkspace({
                     />
                   }
                 />
+                {answered(selected) && (
+                  <button type="button" className="decision-next" onClick={nextUnreviewed}>
+                    {t('nextWaiting')}
+                  </button>
+                )}
                 <div className="decision-links">
                   <button
                     type="button"

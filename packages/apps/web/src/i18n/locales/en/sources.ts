@@ -44,6 +44,13 @@ export default {
   },
   analysis: {
     flow: {
+      search: 'Find a table by name',
+      needsAttention: 'Needs attention {{count}}',
+      noMatches: 'No tables match these filters.',
+      pages: 'Table list pages',
+      previous: 'Previous tables',
+      next: 'Next tables',
+      range: '{{from}}–{{to}} / {{count}}',
       failed: 'failed',
       label: 'How the tables become knowledge',
       help: 'About these lists',

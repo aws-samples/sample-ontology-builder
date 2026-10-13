@@ -24,6 +24,7 @@ from application.documents.document_store import (
     page_key,
 )
 from application.projects.access import Role, require_whole_data
+from application.projects.source_context import ContextService
 from core.documents.model import Document, DocumentAnalysis, Outline, Segment
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
@@ -91,8 +92,19 @@ class DocumentUploads(BaseModel):
     uploads: list[DocumentUpload]
 
 
+class DocumentConnection(BaseModel):
+    source_id: str
+    source_name: str
+
+
+class ListedDocument(Document):
+    # Read-only display metadata; never written back into a document record.
+    connection_material: bool = False
+    connections: list[DocumentConnection] = Field(default_factory=list)
+
+
 class DocumentList(BaseModel):
-    documents: list[Document]
+    documents: list[ListedDocument]
 
 
 class SegmentPage(BaseModel):
@@ -248,10 +260,36 @@ def _start(
 
 @router.get("")
 def list_documents(
-    project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, documents: Documents
+    request: Request,
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
 ) -> DocumentList:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    return DocumentList(documents=documents.list(project_id))
+    context: ContextService = request.app.state.source_context
+    # One pass per project, without exposing draft bodies, authors or review decisions.
+    names = {s.id: s.name for s in context.sources.list(project_id)}
+    uses: dict[str, dict[str, DocumentConnection]] = {}
+    for draft in context.records.list(project_id):
+        if not draft.confirmed_revision and draft.phase in {"failed", "stale", "cancelled"}:
+            continue
+        for material in draft.materials:
+            linked = uses.setdefault(material.document_id, {})
+            if draft.source_id in names:
+                linked[draft.source_id] = DocumentConnection(
+                    source_id=draft.source_id, source_name=names[draft.source_id]
+                )
+    return DocumentList(
+        documents=[
+            ListedDocument(
+                **document.model_dump(),
+                connection_material=document.id in uses,
+                connections=list(uses.get(document.id, {}).values()),
+            )
+            for document in documents.list(project_id)
+        ]
+    )
 
 
 @router.get("/search/meaning")

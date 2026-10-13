@@ -70,12 +70,6 @@ export const AnswerSlot = memo(function AnswerSlot({
       onPointerLeave={act.untrace}
       onFocus={() => act.trace(question)}
       onBlur={act.untrace}
-      onClick={(event) => {
-        // A click on the card, not on what it holds, puts it on the desk.
-        const target = event.target as HTMLElement;
-        if (target.closest('button, a, input, textarea, select, summary, label')) return;
-        if (answered) act.openDesk(question.id);
-      }}
     >
       <AnswerCard
         question={question}

@@ -173,6 +173,7 @@ test('a proposal opens local knowledge details without closing the review or los
   const review = screen.getByRole('dialog', { name: '분석이 제안한 변경' });
   await userEvent.click(within(review).getByRole('button', { name: 'channel 검토' }));
   const detail = within(review).getByRole('region', { name: '선택한 결정' });
+  await userEvent.click(within(detail).getByRole('checkbox', { name: '선택 후 다음 항목' }));
   await userEvent.click(within(detail).getByRole('button', { name: '적용' }));
   detail.scrollTop = 120;
   await userEvent.click(within(detail).getByRole('button', { name: /channel = test/ }));
@@ -243,6 +244,7 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
   );
   const dialog = await screen.findByRole('dialog', { name: '분석이 제안한 변경' });
   await userEvent.click(within(dialog).getByRole('button', { name: '활동 플레이어 수 (AU) 검토' }));
+  await userEvent.click(within(dialog).getByRole('checkbox', { name: '선택 후 다음 항목' }));
   // The kind line names no table: one side's table would mislead on a pair of two.
   const card = dialog.querySelector("li.proposal[data-kind='definition_pair']") as HTMLElement;
   expect(within(card).getByText('같은 수치의 두 정의')).toHaveClass('proposal-kind');
@@ -309,4 +311,43 @@ test('new arrivals are unselected and a changed selected proposal needs selectio
   );
   expect(await screen.findByText(/선택한 제안 1건의 내용이 바뀌어/)).toBeInTheDocument();
   expect(check).not.toBeChecked();
+});
+
+test('review groups count all matching items and choices advance without applying knowledge', async () => {
+  serve([]);
+  const many = {
+    ...snapshot,
+    tables: [
+      {
+        ...snapshot.tables[0],
+        columns: Array.from({ length: 30 }, (_, i) =>
+          column(`flag_${String(i).padStart(2, '0')}`, {
+            proposed_exclusion: 'test',
+            excluded_rows: 40,
+          }),
+        ),
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  inClient(
+    <ProposalReview
+      projectId="p1"
+      snapshot={many}
+      canApply
+      open
+      onClose={() => {}}
+      onOpenKnowledge={() => {}}
+    />,
+  );
+  const group = screen.getByRole('button', { name: '포함·제외 범위 30' });
+  expect(group).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByRole('button', { name: 'flag_29 검토' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '남은 5건 더 보기' }));
+  expect(screen.getByRole('button', { name: 'flag_29 검토' })).toBeVisible();
+  const detail = screen.getByRole('region', { name: '선택한 결정' });
+  await userEvent.click(within(detail).getByRole('button', { name: '적용' }));
+  expect(within(detail).getByRole('heading', { level: 3 })).toHaveTextContent('flag_01');
+  expect(screen.getByRole('status')).toHaveTextContent('1건 선택 · 아직 반영하지 않음');
+  await userEvent.click(screen.getByRole('button', { name: '포함·제외 범위 29' }));
+  expect(screen.queryByRole('button', { name: 'flag_29 검토' })).not.toBeInTheDocument();
 });

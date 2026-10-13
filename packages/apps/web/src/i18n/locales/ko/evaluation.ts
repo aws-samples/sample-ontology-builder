@@ -129,6 +129,8 @@ export default {
   },
   title: '지식 평가',
   editor: {
+    draftKept: '창을 닫아도 작성 내용은 현재 세션에 보관됩니다.',
+    discardDraft: '작성 내용 버리기',
     editTitle: '기준 질문 수정',
     intro: '질문과 기대하는 결과를 남겨 두면, 지식이나 모델이 바뀔 때 다시 확인할 수 있습니다.',
     back: '기준 질문 목록',

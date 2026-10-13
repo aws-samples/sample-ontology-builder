@@ -47,6 +47,8 @@ export type DocumentRecord = {
   concepts?: Record<string, number>;
   quality?: DocumentQuality | null;
   content_version?: number | null;
+  connection_material?: boolean;
+  connections?: { source_id: string; source_name: string }[];
 };
 
 /** A region of a page, as fractions of its width and height. */

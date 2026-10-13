@@ -12569,6 +12569,24 @@
     "title": "DocumentCell",
     "description": "Spreadsheet values remain separate from formulas and their last cached result."
    },
+   "DocumentConnection": {
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "title": "Source Id"
+     },
+     "source_name": {
+      "type": "string",
+      "title": "Source Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source_id",
+     "source_name"
+    ],
+    "title": "DocumentConnection"
+   },
    "DocumentEntity": {
     "properties": {
      "id": {
@@ -12700,7 +12718,7 @@
     "properties": {
      "documents": {
       "items": {
-       "$ref": "#/components/schemas/Document"
+       "$ref": "#/components/schemas/ListedDocument"
       },
       "type": "array",
       "title": "Documents"
@@ -16142,6 +16160,239 @@
     ],
     "title": "LanguageCount",
     "description": "Of the items with words: how many have a form in the language that fits them, have\nnone, and hold a person's form to read again (its base words changed since)."
+   },
+   "ListedDocument": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "media_type": {
+      "type": "string",
+      "title": "Media Type"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size",
+      "default": 0
+     },
+     "file_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Version"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256",
+      "default": ""
+     },
+     "uploaded_by": {
+      "type": "string",
+      "title": "Uploaded By"
+     },
+     "uploaded_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Uploaded At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "uploaded",
+       "processing",
+       "analyzed",
+       "failed"
+      ],
+      "title": "Status",
+      "default": "uploaded"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "prepare",
+         "extract",
+         "resolve",
+         "publish",
+         "done"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
+     "step": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "summarize",
+         "index"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Step"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "segments": {
+      "type": "integer",
+      "title": "Segments",
+      "default": 0
+     },
+     "extracted": {
+      "type": "integer",
+      "title": "Extracted",
+      "default": 0
+     },
+     "analysis_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Analysis Version"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary",
+      "default": ""
+     },
+     "concepts": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Concepts",
+      "default": {}
+     },
+     "failed_batches": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Failed Batches",
+      "default": {}
+     },
+     "quality": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentQuality"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "content_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content Version"
+     },
+     "processing_version": {
+      "type": "integer",
+      "title": "Processing Version",
+      "default": 0
+     },
+     "processing_started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Started At"
+     },
+     "previous_publication": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentPublication"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "search_indexed": {
+      "type": "boolean",
+      "title": "Search Indexed",
+      "default": false
+     },
+     "search_index": {
+      "type": "string",
+      "title": "Search Index",
+      "default": ""
+     },
+     "connection_material": {
+      "type": "boolean",
+      "title": "Connection Material",
+      "default": false
+     },
+     "connections": {
+      "items": {
+       "$ref": "#/components/schemas/DocumentConnection"
+      },
+      "type": "array",
+      "title": "Connections"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "media_type",
+     "uploaded_by",
+     "uploaded_at"
+    ],
+    "title": "ListedDocument"
    },
    "MaterialInput": {
     "properties": {

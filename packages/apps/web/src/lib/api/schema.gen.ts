@@ -4429,6 +4429,13 @@ export interface components {
              */
             end: number;
         };
+        /** DocumentConnection */
+        DocumentConnection: {
+            /** Source Id */
+            source_id: string;
+            /** Source Name */
+            source_name: string;
+        };
         /** DocumentEntity */
         DocumentEntity: {
             /** Id */
@@ -4494,7 +4501,7 @@ export interface components {
         /** DocumentList */
         DocumentList: {
             /** Documents */
-            documents: components["schemas"]["Document"][];
+            documents: components["schemas"]["ListedDocument"][];
         };
         /** DocumentOverview */
         DocumentOverview: {
@@ -6133,6 +6140,112 @@ export interface components {
             missing: number;
             /** Review */
             review: number;
+        };
+        /** ListedDocument */
+        ListedDocument: {
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Name */
+            name: string;
+            /** Media Type */
+            media_type: string;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /** File Version */
+            file_version?: string | null;
+            /**
+             * Sha256
+             * @default
+             */
+            sha256: string;
+            /** Uploaded By */
+            uploaded_by: string;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+            /**
+             * Status
+             * @default uploaded
+             * @enum {string}
+             */
+            status: "uploaded" | "processing" | "analyzed" | "failed";
+            /** Stage */
+            stage?: ("prepare" | "extract" | "resolve" | "publish" | "done") | null;
+            /** Step */
+            step?: ("summarize" | "index") | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Segments
+             * @default 0
+             */
+            segments: number;
+            /**
+             * Extracted
+             * @default 0
+             */
+            extracted: number;
+            /** Analysis Version */
+            analysis_version?: number | null;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Concepts
+             * @default {}
+             */
+            concepts: {
+                [key: string]: number;
+            };
+            /**
+             * Failed Batches
+             * @default {}
+             */
+            failed_batches: {
+                [key: string]: string;
+            };
+            quality?: components["schemas"]["DocumentQuality"] | null;
+            /** Content Version */
+            content_version?: number | null;
+            /**
+             * Processing Version
+             * @default 0
+             */
+            processing_version: number;
+            /** Processing Started At */
+            processing_started_at?: string | null;
+            previous_publication?: components["schemas"]["DocumentPublication"] | null;
+            /**
+             * Search Indexed
+             * @default false
+             */
+            search_indexed: boolean;
+            /**
+             * Search Index
+             * @default
+             */
+            search_index: string;
+            /**
+             * Connection Material
+             * @default false
+             */
+            connection_material: boolean;
+            /** Connections */
+            connections?: components["schemas"]["DocumentConnection"][];
         };
         /** MaterialInput */
         MaterialInput: {

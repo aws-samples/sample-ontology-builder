@@ -1249,3 +1249,63 @@
 .document-reading-quality summary {
   cursor: pointer;
 }
+
+.document-purpose-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.document-purpose-filters button {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  padding: 7px 10px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.document-purpose-filters [aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+.document-purpose-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.document-row .document-purpose {
+  color: var(--link);
+}
+.document-uploads .document-upload-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.document-upload-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.document-upload-copy strong {
+  font-size: 13px;
+}
+.document-upload-copy small {
+  color: var(--muted);
+}
+.document-upload-copy .form-error {
+  color: var(--danger-ink);
+  margin: 0;
+}
+.document-upload-item progress {
+  width: 90px;
+  accent-color: var(--brand);
+}
+.document-upload-item > .button {
+  flex: none;
+  font-size: 12px;
+}

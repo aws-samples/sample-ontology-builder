@@ -326,3 +326,21 @@
     height: 40px;
   }
 }
+
+.deck-loading {
+  display: block;
+  padding: 24px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.deck-placeholder {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+.deck-placeholder span {
+  display: block;
+  height: 40px;
+  border-radius: 12px;
+  background: rgb(var(--glass-edge-rgb) / 6%);
+}

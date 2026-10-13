@@ -214,3 +214,29 @@ test('a choice of document or item is for this question alone: nothing offered t
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   expect(screen.getByText('고른 답은 이 질문에만 씁니다.')).toBeInTheDocument();
 });
+
+test('the answer opens details only through its explicit action, leaving its body available to read and select', async () => {
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const openDesk = vi.fn();
+  const question = said('답변 본문');
+  question.status = 'answered';
+  question.answer!.status = 'answered';
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerSlot
+        question={question}
+        picked={false}
+        replying={false}
+        replyFailed={false}
+        canEdit={false}
+        suggestions={[]}
+        snapshot={undefined}
+        act={{ ...act, openDesk }}
+      />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(container.querySelector<HTMLElement>('.answer-slot')!);
+  expect(openDesk).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: '자세히 보기' }));
+  expect(openDesk).toHaveBeenCalledWith(question.id);
+});

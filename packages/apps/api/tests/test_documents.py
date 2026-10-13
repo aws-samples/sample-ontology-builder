@@ -783,3 +783,45 @@ def test_a_markdown_file_without_pictures_has_no_note(documents_app, client, pro
         f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
     ).json()
     assert (done["quality"]["state"], done["quality"]["notes"]) == ("complete", [])
+
+
+def test_document_list_exposes_only_connection_names_and_preserves_document_records(
+    documents_app, client, project_id, as_user
+):
+    from datetime import UTC, datetime
+
+    from application.projects.source_context_store import ContextDraft
+    from core.query.firewall import DataScope
+    from core.source_context.model import MaterialInput
+
+    app = documents_app
+    root = f"/projects/{project_id}"
+    ticket = client.post(
+        root + "/documents", json={"files": ["schema.xlsx"]}, headers=as_user("alice")
+    ).json()["uploads"][0]
+    doc = ticket["document"]
+    source = app.state.sources.list(project_id)[0]
+    before = app.state.documents.get(project_id, doc["id"]).model_dump_json()
+    app.state.source_context_records.put(
+        ContextDraft(
+            id="private-draft-id",
+            project_id=project_id,
+            created_by="alice",
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+            source_id=source.id,
+            materials=[MaterialInput(document_id=doc["id"], purpose="guide")],
+            error="private review detail",
+        ),
+        None,
+    )
+    response = client.get(root + "/documents", headers=as_user("vera"))
+    assert response.status_code == 200
+    [listed] = response.json()["documents"]
+    assert listed["connection_material"] is True
+    assert listed["connections"] == [{"source_id": source.id, "source_name": source.name}]
+    assert "private-draft-id" not in response.text and "private review detail" not in response.text
+    assert app.state.documents.get(project_id, doc["id"]).model_dump_json() == before
+    app.state.projects.add_member(project_id, "limited", Role.VIEWER)
+    app.state.projects.set_scope(project_id, "limited", DataScope(tables=["game_dw.user_mst"]))
+    assert client.get(root + "/documents", headers=as_user("limited")).status_code == 403

@@ -213,6 +213,7 @@ export default {
     apisCaption: '등록된 호출 계약',
   },
   panel: {
+    loading: '지식 요약을 불러오는 중',
     deck: {
       concepts: '개념',
       metrics: '검증된 지표',
