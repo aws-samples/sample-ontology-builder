@@ -2,42 +2,26 @@
 
 import json
 import re
+from dataclasses import replace
 
-from core.documents.bundle import CASE_MEDIA, csv_rows, frontmatter, yaml_object
+from core.documents.bundle import CASE_MEDIA, csv_rows, csv_text, frontmatter, yaml_object
 from core.documents.model import Segment, SourceLocation
-from core.documents.prepare import MAX_SECTION_CHARS, Prepared, _html, _sections
+from core.documents.prepare import (
+    MAX_SECTION_CHARS,
+    Prepared,
+    UnsupportedDocument,
+    _html,
+    _sections,
+    prepare,
+)
 
 
 def read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
-    prepared = _read_bundle_document(media_type, data)
-    if prepared is None or media_type == CASE_MEDIA:
-        return prepared
-    packed: list[Segment] = []
-    for segment in prepared.segments:
-        if packed and len(packed[-1].text) + len(segment.text) + 2 <= MAX_SECTION_CHARS:
-            packed[-1].text += "\n\n" + segment.text
-            packed[-1].issues = list(dict.fromkeys([*packed[-1].issues, *segment.issues]))
-        else:
-            packed.append(segment.model_copy(update={"index": len(packed)}))
-    return Prepared(segments=packed)
-
-
-def _read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
+    """A collection's own reading of a file, or None for the standalone one (prepare)."""
     if media_type == "text/markdown":
         head, text = frontmatter(data)
-        # Template wrappers are presentation; their nested prose is evidence.
-        text = re.sub(r'\{\{[<%]\s*(?:relref|ref)\s+"([^"]+)"\s*[%>]\}\}', r"\1", text)
-        text = re.sub(
-            r"\{\{[<%]\s*(note|warning|caution|important)\b[^}]*[%>]\}\}", r"\n[\1]\n", text
-        )
-        text = re.sub(
-            r'\{\{[<%]\s*(?:tab|accordion)\s+[^}]*?(?:tab-name|title|heading)="([^"]+)"[^}]*[%>]\}\}',
-            r"\n### \1\n",
-            text,
-        )
-        text = re.sub(r"\{\{[<%].*?[%>]\}\}", "", text, flags=re.S)
-        text = _html(text) if re.search(r"<(?:div|table|p|ul|h[1-6])\b", text) else text
         if not text.strip() and head:
+            # A navigation or API page: its front matter is all it says.
             fields = {
                 k: head[k] for k in ("title", "description", "apiReference", "menu") if head.get(k)
             }
@@ -46,9 +30,11 @@ def _read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
                 segment.document_context = {"source_format": "metadata_only"}
                 segment.issues.append("This page contains metadata/navigation only; no body text.")
             return metadata
-        return _sections(text)
+        # Read as a standalone Markdown file is (core.documents.markdown: its site's syntax
+        # rendered, its pictures listed), its many small sections packed.
+        return _packed(prepare("document.md", media_type, data))
     if media_type == "text/html":
-        return _sections(_html(data.decode("utf-8-sig")))
+        return _packed(prepare("document.html", media_type, data))
     if media_type == "application/yaml":
         value = yaml_object(data.decode("utf-8-sig"))
         # Preserve operation/schema identities and references; never follow remote refs.
@@ -66,7 +52,14 @@ def _read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
                     )
         return _sections("\n\n".join(parts))
     if media_type == "text/csv":
-        fields, rows = csv_rows(data)
+        try:
+            fields, rows = csv_rows(data)
+        except ValueError:
+            # Not a table (rows of another shape, a field too long): read as its text.
+            try:
+                return _sections(csv_text(data))
+            except ValueError as error:
+                raise UnsupportedDocument("CSV 파일을 글로 읽지 못했습니다.") from error
         return _sections(
             "\n\n".join(
                 f"## Row {i}\n" + "\n".join(f"{k}: {r[k]}" for k in fields)
@@ -119,3 +112,33 @@ def _read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
             continue
         add(f"Comment {row['Id']} · {row['CreatedDate']}", item, body["comments_file"])
     return Prepared(segments=segments)
+
+
+def _packed(prepared: Prepared) -> Prepared:
+    """Adjacent sections joined up to a section's size: a page of many short headings is
+    read in a few calls, not one a heading. Each picture's place moves with its text."""
+    packed: list[Segment] = []
+    for segment in prepared.segments:
+        last = packed[-1] if packed else None
+        if (
+            last is not None
+            and segment.kind == last.kind == "section"
+            and not (segment.generated or segment.cells or segment.image_key)
+            and not (last.generated or last.cells or last.image_key)
+            and len(last.text) + len(segment.text) + 2 <= MAX_SECTION_CHARS
+        ):
+            shift = len(last.text) + 2
+            last.text += "\n\n" + segment.text
+            last.issues = list(dict.fromkeys([*last.issues, *segment.issues]))
+            last.referenced_images = [
+                *last.referenced_images,
+                *(
+                    picture.model_copy(
+                        update={"start": picture.start + shift, "end": picture.end + shift}
+                    )
+                    for picture in segment.referenced_images
+                ),
+            ]
+        else:
+            packed.append(segment.model_copy(update={"index": len(packed)}, deep=True))
+    return replace(prepared, segments=packed)

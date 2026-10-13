@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from core.documents.model import ReferencedImage
 
 # What prepares a Markdown file: bumped when the text it makes of one changes.
-VERSION = "markdown-1"
+VERSION = "markdown-2"
 
 # Paired shortcodes and admonitions said as a labelled paragraph.
 _ADMONITIONS = {
@@ -495,9 +495,10 @@ def _rendered(node: _Node) -> str:
         )
         return _block(title or kind.capitalize(), inner)
     if name in _TITLED:
-        title = arguments.first("title", "summary", "header", "name", "label") or (
-            arguments.positional[0] if arguments.positional else ""
-        )
+        # tab-name: a docs-site tab's (a condition its content holds under: "OAuth 2.0").
+        title = arguments.first(
+            "title", "summary", "header", "heading", "name", "tab-name", "label"
+        ) or (arguments.positional[0] if arguments.positional else "")
         return _block(title, inner, colon=False) if title else inner
     return inner
 
