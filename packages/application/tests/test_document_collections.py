@@ -306,3 +306,25 @@ def test_late_workflow_failure_keeps_an_already_published_collection(service):
     ) == {"kept": True}
     assert service.imported("p", item.id).phase == "review"
     assert service.head("p", head.id).document_ids == before
+
+
+def test_a_prepared_collection_never_confirmed_does_not_keep_its_project_from_deletion(service):
+    from application.analysis.analysis_store import InMemoryAnalysisRepository
+    from application.projects.project_deletion import busy_with
+    from application.projects.source_store import InMemorySourceRepository
+
+    def busy():
+        return busy_with(
+            "p",
+            InMemorySourceRepository(),
+            InMemoryAnalysisRepository(),
+            service.documents,
+            service.records,
+        )
+
+    _, item = prepared(service, {"a.md": "A"})
+    # Its documents wait as uploaded until the import is confirmed, or for good.
+    assert {d.status for d in service.documents.list("p")} == {"uploaded"}
+    assert busy() == ""
+    item = service.confirm("p", item.id, item.version, [])
+    assert "Guides" in busy()

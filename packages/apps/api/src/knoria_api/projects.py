@@ -199,7 +199,13 @@ def delete_project(
     if body.confirm.strip() != project.name:
         raise HTTPException(422, "프로젝트 이름이 맞지 않습니다.")
     state = request.app.state
-    busy = busy_with(project_id, state.sources, state.analyses, state.documents)
+    busy = busy_with(
+        project_id,
+        state.sources,
+        state.analyses,
+        state.documents,
+        getattr(state, "document_collection_records", None),
+    )
     if busy:
         raise HTTPException(409, f"{busy} 끝난 뒤에 지워 주세요.")
     members = repo.members(project_id)
