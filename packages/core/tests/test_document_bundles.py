@@ -324,3 +324,67 @@ def test_metadata_only_api_pages_and_many_headings_are_read_without_inventing_bo
     text = "\n\n".join(s.text for s in packed.segments)
     for i in range(900):
         assert f"Unique condition {i}." in text
+
+
+def test_a_collection_markdown_file_is_read_as_a_standalone_one_its_pictures_kept_in_place():
+    page = b"# Setup\nOpen the console.\n\n## Profiles\nSee ![the profile screen](img/p.png).\n"
+    [segment] = read_bundle_document("text/markdown", page).segments
+    # The standalone reading (core.documents.markdown), its two sections packed into one.
+    assert segment.prepared_by.startswith("markdown-")
+    assert "Open the console." in segment.text and "## Profiles" in segment.text
+    [image] = segment.referenced_images
+    assert image.src == "img/p.png"
+    assert segment.text[image.start : image.end] == "![the profile screen](img/p.png)"
+    assert segment.issues == []
+
+
+def test_an_entry_named_in_the_archivers_code_page_keeps_its_korean_name():
+    # Korean Windows writes CP949 names without the UTF-8 flag; macOS writes UTF-8 alike.
+    for encoding in ("cp949", "utf-8"):
+        name = "안내/등록.md".encode(encoding)
+        placeholder = b"x" * (len(name) - 3) + b".md"
+        raw = archive({placeholder.decode(): "# 등록\n본문"}).replace(placeholder, name)
+        files, _ = unpack(raw)
+        assert list(files) == ["안내/등록.md"]
+
+
+def test_a_link_a_broken_entry_or_an_oversized_directory_is_refused():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        link = zipfile.ZipInfo("link.md")
+        link.external_attr = (0o120777 << 16) | 0x20
+        z.writestr(link, "/etc/passwd")
+    with pytest.raises(ValueError, match="Links"):
+        unpack(out.getvalue())
+    broken = archive({"a.md": "intact text"}).replace(b"intact text", b"broken text")
+    with pytest.raises(ValueError, match=r"Cannot read archive entry: a\.md"):
+        unpack(broken)
+    raw = bytearray(archive({"a.md": "A"}))
+    end = raw.rfind(b"PK\x05\x06")
+    raw[end + 12 : end + 16] = (100 * 1024**2).to_bytes(4, "little")
+    with pytest.raises(ValueError, match="Too many archive entries"):
+        unpack(bytes(raw))
+    raw[end + 10 : end + 12] = b"\xff\xff"
+    with pytest.raises(ValueError, match="ZIP64"):
+        unpack(bytes(raw))
+
+
+def test_one_unreadable_table_or_spec_does_not_refuse_its_whole_bundle():
+    korean = "제품,시간\nA,2\n".encode("cp949")
+    ragged = "a,b\n1,2,3\n"
+    bundle = inspect(
+        archive(
+            {
+                "guide.md": "# Guide\nText",
+                "korean.csv": korean,
+                "ragged.csv": ragged,
+                "config.yaml": "a: &x 1\nb: *x\n",
+            }
+        )
+    )
+    assert {t["path"]: t["columns"] for t in bundle.tables} == {"korean.csv": ["제품", "시간"]}
+    assert any("ragged.csv" in w for w in bundle.warnings)
+    assert {"path": "config.yaml", "reason": "unreadable_yaml"} in bundle.skipped
+    [ragged_unit] = [u for u in bundle.units if u.path == "ragged.csv"]
+    read = read_bundle_document(ragged_unit.media_type, ragged_unit.data)
+    assert "1,2,3" in read.segments[0].text

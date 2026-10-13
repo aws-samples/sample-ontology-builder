@@ -6,8 +6,10 @@ import io
 import json
 import re
 import stat
+import struct
 import unicodedata
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
@@ -104,6 +106,42 @@ class Bundle:
     tables: list[dict]
 
 
+# A ZIP's central directory, at most: every entry it may list (MAX_FILES * 3) with a
+# path of its longest and room for extra fields. ZipFile reads the whole directory into
+# objects before any entry is looked at: an archive of 128 MiB of empty entries would be
+# millions of them.
+MAX_DIRECTORY_BYTES = MAX_FILES * 3 * 1536
+# Bit 11 of an entry's flags: its name is UTF-8. Without it the name is the archiver's
+# code page: CP437 by the format, though Korean Windows writes CP949 and macOS UTF-8.
+_UTF8_NAME = 0x800
+
+
+def _directory_size(body: bytes) -> int:
+    """The central directory's size its end record states (the last 64 KiB hold it)."""
+    tail = body[-(65535 + 22) :]
+    at = tail.rfind(b"PK\x05\x06")
+    if at < 0 or len(tail) - at < 22:
+        raise ValueError("Cannot read ZIP archive")
+    entries, size = struct.unpack("<HI", tail[at + 10 : at + 16])
+    if entries == 0xFFFF or size == 0xFFFFFFFF:
+        # ZIP64: never needed within these bounds, and its own record would be read.
+        raise ValueError("ZIP64 archives are not supported; split the archive")
+    return int(size)
+
+
+def _name(item: zipfile.ZipInfo) -> str:
+    """An entry's name as its archiver wrote it."""
+    if item.flag_bits & _UTF8_NAME:
+        return item.filename
+    raw = item.filename.encode("cp437")
+    for encoding in ("utf-8", "cp949"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return item.filename
+
+
 def unpack(data: bytes) -> tuple[dict[str, bytes], list[dict[str, str]]]:
     if len(data) > MAX_ARCHIVE_BYTES:
         raise ValueError("Archive exceeds 128 MiB")
@@ -114,6 +152,8 @@ def unpack(data: bytes) -> tuple[dict[str, bytes], list[dict[str, str]]]:
 
     def read_archive(body: bytes, depth: int, parent: str = "") -> None:
         nonlocal expanded, entries
+        if _directory_size(body) > MAX_DIRECTORY_BYTES:
+            raise ValueError("Too many archive entries")
         try:
             archive = zipfile.ZipFile(io.BytesIO(body))
         except zipfile.BadZipFile as error:
@@ -125,7 +165,7 @@ def unpack(data: bytes) -> tuple[dict[str, bytes], list[dict[str, str]]]:
                 entries += 1
                 if entries > MAX_FILES * 3:
                     raise ValueError("Too many archive entries")
-                path = path_of(item.filename)
+                path = path_of(_name(item))
                 if depth and str(PurePosixPath(parent).parent) != ".":
                     path = path_of(str(PurePosixPath(parent).parent / path))
                 if any(part.startswith(".") or part == "__MACOSX" for part in path.split("/")):
@@ -140,7 +180,11 @@ def unpack(data: bytes) -> tuple[dict[str, bytes], list[dict[str, str]]]:
                 expanded += item.file_size
                 if expanded > MAX_BYTES:
                     raise ValueError("Expanded archive exceeds 256 MiB")
-                content = archive.read(item)
+                try:
+                    content = archive.read(item)
+                except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as error:
+                    # A bad CRC, a size other than declared, or a method not supported.
+                    raise ValueError(f"Cannot read archive entry: {path}") from error
                 if path.lower().endswith(".zip"):
                     if depth >= 1:
                         skipped.append({"path": path, "reason": "nested_archive"})
@@ -163,7 +207,9 @@ def unpack(data: bytes) -> tuple[dict[str, bytes], list[dict[str, str]]]:
 
 
 def frontmatter(data: bytes) -> tuple[dict, str]:
-    text = data.decode("utf-8-sig")
+    # As the Markdown reading decodes it (core.documents.prepare): one file of another
+    # encoding is read with replacements, not refused with its whole bundle.
+    text = data.decode("utf-8-sig", errors="replace")
     match = re.match(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", text, re.S)
     if not match:
         return {}, text
@@ -204,28 +250,48 @@ def metadata_of(path: str, data: bytes, declared: dict) -> dict:
     return json.loads(json.dumps(metadata, default=str))
 
 
+def csv_text(data: bytes) -> str:
+    """A CSV's text: UTF-8 (a BOM or none), else CP949, as Excel saves one in Korean."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            return data.decode("cp949")
+        except UnicodeDecodeError as error:
+            raise ValueError("CSV is neither UTF-8 nor CP949 text") from error
+
+
 def csv_rows(data: bytes) -> tuple[list[str], list[dict[str, str]]]:
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("CSV exceeds file bound")
-    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))
-    fields = reader.fieldnames or []
-    if not fields or len(fields) > 256 or len(set(fields)) != len(fields):
-        raise ValueError("CSV requires unique named columns")
-    rows = []
-    for row in reader:
-        if len(rows) >= 100_000 or None in row or any(v is None for v in row.values()):
-            raise ValueError("CSV row shape or count exceeds its bound")
-        rows.append(row)
+    reader = csv.DictReader(io.StringIO(csv_text(data), newline=""))
+    try:
+        fields = reader.fieldnames or []
+        if not fields or len(fields) > 256 or len(set(fields)) != len(fields):
+            raise ValueError("CSV requires unique named columns")
+        rows = []
+        for row in reader:
+            if len(rows) >= 100_000 or None in row or any(v is None for v in row.values()):
+                raise ValueError("CSV row shape or count exceeds its bound")
+            rows.append(row)
+    except csv.Error as error:  # a field past csv's limit, a NUL, a broken quote
+        raise ValueError(f"Cannot read CSV: {error}") from error
     return fields, rows
 
 
-def case_units(files: dict[str, bytes]) -> tuple[list[Unit], set[str], list[dict]]:
+def case_units(
+    files: dict[str, bytes],
+) -> tuple[list[Unit], set[str], list[dict], list[str]]:
     # Detect a relational export by its columns, not a vendor folder name.
-    csvs = {
-        p: csv_rows(b)
-        for p, b in files.items()
-        if p.lower().endswith(".csv") and PurePosixPath(p).name != "_manifest.csv"
-    }
+    csvs: dict[str, tuple[list[str], list[dict[str, str]]]] = {}
+    unread: list[str] = []
+    for p, b in files.items():
+        if p.lower().endswith(".csv") and PurePosixPath(p).name != "_manifest.csv":
+            try:
+                csvs[p] = csv_rows(b)
+            except ValueError as error:
+                # Not a table to calculate from, nor one of a case export: still a file.
+                unread.append(f"{p}: {error}")
     cases = [
         p
         for p, (cols, _) in csvs.items()
@@ -314,7 +380,7 @@ def case_units(files: dict[str, bytes]) -> tuple[list[Unit], set[str], list[dict
                     inputs,
                 )
             )
-    return units, used, tables
+    return units, used, tables, [f"CSV not read as a table: {u}" for u in unread]
 
 
 def inspect(data: bytes) -> Bundle:
@@ -344,8 +410,7 @@ def inspect(data: bytes) -> Bundle:
             if target in declared and declared[target] != row:
                 raise ValueError(f"Conflicting metadata for {target}")
             declared[target] = row
-    units, used, tables = case_units(files)
-    warnings = []
+    units, used, tables, warnings = case_units(files)
     for path, body in sorted(files.items()):
         if path in used:
             continue
@@ -365,7 +430,11 @@ def inspect(data: bytes) -> Bundle:
             continue
         metadata = metadata_of(path, body, declared.get(path, {}))
         if suffix in {".yaml", ".yml"}:
-            spec = yaml_object(body.decode("utf-8-sig"))
+            try:
+                spec = yaml_object(body.decode("utf-8-sig"))
+            except ValueError:
+                skipped.append({"path": path, "reason": "unreadable_yaml"})
+                continue
             if not (spec.get("openapi") or spec.get("swagger")):
                 skipped.append({"path": path, "reason": "configuration"})
                 continue

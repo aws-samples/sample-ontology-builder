@@ -349,17 +349,13 @@ class DocumentPipeline:
                 else prepare(document.name, media_type, native, image_sink=image_sink)
             )
         if document.source:
+            # A collection's file is read in its context: its product, audience and kind, and
+            # whether it is a synthetic example (the page reader is told; the screens and the
+            # answers' evidence say it from the source). Pictures it refers to are its
+            # segments' referenced_images, a note as for any Markdown file, not an issue.
             context = document.source
             for part in prepared.segments:
                 part.title = f"{context.title} · {part.title}"
-                if context.referenced_media:
-                    part.issues.append("Referenced images were not loaded into this page reading.")
-                part.issues.extend(
-                    ["Synthetic source: do not treat as observed production facts."]
-                    if context.synthetic
-                    else []
-                )
-            for part in prepared.segments:
                 part.document_context = {
                     **part.document_context,
                     "product": context.product,
