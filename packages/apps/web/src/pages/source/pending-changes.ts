@@ -17,7 +17,7 @@ export const waitedSince = () =>
 export const cameFrom = (origin: string | undefined) =>
   origin?.startsWith('conversation:')
     ? ('pending.fromConversation' as const)
-    : origin?.startsWith('document:')
+    : origin?.startsWith('document:') || origin?.startsWith('collection:')
       ? ('pending.fromDocument' as const)
       : ('pending.proposal' as const);
 

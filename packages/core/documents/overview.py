@@ -132,6 +132,11 @@ def _parts(segments: list[Segment]) -> list[list[dict[str, Any]]]:
                 {
                     "segment": segment.index,
                     "title": segment.title,
+                    **(
+                        {"document_context": segment.document_context}
+                        if segment.document_context
+                        else {}
+                    ),
                     "text": text,
                     "origin": segment.origin,
                 }

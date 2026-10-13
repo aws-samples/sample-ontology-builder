@@ -197,6 +197,8 @@ def _analyze_page(
         body["images_not_included"] = [
             {"alt": image.alt, "file": image.src} for image in segment.referenced_images
         ]
+    if segment.document_context:
+        body["document_context"] = segment.document_context
     content.append({"text": json.dumps(body, ensure_ascii=False)})
     cut = False
     checks: list[PageCheck] = []

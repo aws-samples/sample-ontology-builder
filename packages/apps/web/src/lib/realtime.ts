@@ -5,6 +5,7 @@ export type RealtimeKind =
   | 'analysis_progress'
   | 'source'
   | 'document'
+  | 'document_collection'
   | 'question'
   | 'agent_turn'
   | 'knowledge_chat'

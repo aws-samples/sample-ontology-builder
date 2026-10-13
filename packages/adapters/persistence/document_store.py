@@ -27,7 +27,25 @@ class DynamoDocumentRepository:
         self._table = boto3.resource("dynamodb").Table(table_name)
 
     def _key(self, project_id: str, document_id: str) -> dict[str, str]:
-        return {"PK": f"PROJECT#{project_id}", "SK": f"DOCUMENT#{document_id}"}
+        prefix = "COLLECTION_DOCUMENT" if document_id.startswith("bundle-document-") else "DOCUMENT"
+        return {"PK": f"PROJECT#{project_id}", "SK": f"{prefix}#{document_id}"}
+
+    def put_new(self, document: Document) -> bool:
+        try:
+            self._table.put_item(
+                Item={
+                    **self._key(document.project_id, document.id),
+                    "document": document.model_dump_json(exclude={"extracted"}),
+                    "status": document.status,
+                    "extracted": document.extracted,
+                },
+                ConditionExpression="attribute_not_exists(SK)",
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
 
     def put(self, document: Document) -> None:
         # The record and its status set; the counter left to add_extracted (a put read
@@ -128,11 +146,17 @@ class DynamoDocumentRepository:
         ).get("Item")
         return self._read(item) if item else None
 
-    def list(self, project_id: str) -> builtins.list[Document]:
+    def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
+        found = self._listed(project_id, "DOCUMENT#")
+        if not standalone:
+            found.extend(self._listed(project_id, "COLLECTION_DOCUMENT#"))
+        return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
+
+    def _listed(self, project_id: str, prefix: str) -> builtins.list[Document]:
         query: dict[str, Any] = {
             "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("DOCUMENT#"),
+            & Key("SK").begins_with(prefix),
         }
         found: builtins.list[Document] = []
         while True:

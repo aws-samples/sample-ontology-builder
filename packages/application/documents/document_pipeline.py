@@ -340,7 +340,35 @@ class DocumentPipeline:
                 material = Material(ref=ref)
                 prepared = prepare(document.name, media_type, native, image_sink=image_sink)
         else:
-            prepared = prepare(document.name, media_type, native, image_sink=image_sink)
+            from core.documents.bundle_reading import read_bundle_document
+
+            bundle_reading = read_bundle_document(media_type, native) if document.source else None
+            prepared = (
+                bundle_reading
+                if bundle_reading is not None
+                else prepare(document.name, media_type, native, image_sink=image_sink)
+            )
+        if document.source:
+            context = document.source
+            for part in prepared.segments:
+                part.title = f"{context.title} · {part.title}"
+                if context.referenced_media:
+                    part.issues.append("Referenced images were not loaded into this page reading.")
+                part.issues.extend(
+                    ["Synthetic source: do not treat as observed production facts."]
+                    if context.synthetic
+                    else []
+                )
+            for part in prepared.segments:
+                part.document_context = {
+                    **part.document_context,
+                    "product": context.product,
+                    "audience": context.audience,
+                    "document_type": context.document_type,
+                    "modified": context.modified,
+                    "api_version": context.api_version,
+                    "synthetic": context.synthetic,
+                }
         if rendered is not None:
             native_first = media_type.endswith("spreadsheetml.sheet")
             page_offset = (
@@ -732,6 +760,9 @@ class DocumentPipeline:
                 if not missing(error):
                     raise
         snapshot = self._snapshot(document.project_id)
+        from core.documents.collection_knowledge import scoped_parts
+
+        parts = scoped_parts(parts, document)
         resolved = resolve(parts, snapshot, document.project_id, self._lookup(snapshot))
         segments = [
             load_segment(
@@ -855,7 +886,7 @@ class DocumentPipeline:
             )
         change = (
             None
-            if self.material_purpose(document.project_id, document.id)
+            if document.source or self.material_purpose(document.project_id, document.id)
             else self._propose(document, analysis, snapshot)
         )
         # All pieces and their combined material are published before this run is removed.

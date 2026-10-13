@@ -145,7 +145,11 @@ export function conceptGraph(
 
   // A concept documents brought in has no tables; it is there as long as they speak of it.
   const shown = concepts.filter(
-    (c) => c.tables.length || c.documents.length || c.concept.source?.startsWith('document:'),
+    (c) =>
+      c.tables.length ||
+      c.documents.length ||
+      c.concept.source?.startsWith('document:') ||
+      c.concept.source?.startsWith('collection:'),
   );
   const names = new Set(shown.map((c) => c.concept.name));
   return {

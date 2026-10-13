@@ -1,3 +1,4 @@
+import { agentChat } from '../../lib/agentChat';
 import { setAnswerTrace } from '../../lib/answer-trace';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -54,6 +55,7 @@ export function ProjectPage() {
     sources,
     knowledge,
     documents,
+    collections,
     passedOn,
     changes,
     recent,
@@ -81,9 +83,26 @@ export function ProjectPage() {
     );
   }
 
+  const collectionRows = collections.data?.collections ?? [];
+  const documentsReady =
+    agentChat() &&
+    (Boolean(documents.data?.some((doc) => doc.analysis_version != null)) ||
+      collectionRows.some((c) => c.documents > 0 || c.import.completed > 0));
+  const hasDocuments =
+    agentChat() &&
+    (Boolean(documents.data?.length) ||
+      collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled'));
+  const collectionCount = collectionRows.reduce(
+    (n, c) =>
+      n +
+      (c.import.phase === 'review' || c.import.phase === 'cancelled'
+        ? c.documents
+        : c.import.total || c.documents),
+    0,
+  );
   const items = summaries(
     sources.data?.sources.length,
-    documents.data ? currentDocuments(documents.data).length : undefined,
+    documents.data ? currentDocuments(documents.data).length + collectionCount : undefined,
     t,
   );
   return (
@@ -121,7 +140,9 @@ export function ProjectPage() {
             arriving={arriving}
             onTrace={setAnswerTrace}
             projectId={projectId}
-            enabled={(sources.data?.sources.length ?? 0) > 0}
+            enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
+            documentReady={documentsReady}
+            hasDocuments={hasDocuments}
             sourceCount={sources.data?.sources.length ?? 0}
             sourcesKnown={sources.isSuccess}
             running={activity.running[0]}

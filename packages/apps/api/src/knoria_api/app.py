@@ -115,9 +115,11 @@ from knoria_api import (
     analyses,
     analysis_progress,
     chat,
+    collection_setup,
     context_setup,
     csp_reports,
     csv_sources,
+    document_collections,
     documents,
     evaluation_imports,
     evaluations,
@@ -452,6 +454,8 @@ def create_app(
             )
         )
 
+    collection_setup.attach(app, settings)
+
     # A deleted project is erased in the worker, which reaches every store it wrote to.
     app.state.project_eraser = (
         LambdaEraseStarter(settings.question_function_name)
@@ -550,5 +554,6 @@ def create_app(
     app.include_router(evaluations.router)
     app.include_router(evaluation_imports.router)
     app.include_router(documents.router)
+    app.include_router(document_collections.router)
     app.include_router(csp_reports.router)
     return app

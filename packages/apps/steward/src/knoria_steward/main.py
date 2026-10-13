@@ -20,6 +20,7 @@ from adapters.models.bedrock import question_client
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
+from adapters.persistence.document_collections import DynamoCollectionReader
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoQuestionRepository
@@ -28,6 +29,7 @@ from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.warehouse.analysis import source_query
 from application.analysis import deadlines
 from application.analysis.deadlines import Overdue
+from application.documents.collection_store import VisibleDocuments
 from application.questions.question_runner import QuestionRunner
 from application.settings import get_settings
 from core.knowledge.steward import Check, MeasureInput
@@ -102,7 +104,10 @@ def services() -> Services:
         projects=projects,
         chats=DynamoChatRepository(table),
         changes=changes,
-        documents=Overdue(DynamoDocumentRepository(table), deadlines.document),
+        documents=VisibleDocuments(
+            Overdue(DynamoDocumentRepository(table), deadlines.document),
+            DynamoCollectionReader(table),
+        ),
         questions=questions,
         artifacts=artifacts,
         files=S3DocumentFiles(settings.document_bucket),

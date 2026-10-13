@@ -261,6 +261,7 @@ def payload(segments: list[Segment], context: dict[str, Any]) -> dict[str, Any]:
                 "index": s.index,
                 **({"page": s.page} if s.page is not None else {}),
                 **({"title": s.title} if s.title else {}),
+                **({"document_context": s.document_context} if s.document_context else {}),
                 **(
                     {
                         "page": {

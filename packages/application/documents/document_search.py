@@ -8,6 +8,13 @@ A search asks the index, filtered to the project and to each allowed document at
 current analysis version, for the nearest chunks, then reads their segments to score the
 literal overlap and to check every citation against the source as it is now.
 
+A collection's documents (DocumentSource) also carry their collection's id, filterable: a
+search of a collection, or a project's collections in a project-wide one, asks the index
+once per collection, so the whole collection is ranked by the index rather than paged in
+document order. Its hits are kept only for the collection's searchable documents at their
+current versions: a document a newer import replaced or excluded keeps its vectors (its
+evidence stays readable) but is never returned.
+
 Before the vectors are put, the version's ledger (`…/search/vectors.json`) says how many
 there are: what deleting a document, a project, or the versions a newer one replaced
 removes, a run that stopped half way included. A document is searched only once its
@@ -62,7 +69,8 @@ FORMAT = "document-search-1"
 VECTORS = "s3vectors-1"
 # A query's filter: the project (1 constraint), and each document at its version (2).
 QUERY_DOCUMENTS = (MAX_FILTER_CONSTRAINTS - 1) // 2
-# Queries one search makes at once (a group of documents each); the rest is the cursor's.
+# Queries one search makes at once (a group of documents, or a collection, each); the rest
+# is the cursor's.
 QUERY_BATCHES = 4
 # Nearest chunks read per result asked for: several chunks of one segment are one result.
 POOL = 3
@@ -95,9 +103,12 @@ def _terms(text: str) -> set[str]:
     return set(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
 
 
-def _context(name: str, title: str, summary: str, segment_summary: str) -> str:
-    # What a chunk is embedded with, and what its literal score reads beside it.
-    return " · ".join([name, title, summary[:600], segment_summary[:500]])[:1400]
+def _context(document: Document, title: str, summary: str, segment_summary: str) -> str:
+    # What a chunk is embedded with, and what its literal score reads beside it. A
+    # collection's document leads with its product: one name is often several products'.
+    product = document.source.product if document.source else ""
+    parts = [product] if product else []
+    return " · ".join([*parts, document.name, title, summary[:600], segment_summary[:500]])[:1400]
 
 
 def _pack(vector: list[float], dimension: int) -> str:
@@ -140,6 +151,9 @@ class DocumentSearch:
     model: str
     vectors: VectorIndex
     dimensions: int = 1024
+    # A collection's searchable documents (Collections.searchable): its published ones and
+    # those its running import has analyzed so far.
+    collection_documents: Callable[[str, str], list[Document]] | None = None
 
     def _vector(self, text: str, purpose: str) -> list[float]:
         vector = self.embed(text, purpose)
@@ -161,7 +175,7 @@ class DocumentSearch:
         for segment in segments:
             source_hash = _hash(segment.text)
             context = _context(
-                document.name,
+                document,
                 segment.title,
                 analysis.summary,
                 segment.analysis.summary if segment.analysis else "",
@@ -189,13 +203,14 @@ class DocumentSearch:
         def embedded(entry: dict[str, Any]) -> list[float]:
             return self._vector(entry["context"] + "\n" + entry["text"], "GENERIC_INDEX")
 
+        centroid = [0.0] * self.dimensions
         with ThreadPoolExecutor(max_workers=8) as pool:
             for offset in range(0, len(entries), WRITE_BLOCK):
                 block = entries[offset : offset + WRITE_BLOCK]
                 vectors = list(pool.map(embedded, block))
                 self.vectors.put(
                     [
-                        self._stored(project, document.id, version, offset + n, entry, vector)
+                        self._stored(document, version, offset + n, entry, vector)
                         for n, (entry, vector) in enumerate(zip(block, vectors, strict=True))
                     ]
                 )
@@ -223,6 +238,7 @@ class DocumentSearch:
                     "dimensions": self.dimensions,
                     "shards": math.ceil(len(entries) / SHARD_SIZE),
                     "chunks": len(entries),
+                    "centroid": _pack(centroid, self.dimensions),
                 }
             ),
         )
@@ -230,19 +246,22 @@ class DocumentSearch:
 
     @staticmethod
     def _stored(
-        project: str,
-        document: str,
+        document: Document,
         version: int,
         chunk: int,
         entry: dict[str, Any],
         vector: list[float],
     ) -> StoredVector:
+        project = document.project_id
+        # Filterable, as the project and document are: within FILTERABLE_BYTES at its most.
+        collection = {"collection_id": document.source.collection_id} if document.source else {}
         return StoredVector(
-            key=_key(project, document, version, chunk),
+            key=_key(project, document.id, version, chunk),
             data=vector,
             metadata={
                 "project_id": project,
-                "document_id": document,
+                "document_id": document.id,
+                **collection,
                 "analysis_version": version,
                 "segment": entry["segment"],
                 "start": entry["start"],
@@ -310,8 +329,7 @@ class DocumentSearch:
             self.vectors.put(
                 [
                     self._stored(
-                        project,
-                        document.id,
+                        document,
                         version,
                         at * SHARD_SIZE + n,
                         entry,
@@ -378,6 +396,7 @@ class DocumentSearch:
         document_id: str | None = None,
         limit: int = 10,
         cursor: str = "",
+        collection_id: str = "",
     ) -> dict[str, Any]:
         if not query.strip() or len(query) > 2000 or not 1 <= limit <= 20:
             raise ValueError("Invalid document search")
@@ -386,17 +405,18 @@ class DocumentSearch:
             if document is None or document.project_id != project:
                 raise LookupError("Document not found")
             documents = [document]
+        elif collection_id and self.collection_documents:
+            documents = self.collection_documents(project, collection_id)
         else:
-            documents = sorted(
-                [d for d in self.documents.list(project) if d.project_id == project],
-                key=lambda d: d.id,
-            )
+            documents = [d for d in self.documents.list(project) if d.project_id == project]
+        if collection_id:
+            documents = [
+                d for d in documents if d.source and d.source.collection_id == collection_id
+            ]
+        documents = sorted(documents, key=lambda d: d.id)
         searchable = [d for d in documents if _searchable(d)]
         unavailable = [d.id for d in documents if not _searchable(d)]
-        batches = [
-            searchable[at : at + QUERY_DOCUMENTS]
-            for at in range(0, len(searchable), QUERY_DOCUMENTS)
-        ]
+        scopes = _scopes(searchable, bool(document_id))
         identity = _hash(
             json.dumps(
                 [
@@ -404,6 +424,7 @@ class DocumentSearch:
                     project,
                     query,
                     document_id,
+                    collection_id,
                     self.model,
                     self.dimensions,
                     [
@@ -424,13 +445,13 @@ class DocumentSearch:
                     not isinstance(value, dict)
                     or value.get("identity") != identity
                     or type(value.get("batch")) is not int
-                    or not 0 < value["batch"] < len(batches)
+                    or not 0 < value["batch"] < len(scopes)
                 ):
                     raise ValueError
                 at = value["batch"]
             except (ValueError, TypeError, KeyError) as error:
                 raise ValueError("Search sources changed or the cursor is invalid") from error
-        if not batches:
+        if not scopes:
             return {
                 "mode": "semantic",
                 "matches": [],
@@ -439,20 +460,23 @@ class DocumentSearch:
                 "unavailable_documents": sorted(set(unavailable)),
             }
         vector = self._vector(query, "TEXT_RETRIEVAL")
-        scanned = batches[at : at + QUERY_BATCHES]
+        scanned = scopes[at : at + QUERY_BATCHES]
         top_k = min(MAX_TOP_K, limit * POOL)
         with ThreadPoolExecutor(max_workers=QUERY_BATCHES) as pool:
             answered = list(
-                pool.map(lambda batch: self._nearest(project, batch, vector, top_k), scanned)
+                pool.map(lambda scope: self._nearest(project, scope, vector, top_k), scanned)
             )
         candidates = sorted(
-            (hit for hits in answered for hit in hits), key=lambda hit: hit[0], reverse=True
+            (hit for hits, _ in answered for hit in hits), key=lambda hit: hit[0], reverse=True
         )[: limit * POOL]
+        # A collection's page was filled past what it could keep (hits of documents no
+        # longer in it): nearer ones of its current documents may be beyond the page.
+        crowded = any(short for _, short in answered)
         matches, changed = self._matches(project, query, candidates, limit)
         unavailable += changed
         following = at + len(scanned)
         next_cursor = ""
-        if following < len(batches):
+        if following < len(scopes):
             next_cursor = base64.urlsafe_b64encode(
                 json.dumps({"identity": identity, "batch": following}).encode()
             ).decode()
@@ -469,35 +493,54 @@ class DocumentSearch:
             "mode": "semantic",
             "matches": matches,
             "next_cursor": next_cursor,
-            "incomplete": bool(next_cursor or unavailable),
+            "incomplete": bool(next_cursor or unavailable or crowded),
             "unavailable_documents": sorted(set(unavailable)),
         }
 
     def _nearest(
-        self, project: str, batch: list[Document], vector: list[float], top_k: int
-    ) -> list[Candidate]:
-        """The nearest chunks of these documents, each at its current version: the index
-        filters, and what it returns is checked to be what it was asked for."""
-        allowed = {d.id: d for d in batch}
-        expression = {
-            "$and": [
-                {"project_id": project},
-                {
-                    "$or": [
-                        {"$and": [{"document_id": d.id}, {"analysis_version": d.analysis_version}]}
-                        for d in batch
-                    ]
-                },
-            ]
-        }
+        self, project: str, scope: _Scope, vector: list[float], top_k: int
+    ) -> tuple[list[Candidate], bool]:
+        """The nearest chunks of a scope's documents, each at its current version, and
+        whether a collection's page was too crowded by others to hold `top_k` of them.
+
+        A group of documents is filtered by each document at its version. A collection is
+        filtered by its id and asked for a whole page: what it returns of a document not
+        searchable in it now (replaced, excluded, another version) is dropped here. Every
+        hit is checked to be what its query asked for."""
+        allowed = {d.id: d for d in scope.documents}
+        if scope.collection:
+            expression: dict[str, Any] = {
+                "$and": [{"project_id": project}, {"collection_id": scope.collection}]
+            }
+            asked = MAX_TOP_K
+        else:
+            expression = {
+                "$and": [
+                    {"project_id": project},
+                    {
+                        "$or": [
+                            {
+                                "$and": [
+                                    {"document_id": d.id},
+                                    {"analysis_version": d.analysis_version},
+                                ]
+                            }
+                            for d in scope.documents
+                        ]
+                    },
+                ]
+            }
+            asked = top_k
         found = []
-        for hit in self.vectors.query(vector, expression, top_k):
+        hits = self.vectors.query(vector, expression, asked)
+        for hit in hits:
             placed = _placed(project, allowed, hit)
             if placed is None:
-                log.error("document vectors: a hit outside its query's filter was dropped")
+                if not scope.collection or not _of_collection(project, scope.collection, hit):
+                    log.error("document vectors: a hit outside its query's filter was dropped")
                 continue
             found.append((1 - hit.distance, *placed))
-        return found
+        return found, len(hits) == asked and len(found) < top_k
 
     def _matches(
         self, project: str, query: str, candidates: list[Candidate], limit: int
@@ -523,7 +566,7 @@ class DocumentSearch:
             if not 0 <= entry["start"] < entry["end"] <= len(segment.text):
                 raise ValueError("Index evidence exceeds its source")
             context = _context(
-                document.name,
+                document,
                 segment.title,
                 document.summary,
                 segment.analysis.summary if segment.analysis else "",
@@ -558,6 +601,8 @@ class DocumentSearch:
                     "analysis_version": document.analysis_version,
                     "score": round(score, 6),
                     "title": segment.title,
+                    "source": document.source.model_dump(mode="json") if document.source else None,
+                    "locations": [location.model_dump() for location in segment.source_locations],
                     "evidence": evidence.model_dump(mode="json"),
                 }
             )
@@ -587,3 +632,36 @@ def _placed(
     ):
         return None
     return document, {**place, "source_sha256": meta["source_sha256"]}
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """One query of a search: a group of documents, or every document of a collection."""
+
+    documents: list[Document]
+    collection: str = ""
+
+
+def _scopes(searchable: list[Document], one_document: bool) -> list[_Scope]:
+    """Documents of no collection (or the one document asked for) in groups a filter
+    holds; each collection's documents as one query, ranked by the index as a whole."""
+    alone = searchable if one_document else [d for d in searchable if not d.source]
+    scopes = [
+        _Scope(alone[at : at + QUERY_DOCUMENTS]) for at in range(0, len(alone), QUERY_DOCUMENTS)
+    ]
+    collections: dict[str, list[Document]] = {}
+    for document in searchable:
+        if document.source and not one_document:
+            collections.setdefault(document.source.collection_id, []).append(document)
+    scopes += [_Scope(collections[c], c) for c in sorted(collections)]
+    return scopes
+
+
+def _of_collection(project: str, collection: str, hit: VectorHit) -> bool:
+    """A hit its collection query asked for, though of no document searchable in it now."""
+    meta = hit.metadata
+    return (
+        meta.get("project_id") == project
+        and meta.get("collection_id") == collection
+        and hit.key.startswith(f"{project}#")
+    )

@@ -33,6 +33,8 @@ export function Conversation({
   arriving,
   projectId,
   enabled,
+  documentReady = false,
+  hasDocuments = false,
   sourceCount,
   sourcesKnown,
   running,
@@ -47,6 +49,8 @@ export function Conversation({
   arriving: boolean;
   projectId: string;
   enabled: boolean;
+  documentReady?: boolean;
+  hasDocuments?: boolean;
   /** How many sources the project has, and an analysis under way: for its first steps. */
   sourceCount: number;
   /** Whether its sources have been read yet: until then, nothing is said of what it lacks. */
@@ -122,9 +126,9 @@ export function Conversation({
   ]);
   // Resolve the remembered model before the first send, including quick Enter or a
   // suggestion click while MCP is still loading the available models.
-  const ready = enabled && knowledge.isSuccess && !options.isPending;
+  const ready = enabled && (knowledge.isSuccess || documentReady) && !options.isPending;
   // No source yet, or no knowledge applied from them yet.
-  const starting = !enabled || (knowledge.isError && isAbsent(knowledge.error));
+  const starting = !hasDocuments && (!enabled || (knowledge.isError && isAbsent(knowledge.error)));
   // One question at a time: the next waits for this one's answer.
   const answering = ask.isPending || reply.isPending || thread.some((q) => q.status === 'running');
   const stoppable = stoppableOf(thread, options.data?.stop);
@@ -171,8 +175,8 @@ export function Conversation({
   // only that it comes.
   const unread =
     arriving ||
-    !sourcesKnown ||
-    (enabled && knowledge.isPending) ||
+    (!sourcesKnown && !documentReady) ||
+    (enabled && knowledge.isPending && !documentReady) ||
     Boolean(current && questions.isPending && !pending);
   return (
     <>
@@ -221,7 +225,7 @@ export function Conversation({
               <div className="question-examples">
                 {ready &&
                   !unread &&
-                  examples(knowledge.data.snapshot).map((example, i) => (
+                  examples(knowledge.data?.snapshot).map((example, i) => (
                     <button
                       key={example}
                       type="button"

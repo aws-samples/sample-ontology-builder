@@ -961,6 +961,7 @@ dependencies = [
     { name = "pypdfium2" },
     { name = "python-docx" },
     { name = "python-pptx" },
+    { name = "pyyaml" },
     { name = "rdflib" },
     { name = "sqlglot" },
 ]
@@ -980,6 +981,7 @@ requires-dist = [
     { name = "pypdfium2", specifier = ">=5.13.0" },
     { name = "python-docx", specifier = ">=1.2.0" },
     { name = "python-pptx", specifier = ">=1.0.2" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rdflib", specifier = ">=7.6.0" },
     { name = "sqlglot", specifier = ">=30.19.0" },
 ]

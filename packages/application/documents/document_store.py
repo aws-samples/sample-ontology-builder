@@ -79,6 +79,8 @@ def outline_key(project_id: str, document_id: str, version: int | None = None) -
 
 
 class DocumentRepository(Protocol):
+    def put_new(self, document: Document) -> bool: ...
+
     def put_if_current(self, document: Document) -> bool:
         """Update only while the document's analysis attempt is still current."""
         ...
@@ -91,7 +93,7 @@ class DocumentRepository(Protocol):
         status is still `seen` (as the request read it); DocumentBusy otherwise."""
 
     def get(self, project_id: str, document_id: str) -> Document | None: ...
-    def list(self, project_id: str) -> builtins.list[Document]:
+    def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
         """Newest first."""
 
     def delete(self, project_id: str, document_id: str) -> None: ...
@@ -121,6 +123,14 @@ class InMemoryDocumentRepository:
         self._items: dict[tuple[str, str], Document] = {}
         self._batches: dict[tuple[str, str], set[int]] = {}
         self._lock = threading.Lock()
+
+    def put_new(self, document: Document) -> bool:
+        with self._lock:
+            key = (document.project_id, document.id)
+            if key in self._items:
+                return False
+            self._items[key] = document.model_copy(deep=True)
+            return True
 
     def put(self, document: Document) -> None:
         with self._lock:
@@ -159,8 +169,12 @@ class InMemoryDocumentRepository:
     def get(self, project_id: str, document_id: str) -> Document | None:
         return self._items.get((project_id, document_id))
 
-    def list(self, project_id: str) -> builtins.list[Document]:
-        mine = [d for (p, _), d in self._items.items() if p == project_id]
+    def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
+        mine = [
+            d
+            for (p, _), d in self._items.items()
+            if p == project_id and (not standalone or d.source is None)
+        ]
         return sorted(mine, key=lambda d: d.uploaded_at, reverse=True)
 
     def delete(self, project_id: str, document_id: str) -> None:

@@ -25,7 +25,7 @@ const ORIGIN = { conversation: MessageSquare, document: FileText, proposal: GitP
 const originOf = (set: ChangeSet) =>
   set.origin?.startsWith('conversation:')
     ? 'conversation'
-    : set.origin?.startsWith('document:')
+    : set.origin?.startsWith('document:') || set.origin?.startsWith('collection:')
       ? 'document'
       : 'proposal';
 

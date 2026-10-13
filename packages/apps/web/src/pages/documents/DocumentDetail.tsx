@@ -316,6 +316,12 @@ export function DocumentDetail({
             · {t('detail.usedForConnection')}
           </p>
         )}
+        {d.source && (
+          <p className="document-purpose-note">
+            {d.source.path} · {d.source.product} · {t('collection.managedDocument')}
+            {d.source.synthetic && ` · ${t('collection.synthetic')}`}
+          </p>
+        )}
         <div className="document-actions">
           <Button variant="secondary" onClick={() => void openFile()}>
             <ExternalLink size={14} aria-hidden="true" />
@@ -325,7 +331,7 @@ export function DocumentDetail({
             <>
               <Button
                 variant="secondary"
-                disabled={working || reanalyze.isPending}
+                disabled={working || reanalyze.isPending || !!d.source}
                 onClick={() => reanalyze.mutate()}
               >
                 <RefreshCw size={14} aria-hidden="true" />
@@ -336,7 +342,7 @@ export function DocumentDetail({
                   variant="secondary"
                   className="document-delete"
                   onClick={() => remove.mutate()}
-                  disabled={remove.isPending || working || usage !== undefined}
+                  disabled={remove.isPending || working || usage !== undefined || !!d.source}
                 >
                   <Trash2 size={14} aria-hidden="true" />
                   {t('detail.confirmDelete')}
@@ -344,7 +350,7 @@ export function DocumentDetail({
               ) : (
                 <Button
                   variant="secondary"
-                  disabled={working || usage !== undefined}
+                  disabled={working || usage !== undefined || !!d.source}
                   title={usage ? t('detail.usedForConnection') : undefined}
                   onClick={() => setConfirming(true)}
                 >

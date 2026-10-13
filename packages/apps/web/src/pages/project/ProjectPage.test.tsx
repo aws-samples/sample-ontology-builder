@@ -6,6 +6,7 @@ import { afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { setAnswerer } from '../../lib/answerStream';
+import { setAgentChat } from '../../lib/agentChat';
 import { ProjectPage } from './ProjectPage';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
@@ -105,7 +106,9 @@ function renderPage(
         questions[at] = { ...questions[at], cancel_requested: true };
         return Response.json(questions[at]);
       }
-      if (url.endsWith('/documents')) return Response.json({ documents: [] });
+      if (url.endsWith('/document-collections'))
+        return Response.json({ collections: collectionItems });
+      if (url.split('?')[0].endsWith('/documents')) return Response.json({ documents: [] });
       const listed = (sources as { id: string }[]).find((s) => url.endsWith(`/sources/${s.id}`));
       if (listed) return Response.json(listed);
       if (url.endsWith('/sources/source-1')) return Response.json(source);
@@ -191,6 +194,7 @@ let holdSources: Promise<void> | null = null;
 let holdOptions: Promise<void> | null = null;
 // When set, what the page reads on the side fails or never answers.
 let failing = false;
+let collectionItems: unknown[] = [];
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -203,6 +207,8 @@ afterEach(() => {
   holdSources = null;
   holdOptions = null;
   failing = false;
+  collectionItems = [];
+  setAgentChat(undefined, false);
   vi.useRealTimers();
   setAnswerer(undefined, undefined);
 });
@@ -779,4 +785,25 @@ test('with stopping off, a running question shows no stop button', async () => {
   await screen.findByRole('article', { name: '7월 매출' });
   expect(screen.queryByRole('button', { name: '답 만들기 중지' })).toBeNull();
   expect(screen.getByRole('button', { name: '질문 보내기' })).toBeDisabled();
+});
+
+test('an analyzed collection enables document chat without a database or an applied ontology', async () => {
+  setAgentChat(undefined, true);
+  collectionItems = [
+    {
+      id: 'c',
+      name: 'Guides',
+      documents: 100,
+      active_import: 'i',
+      pending_import: 'i',
+      import: { id: 'i', phase: 'review', total: 100, completed: 100, failed: 0 },
+    },
+  ];
+  renderPage([]);
+  await waitUntil(() => expect(screen.getByLabelText('질문', { exact: true })).toBeEnabled());
+  expect(
+    screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' }),
+  ).not.toBeInTheDocument();
+  const sources = screen.getByRole('button', { name: '소스 보기' });
+  expect(sources).toHaveTextContent('100');
 });

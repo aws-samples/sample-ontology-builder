@@ -132,5 +132,11 @@ def test_a_document_and_a_source_are_read_as_last_written_by_their_get_and_their
         repository, table = _repository(kind)
         assert repository.get("p", "x") is None
         assert repository.list("p") == []
-        assert [name for name, _ in table.calls] == ["get_item", "query"]
+        queries = 2 if kind is DynamoDocumentRepository else 1
+        assert [name for name, _ in table.calls] == ["get_item", *(["query"] * queries)]
         assert all(kwargs.get("ConsistentRead") is True for _, kwargs in table.calls), kind
+        if kind is DynamoDocumentRepository:
+            table.calls.clear()
+            assert repository.list("p", standalone=True) == []
+            assert [name for name, _ in table.calls] == ["query"]
+            assert table.calls[0][1]["ConsistentRead"] is True

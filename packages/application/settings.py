@@ -144,6 +144,7 @@ class Settings(BaseSettings):
     document_vector_index_arn: str = ""
     # Empty means documents are analyzed inline in the API process (local development).
     document_state_machine_arn: str = ""
+    document_collection_state_machine_arn: str = ""
     # The worker that reaches customer sources through their roles; the API holds no such
     # access itself. Empty means this process reaches them (local development and tests).
     source_function_name: str = ""
